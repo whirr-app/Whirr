@@ -17,6 +17,7 @@ extension PlaybackModel {
     noteSkip(in: event)
     noteTrimmed(in: event)
     noteTimeSaved(in: event)
+    onTraceEvent?(event, playbackRate)
     return PlaybackEventBridge.Envelope(event: event, modelGeneration: playbackGeneration)
   }
 

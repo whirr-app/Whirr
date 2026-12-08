@@ -20,7 +20,8 @@ extension DownloadStore {
     expectedMimeType: String,
     fileDurationSeconds: Double,
     origin: DownloadOrigin = .manual,
-    mediaKind: DownloadMediaKind = .audio
+    mediaKind: DownloadMediaKind = .audio,
+    requestSource: DownloadRequestSource? = nil
   ) throws -> DownloadRecord {
     try database.write { db in
       try Self.enqueue(
@@ -35,6 +36,7 @@ extension DownloadStore {
         fileDurationSeconds: fileDurationSeconds,
         origin: origin,
         mediaKind: mediaKind,
+        requestSource: requestSource,
         in: db)
     }
   }
@@ -51,7 +53,8 @@ extension DownloadStore {
     expectedMimeType: String,
     fileDurationSeconds: Double,
     origin: DownloadOrigin = .manual,
-    mediaKind: DownloadMediaKind = .audio
+    mediaKind: DownloadMediaKind = .audio,
+    requestSource: DownloadRequestSource? = nil
   ) async throws -> DownloadRecord {
     try await database.writeAsync { db in
       try Self.enqueue(
@@ -66,6 +69,7 @@ extension DownloadStore {
         fileDurationSeconds: fileDurationSeconds,
         origin: origin,
         mediaKind: mediaKind,
+        requestSource: requestSource,
         in: db)
     }
   }
@@ -82,6 +86,7 @@ extension DownloadStore {
     fileDurationSeconds: Double,
     origin: DownloadOrigin,
     mediaKind: DownloadMediaKind,
+    requestSource: DownloadRequestSource?,
     in db: Database
   ) throws -> DownloadRecord {
     var record = DownloadRecord(
@@ -95,7 +100,8 @@ extension DownloadStore {
       expectedMimeType: expectedMimeType,
       fileDurationSeconds: fileDurationSeconds,
       origin: origin,
-      mediaKind: mediaKind)
+      mediaKind: mediaKind,
+      requestSource: requestSource)
     do {
       try record.insert(db)
     } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {

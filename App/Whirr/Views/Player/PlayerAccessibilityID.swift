@@ -53,6 +53,8 @@ enum PlayerAccessibilityID {
   static let expandedHistory = "player.expanded.history"
   static let expandedTranscript = "player.expanded.transcript"
   static let expandedLookBack = "player.expanded.lookBack"
+  static let expandedReadFromHere = "player.expanded.readFromHere"
+  static let expandedReadAlong = "player.expanded.readAlong"
   static let historySheet = "player.history.sheet"
 
   /// The speed card and its Voice Boost toggle. Absent from `expandedOrder`: the card is a popover
@@ -66,6 +68,7 @@ enum PlayerAccessibilityID {
   static let queueClear = "player.queue.clear"
   static let queueUndo = "player.queue.undo"
   static let queueStopSmartList = "player.queue.stopSmartList"
+  static let queueSeriesSuggestion = "player.queue.seriesSuggestion"
 
   /// The chapter sheets' Select mode switch and its Add to Up Next button.
   static let chapterSelectMode = "chapters.selectMode"

@@ -20,3 +20,22 @@ struct NoAccessibleLibraryPresentationTests {
         .isEmpty)
   }
 }
+
+@Suite("No-library recovery button presentation")
+struct NoAccessibleLibraryButtonPresentationTests {
+
+  @Test("progress shows inside the button that started the work, and nowhere else")
+  func progressBelongsToThePressedButton() {
+    typealias Presentation = NoAccessibleLibraryViewPresentation
+    #expect(Presentation.progressAction(isRetrying: false, isSigningOut: false) == nil)
+    #expect(Presentation.progressAction(isRetrying: true, isSigningOut: false) == .retry)
+    #expect(Presentation.progressAction(isRetrying: false, isSigningOut: true) == .signOut)
+  }
+
+  @Test("retry leads as the one prominent action")
+  func retryIsTheProminentAction() {
+    #expect(NoAccessibleLibraryViewPresentation.isProminent(.retry))
+    #expect(NoAccessibleLibraryViewPresentation.isProminent(.chooseLibraries) == false)
+    #expect(NoAccessibleLibraryViewPresentation.isProminent(.signOut) == false)
+  }
+}

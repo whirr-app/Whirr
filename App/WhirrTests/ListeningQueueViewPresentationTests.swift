@@ -26,6 +26,24 @@ struct ListeningQueueViewPresentationTests {
     #expect(rows[1].identity == expectedRSS)
   }
 
+  @Test func aNumberedEpisodeRowIsStrippedAndSeedsThePlayerWithTheSameText() throws {
+    let episode = ListeningQueueItem(
+      id: 1, position: 0,
+      identity: try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "e1")),
+      primaryTitle: "247. Why It Will Backfire", secondaryTitle: "The Show", category: .podcast,
+      isTombstone: false)
+    let book = try Self.audiobook("11. Eleven", position: 1)
+    let rows = ListeningQueueViewPresentation.rows([episode, book])
+
+    #expect(rows[0].primaryTitle == "Why It Will Backfire")
+    #expect(rows[0].secondaryTitle == "Ep 247 · The Show")
+    #expect(rows[0].itemTitle == "Why It Will Backfire")
+    #expect(rows[0].itemAuthor == "The Show")
+    #expect(rows[0].itemEpisodeNumber == 247)
+    #expect(rows[1].primaryTitle == "11. Eleven")
+    #expect(rows[1].itemTitle == "11. Eleven")
+  }
+
   @Test func aChapterRowIsNamedByItsChapterOverItsBookAndAuthor() throws {
     let book = try Self.audiobook("Dune", position: 0)
     let chapter = ListeningQueueChapter(start: 100, end: 200, title: "The Storm")

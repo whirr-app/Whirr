@@ -52,7 +52,7 @@ struct AuthRecoverySheetView: View {
           VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
             if let errorMessage {
               Text(errorMessage)
-                .foregroundStyle(.red)
+                .foregroundStyle(WhirrColorToken.errorText.color)
                 .accessibilityIdentifier(AuthRecoveryAccessibilityID.sheetErrorMessage)
             }
             if model.authenticationMode == .openID {

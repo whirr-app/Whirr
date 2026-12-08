@@ -15,6 +15,9 @@ struct ItemDetailHeroView: View {
   let metadataLayout: ItemDetailMetadataLayout?
   let heroLayout: ItemDetailLayoutPresentation.Hero
   let readAffordance: ReadAffordanceState
+  /// A title whose Listen and Read capsules each carry their own progress: the stat keeps only
+  /// the listening time left, which neither capsule can show, and drops its bar and percent.
+  let showsTimeLeftOnly: Bool
   let onOpenMetadata: (ItemMetadataLink) -> Void
 
   /// The request stays the shared 272pt high-fidelity tier whichever size is drawn, so both hero
@@ -251,6 +254,7 @@ struct ItemDetailHeroView: View {
         item: item,
         playback: playback,
         isFinished: isFinished,
+        drawsProgress: showsTimeLeftOnly == false,
         alignment: alignment)
     case .ebookRemaining(let remaining):
       // A book has no runtime, so this line is the remainder, drawn through the same

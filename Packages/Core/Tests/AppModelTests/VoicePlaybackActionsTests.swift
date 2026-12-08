@@ -325,6 +325,99 @@ import Testing
     #expect(active.player.intents.last == .extendSleepTimer(by: 900))
   }
 
+  @Test func chapterNavigationRequiresAnActiveChapteredItemAndUsesPlayerCoreRules() async {
+    let idle = Self.makeHarness()
+    #expect(idle.actions.navigateChapter(forward: true) == .unavailable(.noActivePlayback))
+    #expect(idle.actions.navigateChapter(forward: false) == .unavailable(.noActivePlayback))
+    #expect(idle.player.intents.isEmpty)
+
+    let chapterless = Self.makeHarness()
+    await Self.loadPlayback(chapterless, chapters: [])
+    let chapterlessIntents = chapterless.player.intents.count
+    #expect(chapterless.actions.navigateChapter(forward: true) == .unavailable(.noChapters))
+    #expect(chapterless.actions.navigateChapter(forward: false) == .unavailable(.noChapters))
+    #expect(chapterless.player.intents.count == chapterlessIntents)
+
+    let active = Self.makeHarness()
+    await Self.loadPlayback(active, chapters: Self.twoChapters)
+    #expect(active.actions.navigateChapter(forward: true) == .performed)
+    #expect(active.player.intents.last == .nextChapter)
+    #expect(active.actions.navigateChapter(forward: false) == .performed)
+    #expect(active.player.intents.last == .previousChapter)
+  }
+
+  /// PlayerCore ignores next chapter in the last one, so the action says so rather than
+  /// confirming a move that did not happen. Previous always moves: it restarts the chapter.
+  @Test func nextChapterInTheLastChapterIsRefusedWithoutReachingPlayerCore() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness, chapters: Self.twoChapters)
+    harness.player.state.globalPosition = 75
+    let loadedIntents = harness.player.intents.count
+
+    #expect(harness.actions.navigateChapter(forward: true) == .unavailable(.noNextChapter))
+    #expect(harness.player.intents.count == loadedIntents)
+    #expect(harness.actions.navigateChapter(forward: false) == .performed)
+  }
+
+  @Test func addBookmarkSavesTheLivePlayheadWithTheSpokenOrDefaultTitle() async throws {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness, chapters: Self.twoChapters)
+    harness.player.state.globalPosition = 62.6
+    let saved = AudioBookmark(serverItemID: "item-1", time: 62, title: "t", createdAt: nil)
+    harness.audioBookmarks.addResult = .success(.created(saved))
+
+    #expect(await harness.actions.addBookmark(title: "  Plot twist ") == .performed)
+    #expect(await harness.actions.addBookmark(title: nil) == .performed)
+    #expect(await harness.actions.addBookmark(title: "   ") == .performed)
+
+    #expect(harness.audioBookmarks.addCalls.map(\.time) == [62.6, 62.6, 62.6])
+    #expect(
+      harness.audioBookmarks.addCalls.map(\.title) == [
+        "Plot twist", "default 62.6 in 2 chapters", "default 62.6 in 2 chapters",
+      ])
+    #expect(harness.player.intents.contains(.pause) == false)
+  }
+
+  @Test func addBookmarkReportsANearbyBookmarkAndAFailedSave() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    let existing = AudioBookmark(serverItemID: "item-1", time: 0, title: "t", createdAt: nil)
+
+    harness.audioBookmarks.addResult = .success(.tooCloseToExisting(existing))
+    #expect(await harness.actions.addBookmark(title: nil) == .unavailable(.alreadyBookmarked))
+
+    harness.audioBookmarks.addResult = .failure(AudioBookmarkIntentError.notAuthenticated)
+    #expect(await harness.actions.addBookmark(title: nil) == .unavailable(.bookmarkFailed))
+
+    let unwired = Self.makeHarness(audioBookmarks: false)
+    await Self.loadPlayback(unwired)
+    #expect(await unwired.actions.addBookmark(title: nil) == .unavailable(.bookmarkFailed))
+  }
+
+  /// Audiobookshelf keys bookmarks by library item, so an episode, or a device-owned feed item,
+  /// takes none; nothing is written for one.
+  @Test func addBookmarkRefusesAnIdlePlayerAnEpisodeAndASignedOutAccount() async {
+    let idle = Self.makeHarness()
+    #expect(await idle.actions.addBookmark(title: nil) == .unavailable(.noActivePlayback))
+
+    let episode = Self.makeHarness()
+    await Self.loadPlayback(episode, episodeID: "episode-1")
+    #expect(await episode.actions.addBookmark(title: nil) == .unavailable(.notBookmarkable))
+
+    let signedOut = Self.makeHarness(isAuthenticated: false)
+    #expect(await signedOut.actions.addBookmark(title: nil) == .unavailable(.accountUnavailable))
+    #expect(signedOut.actions.navigateChapter(forward: true) == .unavailable(.accountUnavailable))
+
+    for harness in [idle, episode, signedOut] {
+      #expect(harness.audioBookmarks.addCalls.isEmpty)
+    }
+  }
+
+  private static let twoChapters = [
+    PreparedPlaybackChapter(id: 1, start: 0, end: 50, title: "One"),
+    PreparedPlaybackChapter(id: 2, start: 50, end: 100, title: "Two"),
+  ]
+
   private struct Harness {
     let actions: VoicePlaybackActions
     let playback: PlaybackModel
@@ -332,30 +425,38 @@ import Testing
     let sync: FakePlaybackSyncing
     let account: FakeAccountLifecycle
     let bookmarks: FakePlaybackBookmarkStoring
+    let audioBookmarks: FakeAudioBookmarkIntents
   }
 
-  private static func makeHarness(isAuthenticated: Bool = true) -> Harness {
+  private static func makeHarness(
+    isAuthenticated: Bool = true, audioBookmarks wiresBookmarks: Bool = true
+  ) -> Harness {
     let account = FakeAccountLifecycle()
     account.isAuthenticated = isAuthenticated
     let bookmarks = FakePlaybackBookmarkStoring()
+    let audioBookmarks = FakeAudioBookmarkIntents()
     let playback = PlaybackModelHarness(account: account, bookmarkStore: bookmarks)
     let actions = VoicePlaybackActions(
       playback: playback.model, player: playback.player, account: account,
-      bookmarkStore: bookmarks)
+      bookmarkStore: bookmarks, audioBookmarks: wiresBookmarks ? audioBookmarks : nil,
+      defaultBookmarkTitle: { position, chapters in
+        "default \(position) in \(chapters.count) chapters"
+      })
     return Harness(
       actions: actions, playback: playback.model, player: playback.player, sync: playback.sync,
-      account: account, bookmarks: bookmarks)
+      account: account, bookmarks: bookmarks, audioBookmarks: audioBookmarks)
   }
 
   private static func loadPlayback(
     _ harness: Harness,
+    episodeID: String? = nil,
     chapters: [PreparedPlaybackChapter] = [
       PreparedPlaybackChapter(id: 1, start: 0, end: 100, title: "Chapter")
     ]
   ) async {
     harness.sync.stubStartSession(
-      .success(preparedPlayback(startPosition: 0, chapters: chapters)))
-    await harness.playback.start(itemID: "item-1")
+      .success(preparedPlayback(startPosition: 0, episodeID: episodeID, chapters: chapters)))
+    await harness.playback.start(itemID: "item-1", episodeID: episodeID)
     if case .load(let item, let initialGlobalPosition, let rate, _) = harness.player.intents.first {
       harness.player.state = PlayerState(
         phase: .playing, item: item, currentTrackIndex: 0,

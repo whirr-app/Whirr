@@ -9,6 +9,15 @@ public enum ItemDetailActionLayout: Sendable, Equatable {
   case horizontal([Control])
   case stacked([Control])
 
+  /// Whether the row offers both formats, in either layout: the one case where Play and Read each
+  /// show their own progress and the hero drops its bar. Not "paired", which is horizontal only.
+  public var offersPlayAndRead: Bool {
+    switch self {
+    case .horizontal(let controls), .stacked(let controls):
+      controls.contains(.play) && controls.contains(.read)
+    }
+  }
+
   public static func resolve(
     capability: ItemMediaCapability,
     hasVisibleReadAction: Bool,

@@ -51,6 +51,16 @@ public final class ItemDetailModel {
       isAccessibilitySize: isAccessibilitySize)
   }
 
+  /// How far through the ebook the stored progress is, for the Read pill's fill: present only
+  /// while part-read at whole-percent resolution, the hero bar's policy. Read from the progress
+  /// stream, not `readAffordance`, which carries the percent only once the EPUB is downloaded
+  /// here; a book read on another device is part-read wherever its file is.
+  public var readingProgressFraction: Double? {
+    guard let ebookProgress else { return nil }
+    return ReaderDetailCopy.detailReadingFraction(
+      for: .continueReading(percent: Self.percent(ebookProgress)))
+  }
+
   /// Reader-side finish is a capability of ebook-category items only. The shared progress flag
   /// is item-wide, so a bundled-EPUB audiobook must never expose this reader finish affordance.
   public var offersReaderFinish: Bool {

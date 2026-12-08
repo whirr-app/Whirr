@@ -16,6 +16,8 @@ final class FakeQueuePlayer: AudioQueuePlayerControlling {
   var rate: Float = 0
   var volume: Float = 1
   var onBufferingStateChanged: (@MainActor @Sendable (Bool) -> Void)?
+  var onMediaServicesReset: (@MainActor @Sendable () -> Void)?
+  private(set) var replacePlayerCallCount = 0
 
   private var storedItems: [AudioPlayerItemHandle] = []
   private(set) var insertCalls: [(item: AudioPlayerItemHandle, after: AudioPlayerItemHandle?)] = []
@@ -114,5 +116,16 @@ final class FakeQueuePlayer: AudioQueuePlayerControlling {
 
   func simulateBuffering(_ isBuffering: Bool) {
     onBufferingStateChanged?(isBuffering)
+  }
+
+  /// A real reset leaves the old player and its items dead; the replacement starts empty and paused.
+  func replacePlayerAfterMediaServicesReset() {
+    replacePlayerCallCount += 1
+    storedItems.removeAll()
+    rate = 0
+  }
+
+  func simulateMediaServicesReset() {
+    onMediaServicesReset?()
   }
 }

@@ -46,6 +46,39 @@ public enum PodcastCopy {
     date.formatted(dateFormatStyle)
   }
 
+  /// "Ep 247": the number `NumberedEpisodeTitle` lifted out of an episode title.
+  public static func episodeNumber(_ number: Int) -> String { "Ep \(number)" }
+
+  /// "Episode 247", for VoiceOver, which would read "Ep" as letters.
+  public static func spokenEpisodeNumber(_ number: Int) -> String { "Episode \(number)" }
+
+  /// `line` led by the stripped number ("Ep 247 · The Show"), or `line` alone when nothing was
+  /// stripped. For a show line on surfaces with no date line: the player, widgets, CarPlay, Search.
+  /// A date or metadata line takes `trailingNumbered` instead.
+  public static func numbered(_ line: String, episodeNumber number: Int?) -> String {
+    guard let number else { return line }
+    return "\(episodeNumber(number)) · \(line)"
+  }
+
+  /// The VoiceOver reading of `numbered(_:episodeNumber:)`.
+  public static func spokenNumbered(_ line: String, episodeNumber number: Int?) -> String {
+    guard let number else { return line }
+    return "\(spokenEpisodeNumber(number)), \(line)"
+  }
+
+  /// `line` ended by the stripped number ("Nov 30, 2026 · 44 min · Ep 247"), or `line` alone. The
+  /// number is secondary, so on a date, duration or status line it goes last.
+  public static func trailingNumbered(_ line: String, episodeNumber number: Int?) -> String {
+    guard let number else { return line }
+    return "\(line) · \(episodeNumber(number))"
+  }
+
+  /// The VoiceOver reading of `trailingNumbered(_:episodeNumber:)`.
+  public static func spokenTrailingNumbered(_ line: String, episodeNumber number: Int?) -> String {
+    guard let number else { return line }
+    return "\(line), \(spokenEpisodeNumber(number))"
+  }
+
   public static let today = "Today"
   public static let yesterday = "Yesterday"
 

@@ -25,6 +25,7 @@ struct HomeViewPresentationTests {
     func inset(_ width: CGFloat, _ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
       HomePodcastsBrowseLayout.pageInset(availableWidth: width, horizontalSizeClass: sizeClass)
     }
+    #expect(inset(393, .compact) == base)
     #expect(inset(2000, .compact) == base)
     #expect(inset(2000, nil) == base)
     #expect(inset(0, .regular) == base)
@@ -79,64 +80,6 @@ struct HomeViewPresentationTests {
     #expect(fade.removalScale == 1)
     #expect(spring.animation == .snappy(duration: 0.35))
     #expect(fade.animation == .easeOut(duration: 0.2))
-  }
-
-  private static func item(
-    id: String = "item-1",
-    title: String = "A Title",
-    author: String? = "An Author",
-    category: ItemMediaCategory = .audiobook,
-    durationSeconds: Double? = 36_000,
-    progressSeconds: Double = 18_000,
-    ebookProgress: Double = 0,
-    isFinished: Bool = false,
-    addedAt: Date? = nil,
-    isDownloaded: Bool = false,
-    episodeID: String? = nil,
-    episodeTitle: String? = nil
-  ) -> HomeItem {
-    HomeItem(
-      serverItemId: id, title: title, author: author, category: category,
-      durationSeconds: durationSeconds, progressSeconds: progressSeconds,
-      ebookProgress: ebookProgress, isFinished: isFinished,
-      addedAt: addedAt, isDownloaded: isDownloaded, episodeID: episodeID,
-      episodeTitle: episodeTitle)
-  }
-
-  private static func episode(
-    id: String = "ep-1", showID: String = "show-1", progressSeconds: Double = 0,
-    isFinished: Bool = false
-  ) -> HomePodcastEpisode {
-    HomePodcastEpisode(
-      itemID: showID, showTitle: "The Show", showAuthor: "Publisher", episodeID: id,
-      title: "Episode \(id)", subtitle: nil, publishedAt: Date(timeIntervalSince1970: 1_700_000_000),
-      durationSeconds: 1_800, progressSeconds: progressSeconds, isFinished: isFinished)
-  }
-
-  private static func savedItem(
-    id: String = "saved-item", category: ItemMediaCategory = .audiobook,
-    title: String = "Saved Title", isUnavailable: Bool = false
-  ) -> SavedShelfItem {
-    let summary = ItemSummary(
-      serverItemId: id, mediaKind: "book", title: title, author: "Saved Author",
-      durationSeconds: 3_600, category: category)
-    return SavedShelfItem(
-      identity: .item(itemID: id), savedAt: Date(timeIntervalSince1970: 1_700_000_000),
-      subjectTitle: title, contextTitle: nil, category: category, itemSummary: summary,
-      episode: nil, isUnavailable: isUnavailable)
-  }
-
-  private static func savedEpisode(
-    id: String = "saved-episode", showID: String = "saved-show", isUnavailable: Bool = false,
-    progressSeconds: Double = 0, isFinished: Bool = false
-  ) -> SavedShelfItem {
-    let episode = Self.episode(
-      id: id, showID: showID, progressSeconds: progressSeconds, isFinished: isFinished)
-    return SavedShelfItem(
-      identity: .podcastEpisode(itemID: episode.itemID, episodeID: episode.episodeID),
-      savedAt: Date(timeIntervalSince1970: 1_700_000_000), subjectTitle: episode.title,
-      contextTitle: episode.showTitle, category: .podcast, itemSummary: nil, episode: episode,
-      isUnavailable: isUnavailable)
   }
 
   // MARK: - Section order / visibility
@@ -510,26 +453,7 @@ struct HomeViewPresentationTests {
     }
   }
 
-  @Test("only a non-loaded state raises a placeholder, and it names that state")
-  func placeholderNamesTheNonLoadedState() {
-    #expect(HomeViewPresentation.placeholder(for: .loading, hasWaitedForContent: true) == .loading)
-    #expect(HomeViewPresentation.placeholder(for: .empty, hasWaitedForContent: true) == .empty)
-    #expect(HomeViewPresentation.placeholder(for: .loaded, hasWaitedForContent: true) == nil)
-  }
-
-  @Test("a loaded state carries its shelves")
-  func loadedStateCarriesItsShelves() {
-    let elements = HomeViewPresentation.contentElements(
-      state: .loaded,
-      continueListening: [Self.item(id: "cl")],
-      recentlyAdded: [],
-      downloaded: []
-    )
-
-    #expect(elements.map(\.kind) == [.filter, .section(.continueListening)])
-  }
-
-  @Test("only Continue Listening shows progress")
+  @Test("only Continue Listening and Continue Reading show progress")
   func onlyContinueListeningShowsProgress() {
     #expect(HomeViewPresentation.Section.Kind.continueListening.showsProgress == true)
     #expect(HomeViewPresentation.Section.Kind.continueReading.showsProgress == true)
@@ -613,11 +537,6 @@ struct HomeViewPresentationTests {
         episodes: [Self.episode(showID: "li_empire")]) == false)
   }
 
-  @Test("Home covers use a fixed square frame regardless of artwork aspect ratio")
-  func homeCoverFrameIsSquare() {
-    #expect(HomeViewPresentation.coverFrame(forWidth: 140) == CGSize(width: 140, height: 140))
-  }
-
   @Test("a resolved regular shelf width still derives a square cover frame")
   func homeResolvedShelfCoverFrameIsSquare() {
     let layout = HomeViewPresentation.ShelfLayout.resolve(
@@ -634,13 +553,27 @@ struct HomeViewPresentationTests {
     #expect(HomeViewPresentation.badgeKind(for: .audiobook) == .audiobook)
     #expect(HomeViewPresentation.badgeKind(for: .podcast) == .podcast)
     #expect(HomeViewPresentation.badgeKind(for: .ebook) == .ebook)
+    // A case added to `ItemMediaCategory` must not collapse onto an existing badge.
+    let mapped = ItemMediaCategory.allCases.map(HomeViewPresentation.badgeKind(for:))
+    #expect(Set(mapped).count == ItemMediaCategory.allCases.count)
   }
 
-  @Test("every ItemMediaCategory case has a mapping")
-  func everyCategoryHasAMapping() {
-    let mapped = ItemMediaCategory.allCases.map(HomeViewPresentation.badgeKind(for:))
-    #expect(mapped.count == ItemMediaCategory.allCases.count)
-    #expect(Set(mapped).count == ItemMediaCategory.allCases.count)
+  @Test("only an audiobook with a readable EPUB maps to the dual-format badge")
+  func dualFormatMapsToDualBadge() {
+    #expect(HomeViewPresentation.badgeKind(for: .audiobook, hasReadableEbook: true) == .audiobookAndEbook)
+    #expect(HomeViewPresentation.badgeKind(for: .audiobook, hasReadableEbook: false) == .audiobook)
+    #expect(HomeViewPresentation.badgeKind(for: .ebook, hasReadableEbook: true) == .ebook)
+    #expect(HomeViewPresentation.badgeKind(for: .podcast, hasReadableEbook: true) == .podcast)
+  }
+
+  @Test("a dual-format card is badged dual on a plain shelf and by its medium on Continue Listening")
+  func dualFormatCardBadge() {
+    let item = Self.item(category: .audiobook, hasReadableEbook: true)
+    let recentlyAdded = HomeViewPresentation.card(for: item, showsProgress: false)
+    #expect(recentlyAdded.badgeKind == .audiobookAndEbook)
+    #expect(recentlyAdded.badgeLabel == "Audiobook and eBook")
+    let listening = HomeViewPresentation.card(for: item, showsProgress: true)
+    #expect(listening.badgeKind == .audiobook)
   }
 
   // MARK: - card: caption/fraction sourced from HomeRowPresentation, never re-derived
@@ -670,6 +603,19 @@ struct HomeViewPresentationTests {
 
     #expect(card.progressFraction == 2.0 / 3.0)
     #expect(card.trailingCaption == "20m left")
+  }
+
+  @Test("a numbered Continue Listening episode strips its title and ends its countdown with the number")
+  func numberedContinuationMovesItsNumberToTheCountdown() {
+    let item = Self.item(
+      title: "The Rest Is Politics", category: .podcast, durationSeconds: 3_600,
+      progressSeconds: 2_400, episodeID: "ep-1",
+      episodeTitle: "593. The Return of the Far Right")
+    let card = HomeViewPresentation.card(for: item, showsProgress: true)
+
+    #expect(card.title == "The Return of the Far Right")
+    #expect(card.subtitle == "The Rest Is Politics")
+    #expect(card.trailingCaption == "20m left · Ep 593")
   }
 
   @Test("a progress-showing card changes its countdown when playback rate changes")
@@ -702,24 +648,10 @@ struct HomeViewPresentationTests {
     #expect(card.trailingCaption == nil)
   }
 
-  @Test("a finished item's card is marked finished on every shelf, progress-showing or not")
-  func finishedItemCardCarriesTheFinishedMark() {
-    let finished = Self.item(durationSeconds: 36_000, progressSeconds: 36_000, isFinished: true)
-
-    // Recently Added and Downloaded suppress the caption, so without this mark those shelves have
-    // no way to say a title is done.
-    #expect(
-      HomeViewPresentation.card(for: finished, showsProgress: false).finishedLabel
-        == ItemFinishedCopy.badgeLabel)
-    #expect(
-      HomeViewPresentation.card(for: finished, showsProgress: true).finishedLabel
-        == ItemFinishedCopy.badgeLabel)
-  }
-
   /// Done titles suppress the bar: the stored position would otherwise read as part-played, and a
   /// frozen bar contradicts the finished mark and caption. `HomeMoreItemRowPresentation` does the
   /// same.
-  @Test("a finished item draws no bar, whatever position it was marked done at")
+  @Test("a finished item draws no bar, whatever position it was marked done at, and is marked finished on every shelf")
   func finishedItemCardDrawsNoProgressBar() {
     let markedDonePartway = Self.item(
       durationSeconds: 36_000, progressSeconds: 4_000, isFinished: true)
@@ -728,6 +660,12 @@ struct HomeViewPresentationTests {
     #expect(card.progressFraction == nil)
     #expect(card.trailingCaption == "Finished")
     #expect(card.finishedLabel == ItemFinishedCopy.badgeLabel)
+
+    // Recently Added and Downloaded suppress the caption, so without this mark those shelves have
+    // no way to say a title is done.
+    #expect(
+      HomeViewPresentation.card(for: markedDonePartway, showsProgress: false).finishedLabel
+        == ItemFinishedCopy.badgeLabel)
   }
 
   @Test("a finished ebook draws no bar either")
@@ -780,17 +718,6 @@ struct HomeViewPresentationTests {
     let card = HomeViewPresentation.card(for: item, showsProgress: true)
     #expect(card.title == "The Episode")
     #expect(card.subtitle == "The Show")
-    #expect(card.usesItemContextMenu)
-  }
-
-  @Test("a podcast show card is offered its podcast-specific context menu")
-  func podcastShowCardUsesItemContextMenu() {
-    let showCard = HomeViewPresentation.card(
-      for: Self.item(title: "The Show", category: .podcast), showsProgress: false)
-    #expect(showCard.usesItemContextMenu)
-
-    let bookCard = HomeViewPresentation.card(for: Self.item(), showsProgress: false)
-    #expect(bookCard.usesItemContextMenu)
   }
 
   @Test("a new-episode card leads with the episode and captions it from the shared presentation")
@@ -804,30 +731,46 @@ struct HomeViewPresentationTests {
     #expect(card.trailingCaption == shared.dateText)
     #expect(card.badgeKind == .podcast)
     #expect(card.progressFraction == nil)
-    #expect(card.usesItemContextMenu)
   }
 
-  @Test("a saved episode card has no New Episodes date caption")
-  func savedEpisodeCardHasNoDateCaption() {
-    let entry = Self.savedEpisode()
+  @Test(
+    "a saved episode card has no New Episodes date caption, and its bar follows progress",
+    arguments: [(0.0, nil), (900.0, 0.5)] as [(Double, Double?)])
+  func savedEpisodeCardHasNoDateCaption(progressSeconds: Double, expectedFraction: Double?) {
+    let entry = Self.savedEpisode(progressSeconds: progressSeconds)
     let card = HomeViewPresentation.savedCard(for: entry)
     let episode = entry.episode!
 
     #expect(card.title == HomePodcastEpisodePresentation(episode: episode).title)
     #expect(card.subtitle == (entry.contextTitle ?? ""))
-    #expect(card.progressFraction == nil)
+    #expect(card.progressFraction == expectedFraction)
     #expect(card.trailingCaption == nil)
     #expect(card.finishedLabel == nil)
     #expect(card.badgeKind == .podcast)
   }
 
-  @Test("a started saved episode carries its progress bar")
-  func startedSavedEpisodeCarriesItsProgressBar() {
-    let card = HomeViewPresentation.savedCard(for: Self.savedEpisode(progressSeconds: 900))
+  @Test("a numbered saved episode drops the number from its title and leads its subtitle with it")
+  func numberedSavedEpisodeMovesItsNumberToTheSubtitle() {
+    let entry = Self.savedEpisode(title: "247. Why It Will Backfire")
+    let card = HomeViewPresentation.savedCard(for: entry)
 
-    #expect(card.progressFraction == 0.5)
-    #expect(card.finishedLabel == nil)
+    #expect(card.title == "Why It Will Backfire")
+    #expect(card.subtitle == "Ep 247 · The Show")
     #expect(card.trailingCaption == nil)
+
+    let unavailable = HomeViewPresentation.savedCard(
+      for: Self.savedEpisode(isUnavailable: true, title: "247. Why It Will Backfire"))
+    #expect(unavailable.subtitle == PodcastCopy.unavailableOnServer)
+  }
+
+  @Test("a New Episodes card strips the number from its title and ends its date with it")
+  func numberedNewEpisodeMovesItsNumberToTheDate() {
+    let card = HomeViewPresentation.episodeCard(
+      for: Self.episode(title: "247. Why It Will Backfire"))
+
+    #expect(card.title == "Why It Will Backfire")
+    #expect(card.subtitle == "The Show")
+    #expect(card.trailingCaption?.hasSuffix(" · Ep 247") == true)
   }
 
   @Test("a finished saved episode carries the finished mark and no bar")
@@ -838,15 +781,6 @@ struct HomeViewPresentationTests {
 
     #expect(card.finishedLabel == ItemFinishedCopy.badgeLabel)
     #expect(card.progressFraction == nil)
-  }
-
-  @Test("an episode shelf always holds the bar's line, so starting an episode never resizes it")
-  func episodeShelfAlwaysReservesTheBarLine() {
-    let unstarted = Self.episode(id: "a")
-    let started = Self.episode(id: "b", progressSeconds: 600)
-
-    #expect(HomeViewPresentation.shelfReservesProgressLine(episodes: [unstarted]))
-    #expect(HomeViewPresentation.shelfReservesProgressLine(episodes: [unstarted, started]))
   }
 
   @Test("a saved shelf holds the bar's line only for a card that draws one")
@@ -881,41 +815,40 @@ struct HomeViewPresentationTests {
     #expect(card.subtitle == HomeCopy.savedItemUnavailable)
   }
 
-  @Test("an unavailable saved episode uses the unavailable subtitle")
-  func unavailableSavedEpisodeUsesUnavailableSubtitle() {
-    let card = HomeViewPresentation.savedCard(for: Self.savedEpisode(isUnavailable: true))
-    #expect(card.subtitle == PodcastCopy.unavailableOnServer)
+  nonisolated struct PlaceholderCase: Sendable {
+    let state: HomeModel.State
+    let hasWaitedForContent: Bool
+    let expected: HomeViewPresentation.Placeholder?
   }
 
   /// Home's chrome (nav title, editorial background, tab bar) is already correct while its
   /// observations land, because the placeholder is an overlay, not a replacement. A cold launch
   /// that resolves promptly shows no loading copy. The spinner is for a wait long enough to need
-  /// explaining.
-  @Test("a short load shows no spinner, because the chrome around it is already right")
-  func loadingRaisesNoPlaceholderUntilTheWaitIsWorthExplaining() {
-    #expect(HomeViewPresentation.placeholder(for: .loading, hasWaitedForContent: false) == nil)
-    #expect(HomeViewPresentation.placeholder(for: .loading, hasWaitedForContent: true) == .loading)
-  }
-
-  /// Empty is a terminal answer, not a wait, so it must never be withheld: a genuinely empty Home
-  /// would otherwise render as a blank scroll view for the length of the delay.
-  @Test("the empty state is an answer and is never delayed")
-  func emptyIsNeverWithheld() {
-    #expect(HomeViewPresentation.placeholder(for: .empty, hasWaitedForContent: false) == .empty)
-  }
-
-  @Test("a loaded Home raises no placeholder regardless of the delay")
-  func loadedNeverRaisesAPlaceholder() {
-    #expect(HomeViewPresentation.placeholder(for: .loaded, hasWaitedForContent: false) == nil)
-    #expect(HomeViewPresentation.placeholder(for: .loaded, hasWaitedForContent: true) == nil)
+  /// explaining. Empty is a terminal answer, not a wait, so it is never withheld: a genuinely
+  /// empty Home would otherwise render as a blank scroll view for the length of the delay.
+  @Test(
+    "only a non-loaded state raises a placeholder, and only loading waits out the delay",
+    arguments: [
+      PlaceholderCase(state: .loading, hasWaitedForContent: true, expected: .loading),
+      PlaceholderCase(state: .loading, hasWaitedForContent: false, expected: nil),
+      PlaceholderCase(state: .empty, hasWaitedForContent: true, expected: .empty),
+      PlaceholderCase(state: .empty, hasWaitedForContent: false, expected: .empty),
+      PlaceholderCase(state: .loaded, hasWaitedForContent: true, expected: nil),
+      PlaceholderCase(state: .loaded, hasWaitedForContent: false, expected: nil),
+    ])
+  func placeholderFollowsStateAndDelay(_ testCase: PlaceholderCase) {
+    #expect(
+      HomeViewPresentation.placeholder(
+        for: testCase.state, hasWaitedForContent: testCase.hasWaitedForContent)
+        == testCase.expected)
   }
 
   /// Long enough that an ordinary launch never crosses it, short enough that a real stall is still
   /// explained rather than looking like a dead screen.
   @Test("the spinner delay is bounded at both ends")
   func theLoadingDelayIsBoundedAtBothEnds() {
-    #expect(HomeViewPresentation.loadingPlaceholderDelay >= .milliseconds(200))
-    #expect(HomeViewPresentation.loadingPlaceholderDelay <= .milliseconds(600))
+    #expect(RootPresentationMotion.loadingPlaceholderDelay >= .milliseconds(200))
+    #expect(RootPresentationMotion.loadingPlaceholderDelay <= .milliseconds(600))
   }
 
   @Test("a nil author falls back to an empty subtitle, not a placeholder string")
@@ -923,5 +856,107 @@ struct HomeViewPresentationTests {
     let item = Self.item(author: nil)
     let card = HomeViewPresentation.card(for: item, showsProgress: false)
     #expect(card.subtitle == "")
+  }
+
+  // MARK: - Tip card
+
+  @Test("the tip card follows the first shelf, whichever it is")
+  func tipCardFollowsFirstShelf() {
+    let elements = HomeViewPresentation.contentElements(
+      state: .loaded, continueListening: [Self.item(id: "cl")],
+      recentlyAdded: [Self.item(id: "ra")], downloaded: [], showsTipPrompt: true)
+    #expect(elements.map(\.id) == ["filter", "section-continueListening", "tipPrompt", "section-recentlyAdded"])
+  }
+
+  @Test("the tip card shows whatever the filter, and with listening stats hidden or absent")
+  func tipCardIgnoresStatsAndFilter() {
+    for filter in [MediaFilter.all, .audiobooks] {
+      let elements = HomeViewPresentation.contentElements(
+        state: .loaded, continueListening: [Self.item(id: "cl")], recentlyAdded: [], downloaded: [],
+        listeningStats: nil, filter: filter, hiddenSections: [.listeningStats],
+        showsTipPrompt: true)
+      #expect(elements.contains { $0.kind == .tipPrompt })
+    }
+  }
+
+  @Test("with every shelf empty the tip card follows the filter, and it is never shown unasked")
+  func tipCardWithNoShelves() {
+    let shown = HomeViewPresentation.contentElements(
+      state: .loaded, continueListening: [], recentlyAdded: [], downloaded: [],
+      showsTipPrompt: true)
+    #expect(shown.map(\.id) == ["filter", "tipPrompt"])
+    let hidden = HomeViewPresentation.contentElements(
+      state: .loaded, continueListening: [Self.item(id: "cl")], recentlyAdded: [], downloaded: [])
+    #expect(hidden.contains { $0.kind == .tipPrompt } == false)
+  }
+
+  @Test("a loading Home shows no tip card")
+  func tipCardWaitsForContent() {
+    let elements = HomeViewPresentation.contentElements(
+      state: .loading, continueListening: [], recentlyAdded: [], downloaded: [],
+      showsTipPrompt: true)
+    #expect(elements.map(\.id) == ["filter"])
+  }
+
+  // MARK: - Fixtures
+
+  private static func item(
+    id: String = "item-1",
+    title: String = "A Title",
+    author: String? = "An Author",
+    category: ItemMediaCategory = .audiobook,
+    durationSeconds: Double? = 36_000,
+    progressSeconds: Double = 18_000,
+    ebookProgress: Double = 0,
+    isFinished: Bool = false,
+    addedAt: Date? = nil,
+    isDownloaded: Bool = false,
+    episodeID: String? = nil,
+    episodeTitle: String? = nil,
+    hasReadableEbook: Bool = false
+  ) -> HomeItem {
+    HomeItem(
+      serverItemId: id, title: title, author: author, category: category,
+      hasReadableEbook: hasReadableEbook, durationSeconds: durationSeconds, progressSeconds: progressSeconds,
+      ebookProgress: ebookProgress, isFinished: isFinished,
+      addedAt: addedAt, isDownloaded: isDownloaded, episodeID: episodeID,
+      episodeTitle: episodeTitle)
+  }
+
+  private static func episode(
+    id: String = "ep-1", showID: String = "show-1", progressSeconds: Double = 0,
+    isFinished: Bool = false, title: String? = nil
+  ) -> HomePodcastEpisode {
+    HomePodcastEpisode(
+      itemID: showID, showTitle: "The Show", showAuthor: "Publisher", episodeID: id,
+      title: title ?? "Episode \(id)", subtitle: nil, publishedAt: Date(timeIntervalSince1970: 1_700_000_000),
+      durationSeconds: 1_800, progressSeconds: progressSeconds, isFinished: isFinished)
+  }
+
+  private static func savedItem(
+    id: String = "saved-item", category: ItemMediaCategory = .audiobook,
+    title: String = "Saved Title", isUnavailable: Bool = false
+  ) -> SavedShelfItem {
+    let summary = ItemSummary(
+      serverItemId: id, mediaKind: "book", title: title, author: "Saved Author",
+      durationSeconds: 3_600, category: category)
+    return SavedShelfItem(
+      identity: .item(itemID: id), savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+      subjectTitle: title, contextTitle: nil, category: category, itemSummary: summary,
+      episode: nil, isUnavailable: isUnavailable)
+  }
+
+  private static func savedEpisode(
+    id: String = "saved-episode", showID: String = "saved-show", isUnavailable: Bool = false,
+    progressSeconds: Double = 0, isFinished: Bool = false, title: String? = nil
+  ) -> SavedShelfItem {
+    let episode = Self.episode(
+      id: id, showID: showID, progressSeconds: progressSeconds, isFinished: isFinished,
+      title: title)
+    return SavedShelfItem(
+      identity: .podcastEpisode(itemID: episode.itemID, episodeID: episode.episodeID),
+      savedAt: Date(timeIntervalSince1970: 1_700_000_000), subjectTitle: episode.title,
+      contextTitle: episode.showTitle, category: .podcast, itemSummary: nil, episode: episode,
+      isUnavailable: isUnavailable)
   }
 }

@@ -50,6 +50,12 @@ final class AdSkipSettingsModel {
   private(set) var isOnlyWhileCharging: Bool
   /// Why analysis is held back, read with each progress update.
   private(set) var pauseReason: AdSkipPauseReason?
+  /// Transcribe Overnight (off by default).
+  private(set) var isTranscribingOvernight: Bool
+  /// How many downloads have full transcripts, read with each progress update.
+  private(set) var transcribed: TranscribedDownloads?
+  /// Whether iPhone is on external power, read with each progress update.
+  private(set) var isCharging = true
 
   private let installer: any SpeechAssetInstalling
   private let network: any UnmeteredNetworkWaiting
@@ -57,6 +63,8 @@ final class AdSkipSettingsModel {
   private let systemDownloadPollInterval: Duration
   private let progressUpdates: @MainActor () -> AsyncStream<AdSkipProgress?>
   private let currentPauseReason: @MainActor () -> AdSkipPauseReason?
+  private let currentTranscribed: @MainActor () async -> TranscribedDownloads?
+  private let currentIsCharging: @MainActor () -> Bool
   private let onInstalled: @MainActor () -> Void
   private let onForget: @MainActor () -> Void
   @ObservationIgnored private var download: Task<Void, Never>?
@@ -71,6 +79,8 @@ final class AdSkipSettingsModel {
       AsyncStream { $0.finish() }
     },
     pauseReason: @escaping @MainActor () -> AdSkipPauseReason? = { nil },
+    transcribed: @escaping @MainActor () async -> TranscribedDownloads? = { nil },
+    isCharging: @escaping @MainActor () -> Bool = { true },
     onInstalled: @escaping @MainActor () -> Void, onForget: @escaping @MainActor () -> Void
   ) {
     self.installer = installer
@@ -79,10 +89,13 @@ final class AdSkipSettingsModel {
     self.systemDownloadPollInterval = systemDownloadPollInterval
     self.progressUpdates = progressUpdates
     currentPauseReason = pauseReason
+    currentTranscribed = transcribed
+    currentIsCharging = isCharging
     self.onInstalled = onInstalled
     self.onForget = onForget
     isEnabled = AdSkipPreference.isEnabled(in: defaults)
     isOnlyWhileCharging = AdSkipPreference.isOnlyWhileCharging(in: defaults)
+    isTranscribingOvernight = TranscribeOvernightPreference.isEnabled(in: defaults)
   }
 
   var isVisible: Bool {
@@ -100,6 +113,7 @@ final class AdSkipSettingsModel {
   func refresh() async {
     isEnabled = AdSkipPreference.isEnabled(in: defaults)
     isOnlyWhileCharging = AdSkipPreference.isOnlyWhileCharging(in: defaults)
+    isTranscribingOvernight = TranscribeOvernightPreference.isEnabled(in: defaults)
     guard download == nil else { return }
     let state = await installer.state()
     guard download == nil else { return }
@@ -138,6 +152,12 @@ final class AdSkipSettingsModel {
     defaults.set(on, forKey: AdSkipPreference.onlyWhileChargingKey)
   }
 
+  /// Read by the overnight task when it next runs.
+  func setTranscribeOvernight(_ on: Bool) {
+    isTranscribingOvernight = on
+    defaults.set(on, forKey: TranscribeOvernightPreference.key)
+  }
+
   /// The listener agreed to the download. Without `allowingCellular` it waits for Wi-Fi.
   func confirmDownload(allowingCellular: Bool) {
     isConfirmingDownload = false
@@ -166,7 +186,9 @@ final class AdSkipSettingsModel {
       // Every change of condition reaches the coordinator first, so its update is the moment
       // the reason can have changed.
       pauseReason = currentPauseReason()
+      isCharging = currentIsCharging()
       progress = update
+      transcribed = await currentTranscribed()
     }
   }
 
@@ -274,6 +296,8 @@ extension AdSkipSettingsModel {
         AdSkipComposition.coordinator?.progressUpdates() ?? AsyncStream { $0.finish() }
       },
       pauseReason: { AdSkipAnalysisConditions.currentPauseReason() },
+      transcribed: { await TranscriptComposition.coordinator?.transcribedDownloads() },
+      isCharging: { AdSkipAnalysisConditions.current().isOnExternalPower },
       onInstalled: {
         // Analysis deferred for want of the model resumes now rather than at the next activation.
         let allowed = AdSkipAnalysisConditions.isAllowed()

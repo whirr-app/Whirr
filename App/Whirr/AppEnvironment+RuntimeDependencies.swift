@@ -37,7 +37,7 @@ extension AppEnvironment {
     resolutionCenter: ResolutionCenter,
     extrasAccess: ItemDetailExtrasService,
     historyAccess: ListeningHistoryCoordinator,
-    listeningStatsAccess: ListeningStatsCoordinator,
+    listeningStatsAccess: MergedListeningStatsProvider,
     ebookDelivery: EbookDeliveryService,
     rssPodcastReading: RSSPodcastReading,
     podcastShowRefresh: PodcastRefreshCoordinator,
@@ -53,7 +53,8 @@ extension AppEnvironment {
     libraryCollections: LibraryCollectionsAccess,
     serverAccountReading: ServerAccountReadingService,
     librarySelectionStore: LibrarySelectionStore,
-    feedCredentialStore: KeychainFeedCredentialStore
+    feedCredentialStore: KeychainFeedCredentialStore,
+    sleepRewind: SleepRewindDependencies
   ) -> AppDependencies {
     let playbackSyncing = playback.playbackSyncing
     let itemProgressCoordinator = playback.itemProgressCoordinator
@@ -110,6 +111,7 @@ extension AppEnvironment {
       // same `database`, like `DefaultDownloadReading`/`DefaultStorageReading` above, so it needs
       // no launch-time kickoff beyond construction.
       homeReading: DefaultHomeReading(database: database),
+      seriesSuccessorReading: DefaultSeriesSuccessorReading(database: database),
       nativeLatestPodcastEpisodesReading: RSSLatestPodcastEpisodesReading(database: database),
       // Composed only here, in the runtime graph: the RSS tables outlive an account, but the
       // setup and account-removal graphs must keep the no-op so a signed-out shell cannot open
@@ -224,7 +226,10 @@ extension AppEnvironment {
         downloadFileCleaner: downloadCoordinator),
       nativeSubscriptionOPMLExporter: RSSSubscriptionOPMLExporter(
         store: RSSFeedStore(database: database)),
-      nativePodcastShowOrdering: RSSShowOrdering(store: RSSFeedStore(database: database))
+      nativePodcastShowOrdering: RSSShowOrdering(store: RSSFeedStore(database: database)),
+      downloadActivityReading: DefaultDownloadActivityReading(database: database),
+      // Account-scoped trace and the device's Health read; only the runtime graph plays.
+      sleepRewind: sleepRewind
     )
   }
 }

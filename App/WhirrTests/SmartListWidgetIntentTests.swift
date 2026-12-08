@@ -129,6 +129,8 @@ private final class InertVoiceHandler: VoicePlaybackActionHandling {
   func skip(by seconds: Double) async -> VoicePlaybackActionResult { .performed }
   func setSleepTimer(_ duration: SleepTimerDuration) -> VoicePlaybackActionResult { .performed }
   func extendSleepTimer(by seconds: Double) -> VoicePlaybackActionResult { .performed }
+  func navigateChapter(forward: Bool) -> VoicePlaybackActionResult { .performed }
+  func addBookmark(title: String?) async -> VoicePlaybackActionResult { .performed }
 
   func play(selection: CompanionSelection) async -> VoicePlaybackActionResult {
     plays += 1

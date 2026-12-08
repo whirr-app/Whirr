@@ -81,7 +81,7 @@ public struct ItemChapterStore: Sendable {
     }
   }
 
-  private static func fetch(
+  static func fetch(
     _ db: Database, accountId: Int64, itemId: Int64
   ) throws -> [StoredItemChapter] {
     try ItemChapterRecord

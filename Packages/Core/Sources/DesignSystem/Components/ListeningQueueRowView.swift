@@ -48,6 +48,9 @@ public struct ListeningQueueRowView<Cover: View>: View {
   public let nextLabel: String
   public let isTombstone: Bool
   public let unavailableLabel: String
+  /// A status the caller reads into the row's value, such as the offline copy beside a dimmed
+  /// cover. Unlike a tombstone, the row stays selectable.
+  public let statusLabel: String?
   /// Caller-composed ordinal ("Position 2 of 4"). The accessibility value combines title,
   /// creator/show, media type, unavailable state and position.
   public let positionText: String
@@ -79,6 +82,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     nextLabel: String,
     isTombstone: Bool,
     unavailableLabel: String,
+    statusLabel: String? = nil,
     positionText: String,
     moveEarlierLabel: String,
     canMoveEarlier: Bool,
@@ -103,6 +107,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     self.nextLabel = nextLabel
     self.isTombstone = isTombstone
     self.unavailableLabel = unavailableLabel
+    self.statusLabel = statusLabel
     self.positionText = positionText
     self.moveEarlierLabel = moveEarlierLabel
     self.canMoveEarlier = canMoveEarlier
@@ -136,6 +141,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     var parts = [secondaryTitle, mediaKindLabel]
     if isNext { parts.append(nextLabel) }
     if isTombstone { parts.append(unavailableLabel) }
+    if let statusLabel { parts.append(statusLabel) }
     parts.append(positionText)
     return parts.filter { $0.isEmpty == false }.joined(separator: ". ")
   }

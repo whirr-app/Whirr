@@ -429,6 +429,67 @@ extension RefreshTests {
     #expect(try fixture.store.load(for: fixture.account) == fixture.initialTokens)
   }
 
+  @Test("a rotated pair that could not be saved is recovered with the same refresh token")
+  func unsavedRotationRecoversWithSameRefreshToken() async throws {
+    let fixture = try RecoveryFixture()
+    await fixture.transport.stub(path: "/items", responses: [HTTPResponse(statusCode: 401, headers: [:], body: Data())])
+    await fixture.transport.stub(
+      path: "/auth/refresh",
+      responses: [
+        makeRefreshResponse(accessToken: "lost-access", refreshToken: "lost-refresh"),
+        makeRefreshResponse(accessToken: "grace-access", refreshToken: "current-refresh"),
+      ]
+    )
+    fixture.store.stubSaveFailure(FakeTokenStoring.Failure(), times: 1)
+    let sleeper = RecoverySleeper()
+    let events = RecordingRefreshAuthEvents()
+    let client = fixture.makeClient(sleeper: sleeper, events: events)
+
+    await #expect(throws: FakeTokenStoring.Failure.self) {
+      _ = try await client.send(try makeItemsRequest(server: fixture.server))
+    }
+
+    // The server rotated but the pair never reached the store, so only the old refresh token is
+    // left, and the server honours it for its grace period alone: the same schedule as a refresh
+    // whose response was lost.
+    let recovered = TokenPair(accessToken: "grace-access", refreshToken: "current-refresh")
+    #expect(await waitUntil { (try? fixture.store.load(for: fixture.account)) == recovered })
+    let refreshes = await fixture.transport.requests.filter { $0.url.path == "/auth/refresh" }
+    #expect(refreshes.map { $0.headers["x-refresh-token"] } == ["old-refresh", "old-refresh"])
+    #expect(await sleeper.delays == [.seconds(5)])
+    #expect(await events.events.contains(.reauthenticationRequired(fixture.account)) == false)
+
+    await fixture.transport.stub(path: "/items", responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
+    _ = try await client.send(try makeItemsRequest(server: fixture.server))
+    let last = try #require(await fixture.transport.requests.last)
+    #expect(last.headers["Authorization"] == "Bearer grace-access")
+  }
+
+  @Test("a store that keeps refusing the rotated pair runs the whole schedule and never latches")
+  func persistentlyUnsavedRotationRunsTheScheduleWithoutLatching() async throws {
+    let fixture = try RecoveryFixture()
+    await fixture.transport.stub(path: "/items", responses: [HTTPResponse(statusCode: 401, headers: [:], body: Data())])
+    let rotated = (0..<5).map { makeRefreshResponse(accessToken: "access-\($0)", refreshToken: "refresh-\($0)") }
+    await fixture.transport.stub(path: "/auth/refresh", responses: rotated)
+    fixture.store.stubSaveFailure(FakeTokenStoring.Failure())
+    let sleeper = RecoverySleeper()
+    let events = RecordingRefreshAuthEvents()
+    let client = fixture.makeClient(sleeper: sleeper, events: events)
+
+    await #expect(throws: FakeTokenStoring.Failure.self) {
+      _ = try await client.send(try makeItemsRequest(server: fixture.server))
+    }
+
+    let schedule: [Duration] = [.seconds(5), .seconds(30), .seconds(120), .seconds(300)]
+    #expect(await waitUntil { await sleeper.delays == schedule })
+    #expect(await waitUntil { await fixture.transport.requestCount(forPath: "/auth/refresh") == 5 })
+    let refreshes = await fixture.transport.requests.filter { $0.url.path == "/auth/refresh" }
+    #expect(refreshes.allSatisfy { $0.headers["x-refresh-token"] == "old-refresh" })
+    #expect(fixture.store.storedTokens[fixture.account] == fixture.initialTokens)
+    // A store failure is not a rejection: the account stays signed in for the next attempt.
+    #expect(await events.events.contains(.reauthenticationRequired(fixture.account)) == false)
+  }
+
   @Test("unknown-outcome recovery stops at a definitive rejection")
   func transportFailureRecoveryStopsAtRejection() async throws {
     let fixture = try RecoveryFixture()

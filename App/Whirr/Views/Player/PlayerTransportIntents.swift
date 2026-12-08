@@ -12,19 +12,28 @@ struct PlayerTransportIntents {
   let episodeID: String?
   /// The surface's skip feedback, when it draws one. Mini-player skips are silent.
   let seekFeedback: SeekFeedbackState?
+  /// Asks before a tap starts a book; nil starts at once.
+  let offers: ListenOfferStarts?
 
   init(
     playback: PlaybackModel, itemID: String, episodeID: String?,
-    seekFeedback: SeekFeedbackState? = nil
+    seekFeedback: SeekFeedbackState? = nil, offers: ListenOfferStarts? = nil
   ) {
     self.playback = playback
     self.itemID = itemID
     self.episodeID = episodeID
     self.seekFeedback = seekFeedback
+    self.offers = offers
   }
 
+  /// A tap that pauses never asks; one that would start a book goes through the offer.
   func toggle() {
-    Task { await playback.togglePlayPauseOrPlay(itemID: itemID, episodeID: episodeID) }
+    let playback = playback
+    let itemID = itemID
+    let episodeID = episodeID
+    ListenOfferStarting.start(offers, itemID: itemID, episodeID: episodeID, playback: playback) {
+      await playback.togglePlayPauseOrPlay(itemID: itemID, episodeID: episodeID)
+    }
   }
 
   func skip(by delta: Double) {

@@ -25,7 +25,7 @@ public enum PodcastBackupSnapshotMapping {
   public static func snapshot(
     from contents: NativePodcastBackupContents, exportedAt: Date, appBuild: String? = nil,
     learnedAdPrintFormat: String = "", learnedAdByteBudget: Int = PodcastLearnedAdsSnapshotCodec.sectionByteBudget,
-    smartLists: PodcastSmartListsSnapshot? = nil
+    smartLists: PodcastSmartListsSnapshot? = nil, listeningHistory: PodcastListeningHistorySnapshot? = nil
   ) throws -> Result {
     var subscriptions: [SubscriptionSnapshot] = []
     var parents: [String: (uuid: UUID, generation: UUID)] = [:]
@@ -146,7 +146,7 @@ public enum PodcastBackupSnapshotMapping {
         enabledAt: globals.enabledAt, showOrderMode: contents.showOrderMode,
         writeStamp: try stamp(at: globals.enabledAt, "globals", [], contents.showOrderMode)),
       subscriptions: subscriptions, lastPlayed: lastPlayed, episodeIdentities: identities, episodes: episodes,
-      learnedAds: learnedAds.snapshot, smartLists: smartLists)
+      learnedAds: learnedAds.snapshot, smartLists: smartLists, listeningHistory: listeningHistory)
     try PodcastStateSnapshotCodec.validate(snapshot)
     return Result(
       snapshot: snapshot, skippedFeeds: skippedFeeds, skippedEpisodes: skippedEpisodes,
@@ -252,7 +252,7 @@ public enum PodcastBackupSnapshotMapping {
 
   /// Titles are descriptive only, so an oversized one is cut at a character boundary rather than
   /// failing the backup.
-  private static func clipped(_ value: String) -> String {
+  static func clipped(_ value: String) -> String {
     guard value.utf8.count > maxTitleBytes else { return value }
     var result = ""
     for character in value {

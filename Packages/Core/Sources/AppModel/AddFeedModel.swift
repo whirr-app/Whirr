@@ -162,8 +162,9 @@ public final class AddFeedModel {
     offersOPMLImport = urls.isEmpty
   }
 
-  /// URLs retain the explicit preview-before-follow journey. Every other non-empty value is a
-  /// directory query, entirely separate from the account-owned Library Search model.
+  /// URLs retain the explicit preview-before-follow journey; a show link carrying a directory ID
+  /// is first resolved to its feed. Every other non-empty value is a directory query, entirely
+  /// separate from the account-owned Library Search model.
   public func submit(_ rawInput: String) async {
     let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.isEmpty == false else {
@@ -177,7 +178,11 @@ public final class AddFeedModel {
     }
     if Self.looksLikeWebURL(trimmed) {
       directoryPhase = .idle
-      await loadPreview(from: trimmed)
+      if let link = URL(string: trimmed).flatMap(DirectoryShowLink.init(url:)) {
+        await loadPreview(fromShowLink: link)
+      } else {
+        await loadPreview(from: trimmed)
+      }
     } else {
       phase = .empty
       await searchDirectory(for: trimmed)
@@ -324,12 +329,34 @@ public final class AddFeedModel {
       return
     }
     didExtractCredentials = candidate.credential != nil
+    await runPreview(generation: generation) { candidate }
+  }
+
+  /// One Lookup request turns the link's directory ID into the feed URL (ADR 0004 class 3), then
+  /// the ordinary preview runs within the same operation, so a newer submit supersedes either step.
+  private func loadPreview(fromShowLink link: DirectoryShowLink) async {
+    let generation = beginOperation()
+    directoryFollowingURL = nil
+    pendingPreview = nil
+    didExtractCredentials = false
+    let directory = self.directory
+    await runPreview(generation: generation) {
+      let show = try await directory.lookUpShow(id: link.showID, storefront: link.storefront)
+      return Candidate(url: show.feedURL, credential: nil)
+    }
+  }
+
+  private func runPreview(
+    generation: Int, resolve: @escaping @Sendable () async throws -> Candidate
+  ) async {
     phase = .loadingPreview
     let previews = self.previews
     let following = self.following
     let task = Task { @MainActor [weak self] in
       do {
         async let followed = Self.loadFollowedFeedKeys(following)
+        let candidate = try await resolve()
+        try Task.checkCancellation()
         let preview = try await previews.preview(
           for: candidate.url, credential: candidate.credential)
         let followedKeys = await followed
@@ -338,18 +365,23 @@ public final class AddFeedModel {
         self.pendingPreview = PendingPreview(
           sourceURL: candidate.url, preview: preview, credential: candidate.credential)
         self.phase = .preview(preview)
-      } catch let error as FeedPreviewError {
-        guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.phase = .failed(AddFeedError(feedPreviewError: error))
       } catch is CancellationError {
         return
       } catch {
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.phase = .failed(.unreachable)
+        self.phase = .failed(Self.previewFailure(error))
       }
     }
     operationTask = task
     await task.value
+  }
+
+  private nonisolated static func previewFailure(_ error: any Error) -> AddFeedError {
+    switch error {
+    case let error as FeedPreviewError: AddFeedError(feedPreviewError: error)
+    case PodcastDirectorySearchError.showNotFound: .noPublicFeed
+    default: .unreachable
+    }
   }
 
   public func follow() async {
@@ -461,7 +493,7 @@ public final class AddFeedModel {
     return components.string ?? url.absoluteString
   }
 
-  private struct Candidate {
+  private struct Candidate: Sendable {
     let url: URL
     let credential: PodcastFeedCredential?
   }

@@ -39,6 +39,7 @@ struct LibraryTabContent: View, Equatable {
   let actions: ItemActionsModel
   let playback: PlaybackModel
   let relay: LibraryTabRelay
+  let offlinePrompt: OfflineDownloadedPromptModel
   /// Bumped by the shell on every Library tab reselect. See `LibraryReselectRequests`.
   let scrollToTopRequest: Int
 
@@ -55,6 +56,7 @@ struct LibraryTabContent: View, Equatable {
     let actions: ObjectIdentifier
     let playback: ObjectIdentifier
     let relay: ObjectIdentifier
+    let offlinePrompt: ObjectIdentifier
   }
 
   var identity: Identity {
@@ -67,7 +69,8 @@ struct LibraryTabContent: View, Equatable {
       finishedStatus: ObjectIdentifier(finishedStatus),
       actions: ObjectIdentifier(actions),
       playback: ObjectIdentifier(playback),
-      relay: ObjectIdentifier(relay))
+      relay: ObjectIdentifier(relay),
+      offlinePrompt: ObjectIdentifier(offlinePrompt))
   }
 
   static func == (lhs: LibraryTabContent, rhs: LibraryTabContent) -> Bool {
@@ -93,7 +96,8 @@ struct LibraryTabContent: View, Equatable {
       },
       onSearch: { [relay] query in relay.onSearch(query) },
       onSelectCollection: { [relay] key in relay.onSelectCollection(key) },
-      scrollToTopRequest: scrollToTopRequest
+      scrollToTopRequest: scrollToTopRequest,
+      offlinePrompt: offlinePrompt
     )
   }
 }

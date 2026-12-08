@@ -313,14 +313,19 @@ final class WatchEpisodeCopiesModel {
     guard let episode = try? await episodes.fetchEpisode(episodeId: episodeId) else { return nil }
     let feed = try? await feeds.fetchFeed(feedId: episode.feedId)
     let episodeTitle = (episode.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    // Display only: the number leaves the title and leads the show line, which is the row's
+    // second line.
+    let numbered = NumberedEpisodeTitle(episodeTitle, storedNumber: episode.episodeNumber)
     let feedTitle = (feed?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let artwork = Self.artwork(
       feedId: episode.feedId, episodeArtworkURL: episode.artworkURL, feed: feed)
     return Fact(
       feedId: episode.feedId,
       identityKey: episode.identityKey,
-      title: episodeTitle.isEmpty ? "Episode" : episodeTitle,
-      showTitle: feedTitle.isEmpty ? (episodeTitle.isEmpty ? "Podcast" : episodeTitle) : feedTitle,
+      title: episodeTitle.isEmpty ? "Episode" : numbered.title,
+      showTitle: PodcastCopy.numbered(
+        feedTitle.isEmpty ? (episodeTitle.isEmpty ? "Podcast" : numbered.title) : feedTitle,
+        episodeNumber: numbered.number),
       artworkSource: artwork.episode,
       artworkFallbackSource: artwork.show)
   }

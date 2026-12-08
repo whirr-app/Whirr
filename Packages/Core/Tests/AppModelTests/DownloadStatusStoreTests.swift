@@ -174,6 +174,20 @@ import Testing
     #expect(store.provisionalStatus(for: "item-1") == .notDownloaded)
   }
 
+  @Test("each projection resolves on its own first emission")
+  func episodePresenceResolvesSeparately() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    reading.pushPresence([:])
+    await waitUntil { store.hasResolvedPresence }
+    // An episode's queued download reads as absent until its own projection has emitted.
+    #expect(store.hasResolvedEpisodePresence == false)
+
+    reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .partial])
+    #expect(await waitUntil { store.hasResolvedEpisodePresence })
+    #expect(store.presence(for: "show-1", episodeID: "ep-1") == .partial)
+  }
+
   @Test func downloadActionMapsPresenceToTheRowAffordance() async {
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
@@ -184,6 +198,77 @@ import Testing
     #expect(store.downloadAction(for: "done") == .remove)
     #expect(store.downloadAction(for: "partial") == .remove)
     #expect(store.downloadAction(for: "going") == .unavailable)
+  }
+
+  // MARK: - Any completed download
+
+  @Test func hasCompletedDownloadIsUnknownUntilBothProjectionsResolve() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    #expect(store.hasCompletedDownload == nil)
+
+    reading.pushPresence(["item-1": .completed])
+    await waitUntil { store.hasResolvedPresence }
+    #expect(store.hasCompletedDownload == nil, "the episode projection has not answered yet")
+
+    reading.pushEpisodePresence([:])
+    #expect(await waitUntil { store.hasCompletedDownload == true })
+  }
+
+  @Test func hasCompletedDownloadCountsEpisodeOnlyShows() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+
+    reading.pushPresence([:])
+    reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .completed])
+
+    #expect(await waitUntil { store.hasCompletedDownload == true })
+  }
+
+  @Test func queuedDownloadIsNotCompleted() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+
+    reading.pushPresence(["item-1": .partial, "item-2": .deleting])
+    reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .partial])
+
+    #expect(await waitUntil { store.hasCompletedDownload == false })
+  }
+
+  @Test("audio presence reads the audio-only projection, not the combined one")
+  func audioPresenceIgnoresTheCombinedItemProjection() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    reading.pushPresence(["mixed": .partial, "ebook": .completed])
+    reading.pushAudioPresence(["mixed": .completed])
+    await waitUntil { store.audioPresence(for: "mixed") == .completed }
+
+    #expect(store.presence(for: "mixed") == .partial)
+    #expect(store.audioPresence(for: "ebook") == ItemDownloadPresence.none)
+    #expect(reading.audioPresenceSubscriptionCount == 1)
+  }
+
+  @Test("an episode's audio presence is its episode presence")
+  func episodeAudioPresenceReadsTheEpisodeProjection() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .completed])
+    await waitUntil { store.audioPresence(for: "show-1", episodeID: "ep-1") == .completed }
+
+    #expect(store.audioPresence(for: "show-1", episodeID: "ep-2") == ItemDownloadPresence.none)
+  }
+
+  @Test("audio presence resolves only once both the audio and episode projections have emitted")
+  func audioPresenceResolvesAfterBothProjections() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    reading.pushAudioPresence([:])
+    reading.pushPresence([:])
+    await waitUntil { store.hasResolvedPresence }
+    #expect(store.hasResolvedAudioPresence == false)
+
+    reading.pushEpisodePresence([:])
+    #expect(await waitUntil { store.hasResolvedAudioPresence })
   }
 
   @Test func storeDeinitializesWhileItsObservationStreamsRemainAlive() async {

@@ -40,7 +40,8 @@ public enum PodcastStateSnapshotCodec {
       episodes: snapshot.episodes.sorted {
         key($0.subscriptionUUID, $0.generationUUID, $0.representativeDigest)
           < key($1.subscriptionUUID, $1.generationUUID, $1.representativeDigest)
-      }, learnedAds: snapshot.learnedAds, smartLists: snapshot.smartLists)
+      }, learnedAds: snapshot.learnedAds, smartLists: snapshot.smartLists,
+      listeningHistory: snapshot.listeningHistory)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     let bytes = try encoder.encode(ordered)
@@ -98,6 +99,7 @@ public enum PodcastStateSnapshotCodec {
     else { throw PodcastStateSnapshotCodecError.invalidValue }
     if let learnedAds = snapshot.learnedAds { try PodcastLearnedAdsSnapshotCodec.validate(learnedAds) }
     if let smartLists = snapshot.smartLists { try PodcastSmartListsSnapshotCodec.validate(smartLists) }
+    if let history = snapshot.listeningHistory { try PodcastListeningHistorySnapshotCodec.validate(history) }
 
     var parents: [UUID: SubscriptionSnapshot] = [:]
     var urls: Set<String> = []

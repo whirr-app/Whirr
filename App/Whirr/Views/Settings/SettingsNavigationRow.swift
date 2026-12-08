@@ -17,6 +17,8 @@ struct SettingsNavigationRow: View {
   /// detail line beside it, flickering the row.
   var trailingValuePlaceholder: String?
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   var body: some View {
     HStack(spacing: WhirrSpacing.small) {
       Image(systemName: systemImage)
@@ -30,7 +32,7 @@ struct SettingsNavigationRow: View {
         Text(detail)
           .font(.caption)
           .foregroundStyle(WhirrColorToken.textSecondary.color)
-          .lineLimit(1)
+          .lineLimit(SettingsMotion.detailLineLimit(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
       }
 
       Spacer()

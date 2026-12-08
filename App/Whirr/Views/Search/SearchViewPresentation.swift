@@ -85,6 +85,77 @@ struct SearchViewPresentation {
     return "\(line) \(caveat)"
   }
   static let searchingMessage = "Searching…"
+  static let serverUnreachableSystemImage = "wifi.exclamationmark"
+  static let retryLabel = "Try Again"
+  static let loadingMoreLabel = "Loading more results"
+
+  // MARK: - State transitions
+
+  /// Which of the screen's states is showing. `SearchView` crossfades when this changes and only
+  /// then, so it names the state, never the rows inside it.
+  enum ContentPhase: Hashable {
+    case idle
+    case hint
+    case searching
+    case results
+    case empty
+    case unreachable
+  }
+
+  /// `.searching` over a result set still on screen stays in `.results`: the earlier rows are held,
+  /// dimmed, until the new set lands, rather than being swapped for a spinner and back.
+  static func contentPhase(for state: SearchModel.State, hasHeldResults: Bool) -> ContentPhase {
+    switch state {
+    case .idle: .idle
+    case .queryTooShort: .hint
+    case .searching: hasHeldResults ? .results : .searching
+    case .results, .closeMatches: .results
+    case .empty: .empty
+    case .emptyUnreachable: .unreachable
+    }
+  }
+
+  /// Whether the last result set may stay on screen into `state`. A cleared field, a too-short
+  /// query or a settled empty answer drops it, so stale rows never outlive the question.
+  static func keepsHeldResults(in state: SearchModel.State) -> Bool {
+    switch state {
+    case .searching, .results, .closeMatches: true
+    case .idle, .queryTooShort, .empty, .emptyUnreachable: false
+    }
+  }
+
+  /// Rows held over from the previous query while the next one runs.
+  static let heldResultsOpacity = 0.45
+
+  /// One result list's rows and the caption above them.
+  struct ResultSet: Equatable {
+    let sections: [SearchSection]
+    let banner: String?
+  }
+
+  /// The rows a result state carries, with the caption each kind of set takes; `nil` for every
+  /// state that is not a result set.
+  static func resultSet(for state: SearchModel.State, query: String) -> ResultSet? {
+    switch state {
+    case .results(let sections, let completeness):
+      ResultSet(sections: sections, banner: resultsBanner(for: completeness))
+    case .closeMatches(let sections, let completeness):
+      ResultSet(
+        sections: sections, banner: closeMatchesBanner(query: query, completeness: completeness))
+    case .idle, .queryTooShort, .searching, .empty, .emptyUnreachable:
+      nil
+    }
+  }
+
+  /// What the single result list shows: the state's own set, or, while a search runs, the held
+  /// one, dimmed. `nil` means the screen shows a status view instead of the list.
+  static func shownResults(
+    for state: SearchModel.State, query: String, held: ResultSet?
+  ) -> (results: ResultSet, isHeld: Bool)? {
+    if let fresh = resultSet(for: state, query: query) { return (fresh, false) }
+    if case .searching = state, let held { return (held, true) }
+    return nil
+  }
   static let unknownAuthor = "Unknown author"
   static let unknownShow = "Unknown show"
 
@@ -96,47 +167,6 @@ struct SearchViewPresentation {
     sections.filter { $0.rows.isEmpty == false }
   }
 
-  // MARK: - Row subtitle
-
-  /// The subtitle for a `.book`/`.podcast` row: the match reason when worth showing
-  /// (`SearchCopy.matchReasonText` suppresses unknown fields and text that repeats the title),
-  /// else the row's author line, else a fallback so the second line is never blank.
-  static func itemSubtitle(for row: SearchResultRow) -> String {
-    let reasonOrAuthor =
-      SearchCopy.matchReasonText(row.matchReason, rowTitle: row.title) ?? row.subtitle
-      ?? unknownAuthor
-    guard let series = trimmedSeriesName(row) else { return reasonOrAuthor }
-    // Series leads: a result set for one author repeats that author on every row, so the series
-    // (which carries the sequence, see `SearchResultRow.seriesName`) tells rows apart and must
-    // survive truncation of this single line.
-    return "\(series)\(subtitleSeparator)\(reasonOrAuthor)"
-  }
-
-  private static let subtitleSeparator = " · "
-
-  /// A row's series, or `nil` when absent, blank, or already named by the match reason that
-  /// `itemSubtitle` renders anyway.
-  private static func trimmedSeriesName(_ row: SearchResultRow) -> String? {
-    guard let series = row.seriesName?.trimmingCharacters(in: .whitespacesAndNewlines),
-      series.isEmpty == false
-    else { return nil }
-    guard row.matchReason?.text != series else { return nil }
-    return series
-  }
-
-  /// The subtitle for an `.author`/`.series` row: the match reason when present, else a plain
-  /// label for the entity kind (an author has no author line of its own).
-  static func entitySubtitle(for row: SearchResultRow) -> String {
-    if let reasonText = SearchCopy.matchReasonText(row.matchReason, rowTitle: row.title) {
-      return reasonText
-    }
-    switch row.kind {
-    case .author: return "Author"
-    case .series: return "Series"
-    case .book, .podcast, .episode: return ""
-    }
-  }
-
   /// An episode's show name from a caller-supplied `parentItemID -> title` lookup, so the mapping
   /// stays pure. Never blank: falls back to `unknownShow` until the parent resolves.
   static func episodeShowName(for row: SearchResultRow, showTitles: [String: String]) -> String {
@@ -144,6 +174,30 @@ struct SearchViewPresentation {
       title.isEmpty == false
     else { return unknownShow }
     return title
+  }
+
+  // MARK: - Episode display
+
+  /// The title a row draws. An episode's leading number is lifted out (it leads the show line, see
+  /// `cardLines`); every other kind keeps its title. Matching, ranking and the match-reason
+  /// comparison stay on the raw `row.title`.
+  static func displayTitle(for row: SearchResultRow) -> String {
+    row.kind == .episode ? NumberedEpisodeTitle(row.title).title : row.title
+  }
+
+  /// The row's one VoiceOver utterance, with an episode's number spoken as words.
+  static func displayAccessibilityLabel(
+    for row: SearchResultRow, showTitles: [String: String]
+  ) -> String {
+    guard row.kind == .episode else {
+      let lines = cardLines(for: row, showTitles: showTitles)
+      return ([lines.title, lines.series] + [lines.contributorCandidates.first])
+        .compactMap { $0 }.joined(separator: ", ")
+    }
+    let show = PodcastCopy.spokenNumbered(
+      episodeShowName(for: row, showTitles: showTitles),
+      episodeNumber: NumberedEpisodeTitle(row.title).number)
+    return "\(displayTitle(for: row)), \(show)"
   }
 
   // MARK: - Routing
@@ -183,7 +237,8 @@ struct SearchViewPresentation {
     switch row.kind {
     case .book:
       let category = row.mediaCategory ?? .audiobook
-      return .badge(HomeViewPresentation.badgeKind(for: category))
+      return .badge(
+        HomeViewPresentation.badgeKind(for: category, hasReadableEbook: row.hasReadableEbook))
     case .podcast:
       return .badge(.podcast)
     case .episode:
@@ -213,7 +268,16 @@ struct SearchViewPresentation {
     case .podcast: category = .podcast
     case .episode, .author, .series: return nil
     }
-    return (HomeViewPresentation.badgeKind(for: category), HomeRowPresentation.badgeLabel(for: category))
+    return (
+      HomeViewPresentation.badgeKind(for: category, hasReadableEbook: row.hasReadableEbook),
+      HomeRowPresentation.badgeLabel(for: category, hasReadableEbook: row.hasReadableEbook)
+    )
+  }
+
+  /// The cover marks an item row draws: its media kind, in the corner as Library draws it. An
+  /// episode carries none; its section and "Ep" line already say what it is.
+  static func artworkMarks(for row: SearchResultRow) -> CoverArtworkMarks {
+    mediaBadge(for: row).map { CoverArtworkMarks(mediaKind: $0.kind) } ?? .none
   }
 
   // MARK: - Artwork prefetch (flattened across sections)
@@ -330,6 +394,17 @@ struct SearchViewPresentation {
       row.entityID.isEmpty == false
     else { return nil }
     return NavigationModel.PodcastEpisodeRef(itemID: parentItemID, episodeID: row.entityID)
+  }
+
+  /// The playable title an offline-dimmed row stands for: a book by its own id and category, an
+  /// episode by its show and episode (the presence maps are disjoint). A show, author or series
+  /// row is no single playable title and never dims.
+  nonisolated static func offlineTitle(for row: SearchResultRow) -> OfflineTitle? {
+    switch row.kind {
+    case .book: OfflineTitle(itemID: row.entityID, category: row.mediaCategory)
+    case .episode: episodeRef(for: row).map { OfflineTitle(itemID: $0.itemID, episodeID: $0.episodeID) }
+    case .podcast, .author, .series: nil
+    }
   }
 
   // MARK: - Idle screen recents

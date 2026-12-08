@@ -209,6 +209,30 @@ public struct DefaultLibraryReading: LibraryReading, Sendable {
     }
   }
 
+  public func currentFormatRecency(itemId: String) -> StoredFormatRecency? {
+    try? database.read { db in
+      guard
+        let item = try ItemRecord.filter(Column("serverItemId") == itemId)
+          .filter(Column("softDeleted") == false).fetchOne(db),
+        let itemRowId = item.id,
+        let progress = try MediaProgressRecord.filter(Column("accountId") == item.accountId)
+          .filter(Column("itemId") == itemRowId).filter(Column("podcastEpisodeId") == nil)
+          .fetchOne(db)
+      else { return nil }
+      // A failed chapter read leaves the offers unaligned rather than losing the recency.
+      let chapters =
+        (try? ItemChapterStore.fetch(db, accountId: item.accountId, itemId: itemRowId)) ?? []
+      let contents =
+        (try? DefaultEbookTableOfContentsAccess.fetch(
+          db, accountId: item.accountId, itemId: itemRowId)) ?? []
+      return StoredFormatRecency(
+        lastListenedAt: progress.lastListenedAt, lastReadAt: progress.lastReadAt,
+        audioPosition: progress.currentTime, durationSeconds: item.durationSeconds,
+        ebookProgress: progress.ebookProgress, isFinished: progress.isFinished,
+        audioChapters: chapters, ebookContents: contents)
+    }
+  }
+
   public func observeItems(ids: [String]) -> AsyncStream<[ItemSummary]> {
     ObservationBridge.stream(in: database.dbWriter) { db in
       guard ids.isEmpty == false else { return [] }

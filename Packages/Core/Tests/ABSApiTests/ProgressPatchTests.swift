@@ -87,7 +87,8 @@ struct ProgressPatchTests {
       ebookProgress: 0.25,
       ebookLocation: "epubcfi(/6/4!/4/2/1:0)",
       hideFromContinueListening: false,
-      duration: 3600
+      duration: 3600,
+      lastUpdate: Date(timeIntervalSince1970: 1_700_000_000)
     )
     let data = try JSONEncoder().encode(update)
     let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -100,11 +101,26 @@ struct ProgressPatchTests {
   func progressUpdateCodingKeysExhaustive() {
     let allowed: Set<String> = [
       "currentTime", "progress", "isFinished", "ebookProgress", "ebookLocation",
-      "hideFromContinueListening", "duration",
+      "hideFromContinueListening", "duration", "lastUpdate",
     ]
     let actual = Set(ProgressUpdate.CodingKeys.allCases.map(\.rawValue))
     #expect(actual == allowed)
     #expect(actual.contains("id") == false)
+  }
+
+  @Test("lastUpdate goes on the wire as epoch milliseconds, and only when set")
+  func lastUpdateEncodesAsEpochMilliseconds() throws {
+    let stamped = ProgressUpdate(
+      currentTime: 600, lastUpdate: Date(timeIntervalSince1970: 1_764_576_000.25))
+    let object = try #require(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(stamped)) as? [String: Any])
+    // The number itself, not a decoded Date: a synthesised Date would be seconds since 2001.
+    #expect((object["lastUpdate"] as? NSNumber)?.int64Value == 1_764_576_000_250)
+
+    let unstamped = try #require(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(ProgressUpdate(currentTime: 600)))
+        as? [String: Any])
+    #expect(unstamped["lastUpdate"] == nil)
   }
 
   // MARK: - Batch progress PATCH
@@ -182,7 +198,8 @@ struct ProgressPatchTests {
         ebookProgress: 0.25,
         ebookLocation: "epubcfi(/6/4!/4/2/1:0)",
         hideFromContinueListening: false,
-        duration: 3600
+        duration: 3600,
+        lastUpdate: Date(timeIntervalSince1970: 1_700_000_000)
       )
     )
     let data = try JSONEncoder().encode(entry)

@@ -64,13 +64,17 @@ public enum ReaderDetailCopy {
     return Double(clamped) / 100
   }
 
+  /// `pairedWithPlay` is the row holding Play beside Read: the pair then names media ("Listen",
+  /// "Read") because "Continue reading" cannot fit half a phone row.
   public static func detailActionTitle(
-    for state: ReadAffordanceState, isFinished: Bool
+    for state: ReadAffordanceState, isFinished: Bool, pairedWithPlay: Bool = false
   ) -> String? {
     switch state {
     case .read where isFinished, .continueReading where isFinished:
       return readAgain
     case .read:
+      return read
+    case .continueReading where pairedWithPlay:
       return read
     case .continueReading:
       // The percentage lives on the detail progress line: a button names its tap, not the state

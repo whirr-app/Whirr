@@ -271,9 +271,11 @@ enum ReleaseAudit {
     case "App/Whirr/Whirr.entitlements": (push, environment) = ("production", "Production")
     default: return false
     }
-    // CarPlay audio is in both configurations.
+    // CarPlay audio is in both configurations. HealthKit is read-only sleep data for Sleep
+    // Rewind: a bare `healthkit` flag, with no clinical-records `healthkit.access` array and no
+    // background delivery.
     return Set(file.values.keys) == [
-      "aps-environment", "com.apple.developer.carplay-audio",
+      "aps-environment", "com.apple.developer.carplay-audio", "com.apple.developer.healthkit",
       "com.apple.developer.icloud-container-identifiers",
       "com.apple.developer.icloud-container-environment",
       "com.apple.developer.icloud-services", "com.apple.developer.ubiquity-kvstore-identifier",
@@ -281,6 +283,7 @@ enum ReleaseAudit {
     ]
       && file.values["aps-environment"] as? String == push
       && file.values["com.apple.developer.carplay-audio"] as? Bool == true
+      && file.values["com.apple.developer.healthkit"] as? Bool == true
       && file.values["com.apple.developer.icloud-container-environment"] as? String == environment
       && file.values["com.apple.developer.icloud-container-identifiers"] as? [String]
         == ["iCloud.com.remoteconcern.whirr"]

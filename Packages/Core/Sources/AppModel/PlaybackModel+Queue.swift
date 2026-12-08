@@ -172,7 +172,7 @@ extension PlaybackModel {
     // Peek the first live row (tombstones skipped, never deleted) and start it through this same
     // model. `start` acknowledges it only once preparation has succeeded, so a failed start
     // leaves the row where it was.
-    let next = await listeningQueue.peekNextLive()
+    let next = await model()?.nextPlayableQueueRow()
     guard model()?.ownsGeneration(generation) == true else { return }
     guard let next else { return }
     await model()?.start(queueItem: next, origin: .queueAdvance)
@@ -190,7 +190,7 @@ extension PlaybackModel {
     guard envelope.event.segmentEnd == .reached, envelope.event.phase != .ended,
       model()?.isCurrent(envelope) == true
     else { return }
-    let next = await listeningQueue.peekNextLive()
+    let next = await model()?.nextPlayableQueueRow()
     guard model()?.ownsGeneration(generation) == true, let next else { return }
     await model()?.start(queueItem: next, origin: .queueAdvance)
   }
@@ -237,7 +237,7 @@ extension PlaybackModel {
     }
 
     guard ownsGeneration(generation), activeItemID == nil else { return }
-    guard let next = await listeningQueue.peekNextLive() else { return }
+    guard let next = await nextPlayableQueueRow() else { return }
     guard ownsGeneration(generation), activeItemID == nil else { return }
     await start(
       itemID: next.identity.itemID, episodeID: next.identity.episodeID, fromStart: false,
@@ -290,13 +290,22 @@ extension PlaybackModel {
   }
 
   internal func setQueueAdvanceFailure(
-    identity: ListeningIdentity, origin: PlaybackStartFailure.Origin
+    identity: ListeningIdentity, origin: PlaybackStartFailure.Origin,
+    message: String = PlaybackCopy.genericStartFailure
+  ) {
+    setAutomaticStartFailure(
+      itemID: identity.itemID, episodeID: identity.episodeID, origin: origin, message: message)
+  }
+
+  /// The failure state of an automatic start nobody is watching: the player shows the reason in
+  /// `.recoverableError` and its Retry starts `failedStartIdentity` again.
+  internal func setAutomaticStartFailure(
+    itemID: String, episodeID: String?, origin: PlaybackStartFailure.Origin, message: String
   ) {
     setPhase(.recoverableError)
-    failedStartIdentity = (itemID: identity.itemID, episodeID: identity.episodeID)
+    failedStartIdentity = (itemID: itemID, episodeID: episodeID)
     failedStartExtent = nil
-    setStartFailure(
-      PlaybackStartFailure(message: PlaybackCopy.genericStartFailure, origin: origin))
+    setStartFailure(PlaybackStartFailure(message: message, origin: origin))
   }
 
   private func finishCompletedSession(_ envelope: PlaybackEventBridge.Envelope) -> Bool {

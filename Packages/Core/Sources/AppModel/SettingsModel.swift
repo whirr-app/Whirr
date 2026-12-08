@@ -31,6 +31,7 @@ public final class SettingsModel {
   public private(set) var deleteDownloadsWhenFinished: Bool
   public private(set) var queueAutoDownloadPolicy: QueueAutoDownloadPolicy
   public private(set) var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy
+  public private(set) var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy
   public private(set) var storageCeiling: StorageCeiling
   /// All live download bytes, including partial/in-flight rows. This is display-only; destructive
   /// selection decisions use `completedDownloadBytes` instead.
@@ -59,6 +60,7 @@ public final class SettingsModel {
   @ObservationIgnored private var deleteWhenFinishedTask: Task<Void, Never>?
   @ObservationIgnored private var queueAutoDownloadPolicyTask: Task<Void, Never>?
   @ObservationIgnored private var savedShelfAutoDownloadPolicyTask: Task<Void, Never>?
+  @ObservationIgnored private var seriesAutoDownloadPolicyTask: Task<Void, Never>?
   @ObservationIgnored private var storageCeilingTask: Task<Void, Never>?
   @ObservationIgnored private var accountStorageTask: Task<Void, Never>?
   @ObservationIgnored private var completedStorageTask: Task<Void, Never>?
@@ -81,6 +83,7 @@ public final class SettingsModel {
     deleteDownloadsWhenFinished = downloadPreferences.deleteWhenFinished
     queueAutoDownloadPolicy = downloadPreferences.queueAutoDownloadPolicy
     savedShelfAutoDownloadPolicy = downloadPreferences.savedShelfAutoDownloadPolicy
+    seriesAutoDownloadPolicy = downloadPreferences.seriesAutoDownloadPolicy
     storageCeiling = StorageCeiling(bytes: downloadPreferences.storageCeilingBytes)
 
     // Subscribed synchronously in `init`, not inside the `Task` below, so no change is missed.
@@ -112,6 +115,13 @@ public final class SettingsModel {
         self.savedShelfAutoDownloadPolicy = policy
       }
     }
+    let seriesAutoDownloadPolicyStream = downloadPreferences.seriesAutoDownloadPolicyChanges
+    seriesAutoDownloadPolicyTask = Task { [weak self] in
+      for await policy in seriesAutoDownloadPolicyStream {
+        guard let self else { return }
+        self.seriesAutoDownloadPolicy = policy
+      }
+    }
     let storageCeilingStream = downloadPreferences.storageCeilingBytesChanges
     storageCeilingTask = Task { [weak self] in
       for await bytes in storageCeilingStream {
@@ -126,6 +136,7 @@ public final class SettingsModel {
     deleteWhenFinishedTask?.cancel()
     queueAutoDownloadPolicyTask?.cancel()
     savedShelfAutoDownloadPolicyTask?.cancel()
+    seriesAutoDownloadPolicyTask?.cancel()
     storageCeilingTask?.cancel()
     accountStorageTask?.cancel()
     completedStorageTask?.cancel()
@@ -155,6 +166,11 @@ public final class SettingsModel {
   public func setSavedShelfAutoDownloadPolicy(_ policy: SavedShelfAutoDownloadPolicy) async {
     savedShelfAutoDownloadPolicy = policy
     await downloadPreferences.setSavedShelfAutoDownloadPolicy(policy)
+  }
+
+  public func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async {
+    seriesAutoDownloadPolicy = policy
+    await downloadPreferences.setSeriesAutoDownloadPolicy(policy)
   }
 
   private func setStorageCeiling(_ ceiling: StorageCeiling) async {

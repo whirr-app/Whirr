@@ -23,6 +23,18 @@ import Testing
     _ = await awaitCondition("the model shows the emitted list") { model.bookmarks == bookmarks }
   }
 
+  /// An empty list before the first emission is "not read yet", not "no bookmarks": the sheet
+  /// must not flash its empty state while the store is still answering.
+  @Test func anEmptyListIsOnlyKnownOnceTheObservationAnswers() async {
+    let intents = FakeAudioBookmarkIntents()
+    let model = AudioBookmarksModel(itemID: Self.item, intents: intents)
+    #expect(model.hasLoaded == false)
+
+    intents.emit([])
+    _ = await awaitCondition("the first emission marks the list loaded") { model.hasLoaded }
+    #expect(model.bookmarks.isEmpty)
+  }
+
   @Test func addingMapsEachOutcome() async {
     let intents = FakeAudioBookmarkIntents()
     let model = AudioBookmarksModel(itemID: Self.item, intents: intents)
@@ -65,7 +77,7 @@ import Testing
 }
 
 @MainActor
-private final class FakeAudioBookmarkIntents: AudioBookmarkIntents {
+final class FakeAudioBookmarkIntents: AudioBookmarkIntents {
   var addResult: Result<AudioBookmarkCreation, any Error> = .failure(
     AudioBookmarkIntentError.notAuthenticated)
   var renameError: (any Error)?

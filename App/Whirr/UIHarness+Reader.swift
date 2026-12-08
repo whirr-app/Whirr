@@ -93,6 +93,17 @@
   struct HarnessReaderStateReading: ReaderStateReading {
     let scenario: UIHarnessReaderScenario
 
+    /// The mixed fixture's stored ebook progress, so item detail's Read capsule has a fill to draw
+    /// (`WHIRR_UI_HARNESS_DUAL_PROGRESS`); nil elsewhere, as before.
+    func observeEbookProgress(itemId: String) -> AsyncStream<Double?> {
+      AsyncStream { continuation in
+        if itemId == UIHarnessFixtures.mixedItemID {
+          continuation.yield(UIHarnessFixtures.dualProgress.reading)
+        }
+        continuation.finish()
+      }
+    }
+
     func observeReaderState(itemId: String) -> AsyncStream<ReaderState> {
       AsyncStream { continuation in
         guard
@@ -144,7 +155,7 @@
 
   struct HarnessReaderProgressAccess: ReaderProgressAccessing {
     func fetchRestoreTarget(itemID: String) async throws -> ReaderRestoreTarget? { nil }
-    func write(position: ReadingPosition, itemID: String) async throws {}
+    func write(position: ReadingPosition, ebookLocation: String?, itemID: String) async throws {}
     func markEbookAsFinished(itemID: String) async throws {}
   }
 
@@ -161,6 +172,13 @@
     private(set) var highlightedSearchHitID: String?
     private(set) var turns: [ReaderPageDirection] = []
     private(set) var currentPage = UIHarnessReaderScenario.midBookPage
+
+    /// Read-along's side, in memory: what the harness was asked to highlight and move to, what it
+    /// answers for "on screen", and a stream a scenario yields user moves on.
+    private(set) var readAlongHighlightID: String?
+    private(set) var readAlongGoTargets: [String] = []
+    var readAlongTargetOnScreen = true
+    private var readAlongMoveContinuation: AsyncStream<Void>.Continuation?
 
     private let publication: OpenedEPUBPublication
     private var positionContinuation: AsyncStream<ReadingPosition>.Continuation
@@ -210,12 +228,14 @@
 
     func close() async {
       cancelSearchState()
+      readAlongMoveContinuation?.finish()
       positionContinuation.finish()
       lifecycleState = .ready
     }
 
     func stop() async {
       cancelSearchState()
+      readAlongMoveContinuation?.finish()
       positionContinuation.finish()
       lifecycleState = .stopped
     }
@@ -230,6 +250,11 @@
         Int((progression * Double(UIHarnessReaderScenario.pageCount - 1)).rounded()) + 1
       currentPage = page
       positionContinuation.yield(UIHarnessReaderScenario.position(atPage: page))
+    }
+
+    /// The harness book has no package to resolve a CFI against, so the fraction places it.
+    func go(toServerLocation cfi: String, totalProgression: Double?) async throws {
+      try await go(toTotalProgression: totalProgression ?? 0)
     }
 
     func search(query: String) -> AsyncThrowingStream<[ReaderSearchHit], any Error> {
@@ -262,6 +287,17 @@
       highlightedSearchHitID = id
     }
 
+    // The harness has no book text, so pick-up finds nothing in it.
+    func textElements() async -> [BookTextElement] { [] }
+
+    func firstVisibleTextElement() async -> BookTextLocation? { nil }
+
+    func go(toTextElement id: String) async throws {
+      throw ReaderSearchFailure.reading
+    }
+
+    func highlightTextElements(ids: [String]) async {}
+
     func go(toSearchHit id: String) async throws {
       guard currentSearchHitIDs.contains(id) else {
         throw ReaderSearchFailure.reading
@@ -292,9 +328,47 @@
 
     private var currentSearchHitIDs = Set<String>()
 
+    /// Stands in for the reader dragging the page or following an in-text link.
+    func simulateReadAlongUserMove() {
+      readAlongMoveContinuation?.yield()
+    }
+
     private func cancelSearchState() {
       currentSearchHitIDs.removeAll()
       highlightedSearchHitID = nil
+    }
+  }
+
+  extension UIHarnessFakeEPUBRendering: ReadAlongRendering {
+    /// The harness book has no text, so every element reads as the same three sentences, split
+    /// on ". ".
+    func sentences(inTextElement id: String) async -> [BookTextSentence] {
+      let text = "The first sentence. The second sentence. The third sentence."
+      return text.components(separatedBy: ". ").enumerated().map { index, piece in
+        BookTextSentence(id: "\(id).s\(index)", text: piece)
+      }
+    }
+
+    func highlightReadAlong(id: String?) async {
+      readAlongHighlightID = id
+    }
+
+    func readAlongTargetVisibility(id: String) async -> ReadAlongTargetVisibility {
+      readAlongTargetOnScreen ? .onScreen : .offScreen
+    }
+
+    func turnReadAlongPage() async -> Bool { true }
+
+    func go(toReadAlongTarget id: String) async -> Bool {
+      readAlongGoTargets.append(id)
+      return true
+    }
+
+    func readAlongUserMoves() -> AsyncStream<Void> {
+      readAlongMoveContinuation?.finish()
+      let made = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+      readAlongMoveContinuation = made.continuation
+      return made.stream
     }
   }
 #endif

@@ -172,7 +172,9 @@ extension OutboxDrainer {
   ///
   /// `podcastEpisodeId` is a local row id, resolved to the server id at send time, not enqueue: a
   /// queued row can outlive several library pulls.
-  func sendProgress(_ operation: OutboxOperationRecord) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
+  func sendProgress(
+    _ operation: OutboxOperationRecord, now: Date
+  ) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
     let episodeServerID: String?
     let durationSeconds: Double?
     switch resolveProgressScope(operation) {
@@ -185,11 +187,20 @@ extension OutboxDrainer {
       return .localReferenceGone(reason: "episodeRowMissing")
     }
 
+    var lastUpdate: Date?
+    if Self.needsPreflight(operation, now: now) {
+      switch await preflightStaleProgress(operation, episodeServerID: episodeServerID) {
+      case .send(let stamp): lastUpdate = stamp
+      case .superseded: return .ordinarySuccess
+      case .failed(let outcome): return outcome
+      }
+    }
     let update = ProgressUpdate(
       currentTime: operation.payloadCurrentTime,
       progress: Self.progressFraction(
         currentTime: operation.payloadCurrentTime, duration: durationSeconds),
-      isFinished: operation.payloadIsFinished
+      isFinished: operation.payloadIsFinished,
+      lastUpdate: lastUpdate
     )
     do {
       try await absClient.updateProgress(
@@ -215,5 +226,70 @@ extension OutboxDrainer {
       return nil
     }
     return min(max(currentTime / duration, 0), 1)
+  }
+
+  // MARK: - Stale-row preflight (PSW.3)
+
+  enum ProgressPreflight {
+    /// Send, stamped with when the write was reached.
+    case send(lastUpdate: Date?)
+    /// The server already holds a newer write: send nothing, and acknowledge so the row goes and
+    /// the next pull applies the server's value.
+    case superseded
+    case failed(OutboxAcknowledgementPolicy.AttemptOutcome)
+  }
+
+  /// Automatic rows whose position may be hours old by the time they drain. Explicit user
+  /// operations are never preflighted: a deliberate action overrides by intent.
+  static let preflightedCoalescingKeyPrefixes = [
+    OutboxStore.playbackFinishedCoalescingKeyPrefix,
+    OutboxStore.sessionlessProgressCoalescingKey,
+    OutboxStore.sessionGoneCoalescingKeyPrefix,
+    OutboxStore.resolutionCoalescingKeyPrefix,
+    OutboxStore.localSessionProgressCoalescingKey,
+  ]
+
+  /// A preflighted kind of row reached more than `staleWriteThreshold` ago on the device clock,
+  /// or at an unknown time (a row from before v113).
+  static func needsPreflight(_ operation: OutboxOperationRecord, now: Date) -> Bool {
+    guard operation.operationKind == OutboxOperationKind.progress.rawValue,
+      preflightedCoalescingKeyPrefixes.contains(where: { operation.coalescingKey.hasPrefix($0) })
+    else { return false }
+    guard let reachedAt = operation.reachedAt else { return true }
+    return now.timeIntervalSince(reachedAt) > staleWriteThreshold
+  }
+
+  /// GETs the one server row. The PATCH would overwrite it unconditionally and stamp it on
+  /// arrival, so it is sent only when the server has nothing newer than this write's clamped
+  /// reached-at. A row with no reached-at (queued before v113) is sent only where the server has
+  /// no stamped row: its age is unknown, and rewinding is the failure this guards against.
+  func preflightStaleProgress(
+    _ operation: OutboxOperationRecord, episodeServerID: String?
+  ) async -> ProgressPreflight {
+    let server: MediaProgress?
+    do {
+      server = try await absClient.fetchMediaProgress(
+        account: account, libraryItemID: operation.entityKey, episodeID: episodeServerID)
+    } catch is CancellationError {
+      return .failed(.cancelled)
+    } catch let apiError as APIError {
+      return .failed(.apiFailure(apiError))
+    } catch {
+      return .failed(.apiFailure(.transport))
+    }
+    if operation.coalescingKey.hasPrefix(OutboxStore.playbackFinishedCoalescingKeyPrefix),
+      server?.isFinished == true
+    {
+      return .superseded
+    }
+    let observedServerOffset = (try? observedServerTime.fetchOffset(accountId: accountId)) ?? nil
+    let reachedAt = operation.reachedAt.map {
+      clampSyncTimestamps(
+        startedAt: $0, updatedAt: $0, now: Date(), observedServerOffset: observedServerOffset
+      ).updatedAt
+    }
+    guard let server, let serverStamp = server.lastUpdate else { return .send(lastUpdate: reachedAt) }
+    guard let reachedAt else { return .superseded }
+    return serverStamp > reachedAt ? .superseded : .send(lastUpdate: reachedAt)
   }
 }

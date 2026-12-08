@@ -19,6 +19,15 @@ public final class PlayerController: PlaybackControlling {
   /// Deadline for AVFoundation preparation of a streamed item, including after a seek. A starting
   /// value, not a measured one, and tunable separately from `stallTimeout`.
   public static let preparationTimeout: Double = 20
+  /// How often the controller steps the reducer itself while audio plays. The sleep timer counts
+  /// only on steps, and engine ticks are the usual ones, so an engine that goes quiet would
+  /// otherwise freeze the timer along with the playhead.
+  public static let heartbeatInterval: Double = 5
+  /// How long `.playing` may pass without any engine event before the engine is asked to play
+  /// again. Five background ticks (`AVQueuePlayerAudioEngine.backgroundPositionInterval`).
+  public static let engineSilenceLimit: Double = 10
+  /// How long a silent engine is given to answer one request to play before it is asked again.
+  public static let playReassertInterval: Double = 60
 
   nonisolated public var state: PlayerState {
     MainActor.assumeIsolated { observedState }
@@ -42,6 +51,14 @@ public final class PlayerController: PlaybackControlling {
   nonisolated public var isPlaybackIntended: Bool {
     MainActor.assumeIsolated { observedPlaybackIntent }
   }
+  nonisolated public var sleepTimerTurnOffCount: Int {
+    MainActor.assumeIsolated { turnOffCount }
+  }
+
+  /// Observed: the expanded player's ended strip and the Live Activity follow it.
+  nonisolated public var sleepTimerEnding: SleepTimerEnding? {
+    MainActor.assumeIsolated { observedSleepTimerEnding }
+  }
   nonisolated public let progressEvents: AsyncStream<PlaybackProgressEvent>
 
   /// Outside Observation: the reducer holds the whole state machine, so tracking it would make
@@ -52,6 +69,7 @@ public final class PlayerController: PlaybackControlling {
   private var observedQuickActions: PlayerQuickActionsState
   private var observedQuickActionsSleepTimer: SleepTimerState
   private var observedPlaybackIntent: Bool
+  private var observedSleepTimerEnding: SleepTimerEnding?
   private let engine: any AudioEngine
   private let clock: any PlaybackClock
   private let preferences: any PlaybackPreferences
@@ -65,28 +83,47 @@ public final class PlayerController: PlaybackControlling {
   /// never by the automatic reload this flag gates.
   private var didAttemptAuthorizationRenewal = false
   /// Outside the reducer because it is measured on `clock.continuousNow()`, which the reducer
-  /// never sees, and must outlive the `load` that resets the reducer's timer.
+  /// never sees, and must outlive a `load` that drops the reducer's timer.
   @ObservationIgnored private var sleepTimerResumeGrace = SleepTimerResumeGrace()
+  /// A clock-time timer's deadline, as a `clock.continuousNow()` reading, for the same reason:
+  /// it must count time the device spends asleep. Cleared once the reducer's timer is not one.
+  @ObservationIgnored private var sleepTimerDeadline: Double?
+  /// Read at each play, never observed.
+  @ObservationIgnored private var turnOffCount = 0
   private let progressContinuation: AsyncStream<PlaybackProgressEvent>.Continuation
   @ObservationIgnored private var listenerTask: Task<Void, Never>?
   @ObservationIgnored private var timeoutListenerTask: Task<Void, Never>?
+  private let heartbeatScheduler: (any PlayerStallScheduling)?
+  @ObservationIgnored private var heartbeatListenerTask: Task<Void, Never>?
+  /// Scopes beats as `stallToken` scopes deadlines: a beat armed before a pause is inert after it.
+  @ObservationIgnored private var heartbeatToken = 0
+  @ObservationIgnored private var isHeartbeatArmed = false
+  /// `clock.now()` readings: when `.playing` began, the last engine event, and the last time a
+  /// silent engine was asked to play.
+  @ObservationIgnored private var playingSince: Double?
+  @ObservationIgnored private var lastEngineEventAt: Double?
+  @ObservationIgnored private var lastPlayReassertAt: Double?
 
   /// `preferences` defaults to `NoOpPlaybackPreferences`. The saved rate is read once at
   /// construction; smart-rewind policy is read at each play/toggle boundary so Settings changes
   /// apply without relaunch. Rate changes are persisted by the App-owned coordinator.
   /// Without an `authorizationRenewer` an authentication failure stays failed. Without a
-  /// `stallScheduler` there is no stall deadline.
+  /// `stallScheduler` there is no stall deadline. A `heartbeatScheduler` is a second scheduler
+  /// of the same kind, used for the beat while playing (`heartbeatInterval`); without one the
+  /// sleep timer counts on engine events alone.
   public init(
     engine: any AudioEngine, clock: any PlaybackClock,
     preferences: any PlaybackPreferences = NoOpPlaybackPreferences(),
     authorizationRenewer: (any StreamAuthorizationRenewing)? = nil,
-    stallScheduler: (any PlayerStallScheduling)? = nil
+    stallScheduler: (any PlayerStallScheduling)? = nil,
+    heartbeatScheduler: (any PlayerStallScheduling)? = nil
   ) {
     self.engine = engine
     self.clock = clock
     self.preferences = preferences
     self.authorizationRenewer = authorizationRenewer
     self.stallScheduler = stallScheduler
+    self.heartbeatScheduler = heartbeatScheduler
     let initialReducer = PlayerReducer(now: clock.now())
     self.reducer = initialReducer
     self.observedState = initialReducer.state
@@ -119,11 +156,21 @@ public final class PlayerController: PlaybackControlling {
         }
       }
     }
+
+    if let heartbeatScheduler {
+      let beats = heartbeatScheduler.timeouts
+      heartbeatListenerTask = Task { [weak self] in
+        for await token in beats {
+          self?.apply(heartbeatToken: token)
+        }
+      }
+    }
   }
 
   deinit {
     listenerTask?.cancel()
     timeoutListenerTask?.cancel()
+    heartbeatListenerTask?.cancel()
   }
 
   nonisolated public func send(_ intent: PlayerIntent) {
@@ -139,20 +186,38 @@ public final class PlayerController: PlaybackControlling {
   }
 
   private func apply(intent: PlayerIntent) {
+    syncClockSleepTimer()
     let wasPlaybackIntended = reducer.state.isPlaybackIntended
     switch intent {
     case .play, .toggle:
       // Read at the intent boundary so a Settings change applies on the next resume.
       reducer.isSmartRewindEnabled = preferences.loadSmartRewindEnabled()
+    case .setSleepTimer(.untilClockTime(let seconds)):
+      sleepTimerDeadline = clock.continuousNow() + seconds
+      setSleepTimerEnding(nil)
+      // The time of day will have passed by any resume, so a restart gets the length it had.
+      sleepTimerResumeGrace.timerChosen(.custom(seconds: seconds))
     case .setSleepTimer(let duration):
       sleepTimerResumeGrace.timerChosen(duration)
+      if duration == .off { turnOffCount += 1 }
+      setSleepTimerEnding(nil)
+    case .extendSleepTimer(let seconds):
+      if let deadline = sleepTimerDeadline, seconds.isFinite, seconds > 0 {
+        sleepTimerDeadline = deadline + seconds
+      }
     default:
       break
     }
     perform(reducer.handle(intent, now: clock.now()))
     if wasPlaybackIntended == false, reducer.state.isPlaybackIntended {
       restartSleepTimerIfResumedInsideGrace()
+      setSleepTimerEnding(nil)
     }
+  }
+
+  /// Written only on a change, so an observer of the ending does not wake on every intent.
+  private func setSleepTimerEnding(_ ending: SleepTimerEnding?) {
+    if observedSleepTimerEnding != ending { observedSleepTimerEnding = ending }
   }
 
   /// A resume shortly after a sleep timer stopped playback starts that timer again. Only a resume
@@ -168,21 +233,82 @@ public final class PlayerController: PlaybackControlling {
     perform(reducer.restartSleepTimerOnResume(choice, now: clock.now()))
   }
 
+  /// Brings a clock-time timer's remainder up to date before a step reads it. Nothing steps the
+  /// reducer while paused, so this is also where a deadline that passed meanwhile is noticed.
+  private func syncClockSleepTimer() {
+    guard let deadline = sleepTimerDeadline else { return }
+    let remaining = deadline - clock.continuousNow()
+    perform(reducer.syncClockSleepTimer(remainingSeconds: remaining, now: clock.now()))
+  }
+
   private func apply(engineEvent: AudioEngineEvent) {
     if case .ready = engineEvent {
       didAttemptAuthorizationRenewal = false
     }
+    lastEngineEventAt = clock.now()
+    syncClockSleepTimer()
     perform(reducer.handle(engineEvent, now: clock.now()))
     if case .failed(_, let failure) = engineEvent {
       renewAuthorizationAndReloadIfNeeded(after: failure)
+      reloadAfterMediaServicesResetIfNeeded(after: failure)
     }
+  }
+
+  /// The reset killed the player, not the resource, so reloading is always the right answer and the
+  /// listener has nothing to decide. The reducer keeps the play intent through `.failed`, so the
+  /// reload resumes playback only if it was playing.
+  private func reloadAfterMediaServicesResetIfNeeded(after failure: AudioEngineFailure) {
+    guard failure.isMediaServicesReset else { return }
+    guard case .failed(let current) = reducer.state.phase, current == failure else { return }
+    apply(intent: .retry)
   }
 
   private func apply(stallTimeoutToken token: Int) {
     // A deadline from a previous waiting window must not stall a later healthy one. The reducer
     // also checks its phase so a timeout racing a cancellation is inert.
     guard token == stallToken else { return }
+    syncClockSleepTimer()
     perform(reducer.handleStallTimeout(now: clock.now()))
+  }
+
+  /// Arms one beat on entering `.playing` and drops it on leaving. A beat re-arms itself after it
+  /// is handled, so engine ticks do not churn the scheduler.
+  private func updateHeartbeat() {
+    guard let heartbeatScheduler else { return }
+    let isPlaying = reducer.state.phase == .playing
+    if isPlaying, playingSince == nil { playingSince = clock.now() }
+    if isPlaying == false { playingSince = nil }
+    if isPlaying, isHeartbeatArmed == false {
+      heartbeatToken += 1
+      isHeartbeatArmed = true
+      heartbeatScheduler.schedule(after: Self.heartbeatInterval, token: heartbeatToken)
+    } else if isPlaying == false, isHeartbeatArmed {
+      heartbeatToken += 1
+      isHeartbeatArmed = false
+      heartbeatScheduler.cancel()
+    }
+  }
+
+  private func apply(heartbeatToken token: Int) {
+    guard token == heartbeatToken, isHeartbeatArmed else { return }
+    isHeartbeatArmed = false
+    syncClockSleepTimer()
+    let now = clock.now()
+    perform(reducer.handleHeartbeat(now: now, reassertingPlay: shouldReassertPlay(now: now)))
+  }
+
+  /// Whether the engine has been silent long enough, while playing, to be asked to play again: no
+  /// event for `engineSilenceLimit`, and no unanswered request in the last `playReassertInterval`.
+  /// The request is what a listener's pause and play did on the night this was written for.
+  private func shouldReassertPlay(now: Double) -> Bool {
+    guard let playingSince else { return false }
+    let lastHeard = max(lastEngineEventAt ?? playingSince, playingSince)
+    guard now - lastHeard >= Self.engineSilenceLimit else { return false }
+    if let asked = lastPlayReassertAt, asked >= lastHeard, now - asked < Self.playReassertInterval {
+      return false
+    }
+    lastPlayReassertAt = now
+    return true
   }
 
   /// A streamed asset rejected as unauthenticated fails inside AVFoundation, so it never reaches
@@ -206,11 +332,17 @@ public final class PlayerController: PlaybackControlling {
 
   private func perform(_ result: PlayerStepResult) {
     if result.progressEvents.contains(where: { $0.sleepTimerExpiry == .expired }) {
-      sleepTimerResumeGrace.timerExpired(at: clock.continuousNow())
+      let now = clock.continuousNow()
+      sleepTimerResumeGrace.timerExpired(at: now)
+      setSleepTimerEnding(sleepTimerResumeGrace.choice.map { SleepTimerEnding(choice: $0, endedAt: now) })
+    }
+    if reducer.state.sleepTimer.stopsAtClockTime == false {
+      sleepTimerDeadline = nil
     }
     let wasAwaitingAudioPhase = awaitingAudioPhase
     publishReducerState()
     updateStallDeadline(wasAwaitingAudioPhase: wasAwaitingAudioPhase)
+    updateHeartbeat()
     for effect in result.effects { carryOut(effect) }
     for event in result.progressEvents { progressContinuation.yield(event) }
   }
@@ -272,6 +404,8 @@ public final class PlayerController: PlaybackControlling {
       engine.seek(toLocalOffset: localOffset)
     case .play:
       engine.play()
+    case .resumeIfRunning:
+      engine.resumeIfRunning()
     case .pause:
       engine.pause()
     case .stop:

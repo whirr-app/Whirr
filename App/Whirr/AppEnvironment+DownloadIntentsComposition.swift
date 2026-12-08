@@ -25,7 +25,8 @@ extension AppEnvironment {
     let pinnedListStore = PinnedListStore(database: database)
     let pinnedListReconciler = account?.id.map {
       PinnedListDownloadReconciler(
-        accountID: $0, store: pinnedListStore, requesting: downloadCoordinator,
+        accountID: $0, store: pinnedListStore,
+        requesting: downloadCoordinator.requests(from: .pinnedList),
         diagnostics: diagnostics)
     }
     let pinnedDecliningIntents: any DownloadIntents =

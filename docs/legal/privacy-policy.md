@@ -1,6 +1,6 @@
 # Whirr — Privacy Policy
 
-**Last updated:** 20 November 2026
+**Last updated:** 1 December 2026
 
 Whirr is an iOS client for [Audiobookshelf](https://www.audiobookshelf.org), a self-hosted media
 server. This policy describes what Whirr does with your information.
@@ -11,7 +11,8 @@ server. This policy describes what Whirr does with your information.
 analytics, no telemetry, and no third-party crash reporting or advertising code in the app. Nothing
 you do in Whirr is transmitted to the developer. Optional RSS subscriptions, where enabled, contact
 the feed and media/artwork hosts selected by that subscription; those services receive ordinary
-network metadata and are governed by their own policies.
+network metadata and are governed by their own policies. Optional tips are processed by Apple
+through the App Store; Whirr receives no payment or personal information.
 
 If you turn on iCloud Sync for podcasts, Whirr keeps your podcast subscriptions and listening state in your own private iCloud database, which Apple runs. The developer cannot read it. See iCloud Sync for podcasts below.
 

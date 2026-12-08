@@ -100,7 +100,15 @@ public struct MediaFilterPicker: View {
     Binding(get: { selectedIndex }, set: { onSelect($0) })
   }
 
+  /// Keyed on the selected index: only a pick moves it, because the owning model writes the filter
+  /// in response to `onSelect` and nothing else changes it while the control is on screen.
   public var body: some View {
+    control
+      .sensoryFeedback(.selection, trigger: selectedIndex)
+  }
+
+  @ViewBuilder
+  private var control: some View {
     switch style {
     case .segmented:
       Picker(title, selection: selection) {

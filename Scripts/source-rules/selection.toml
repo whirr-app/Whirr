@@ -26,6 +26,8 @@ files = [
   "App/Whirr/**/LibraryCollectionView+*.swift",
   "App/Whirr/**/PodcastShowView.swift",
   "App/Whirr/**/PodcastShowView+*.swift",
+  "App/Whirr/**/SmartListView.swift",
+  "App/Whirr/**/SmartListView+*.swift",
 ]
 forbid = 'isPerformingSelectionAction|pendingSelectionAction'
 example = '@State private var pendingSelectionAction: Action?'

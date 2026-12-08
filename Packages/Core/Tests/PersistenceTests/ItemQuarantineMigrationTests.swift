@@ -218,13 +218,18 @@ import Testing
           """,
         arguments: [accountID, quarantinedItemID])
 
-      var session = PlaybackSessionRecord(
-        accountId: accountID, clientSessionId: "quarantined-session", serverSessionId: nil,
-        itemId: quarantinedItemID, podcastEpisodeId: nil,
-        startedAt: Date(timeIntervalSince1970: 1_700_000_000),
-        updatedAt: Date(timeIntervalSince1970: 1_700_000_001), listenedDeltaSeconds: 10,
-        isOffline: true, globalPosition: 42, state: .closedAwaitingUpload, lastLocalSequence: 1)
-      try session.insert(db)
+      try db.execute(
+        sql: """
+          INSERT INTO playbackSession
+            (accountId, clientSessionId, itemId, startedAt, updatedAt, listenedDeltaSeconds,
+             isOffline, globalPosition, state, lastLocalSequence)
+          VALUES (?, 'quarantined-session', ?, ?, ?, 10, 1, 42, ?, 1)
+          """,
+        arguments: [
+          accountID, quarantinedItemID, Date(timeIntervalSince1970: 1_700_000_000),
+          Date(timeIntervalSince1970: 1_700_000_001), PlaybackSessionState.closedAwaitingUpload.rawValue,
+        ])
+      let sessionID = db.lastInsertedRowID
 
       let operations:
         [(
@@ -232,7 +237,7 @@ import Testing
           time: Double, delta: Double, sessionID: Int64?
         )] = [
           ("reserved-progress", "rss:7", .progress, 1, 42, 10, nil),
-          ("reserved-session", "session:quarantined-session", .localSessionUpload, 2, 42, 10, session.id),
+          ("reserved-session", "session:quarantined-session", .localSessionUpload, 2, 42, 10, sessionID),
           ("ordinary-progress", "ordinary-item", .progress, 3, 12, 3, nil),
         ]
       for operation in operations {
@@ -252,7 +257,7 @@ import Testing
       }
       return Fixture(
         accountID: accountID, libraryID: libraryID, quarantinedItemID: quarantinedItemID,
-        sessionID: try #require(session.id))
+        sessionID: sessionID)
     }
   }
 

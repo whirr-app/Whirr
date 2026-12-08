@@ -17,12 +17,16 @@ extension PlayerReducer {
   public mutating func handle(_ event: AudioEngineEvent, now: Double) -> PlayerStepResult {
     let wasPlaying = state.phase == .playing
     guard isStaleSkipLanding(event) == false else {
-      return armingSkipBoundary(applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: .none))
+      let result = applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: .none)
+      refreshPlayingChapterStop()
+      return armingSkipBoundary(result)
     }
     let previousPosition = state.globalPosition
-    let result = applySkipRule(
+    let stepped = applySkipRule(
       to: handleEngineEvent(event, now: now), event: event, from: previousPosition, now: now)
-    return armingSkipBoundary(applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: result))
+    let result = applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: stepped)
+    refreshPlayingChapterStop()
+    return armingSkipBoundary(result)
   }
 
   /// Turns an expired wait (preparing, buffering, or seeking) into a terminal reducer input.
@@ -79,6 +83,9 @@ extension PlayerReducer {
 
     case .positionUpdated(let gen, let localOffset):
       guard isCurrent(gen), state.currentTrackIndex != nil else { return .none }
+      // On the raw offset: the timeline clamp below turns a wrapped negative clock into a
+      // plausible-looking zero.
+      if let rejected = rejectingImplausibleClock(localOffset: localOffset) { return rejected }
       // Before the timeline can clamp it away. An offset past the declared duration means the
       // audio is longer than the manifest claimed.
       applyObservedExtent(localOffset)

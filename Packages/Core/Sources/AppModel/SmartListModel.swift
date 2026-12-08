@@ -7,6 +7,7 @@ public enum SmartListCopy {
   public static let startFailed = "Couldn't start this episode. Try again."
   public static let hideFailed = "Couldn't hide this episode. Try again."
   public static let unhideFailed = "Couldn't show this episode again. Try again."
+  public static let sortFailed = "Couldn't change this list's order. Try again."
 }
 
 public enum SmartListError: Error, Sendable, Equatable {
@@ -14,6 +15,7 @@ public enum SmartListError: Error, Sendable, Equatable {
   case startFailed
   case hideFailed
   case unhideFailed
+  case sortFailed
 
   public var message: String {
     switch self {
@@ -21,6 +23,7 @@ public enum SmartListError: Error, Sendable, Equatable {
     case .startFailed: SmartListCopy.startFailed
     case .hideFailed: SmartListCopy.hideFailed
     case .unhideFailed: SmartListCopy.unhideFailed
+    case .sortFailed: SmartListCopy.sortFailed
     }
   }
 }
@@ -51,20 +54,28 @@ public final class SmartListModel {
   public private(set) var matchCount: Int?
   public private(set) var isRunActive = false
   public private(set) var isStarting = false
-  public private(set) var error: SmartListError?
-  /// The episode last hidden here, for an undo.
-  public private(set) var lastHidden: SmartListHiddenEpisodeRecord?
+  public internal(set) var error: SmartListError?
+  /// The episodes the last hide here hid, one or a batch, for an undo. Empty when there is none.
+  public internal(set) var lastHidden: [SmartListHiddenEpisodeRecord] = []
   /// How many rows the observation currently asks for.
   public private(set) var limit = SmartListModel.pageSize
+  /// The screen's search. Rows and `matchCount` narrow to it once it settles; Play, the run and
+  /// auto-download never see it.
+  public private(set) var query = ""
+  /// The query the observed rows were read with, so the view can tell a settled search.
+  public private(set) var appliedQuery = ""
 
-  private let services: SmartListServices
+  let services: SmartListServices
   private let playback: (any SmartListPlaybackStarting)?
   private var sources: SmartListSourceState?
-  @ObservationIgnored private var reading: SmartListEpisodesReading?
+  @ObservationIgnored private(set) var reading: SmartListEpisodesReading?
   @ObservationIgnored private var sourceTask: Task<Void, Never>?
   @ObservationIgnored private var listTask: Task<Void, Never>?
   @ObservationIgnored private var snapshotTask: Task<Void, Never>?
   @ObservationIgnored private var generation = GenerationFence()
+  @ObservationIgnored private var queryTask: Task<Void, Never>?
+  /// How long typing settles before the observation resubscribes.
+  @ObservationIgnored var queryDebounce: Duration = .milliseconds(250)
 
   public init(
     listID: Int64, services: SmartListServices, playback: (any SmartListPlaybackStarting)? = nil
@@ -93,6 +104,7 @@ public final class SmartListModel {
     sourceTask?.cancel()
     listTask?.cancel()
     snapshotTask?.cancel()
+    queryTask?.cancel()
   }
 
   // MARK: - Reading
@@ -121,6 +133,38 @@ public final class SmartListModel {
     subscribe()
   }
 
+  /// Whether a search narrows the rows shown: the settled query has a canonical fragment.
+  public var isSearching: Bool { LibraryQuickFilter.isEffective(appliedQuery) }
+
+  /// Narrows the rows to `text`, from the first page, after typing settles. Clearing it, or a
+  /// change that leaves the same fragments, takes effect at once.
+  public func setQuery(_ text: String) {
+    guard text != query else { return }
+    query = text
+    queryTask?.cancel()
+    let settled = LibraryQuickFilter.fragments(text)
+    guard settled != LibraryQuickFilter.fragments(appliedQuery) else {
+      appliedQuery = text
+      return
+    }
+    guard settled.isEmpty == false else {
+      applyQuery(text)
+      return
+    }
+    let debounce = queryDebounce
+    queryTask = Task { [weak self] in
+      try? await Task.sleep(for: debounce)
+      guard Task.isCancelled == false, let self else { return }
+      self.applyQuery(text)
+    }
+  }
+
+  private func applyQuery(_ text: String) {
+    appliedQuery = text
+    limit = Self.pageSize
+    subscribe()
+  }
+
   private func apply(_ sources: SmartListSourceState) {
     let previous = self.sources
     self.sources = sources
@@ -143,7 +187,7 @@ public final class SmartListModel {
     guard let reading else { return }
     snapshotTask?.cancel()
     let generation = generation.advance()
-    let stream = reading.observeEpisodes(listID: listID, limit: limit)
+    let stream = reading.observeEpisodes(listID: listID, limit: limit, query: appliedQuery)
     snapshotTask = Task { [weak self] in
       for await snapshot in stream {
         guard let self, self.generation.isCurrent(generation) else { return }
@@ -173,14 +217,39 @@ public final class SmartListModel {
     isRunActive = active == listID
   }
 
+  // MARK: - Sorting
+
+  /// Whether a new order would replace this list's automatic downloads: it keeps its top N
+  /// downloaded, which only an auto-downloading list including both download states does (the
+  /// wanted set's own condition), and a new order changes which N those are.
+  public var sortChangeReplacesDownloads: Bool {
+    guard let rules = list?.rules else { return false }
+    return rules.autoDownload && rules.includeDownloaded && rules.includeNotDownloaded
+  }
+
+  /// Saves `order` as the list's sort rule, as the editor's Order picker does. The rows, Play,
+  /// the run and auto-download all follow it; the observed snapshot re-emits in the new order.
+  public func setSortOrder(_ order: SmartListSortOrder) async {
+    guard var rules = list?.rules, rules.sortOrder != order else { return }
+    rules.sortOrder = order
+    do {
+      try await services.store.updateRules(id: listID, rules: rules)
+      error = nil
+    } catch {
+      self.error = .sortFailed
+    }
+  }
+
   // MARK: - Hiding
 
   public func hide(_ episode: SmartListEpisode) async {
     do {
       try await services.hiddenEpisodes.hide(
         listID: listID, itemID: episode.itemID, episodeID: episode.episodeID)
-      lastHidden = SmartListHiddenEpisodeRecord(
-        listId: listID, itemID: episode.itemID, episodeID: episode.episodeID)
+      lastHidden = [
+        SmartListHiddenEpisodeRecord(
+          listId: listID, itemID: episode.itemID, episodeID: episode.episodeID)
+      ]
       error = nil
     } catch {
       self.error = .hideFailed
@@ -191,7 +260,7 @@ public final class SmartListModel {
     do {
       try await services.hiddenEpisodes.unhide(
         listID: listID, itemID: itemID, episodeID: episodeID)
-      if lastHidden?.itemID == itemID, lastHidden?.episodeID == episodeID { lastHidden = nil }
+      lastHidden.removeAll { $0.itemID == itemID && $0.episodeID == episodeID }
       error = nil
     } catch {
       self.error = .unhideFailed

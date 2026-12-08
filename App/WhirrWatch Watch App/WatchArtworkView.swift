@@ -10,6 +10,7 @@ struct WatchArtworkView: View {
   var phoneCatalogueStamp: WatchAccountStamp? = nil
   var backdrop = false
   @State private var image: UIImage?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var loadedIdentity: Identity?
 
   private struct Identity: Hashable {
@@ -51,8 +52,11 @@ struct WatchArtworkView: View {
       }
       let next = await artwork.image(for: key, backdrop: backdrop)
       guard !Task.isCancelled, request == identity else { return }
-      image = next
-      loadedIdentity = request
+      // The cover fades over its placeholder rather than popping in. Reduce Motion lands it at once.
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+        image = next
+        loadedIdentity = request
+      }
     }
   }
 
@@ -60,15 +64,19 @@ struct WatchArtworkView: View {
     ZStack {
       (isPodcast ? WatchVisualStyle.podcasts : WatchVisualStyle.primaryFill).opacity(backdrop ? 0.4 : 0.8)
       if loadedIdentity == identity, let image {
-        if backdrop {
-          Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
-        } else {
-          // Fit preserves lettering on non-square book covers; the colour fills any letterboxing.
-          Image(uiImage: image).resizable().scaledToFit()
+        Group {
+          if backdrop {
+            Image(uiImage: image).resizable().interpolation(.high).scaledToFill()
+          } else {
+            // Fit preserves lettering on non-square book covers; the colour fills any letterboxing.
+            Image(uiImage: image).resizable().scaledToFit()
+          }
         }
+        .transition(.opacity)
       } else if !backdrop {
         Image(systemName: isPodcast ? "mic.fill" : "book.closed.fill")
           .font(.system(size: size * 0.4)).foregroundStyle(.white.opacity(0.9))
+          .transition(.opacity)
       }
     }
   }

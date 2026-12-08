@@ -46,28 +46,7 @@ nonisolated enum PlaybackRateScopePresentation {
     return PlaybackRatePresetConfiguration.display(choice)
   }
 
-  /// Settings → Playback's default-speed choices: the listener's own shortcuts, plus the current
-  /// default when it is not one of them, else a default stored at 1.35× (or whose shortcut was
-  /// deleted) would have no row and the picker would read as unset.
-  ///
-  /// Unlike `showSpeedChoices` there is no inherit entry: the default is what is inherited from.
-  static func defaultSpeedChoices(encodedPresets: String, currentRate: Double) -> [Double] {
-    var choices = PlaybackRatePresetConfiguration.decode(encodedPresets).rates
-    if choices.contains(where: { abs($0 - currentRate) < 0.001 }) == false {
-      choices.append(currentRate)
-    }
-    return choices
-  }
-
   static let showSpeedRowTitle = "Playback Speed"
-
-  static let defaultSpeedRowTitle = "Default Speed"
-  /// Names what the default is for, the half of the model the player cannot teach because its
-  /// presets only pin one title. One line at body width, like every other footer on this screen:
-  /// a settings list that explains itself in paragraphs reads as a manual. The Focus sentence
-  /// extends this footer rather than adding a second one.
-  static let defaultSpeedFooter =
-    "Used by titles without their own speed. A Focus filter can change the speed while that Focus is on."
 
   static let useDefaultTitle = "Use Default Speed"
   /// Opens the custom speed alert. A number field, not a slider: the presets cover the coarse

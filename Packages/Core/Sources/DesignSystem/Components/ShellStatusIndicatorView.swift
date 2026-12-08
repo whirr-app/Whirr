@@ -14,6 +14,10 @@ public struct ShellStatusIndicatorView: View {
   public let title: String
   public let message: String
   public let systemImage: String
+  /// The glyph's colour. Orange by default: `DownloadControlRole.warning` already establishes it
+  /// as this app's "needs attention, nothing is broken" colour; red would overstate conditions the
+  /// app recovers from. A condition the user can already see passes something quieter.
+  public let tint: Color
   public let actionTitle: String
   /// Describes the popover's action button, not the glyph. The glyph's own hint is fixed below,
   /// because from the bar a tap only shows the explanation.
@@ -26,6 +30,7 @@ public struct ShellStatusIndicatorView: View {
     title: String,
     message: String,
     systemImage: String,
+    tint: Color = .orange,
     actionTitle: String,
     actionAccessibilityHint: String? = nil,
     onAction: @escaping () -> Void
@@ -33,6 +38,7 @@ public struct ShellStatusIndicatorView: View {
     self.title = title
     self.message = message
     self.systemImage = systemImage
+    self.tint = tint
     self.actionTitle = actionTitle
     self.actionAccessibilityHint = actionAccessibilityHint
     self.onAction = onAction
@@ -46,10 +52,7 @@ public struct ShellStatusIndicatorView: View {
       handoff.isExplanationPresented = true
     } label: {
       Image(systemName: systemImage)
-        // `DownloadControlRole.warning` already establishes orange as this app's "needs attention,
-        // nothing is broken" colour; red would overstate conditions the app recovers from, either
-        // by itself (reachability) or with one sign-in (credentials).
-        .foregroundStyle(.orange)
+        .foregroundStyle(tint)
     }
     // The glyph carries no text, so the title is the whole label. The hint is about the popover,
     // not the condition: the label has already said what is wrong.

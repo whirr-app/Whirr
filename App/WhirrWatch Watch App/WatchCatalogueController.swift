@@ -90,7 +90,11 @@ final class WatchCatalogueController {
       guard let failure = WatchLibraryLoadFailure(error) else { return }
       libraryLoadFailure = failure
       if let health = failure.linkHealth { recordLinkHealth(health) }
-      WatchDiagnostics.record(.libraryLoadFailed)
+      if let urlError = error as? URLError {
+        WatchDiagnostics.record(.libraryLoadFailed, code: urlError.code.rawValue)
+      } else {
+        WatchDiagnostics.record(.libraryLoadFailed)
+      }
     }
   }
 

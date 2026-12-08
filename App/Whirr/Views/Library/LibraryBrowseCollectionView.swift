@@ -86,7 +86,8 @@ struct LibraryBrowseCollectionView<Controls: View, StateContent: View>: UIViewCo
     controller.update(
       environment: LibraryBrowseHostedCellEnvironment(
         bookZoomTransitionContext: context.environment.bookZoomTransitionContext,
-        bookZoomActiveSources: context.environment.bookZoomActiveSources))
+        bookZoomActiveSources: context.environment.bookZoomActiveSources,
+        offlineAvailability: context.environment.offlineAvailability))
 
     let transaction = context.transaction
     controller.apply(

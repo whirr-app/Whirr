@@ -17,9 +17,24 @@ import WatchProtocol
     #expect(WatchLibraryLoadFailure(error) == .signInRejected)
   }
 
-  @Test(arguments: [APIError.transport as any Error, URLError(.notConnectedToInternet), URLError(.timedOut)])
+  @Test(arguments: [URLError(.cannotConnectToHost), URLError(.cannotFindHost), URLError(.dnsLookupFailed)])
   func unreachableServerIsReportedAsSuch(_ error: any Error) {
     #expect(WatchLibraryLoadFailure(error) == .serverUnreachable)
+  }
+
+  /// A Watch that wakes before its radio is up, or loses it mid-request, says nothing about the
+  /// server. `APIError.transport` is the token refresh's flattened `URLError`, which could be either.
+  @Test(arguments: [
+    URLError(.notConnectedToInternet) as any Error,
+    URLError(.networkConnectionLost),
+    URLError(.timedOut),
+    URLError(.dataNotAllowed),
+    URLError(.internationalRoamingOff),
+    URLError(.callIsActive),
+    APIError.transport,
+  ])
+  func aMissingConnectionIsNotBlamedOnTheServer(_ error: any Error) {
+    #expect(WatchLibraryLoadFailure(error) == .noConnection)
   }
 
   @Test func cancellationIsNotAFailure() {
@@ -39,7 +54,9 @@ import WatchProtocol
   }
 
   @Test func everyFailureExplainsWhatToDo() {
-    for failure in [WatchLibraryLoadFailure.signInRejected, .serverUnreachable, .unavailable, .noAudiobookLibrary] {
+    for failure in [
+      WatchLibraryLoadFailure.signInRejected, .serverUnreachable, .noConnection, .unavailable, .noAudiobookLibrary,
+    ] {
       #expect(!failure.message.isEmpty)
     }
     #expect(WatchLibraryLoadFailure.signInRejected.message.contains("Disconnect"))
@@ -52,5 +69,7 @@ import WatchProtocol
     #expect(WatchLibraryLoadFailure.noAudiobookLibrary.linkHealth == .healthy)
     // A server error or undecodable reply says nothing about the sign-in or the network.
     #expect(WatchLibraryLoadFailure.unavailable.linkHealth == nil)
+    // Without a network path the Watch learned nothing about its server.
+    #expect(WatchLibraryLoadFailure.noConnection.linkHealth == nil)
   }
 }

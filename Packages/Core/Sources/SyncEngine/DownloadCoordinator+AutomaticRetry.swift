@@ -1,7 +1,7 @@
 import Foundation
 import Persistence
 
-/// A bounded automatic retry of failed automatic downloads. The failure sites arm a deadline;
+/// A bounded retry of failed downloads, manual and automatic. The failure sites arm a deadline;
 /// every `schedule()` pass requeues what has come due. There is no timer (API-CONVENTIONS
 /// rule 20): `schedule()` already runs on launch, on every transfer event and intent, on network
 /// changes, and on every overnight wake.
@@ -23,7 +23,7 @@ extension DownloadCoordinator {
   }
 
   /// Gives a just-failed row its next retry deadline when the policy allows one. The store guard
-  /// leaves a row alone that has meanwhile left `.failed` or is manual.
+  /// leaves a row alone that has meanwhile left `.failed`.
   func armAutomaticRetry(_ identity: TransferIdentity, failure: AutomaticDownloadFailure) async {
     let failedAt = now()
     guard let target = rowTarget(for: identity),
@@ -35,22 +35,19 @@ extension DownloadCoordinator {
 
   /// Runs at the start of `performSchedule`, on the serial chain. Requeues at most
   /// `maxConcurrentTransfers` due rows, earliest deadline first, so a failure burst cannot crowd
-  /// out a manual request. A due row behind a closed gate stays `.failed`, count and deadline
-  /// untouched, for the next pass.
+  /// out a new request. A due row of an origin behind a closed gate stays `.failed`, count and
+  /// deadline untouched, for the next pass.
   func requeueDueAutomaticRetries() async {
-    // The automatic pass's own gates: never spend an attempt on a link that is metered,
-    // constrained or under Low Power Mode, nor while the disk is full.
-    guard queuePauseReason != .lowDisk, networkConditions.isConstrainedOrCellular == false,
-      networkConditions.isLowPowerMode == false
-    else { return }
+    let eligibleOrigins = retryEligibleOrigins()
+    guard eligibleOrigins.isEmpty == false else { return }
     let at = now()
     let limit = Self.maxConcurrentTransfers
     var due: [(notBefore: Date, retry: DueRetry)] = []
-    for row in await absRowSpine.due(now: at, limit: limit) {
+    for row in await absRowSpine.due(now: at, limit: limit, eligibleOrigins: eligibleOrigins) {
       due.append((row.notBefore, .abs(row.id)))
     }
     if let rssRowSpine {
-      for row in await rssRowSpine.due(now: at, limit: limit) {
+      for row in await rssRowSpine.due(now: at, limit: limit, eligibleOrigins: eligibleOrigins) {
         due.append((row.notBefore, .rss(row.id)))
       }
     }
@@ -74,13 +71,27 @@ extension DownloadCoordinator {
     }
   }
 
+  /// The origins whose due rows this pass may requeue. A full disk holds every origin (an absent
+  /// account never reaches the sweep). An automatic row also waits out a metered or constrained
+  /// link and Low Power Mode. A manual row follows the user's cellular setting, the test the
+  /// transfer scheduler applies, and ignores Low Power Mode. The set goes into the due query so a
+  /// held origin cannot fill the limit.
+  private func retryEligibleOrigins() -> Set<DownloadOrigin> {
+    guard queuePauseReason != .lowDisk else { return [] }
+    var origins: Set<DownloadOrigin> = []
+    let metered = networkConditions.isConstrainedOrCellular
+    if metered == false, networkConditions.isLowPowerMode == false { origins.insert(.automatic) }
+    if metered == false || downloadPreferences.allowCellular { origins.insert(.manual) }
+    return origins
+  }
+
   /// The one arm body: the policy decides the deadline, the adapter's guarded write decides
   /// whether this row still wants it.
   private func armedDeadline(
     on spine: any DownloadRowSpine, downloadId: Int64, failedAt: Date,
     failure: AutomaticDownloadFailure
   ) async -> Date? {
-    guard let row = await spine.fetch(id: downloadId), spine.isFailedAutomatic(row: row),
+    guard let row = await spine.fetch(id: downloadId), spine.isFailedRetryable(row: row),
       let notBefore = automaticRetryPolicy.nextAttempt(
         after: failedAt, retriesSoFar: row.autoRetryCount, origin: row.origin, failure: failure),
       await spine.arm(id: downloadId, notBefore: notBefore)

@@ -88,10 +88,10 @@ public struct DefaultSearchReading: SearchReading, Sendable {
     guard tokens.isEmpty == false else { return SearchPage(rows: [], hasMore: false) }
 
     let normalizedQuery = SearchQueryNormalizer.normalize(query)
-    let escapedNormalizedQuery = Self.escapeLikePattern(normalizedQuery)
-    let tokenPatterns = tokens.map { "%\(Self.escapeLikePattern($0))%" }
+    let escapedNormalizedQuery = SearchLikePattern.escape(normalizedQuery)
+    let tokenPatterns = tokens.map { "%\(SearchLikePattern.escape($0))%" }
     let canonicalTokens = SearchQueryNormalizer.tokens(SearchQueryNormalizer.canonicalize(query))
-    let canonicalTokenPatterns = canonicalTokens.map { "%\(Self.escapeLikePattern($0))%" }
+    let canonicalTokenPatterns = canonicalTokens.map { "%\(SearchLikePattern.escape($0))%" }
     let ftsMatchExpression = Self.ftsMatchExpression(tokens: tokens)
     let (libraryPredicateSQL, libraryArgs) = Self.libraryFilterSQL(libraryIDs)
     let titleAllSQL = Self.tokenPredicateSQL(column: "item.title", tokenCount: tokens.count, joiner: "AND")
@@ -230,10 +230,10 @@ public struct DefaultSearchReading: SearchReading, Sendable {
     guard tokens.isEmpty == false else { return SearchPage(rows: [], hasMore: false) }
 
     let normalizedQuery = SearchQueryNormalizer.normalize(query)
-    let escapedNormalizedQuery = Self.escapeLikePattern(normalizedQuery)
-    let tokenPatterns = tokens.map { "%\(Self.escapeLikePattern($0))%" }
+    let escapedNormalizedQuery = SearchLikePattern.escape(normalizedQuery)
+    let tokenPatterns = tokens.map { "%\(SearchLikePattern.escape($0))%" }
     let canonicalTokens = SearchQueryNormalizer.tokens(SearchQueryNormalizer.canonicalize(query))
-    let canonicalTokenPatterns = canonicalTokens.map { "%\(Self.escapeLikePattern($0))%" }
+    let canonicalTokenPatterns = canonicalTokens.map { "%\(SearchLikePattern.escape($0))%" }
     let ftsMatchExpression = Self.ftsMatchExpression(tokens: tokens)
     let (libraryPredicateSQL, libraryArgs) = Self.libraryFilterSQL(libraryIDs)
     let titleAllSQL = Self.tokenPredicateSQL(
@@ -386,13 +386,6 @@ public struct DefaultSearchReading: SearchReading, Sendable {
   static func itemCategoriesPredicateSQL(_ categories: Set<ItemMediaCategory>?) -> String {
     guard let categories, categories.isEmpty == false else { return "1" }
     return categories.map { "(\(ItemFilterCategoryPredicate.sql($0)))" }.joined(separator: " OR ")
-  }
-
-  private static func escapeLikePattern(_ value: String) -> String {
-    value
-      .replacingOccurrences(of: "\\", with: "\\\\")
-      .replacingOccurrences(of: "%", with: "\\%")
-      .replacingOccurrences(of: "_", with: "\\_")
   }
 
   static func makeRow(_ row: Row, tokens: [String], canonicalTokens: [String]) -> SearchResultRow {

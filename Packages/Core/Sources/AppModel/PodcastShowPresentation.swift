@@ -56,6 +56,9 @@ public enum MediaItemAction: Sendable, Equatable, Hashable, CaseIterable {
   case sendToEreader
   /// The item's own page, for the document Whirr cannot open (`.unsupportedDocument`).
   case viewDetails
+  /// Reset only the ebook position of a title that also has audio; `.resetProgress` then resets
+  /// only the listening one. A single-format book has one position and only `.resetProgress`.
+  case resetReadingProgress
 }
 
 extension MediaItemAction {

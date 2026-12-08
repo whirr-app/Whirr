@@ -25,6 +25,7 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
     /// Owned by `ItemDownloadCopy` because the row long-press menu offers the same three choices
     /// and the two surfaces must name them identically.
     var label: String { ItemDownloadCopy.formatLabel(for: format) }
+
   }
 
   nonisolated enum SymbolMotion: Equatable {
@@ -55,12 +56,27 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
     case confirm
     /// The bubble does not respond to taps (the mid-removal `deleting` state).
     case disabled
+    /// Tapping opens an alert with the failure's reason, offering Try Again and Remove. A failed
+    /// glyph alone says nothing about why, and some failures only the server can clear.
+    case explain
+  }
+
+  static let failureTitle = ItemDownloadCopy.failedTitle
+  static let tryAgainLabel = "Try Again"
+  static let removeLabel = "Remove"
+
+  /// The failure alert's message, or `nil` when nothing has failed.
+  static func failureMessage(for status: ItemDownloadStatus) -> String? {
+    guard case .failed(let category, let retryScheduled) = status else { return nil }
+    return ItemDownloadCopy.failureReason(category: category, retryScheduled: retryScheduled)
   }
 
   static func tapBehavior(for kind: DownloadControlKind) -> TapBehavior {
     switch kind {
-    case .notDownloaded, .paused, .pausedAuth, .interrupted, .failed:
+    case .notDownloaded, .paused, .pausedAuth, .interrupted:
       return .direct
+    case .failed:
+      return .explain
     case .waitingForWiFi, .queued, .downloading:
       return .menu
     case .completed:
@@ -119,13 +135,18 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
   }
 
   /// A mixed partial download keeps the completed item's destructive action beside its
-  /// missing-format entry. The ordinary in-flight menu takes its labels from
-  /// `ItemDetailViewPresentation`.
+  /// missing-format entry, naming the format it removes: beside "Audiobook" a bare
+  /// "Remove Download" could mean either. The one missing format offered implies the one that is
+  /// local. The ordinary in-flight menu takes its labels from `ItemDetailViewPresentation`.
   static func formatMenuRemoveLabel(
     for kind: DownloadControlKind, options: [DownloadOption]
   ) -> String? {
     guard options.isEmpty == false, kind == .completed else { return nil }
-    return primaryActionLabel(for: kind)
+    switch options {
+    case [.audio]: return MediaActionCopy.removeEbookDownload.title
+    case [.ebook]: return MediaActionCopy.removeAudiobookDownload.title
+    default: return primaryActionLabel(for: kind)
+    }
   }
 
   /// Whether a `.direct` bubble should also expose a secondary "Remove" action. Paused-family
@@ -174,7 +195,9 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
       return "Shows options to pause or remove this download."
     case .waitingForWiFi, .queued:
       return "Shows an option to cancel this download."
-    case .notDownloaded, .paused, .pausedAuth, .interrupted, .deleting, .failed, .completed:
+    case .failed:
+      return "Shows why this download failed and offers to try again or remove it."
+    case .notDownloaded, .paused, .pausedAuth, .interrupted, .deleting, .completed:
       return ""
     }
   }

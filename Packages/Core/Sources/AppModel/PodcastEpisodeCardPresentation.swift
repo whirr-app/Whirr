@@ -21,9 +21,16 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
   public let episodeArtworkURL: URL?
   /// The ABS show's server `updatedAt`, which revisions the cover the card draws.
   public let showServerUpdatedAt: Date?
-  /// "Jul 27, 2026 · 39 min": the row's date/duration text, joined. `metadataLine` is what the
-  /// card renders; this stays the raw join.
-  public let metadataText: String
+  /// "Jul 27, 2026 · 39 min · Ep 247": the row's date/duration text, joined, ended by the number
+  /// lifted from the title when there was one. `metadataLine` is what the card renders; this stays
+  /// the raw join.
+  public var metadataText: String {
+    PodcastCopy.trailingNumbered(dateDurationText, episodeNumber: episodeNumber)
+  }
+  /// "Jul 27, 2026 · 39 min", without the number.
+  private let dateDurationText: String
+  /// The number lifted from the title; it always ends the line, after any remainder.
+  private let episodeNumber: Int?
   /// `metadataText`, with "· 12 min left" appended while the episode is genuinely part-played.
   /// Remaining time lives here rather than in the play button, directly above the progress bar.
   /// Gated on `remainingProgressFraction` so the figure and the bar appear together.
@@ -31,14 +38,18 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
     guard remainingProgressFraction != nil, let remainingAudioSeconds else { return metadataText }
     let remaining = PodcastCopy.remaining(
       seconds: remainingAudioSeconds, playbackRate: playbackRate)
-    return "\(metadataText) · \(remaining)"
+    return PodcastCopy.trailingNumbered(
+      "\(dateDurationText) · \(remaining)", episodeNumber: episodeNumber)
   }
   /// `metadataLine` as VoiceOver reads it: the same figure, with the rate in words.
   public var metadataAccessibilityLabel: String {
-    guard remainingProgressFraction != nil, let remainingAudioSeconds else { return metadataText }
+    guard remainingProgressFraction != nil, let remainingAudioSeconds else {
+      return PodcastCopy.spokenTrailingNumbered(dateDurationText, episodeNumber: episodeNumber)
+    }
     let remaining = PodcastCopy.spokenRemaining(
       seconds: remainingAudioSeconds, playbackRate: playbackRate)
-    return "\(metadataText), \(remaining)"
+    return PodcastCopy.spokenTrailingNumbered(
+      "\(dateDurationText), \(remaining)", episodeNumber: episodeNumber)
   }
   /// The progress bar's fill fraction, present only when part-played (`0 < fraction < 1`, not
   /// marked finished). Unstarted and finished episodes (including overrun progress) render no bar,
@@ -101,14 +112,16 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
     let episode = context.episode
     let row = PodcastEpisodePresentation(episode: episode)
 
-    title = episode.title.isEmpty ? PodcastCopy.untitledEpisode : episode.title
+    let numbered = NumberedEpisodeTitle(episode.title, storedNumberText: episode.episodeNumber)
+    title = numbered.title.isEmpty ? PodcastCopy.untitledEpisode : numbered.title
     showTitle = context.showTitle
     showAuthor = context.showAuthor
     artworkURL = context.artworkURL
     artworkFeedURL = context.artworkFeedURL
     episodeArtworkURL = context.episodeArtworkURL
     showServerUpdatedAt = context.showServerUpdatedAt
-    metadataText = "\(row.dateText) · \(row.durationText)"
+    dateDurationText = "\(row.dateText) · \(row.durationText)"
+    episodeNumber = numbered.number
     self.playbackRate = playbackRate
 
     durationSeconds = episode.durationSeconds

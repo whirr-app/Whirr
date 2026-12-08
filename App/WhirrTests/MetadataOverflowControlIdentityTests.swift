@@ -20,13 +20,16 @@ struct MetadataOverflowControlIdentityTests {
     supplementCount: Int = 0,
     includesAddBookmark: Bool = false,
     includesTranscript: Bool = false,
-    includesLookBack: Bool = false
+    includesLookBack: Bool = false,
+    includesReadFromHere: Bool = false,
+    includesReadAlong: Bool = false
   ) -> MetadataOverflowControl.Identity {
     MetadataOverflowControl.Identity(
       itemID: itemID, episodeID: episodeID, duration: duration, playbackStatus: playbackStatus,
       includesHistory: includesHistory, supplementCount: supplementCount,
       includesAddBookmark: includesAddBookmark, includesTranscript: includesTranscript,
-      includesLookBack: includesLookBack)
+      includesLookBack: includesLookBack, includesReadFromHere: includesReadFromHere,
+      includesReadAlong: includesReadAlong)
   }
 
   @Test("everything the overflow menu draws from participates in the gate")
@@ -44,6 +47,10 @@ struct MetadataOverflowControlIdentityTests {
     #expect(Self.identity() != Self.identity(includesTranscript: true))
     // Look Back appears once the shown audiobook becomes the loaded one.
     #expect(Self.identity() != Self.identity(includesLookBack: true))
+    // Read from here appears once the item's ebook is known.
+    #expect(Self.identity() != Self.identity(includesReadFromHere: true))
+    // Read Along appears with it.
+    #expect(Self.identity() != Self.identity(includesReadAlong: true))
   }
 
   /// The other half of the contract, and the reason the type exists: two controls differing only

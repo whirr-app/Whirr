@@ -734,7 +734,7 @@ private final class RecoveryJourneyEnvironment: @unchecked Sendable {
       clientSessionIDGenerator: { UUID().uuidString }, scheduler: scheduler,
       initialNetworkConditions: NetworkConditionsSnapshot(
         isLowPowerMode: initialLowPowerMode, isConstrainedOrCellular: initialConstrainedOrCellular),
-      requestDrain: { await drainer.drainOutbox() }
+      requestDrain: { [clock] in await drainer.drainOutbox(now: clock.now()) }
     )
     box.coordinator = coordinator
 

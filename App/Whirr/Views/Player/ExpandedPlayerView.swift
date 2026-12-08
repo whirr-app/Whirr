@@ -85,6 +85,12 @@ struct ExpandedPlayerView: View {
   /// The shared search entry point, for the player-hosted card's More From Creator. A no-op in the
   /// same compositions that have no `episodeCard`.
   var onSearch: (String) -> Void = { _ in }
+  /// Whether a book's files are all on this device, for the sleep rewind banner's Look Back
+  /// button. Answers for a restored book before it loads. False (no button) where no shell supplies it.
+  var isDownloaded: (String) -> Bool = { _ in false }
+  /// Raises the reader with Read from here's request. Nil, and no entry, where no shell supplies
+  /// it.
+  var onReadFromHere: ((ReaderPresentationItem) -> Void)? = nil
 
   @AppStorage(SkipIntervalConfiguration.forwardStorageKey)
   var storedForwardSkipSeconds = SkipIntervalConfiguration.defaultForwardSeconds
@@ -114,6 +120,7 @@ struct ExpandedPlayerView: View {
   @State var bookmarks = PlayerBookmarkController()
   @State private var transcript = PlayerTranscriptController()
   @State private var lookBack = PlayerLookBackController()
+  @State private var sleptThrough = SleptThroughController()
   /// The measured natural height of the metadata band and status banner in the flexible upper
   /// region. Zero until the first layout pass reports it.
   @State private var upperContentHeight: CGFloat = 0
@@ -139,6 +146,8 @@ struct ExpandedPlayerView: View {
   @Environment(\.dynamicTypeSize) var dynamicTypeSize
   @Environment(\.horizontalSizeClass) var horizontalSizeClass
   @Environment(\.verticalSizeClass) var verticalSizeClass
+  /// Play's listen offer, set by the shell on this UIKit-hosted page.
+  @Environment(\.listenOfferStarts) var listenOfferStarts
 
   /// Player chrome is semantic and neutral. The cover-derived colour belongs to the
   /// ambient canvas here; the item-detail screen continues to use the palette's accent for Resume.
@@ -180,9 +189,30 @@ struct ExpandedPlayerView: View {
       .environment(\.colorScheme, ambientCanvas.mode.colorScheme)
       .environment(\.whirrMetadataLadder, ambientCanvas.metadataLadder)
       .itemActionErrorAlert(actions)
-      .playerBookmarkConfirmation(bookmarks)
-      .overlay(alignment: .bottom) { SleepTimerRestartBanner(player: player) }
-      .lookBackTipTrigger(isBook: episodeID == nil)
+      .playerBookmarkConfirmation(bookmarks) {
+        // Outside the finding banner, which takes no touches: the strip carries buttons. Idle,
+        // it is zero-height, so the toasts below keep their foot position.
+        VStack(spacing: 0) {
+          SleepTimerEndedStrip(player: player, isEpisode: episodeID != nil) {
+            Task { await playback.togglePlayPauseOrPlay(itemID: itemID, episodeID: episodeID) }
+          }
+          ListenOfferFindingBanner(starts: listenOfferStarts) {
+            SleepTimerRestartBanner(player: player)
+          }
+        }
+      }
+      // While presented, this page is the one host of Play's listen offer.
+      .listenOfferStartPrompts(
+        listenOfferStarts,
+        isActive: InlineUpNextPresentation.isSheetPresented(
+          isShowingUpNext: isShowingUpNext, placement: upNextPlacement) == false
+      )
+      .lookBackTipTrigger(itemID: itemID, isBook: episodeID == nil)
+      .sleepRewindOffer(
+        itemID: itemID, isBook: episodeID == nil, navigation: navigation,
+        chapters: transcriptChapters, sleptThrough: sleptThrough, playback: playback,
+        isDownloaded: isDownloaded
+      )
       .tracksEpisodeArtwork(episodeArtwork, itemID: itemID, episodeID: displayedEpisodeID)
   }
 
@@ -248,10 +278,20 @@ struct ExpandedPlayerView: View {
           accent: Self.neutralControlTint, role: .form, detents: [.medium, .large])
       }
       .sheet(isPresented: $isShowingSleepTimer) {
-        PlayerSleepTimerSheet(player: player)
-          .themedSheet(
-            accent: Self.neutralControlTint, role: .fitted,
-            detents: PlayerSleepTimerSheet.compactDetents)
+        PlayerSleepTimerSheet(
+          player: player,
+          restoredChapters: displayedEpisodeID == nil && playback.isRestoredAudiobook(itemID: itemID)
+            ? metadataChapterMap : nil,
+          restoredPosition: { [playback, itemID] in
+            playback.displayedPositionSeconds(itemID: itemID, episodeID: nil, persisted: 0)
+          },
+          loadRestoredBook: { [playback, itemID] in
+            await playback.loadRestoredAudiobook(itemID: itemID)
+          }
+        )
+        .themedSheet(
+          accent: Self.neutralControlTint, role: .fitted,
+          detents: PlayerSleepTimerSheet.compactDetents)
       }
       // Past sessions for this title, raised from the overflow menu. Same system sheet treatment
       // and detents as the chapters sheet: both list positions to jump to, and both may be long.
@@ -279,6 +319,10 @@ struct ExpandedPlayerView: View {
       )
       .playerLookBackSheet(
         lookBack, itemID: itemID, playback: playback,
+        accent: TranscriptAccent(ambientCanvas.primaryAction)
+      )
+      .sleptThroughSheet(
+        sleptThrough, itemID: itemID, playback: playback,
         accent: TranscriptAccent(ambientCanvas.primaryAction)
       )
   }
@@ -358,6 +402,8 @@ struct ExpandedPlayerView: View {
       onViewDetails: openDetails,
       onShowTranscript: transcript.onShow,
       onShowLookBack: { Task { await lookBack.show(itemID: itemID, playback: playback) } },
+      onReadFromHere: readFromHere,
+      onReadAlong: readAlong,
       isShowingChapters: $isShowingChapters,
       fallbackTotalDuration: timelineFallbackDuration,
       timelineReadoutStyle: timelineReadoutStyle,
@@ -392,7 +438,7 @@ struct ExpandedPlayerView: View {
         .fill(.primary.opacity(0.35))
         .frame(width: 36, height: 5)
         .frame(maxWidth: .infinity)
-        .frame(height: 28)
+        .frame(height: PlayerMetric.dismissHandleHeight)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

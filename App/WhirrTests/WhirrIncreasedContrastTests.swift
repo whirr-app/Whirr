@@ -3,9 +3,9 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Only the system-backed `WhirrColorToken` cases (six of eight) adapt to Increase Contrast on
-/// their own. `editorialBackground`, `brandInk` and the cover washes are literal and stay as they
-/// are.
+/// Only the system-backed `WhirrColorToken` cases adapt to Increase Contrast on their own.
+/// `editorialBackground`, `brandInk`, `textSecondary`, `errorText` and the cover washes are literal
+/// and follow `WhirrContrastPolicy`.
 ///
 /// `DesignSystemTests` asserts the policy and palette arithmetic; this asserts that a resolved
 /// dynamic colour follows the trait, which needs a real `UITraitCollection`.
@@ -14,7 +14,7 @@ struct WhirrIncreasedContrastTests {
 
   @Test(
     "the literal-valued tokens resolve to their strengthened variant under Increase Contrast",
-    arguments: [WhirrColorToken.editorialBackground, .brandInk])
+    arguments: [WhirrColorToken.editorialBackground, .brandInk, .errorText])
   func literalTokensFollowTheContrastTrait(token: WhirrColorToken) {
     for style in [UIUserInterfaceStyle.light, .dark] {
       let standard = token.resolved(style: style, contrast: .normal)

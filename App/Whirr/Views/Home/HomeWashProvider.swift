@@ -28,6 +28,9 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
       case podcastsOuter
       case allShowsOuter
       case authorSeriesOuter
+      case savedForLaterOuter
+      case homeMoreOuter
+      case downloadsOuter
     }
 
     let id: ID
@@ -74,6 +77,8 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
   @ObservationIgnored private var pendingIdleWashes: [String: CoverWash] = [:]
   @ObservationIgnored private var hasPendingResolution = false
   @ObservationIgnored private var publicationTask: Task<Void, Never>?
+  /// `WashTimingLog` measures publications from here: roughly when the screen was built.
+  @ObservationIgnored private let createdAt = ContinuousClock.now
   @ObservationIgnored private let onWashesMutated: (@MainActor @Sendable () -> Void)?
   @ObservationIgnored private let onBatchResolved: (@MainActor @Sendable ([String: CoverWash]) -> Void)?
 
@@ -178,8 +183,13 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
     let sourcesByID = subjects.sourcesByID
     let revisionsByID = subjects.revisionsByID
     let generation = clearGeneration
+    let started = ContinuousClock.now
     let cached = await service.cachedWashes(
       itemIDs: subjects.itemIDs, revisionsByID: revisionsByID, sourcesByID: sourcesByID)
+    WashTimingLog.note(
+      "preload", owner: self, ("asked", subjects.count), ("found", cached.count),
+      ("readMs", WashTimingLog.milliseconds(since: started)),
+      ("atMs", WashTimingLog.milliseconds(since: self.createdAt)), ("cancelled", Task.isCancelled))
     guard Task.isCancelled == false, generation == clearGeneration else { return }
     adopt(cached, sourcesByID: sourcesByID, revisionsByID: revisionsByID)
   }
@@ -192,6 +202,9 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
     let revisionsByID = subjects.revisionsByID
     let cached = service.memoryCachedWashes(
       itemIDs: subjects.itemIDs, revisionsByID: revisionsByID, sourcesByID: sourcesByID)
+    WashTimingLog.note(
+      "seed", owner: self, ("asked", subjects.count), ("inMemory", cached.count),
+      ("atMs", WashTimingLog.milliseconds(since: self.createdAt)))
     adopt(cached, sourcesByID: sourcesByID, revisionsByID: revisionsByID)
   }
 
@@ -231,8 +244,16 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
   /// The wash a view paints for `subject` right now: neutral until the subject resolves, and
   /// neutral for good when its cover yields no colour. `EditorialWashedCard` is the ordinary
   /// reader; a page palette reads here directly.
+  /// The published wash, else the one memory already holds, so a row drawn before this provider
+  /// publishes (a new screen's first frame) is coloured from that frame. The memory read is
+  /// untracked: `washes` stays the only thing a card observes, so publication pacing (and its
+  /// hold while a list scrolls) still decides when cards redraw.
   func wash(for subject: EditorialWashSubject) -> CoverWash {
-    washes[subject.itemID] ?? .drainedNeutral
+    if let wash = washes[subject.itemID] { return wash }
+    let identity = service.cardIdentity(
+      itemID: subject.itemID, revision: subject.artworkRevision, source: subject.artworkSource)
+    return service.untrackedPalette(for: identity).map(CoverPaletteService.wash(from:))
+      ?? .drainedNeutral
   }
 
   /// Requests take subjects, not ids: an `rss:` id that arrives without its artwork source is a
@@ -300,6 +321,9 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
         pending[itemID] = request
       }
     }
+    WashTimingLog.note(
+      "request", owner: self, ("asked", subjects.count), ("queued", self.pending.count), ("active", self.active.count),
+      ("shown", self.washes.count), ("atMs", WashTimingLog.milliseconds(since: self.createdAt)))
     publish(removing: staleItemIDs)
     startBatchIfNeeded()
   }
@@ -397,9 +421,13 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
 
       let work = ResolutionWork(itemID: itemID, request: request, service: service)
       let task = Task { @MainActor [weak self, work] in
+        let started = ContinuousClock.now
         let wash = await Self.resolve(work: work)
         guard Task.isCancelled == false else { return }
         guard let self else { return }
+        WashTimingLog.note(
+          "resolved", owner: self, ("found", wash != nil), ("tookMs", WashTimingLog.milliseconds(since: started)),
+          ("atMs", WashTimingLog.milliseconds(since: self.createdAt)))
         self.finishResolution(work: work, wash: wash)
       }
       resolutionTasks[itemID] = task
@@ -491,6 +519,7 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
     if movingScrollSources.isEmpty {
       pendingIdleWashes.merge(batch) { _, newWash in newWash }
     } else {
+      WashTimingLog.note("held-for-scroll", owner: self, ("count", batch.count))
       deferredWashes.merge(batch) { _, newWash in newWash }
     }
   }
@@ -506,6 +535,8 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
     if HarnessSwitch.skipsWashPublication { return }
     harnessNote(.washPublish)
     harnessNote(.washPublishedItems, batch.count)
+    WashTimingLog.note(
+      "publish", owner: self, ("count", batch.count), ("atMs", WashTimingLog.milliseconds(since: self.createdAt)))
     washes = washes.merging(batch) { _, newWash in newWash }
     onWashesMutated?()
   }

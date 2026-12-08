@@ -302,6 +302,39 @@ struct RSSNotificationDeliveryCoordinatorTests {
     #expect(emptyCopy.body == "New podcast episodes")
   }
 
+  @Test("a numbered episode is announced by its stripped title with the number carried beside it")
+  func numberedEpisodeBody() {
+    let candidate = RSSNotificationCandidate(
+      feedID: 1, identityKey: "guid-247", showTitle: "The Rest Is Politics: US",
+      episodeTitle: "247. Why Trump's Jensen Huang Rescue Will Backfire",
+      publishedAt: Date(timeIntervalSince1970: 900))
+    let request = RSSNotificationDeliveryCoordinator.request(for: [candidate])
+
+    #expect(request.body == "Why Trump's Jensen Huang Rescue Will Backfire")
+    #expect(request.episodeNumber == 247)
+    #expect(request.route == .episode(feedID: 1, identityKey: "guid-247"))
+    // The identity hash is built from identityKey, so the title rewrite cannot move it.
+    let renamed = RSSNotificationCandidate(
+      feedID: 1, identityKey: "guid-247", showTitle: "The Rest Is Politics: US",
+      episodeTitle: "A different title", publishedAt: Date(timeIntervalSince1970: 900))
+    #expect(request.identifier == RSSNotificationDeliveryCoordinator.request(for: [renamed]).identifier)
+  }
+
+  @Test("an un-numbered episode and a show summary carry no number")
+  func unnumberedAndSummaryBodies() {
+    let plain = RSSNotificationDeliveryCoordinator.request(for: [.episode(feed: 1, key: "a")])
+    #expect(plain.body == "Episode a")
+    #expect(plain.episodeNumber == nil)
+
+    let numbered = RSSNotificationCandidate(
+      feedID: 1, identityKey: "n", showTitle: "Show 1", episodeTitle: "5. Five",
+      publishedAt: Date(timeIntervalSince1970: 900))
+    let summary = RSSNotificationDeliveryCoordinator.request(
+      for: [numbered, .episode(feed: 1, key: "b"), .episode(feed: 1, key: "c")])
+    #expect(summary.body == "3 new episodes")
+    #expect(summary.episodeNumber == nil)
+  }
+
   @Test("ordinary Unicode notification copy is preserved byte-for-byte")
   func ordinaryCopyIsPreserved() {
     let cases = [

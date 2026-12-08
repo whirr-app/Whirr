@@ -184,6 +184,43 @@ struct WidgetSnapshotAssemblyTests {
     #expect(item.remainingSeconds == 300)
   }
 
+  @Test("a numbered server episode loses its prefix and its number leads the show line")
+  func numberedServerEpisodeRow() throws {
+    let numbered = HomeItem(
+      serverItemId: "show-a", title: "Show A", author: "Host", category: .podcast,
+      durationSeconds: 100, progressSeconds: 0, isFinished: false, addedAt: nil, isDownloaded: false,
+      episodeID: "episode-247", episodeTitle: "247. Why It Will Backfire")
+
+    let shelf = try #require(
+      Self.assembly(absContinue: [numbered, Self.book("book-5", title: "5. The Fifth Book")])
+        .makePublication()?.snapshot.continueListening)
+
+    // The shelf orders by recency, which this test does not set up; compare by title.
+    let subtitles = Dictionary(uniqueKeysWithValues: shelf.map { ($0.title, $0.subtitle) })
+    #expect(subtitles == ["Why It Will Backfire": "Ep 247 · Show A", "5. The Fifth Book": "Author"])
+  }
+
+  @Test("the bookmark's episode row and a latest episode number their show line the same way")
+  func numberedBookmarkAndLatestRows() throws {
+    var assembly = Self.assembly()
+    assembly.bookmark = PlaybackBookmark(
+      serverItemId: "show-a", episodeID: "e247", episodeTitle: "#247 – Why It Will Backfire",
+      showTitle: "Show A", title: "Show A", author: nil, durationSeconds: 100, positionSeconds: 10,
+      isFinished: false)
+    let episode = HomePodcastEpisode(
+      itemID: "show-a", showTitle: "Show A", showAuthor: "Host", episodeID: "e1",
+      title: "12: Plain Words", subtitle: nil,
+      publishedAt: Date(timeIntervalSince1970: 1_700_000_000), durationSeconds: 300)
+    assembly.absLatest = HomeLatestPodcastEpisodesSnapshot(all: [episode], nativePreferred: [episode])
+
+    let snapshot = try #require(assembly.makePublication()?.snapshot)
+
+    #expect(snapshot.continueListening.first?.title == "Why It Will Backfire")
+    #expect(snapshot.continueListening.first?.subtitle == "Ep 247 · Show A")
+    #expect(snapshot.latestEpisodes.first?.title == "Plain Words")
+    #expect(snapshot.latestEpisodes.first?.subtitle == "Ep 12 · Show A")
+  }
+
   @Test("no server identifier reaches the snapshot file")
   func tokensHideServerIdentifiers() throws {
     // Titles that do not repeat the ID, so only an identifier could put it in the file.

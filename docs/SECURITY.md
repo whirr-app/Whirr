@@ -15,7 +15,7 @@ surface; it does not remove the need for sound defaults.
 | A hostile RSS feed, enclosure, or artwork origin | Untrusted XML may attempt entity expansion, oversized documents, or malformed encodings; bounded Foundation `XMLParser` depth/item/string caps (an oversized item `content:encoded` or channel `<language>` is dropped rather than failing the feed; every other oversized retained string fails it, while content the parser never retains, such as unused attribute values, namespace URIs, comments and processing instructions, is ignored rather than checked), transport byte limits, redirect policies, and the cover byte/MIME gate constrain those inputs, lying enclosure metadata, and image payloads |
 | A feed-controlled URL causing an unsafe NP12 server-side fetch or credential disclosure | The accepted NP12 path uses only the stored enclosure and, on new-show creation only, eligible declared artwork of a subscribed, non-credentialed native feed. Both require bounded absolute HTTP(S) values without userinfo; artwork additionally rejects fragments, NULs, localhost, and literal non-public addresses. The app accepts no arbitrary URL/path input, keeps raw URLs below AppModel, and lets only an account-fenced SyncEngine coordinator construct the bounded ABSApi mutation. Feed credentials, ABS tokens, cookies, and custom headers never accompany either server-side fetch. Audiobookshelf's DNS/redirect/egress policy remains an explicit trust boundary; the live v2.35.1/v2.36.0 SCP.0 gate proves direct, redirected, and rebound private artwork targets are blocked on supported versions |
 | Supply-chain risk in dependencies | Minimal pinned dependency set; exact-version pins; review on bump |
-| Data leakage to third parties | Zero analytics/telemetry/crash SDKs; app-owned networking targets the configured ABS server, plus only ADR 0004's bounded RSS destinations when that separate feature is enabled. A publication URL reaches `UIApplication` only after Whirr's explicit scheme allowlist and reader confirmation; all other schemes are refused. The one fixed outbound first-party link is Settings › About › Report a Problem's GitHub issue URL, user-tapped, carrying version strings only |
+| Data leakage to third parties | Zero analytics/telemetry/crash SDKs; app-owned networking targets the configured ABS server, plus only ADR 0004's bounded RSS destinations when that separate feature is enabled. A publication URL reaches `UIApplication` only after Whirr's explicit scheme allowlist and reader confirmation; all other schemes are refused. The one fixed outbound first-party link is Settings › About › Report a Problem's GitHub issue URL, user-tapped, carrying version strings only. The only other traffic is StoreKit's, to Apple, for the optional tips (product list and purchases), which Apple handles; Whirr sends Apple no account or listening data and unlocks nothing from a purchase |
 
 Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, privacy manifests, export-compliance declarations, and third-party attribution remain in scope even for personal distribution.
 
@@ -33,7 +33,7 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
 
 5. Access + refresh tokens in Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (background audio/downloads need post-boot access; `ThisDeviceOnly` keeps them out of iCloud/desktop backups). The add query states `kSecAttrSynchronizable: false` explicitly rather than relying on the platform default; lookup/update/delete queries use `kSecAttrSynchronizableAny`, so rule 8's wipe cannot miss a synchronizable entry left by a migration or an older build. There is no per-item sync/backup knob — the policy is hardcoded in the queries and asserted against them. Tokens are keyed by the account's credential namespace (`account:<clientUUID>`), not by the server URL, so every address of one server shares one token pair; the App's entry points migrate a legacy URL-keyed pair by copy, verify, delete. Proxy headers stay keyed per endpoint URL and are never sent to another address. Proving that a new address is the same server sends the stored access token as a plain bearer to `GET /api/me` through that address only; a token refresh is never performed through a candidate address, so a stranger cannot be handed a fresh pair.
 6. The password itself is never persisted — used once for `POST /login`, then discarded. Single sign-on (OIDC plan OI.1–OI.3) runs the identity provider's page in `ASWebAuthenticationSession`, so Whirr never sees IdP credentials. The PKCE verifier, the client `state`, the authorization `code` and the server's per-attempt cookies (`connect.sid`, `auth_method`) live only in memory inside one `OIDCAttempt`: single use, bound to the server that began it, abandoned on every path that does not complete it, and never logged, persisted, or included in diagnostics (its descriptions are redacted). The attempt's cookie jar is its own; the shared URL sessions keep `httpCookieStorage = nil`. Setup and Watch setup use an ephemeral browser session; same-account recovery shares Safari's, and the same-user check (rule 8a) refuses a different user without mutation.
-7. Tokens never appear in: logs, error messages, URLs (Bearer header only), crash output, or exported diagnostics. A redaction helper in ABSApi formats requests for logging with the auth header stripped — using it is mandatory, enforced by convention + test. `HTTPRequest` itself hand-writes `description`/`debugDescription` so that reflecting *any* request — not just the two wrapper types that remembered to — cannot print the `Authorization` header or the URL. The problem-report bundle Settings › About › Report a Problem writes is an exported diagnostic under this rule: its inputs are the closed-enum diagnostics store, the current process's log for Whirr's subsystem, and locally stored MetricKit payloads, and `ProblemReportRedaction` drops any line naming the account's server address or user id before the file exists. `ProblemReportComposerTests` feeds those terms through every input and asserts the output carries none of them.
+7. Tokens never appear in: logs, error messages, URLs (Bearer header only), crash output, or exported diagnostics. A redaction helper in ABSApi formats requests for logging with the auth header stripped — using it is mandatory, enforced by convention + test. `HTTPRequest` itself hand-writes `description`/`debugDescription` so that reflecting *any* request — not just the two wrapper types that remembered to — cannot print the `Authorization` header or the URL. The problem-report bundle Settings › About › Report a Problem writes is an exported diagnostic under this rule: its inputs are the closed-enum diagnostics store, the current process's log for Whirr's subsystem, and locally stored MetricKit payloads, and `ProblemReportRedaction` drops any line naming the account's server address or user id before the file exists. `ProblemReportComposerTests` feeds those terms through every input and asserts the output carries none of them. Tip purchase errors log only the error's type name, never a product, price or account detail.
 8. Logout and user switching require explicit confirmation, cancel transfers, close or persist
    pending sessions, then wipe Keychain entries, the account-scoped database, downloaded media,
    cover cache, exported diagnostics, and the widget files (rule 21). A server-logout failure is non-blocking only after verified
@@ -120,7 +120,11 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     cap bounds the input and the platform decoder's own depth handling is accepted; only the
     hostile backup file carries a depth pre-scan. B8 is closed and has no separate device
     row.
-14. Database, outbox, and downloaded-file creation must set `completeUntilFirstUserAuthentication`. Tests inspect real resource values for the database and the ad-skip/transcript roots; downloaded-file stores pin only that protection is requested and that a file which cannot be protected is removed fail-closed, because the simulator does not implement Data Protection (owner decision 2026-11-19, audit 2026-11 P0-5). A downloaded file is moved into place before protection is applied, so an interrupted completion briefly holds the platform default class, which is already `completeUntilFirstUserAuthentication`. Re-fetchable downloads and cover caches are excluded from backup, while the small database remains backed up so local progress is not silently lost. On the Watch, account-linked state (the account record, setup receipt, phone catalogue cache, download labels and resume bookmark) is written only through `WatchProtectedFileStore`: protected until first unlock, excluded from backup, and never in `UserDefaults`, whose plist the Watch backs up to the paired iPhone. What stays in `UserDefaults` is deliberate: the random device ID, the pending-progress sequence counter, and the browse sort and filter preferences, whose keys carry the account hash and server library or show IDs but no URL, username or title.
+    Setup's local-network sweep (ARCHITECTURE.md §2, exception 9) admits tighter: each
+    `GET /status` probe through `ABSClient.probeServerStatus` carries a 16 KB body cap and a 1.5 s
+    timeout, so an unknown LAN host cannot hold a probe or return more than 16 KB to it. A typed
+    address keeps the ordinary 15 s and 25 MiB.
+14. Database, outbox, and downloaded-file creation must set `completeUntilFirstUserAuthentication`. Tests inspect real resource values for the database and the ad-skip/transcript roots; downloaded-file stores pin only that protection is requested and that a file which cannot be protected is removed fail-closed, because the simulator does not implement Data Protection (owner decision 2026-11-19, audit 2026-11 P0-5). A downloaded file is moved into place before protection is applied, so an interrupted completion briefly holds the platform default class, which is already `completeUntilFirstUserAuthentication`. Re-fetchable downloads and cover caches are excluded from backup, while the small database remains backed up so local progress is not silently lost. Its progress rows' `lastListenedAt` and `lastReadAt` (pick-up offer) are device-only recency in that backed-up database, never uploaded, synced through iCloud, logged or exported; so is `readingAnchorJSON` (listen offer), the first block on screen as a CSS selector, cleared wherever the reading position is. The anchor's CFI is the exception: element indexes only, no ids or text, it is uploaded as the position's `ebookLocation` and is never logged, traced or exported. The block's text, returned by the page script for the CFI's round trip and read from the resource to resolve another client's CFI, is held in memory for that one check and never stored. On the Watch, account-linked state (the account record, setup receipt, phone catalogue cache, download labels and resume bookmark) is written only through `WatchProtectedFileStore`: protected until first unlock, excluded from backup, and never in `UserDefaults`, whose plist the Watch backs up to the paired iPhone. What stays in `UserDefaults` is deliberate: the random device ID, the pending-progress sequence counter, and the browse sort and filter preferences, whose keys carry the account hash and server library or show IDs but no URL, username or title.
 14a. **Watch copies of native-RSS episodes.** [ADR 0020](adr/0020-watch-fetches-rss-episodes-and-reports-status.md)
     supersedes [ADR 0019](adr/0019-watch-offline-rss-episodes.md) in part. The Watch downloads the
     enclosure itself, in its own background `URLSession`, from the URL the iPhone's offer names; the
@@ -257,9 +261,11 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     and the device fetches only from feeds the user followed. The private-address refusal applies
     to NP12's server-side artwork fetch only, where the server, not the device, would make the
     request. Feed and enclosure redirects to targets carrying userinfo are rejected.
-18. RSS artwork is limited to show artwork explicitly declared by a followed feed and thumbnails
-    returned by iTunes directory search. HTML/page scraping, description images, arbitrary episode
-    links, and unrelated third-party artwork are prohibited. Its source-specific two-request pool,
+18. RSS artwork is limited to show artwork explicitly declared by a followed feed, an episode's
+    own item-level `<itunes:image>`, and thumbnails returned by iTunes directory search. Episode
+    images are fetched when drawn or in a bounded warm of Latest's newest 30 episodes; a private
+    feed's credentials attach only on that feed's exact origin. HTML/page scraping, description
+    images, links found in show notes, and unrelated third-party artwork are prohibited. Its source-specific two-request pool,
     cache, identity namespace, credentials, reachability, and outage state are isolated from ABS
     artwork. Responses pass the existing 20 MiB cover byte/body cap and image-MIME admission before
     caching or decoding.
@@ -314,6 +320,21 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     the listener and held in memory only, for the loaded book: it is never written to either root
     or anywhere else, logged, put in diagnostics, exported or synced
     (Look Back plan §4.8).
+    Pick-up in the ebook (Read from here, Listen from here) follows the same rule for everything it
+    holds: the transcribed windows, which for Listen from here may come from a book loaded paused
+    only to probe it; the renderer's copy of the book's text, its element ids and locators; and the
+    `pickup` highlight. All are held in memory while the reader is open and dropped when it closes;
+    none is written to disk, logged, put in diagnostics or `DeviceTraceLog`, exported or synced
+    (pick-up-in-ebook plan §4.5). Play's listen offer, on item detail and on every other Play that
+    asks (the players, Home, collections, Up Next, the item menu and CarPlay; format offers plan
+    §3.4), reads the same text from the
+    downloaded file with its own extractor (`EPUBTextReading`) and holds it, with its transcribed
+    windows, for that one run only, under the same rule (listen offer plan §4.8).
+    Read Along follows the same rule for the windows it transcribes ahead of the playhead, its
+    timeline of where each window landed, the renderer's sentence table and sentence locators, and
+    the `readalong` highlight: held in memory while the reader is open and dropped when it closes,
+    never written, logged, traced, exported or synced. Its one log line per burst carries only
+    seconds of audio, recognition and wait (read-along plan §4.8, §5.2).
     Ad skip reads a listener transcript for two purposes, host-read sponsor spots and the
     listener's own ad marks, and only a complete one of the file as it is now
     (`CompleteEpisodeTranscriptReading`). It reads the words in memory and keeps what it keeps for
@@ -351,3 +372,35 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     deletes it with the covers and token map. Edit Widget offers lists from that file only, so
     choosing one reads nothing else. A list row's play button starts the list's run through the
     app's own playback, exactly as Play on the list's screen does.
+22. **Sleep rewind's sleep data stays in memory; its listening trace stays on the device.**
+    HealthKit access is read-only `sleepAnalysis`, requested only when the listener turns on
+    Settings → Playback → Rewind to When I Fell Asleep. Sleep intervals are read into memory for
+    one resolve, or for Settings' check that the last seven days hold any sleep, of which only
+    the yes or no is kept, in memory, for that screen. Then they are dropped: they are never
+    persisted, logged, placed in diagnostics or the DEBUG-only `DeviceTraceLog`, or sent
+    anywhere, and no sleep time or onset is written either.
+    The `listeningTrace` table (book position against clock time) is recorded only while the
+    setting is on, kept 72 hours, account-owned so it cascades with account and item removal, and
+    cleared when the setting goes off. It is excluded from the podcast backup, iCloud and
+    diagnostics, but it is in the database, so it **is included in iOS device backups** like the
+    rest of it (rule 14, sleep-rewind plan SR-OD10). The setting and its pending candidate are in
+    `UserDefaults`, device-only and outside the iCloud allowlist (rule 16).
+    The sleep rewind sheet's transcript (Where You Drifted Off: the words around the onset, read
+    from the downloaded book by Look Back's on-device transcriber) is held in memory until the
+    offer ends and its sheet is closed. It is never written to disk, logged, placed in diagnostics
+    or `DeviceTraceLog`, exported or synced, and is transcribed only while the phone is unlocked
+    and the player is open on that book.
+23. **Native listening history stays on the device.** Listening to podcasts followed in Whirr
+    is recorded in the `nativeListeningDay` table: seconds per device calendar day per show, keyed
+    by the feed fingerprint (a SHA-256 of the normalised feed address, so no feed address or
+    private-feed key is stored), with the show's title and author at the latest credit. It is
+    device-owned: no foreign key to `account`, so it survives explicit logout and account
+    replacement (native listening plan, NLS-OD8 (a)), and no foreign key to `rssFeed`, so it
+    survives unfollowing. It is never logged, placed in diagnostics, problem reports or
+    `DeviceTraceLog`, synced to CloudKit, or sent to Audiobookshelf. It is in the database, so it
+    **is included in iOS device backups** (rule 14). It is also written to the podcast backup
+    file as its optional `listeningHistory` section, with the same fields: fingerprint, day,
+    seconds, last credit time, title and author. That file is the one the listener exports or that
+    automatic backup writes to the folder they chose; restoring it keeps the larger figure per show
+    per day. Settings → Podcasts → Podcast Data → Clear Podcast Listening History deletes every
+    row but does not touch backup files.

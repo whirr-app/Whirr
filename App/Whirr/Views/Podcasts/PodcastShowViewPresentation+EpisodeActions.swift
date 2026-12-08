@@ -66,7 +66,7 @@ nonisolated extension PodcastShowViewPresentation {
         id: PodcastEpisodeViewAction.playPause.rawValue, label: MediaActionCopy.play.title,
         hint: "Starts playing this episode.", systemImage: MediaActionCopy.play.systemImage)
     // `.openShow` is the show itself; the rest are book entries (`BookMenuPresentation`).
-    case .openShow, .read, .moreFrom, .sendToEreader, .viewDetails:
+    case .openShow, .read, .moreFrom, .sendToEreader, .viewDetails, .resetReadingProgress:
       nil
     case .saveForLater:
       MediaContextAction(
@@ -242,7 +242,8 @@ nonisolated extension PodcastShowViewPresentation {
     // The saved pair and the Watch pair stay off the swipe edges in v1.
     case .openShow, .moreFromCreator, .saveForLater, .removeFromSaved,
       .removeFromContinueListening, .saveToServer, .removeFromServer, .transcript,
-      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails:
+      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails,
+      .resetReadingProgress:
       nil
     }
   }
@@ -258,7 +259,8 @@ nonisolated extension PodcastShowViewPresentation {
     case .resetProgress: .reset
     case .openShow, .moreFromCreator, .saveForLater, .removeFromSaved,
       .removeFromContinueListening, .saveToServer, .removeFromServer, .transcript,
-      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails:
+      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails,
+      .resetReadingProgress:
       nil
     }
   }

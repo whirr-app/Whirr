@@ -37,17 +37,29 @@ public struct DownloadedItemTotals: Sendable, Equatable, Identifiable {
   /// storage screen call the bytes reclaimable although the episode is hidden. `0` for audiobooks
   /// and shows with no tombstoned episode.
   public let tombstonedEpisodeBytes: Int64
+  /// The share of `totalBytes` (not additional to it) held by rows that have not completed: the
+  /// partial files of transfers in flight, paused or failed. A screen that names an item by its
+  /// finished media must not size it with these, or a book whose eBook is done and audio is
+  /// halfway reads as an eBook of the audio's size.
+  public let unfinishedBytes: Int64
+
+  /// The bytes of the item's completed downloads alone.
+  public var completedBytes: Int64 { totalBytes - unfinishedBytes }
 
   /// Source-compatible initializer for ABS callers.
-  public init(itemId: String, title: String, totalBytes: Int64, tombstonedEpisodeBytes: Int64 = 0) {
+  public init(
+    itemId: String, title: String, totalBytes: Int64, tombstonedEpisodeBytes: Int64 = 0,
+    unfinishedBytes: Int64 = 0
+  ) {
     self.init(
       itemId: itemId, title: title, totalBytes: totalBytes,
-      tombstonedEpisodeBytes: tombstonedEpisodeBytes, author: nil, source: .abs)
+      tombstonedEpisodeBytes: tombstonedEpisodeBytes, unfinishedBytes: unfinishedBytes,
+      author: nil, source: .abs)
   }
 
   public init(
     itemId: String, title: String, totalBytes: Int64, tombstonedEpisodeBytes: Int64 = 0,
-    author: String?, source: DownloadedItemSource
+    unfinishedBytes: Int64 = 0, author: String?, source: DownloadedItemSource
   ) {
     self.itemId = itemId
     self.title = title
@@ -55,6 +67,7 @@ public struct DownloadedItemTotals: Sendable, Equatable, Identifiable {
     self.source = source
     self.totalBytes = totalBytes
     self.tombstonedEpisodeBytes = tombstonedEpisodeBytes
+    self.unfinishedBytes = unfinishedBytes
   }
 }
 
@@ -223,9 +236,11 @@ public struct StorageAccounting: Sendable {
       .compactMap { item in
         guard let rowId = item.id, let rows = byItemRowId[rowId] else { return nil }
         let tombstonedRows = rows.filter { $0.id.map(tombstonedIds.contains) ?? false }
+        let unfinishedRows = rows.filter { $0.state != .completed }
         return DownloadedItemTotals(
           itemId: item.serverItemId, title: item.title, totalBytes: totals(rows: rows).totalBytes,
-          tombstonedEpisodeBytes: totals(rows: tombstonedRows).totalBytes)
+          tombstonedEpisodeBytes: totals(rows: tombstonedRows).totalBytes,
+          unfinishedBytes: totals(rows: unfinishedRows).totalBytes)
       }
 
     let rss = try Row.fetchAll(
@@ -235,20 +250,26 @@ public struct StorageAccounting: Sendable {
                SUM(CASE WHEN download.state != ? THEN download.actualBytes ELSE 0 END) AS totalBytes,
                SUM(CASE WHEN download.state != ? AND episode.retained = 1
                               AND episode.lastSeenGeneration < feed.refreshGeneration
-                        THEN download.actualBytes ELSE 0 END) AS tombstonedBytes
+                        THEN download.actualBytes ELSE 0 END) AS tombstonedBytes,
+               SUM(CASE WHEN download.state NOT IN (?, ?) THEN download.actualBytes ELSE 0 END)
+                 AS unfinishedBytes
         FROM rssDownload AS download
         JOIN rssEpisode AS episode ON episode.id = download.episodeId
         JOIN rssFeed AS feed ON feed.id = episode.feedId
         GROUP BY feed.id, feed.title, feed.author
         ORDER BY feed.title COLLATE NOCASE, feed.id
         """,
-      arguments: [DownloadState.deleting.rawValue, DownloadState.deleting.rawValue])
+      arguments: [
+        DownloadState.deleting.rawValue, DownloadState.deleting.rawValue,
+        DownloadState.deleting.rawValue, DownloadState.completed.rawValue,
+      ])
     result.append(
       contentsOf: rss.map { row in
         DownloadedItemTotals(
           itemId: "rss:\(row["feedId"] as Int64)", title: (row["title"] as String?) ?? "",
           totalBytes: row["totalBytes"] as Int64? ?? 0,
           tombstonedEpisodeBytes: row["tombstonedBytes"] as Int64? ?? 0,
+          unfinishedBytes: row["unfinishedBytes"] as Int64? ?? 0,
           author: row["author"], source: .rss)
       })
     // ABS rows come first; RSS follows as its own source section.

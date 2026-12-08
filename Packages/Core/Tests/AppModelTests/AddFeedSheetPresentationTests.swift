@@ -10,14 +10,17 @@ import Testing
     #expect(AddFeedSheetPresentation.idleMessage.contains("name"))
     #expect(AddFeedSheetPresentation.idleMessage.contains("link"))
     let messages = [
-      AddFeedError.invalidAddress, .unreachable, .notAFeed, .alreadyFollowing, .couldNotFollow,
+      AddFeedError.invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .alreadyFollowing,
+      .couldNotFollow,
     ].map(AddFeedSheetPresentation.message)
     #expect(Set(messages).count == messages.count)
     #expect(messages.allSatisfy { $0.contains("RSS") == false })
   }
 
   @Test func directoryFollowFailuresNeverTalkAboutALinkTheUserDidNotPaste() {
-    let failures: [AddFeedError] = [.invalidAddress, .unreachable, .notAFeed, .couldNotFollow]
+    let failures: [AddFeedError] = [
+      .invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .couldNotFollow,
+    ]
     let messages = failures.map(AddFeedSheetPresentation.directoryFollowMessage)
     #expect(messages.allSatisfy { $0.contains("link") == false })
     #expect(messages.allSatisfy { $0.lowercased().hasSuffix("try again.") })
@@ -43,6 +46,15 @@ import Testing
   @Test func episodeCountPluralizes() {
     #expect(AddFeedSheetPresentation.episodeCountText(1) == "1 episode")
     #expect(AddFeedSheetPresentation.episodeCountText(2) == "2 episodes")
+  }
+
+  @Test func directoryMetadataJoinsGenreAndCount() {
+    #expect(
+      AddFeedSheetPresentation.directoryMetadataText(genre: "History", episodeCount: 1)
+        == "History · 1 episode")
+    #expect(AddFeedSheetPresentation.directoryMetadataText(genre: nil, episodeCount: 2) == "2 episodes")
+    #expect(AddFeedSheetPresentation.directoryMetadataText(genre: "History", episodeCount: nil) == "History")
+    #expect(AddFeedSheetPresentation.directoryMetadataText(genre: nil, episodeCount: nil) == nil)
   }
 
   @Test func embeddedCredentialNoticeNamesBothSafetyActions() {

@@ -133,8 +133,9 @@ import Testing
       id: "episode-1", episodeID: "ep-1",
       timeline: PlaybackTimeline(tracks: [PlaybackTrack(index: 0, duration: 100)]),
       chapters: PlaybackChapterMap(chapters: [
-        PlaybackChapter(id: "c1", title: "One", start: 0, end: 40),
-        PlaybackChapter(id: "c2", title: "Two", start: 40, end: 100),
+        // Over a minute left when the timer is set, so End of Chapter counts this chapter.
+        PlaybackChapter(id: "c1", title: "One", start: 0, end: 90),
+        PlaybackChapter(id: "c2", title: "Two", start: 90, end: 100),
       ]))
     var reducer = Self.playingReducer(item: item)
     _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 20), now: 20)

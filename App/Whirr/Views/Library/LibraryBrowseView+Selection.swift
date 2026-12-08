@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Persistence
 import SwiftUI
 
@@ -118,6 +119,10 @@ extension LibraryBrowseRootView {
       },
       dismissError: actions.dismissActionError,
       batch: { await actions.performBatch(action.batchAction, on: $0, playback: playback).succeeded },
-      exitEditMode: { withAnimation { selectionEntry.editMode = .inactive } })
+      exitEditMode: {
+        withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) {
+          selectionEntry.editMode = .inactive
+        }
+      })
   }
 }

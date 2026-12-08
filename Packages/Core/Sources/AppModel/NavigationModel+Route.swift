@@ -47,6 +47,9 @@ extension NavigationModel {
     /// The Settings > Podcasts destination: the account's global device-side auto-download
     /// defaults and the ordered show-override list. Belongs to the `.settings` stack.
     case podcastSettings
+    /// The Settings > Playback destination. Belongs to the `.settings` stack; the Look Back tip's
+    /// Set Up action opens it, where sleep rewind is turned on.
+    case playbackSettings
     /// One show's tri-state auto-download/keep-latest/delete-after-played overrides, plus its
     /// read-only server diagnostic. Reached from the Podcast Settings show list and the show's
     /// overflow menu, both on the `.settings` stack, so a deep link installs
@@ -88,6 +91,7 @@ extension NavigationModel {
     static let libraryAuthorPrefix = "library-author"
     static let librarySeriesPrefix = "library-series"
     static let podcastSettingsToken = "podcast-settings"
+    static let playbackSettingsToken = "playback-settings"
     static let podcastShowSettingsPrefix = "podcast-show-settings"
     static let libraryCollectionPrefix = "library-list"
     static let smartListsToken = "smart-lists"
@@ -136,6 +140,8 @@ extension NavigationModel {
         return [Self.narratorPrefix, escaped]
       case .podcastSettings:
         return [Self.podcastSettingsToken]
+      case .playbackSettings:
+        return [Self.playbackSettingsToken]
       case .podcastShowSettings(let itemID, _):
         let escaped = itemID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? itemID
         return [Self.podcastShowSettingsPrefix, escaped]
@@ -166,6 +172,7 @@ extension NavigationModel {
       case seriesName(String)
       case narrator(String)
       case podcastSettings
+      case playbackSettings
       case podcastShowSettings(String)
       case libraryCollection(LibraryCollectionListKind, String, String)
       case smartLists
@@ -200,6 +207,8 @@ extension NavigationModel {
         .narrator(name)
       case .podcastSettings:
         .podcastSettings
+      case .playbackSettings:
+        .playbackSettings
       case .podcastShowSettings(let itemID, _):
         .podcastShowSettings(itemID)
       case .libraryCollection(let kind, let serverID, let libraryID):

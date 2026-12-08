@@ -12,4 +12,17 @@ public enum ReaderChromeMotion {
   public static func animation(reduceMotion: Bool) -> Animation? {
     reduceMotion ? nil : .smooth(duration: duration)
   }
+
+  /// The footer and scrub readouts' digit roll. Short, so a scrub's readout keeps up with the
+  /// thumb rather than trailing it.
+  public static let readoutDuration: Double = 0.15
+
+  public static func readoutAnimation(reduceMotion: Bool) -> Animation? {
+    reduceMotion ? nil : .easeOut(duration: readoutDuration)
+  }
+
+  /// The roll is vertical travel, so Reduce Motion swaps the digits in place.
+  public static func readoutTransition(reduceMotion: Bool) -> ContentTransition {
+    reduceMotion ? .identity : .numericText()
+  }
 }

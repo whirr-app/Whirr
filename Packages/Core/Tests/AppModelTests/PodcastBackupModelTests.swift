@@ -208,4 +208,134 @@ import Testing
         == "Nothing needed restoring.")
     #expect(PodcastBackupPresentation.smartListsLine(.init()) == nil)
   }
+
+  // MARK: - Listening history
+
+  @Test func listeningHistoryRoundTripsThroughTheExporterAndRestoreModel() async throws {
+    actor Notices {
+      var count = 0
+      func note() { count += 1 }
+    }
+    let source = try AppDatabase.inMemory()
+    let fingerprint = try #require(PodcastFeedIdentity.fingerprint("https://example.com/feed"))
+    try await NativeListeningLedgerStore(database: source).merge([
+      Self.listeningDay("2026-11-02", fingerprint, 600),
+      Self.listeningDay("2026-11-03", fingerprint, 300),
+    ])
+    let export = try await NativePodcastBackupExporter(database: source).exportBackup(at: Self.date)
+    #expect(export.listeningDayCount == 2)
+    #expect(export.showCount == 0 && export.isEmpty == false, "history alone is worth backing up")
+
+    let target = try AppDatabase.inMemory()
+    let notices = Notices()
+    let model = PodcastBackupRestoreModel(
+      service: NativePodcastBackupRestoreService(database: target, now: { Self.date }), sync: nil,
+      listeningHistoryRestored: { await notices.note() }, refreshFeeds: { _ in })
+    await model.read(export.data)
+    #expect(model.listeningDaysPending == 2)
+    await model.confirm()
+    #expect(model.listeningOutcome == NativeListeningMergeOutcome(daysAdded: 2, calendarDays: 2))
+    #expect(model.listeningFailed == false)
+    #expect(await notices.count == 1)
+    let restored = try await NativeListeningLedgerStore(database: target).totals(calendar: .current)
+    #expect(restored.totalSeconds == 900)
+    guard case .finished(let native) = model.phase else {
+      Issue.record("expected finished")
+      return
+    }
+    #expect(
+      PodcastBackupPresentation.finishedMessage(native, listening: model.listeningOutcome)
+        == "Added podcast listening from 2 days.")
+
+    // Restoring again changes nothing and does not refresh the stats.
+    await model.read(export.data)
+    #expect(model.listeningDaysPending == 0)
+    await model.confirm()
+    #expect(model.listeningOutcome == NativeListeningMergeOutcome())
+    #expect(await notices.count == 1)
+  }
+
+  @Test func aFileWithoutListeningHistoryRestoresNone() async throws {
+    let export = try await NativePodcastBackupExporter(database: AppDatabase.inMemory()).exportBackup(at: Self.date)
+    #expect(export.listeningDayCount == 0 && export.isEmpty)
+    let model = PodcastBackupRestoreModel(
+      service: NativePodcastBackupRestoreService(database: try AppDatabase.inMemory()), sync: nil,
+      refreshFeeds: { _ in })
+    await model.read(export.data)
+    await model.confirm()
+    #expect(model.listeningDaysPending == 0 && model.listeningOutcome == nil && model.listeningFailed == false)
+  }
+
+  @Test func aFailedListeningRestoreStillFinishesTheRestore() async throws {
+    actor FailingHistory: PodcastBackupRestoring {
+      func read(_ data: Data) async throws -> PodcastBackupDocument {
+        PodcastBackupDocument(
+          exportedAt: Self.epoch, showCount: 0,
+          contents: NativePodcastBackupContents(
+            globalSettings: NativePodcastSettingsRecord(), showOrderMode: "alphabetical", feeds: [], episodes: [],
+            bookmark: nil, followedGenerations: [:]))
+      }
+      func preview(_ document: PodcastBackupDocument) async throws -> NativePodcastRestoreOutcome { .init() }
+      func restore(_ document: PodcastBackupDocument) async throws -> NativePodcastRestoreOutcome { .init() }
+      func previewListeningHistory(_ document: PodcastBackupDocument) async throws -> Int { 3 }
+      func restoreListeningHistory(_ document: PodcastBackupDocument) async throws -> NativeListeningMergeOutcome? {
+        throw CancellationError()
+      }
+      static let epoch = Date(timeIntervalSince1970: 1)
+    }
+    let model = PodcastBackupRestoreModel(service: FailingHistory(), sync: nil, refreshFeeds: { _ in })
+    await model.read(Data())
+    #expect(model.listeningDaysPending == 3)
+    await model.confirm()
+    #expect(model.phase == .finished(NativePodcastRestoreOutcome()))
+    #expect(model.listeningFailed && model.listeningOutcome == nil)
+  }
+
+  @Test func sheddingDropsLearnedAdsThenTheHistoryAndNeverThePodcastState() throws {
+    var contents = NativePodcastBackupContents(
+      globalSettings: NativePodcastSettingsRecord(), showOrderMode: "alphabetical", feeds: [], episodes: [],
+      bookmark: nil, followedGenerations: [:])
+    contents.learnedAds = [
+      .init(
+        kind: .learned, lastSeen: Self.date, startTime: 10, endTime: 40, hashes: [1, 2, 3], audioPrint: nil,
+        teachers: [], confirmed: false)
+    ]
+    let history = PodcastListeningHistorySnapshot(shows: [])
+    var attempts: [(ads: Bool, history: Bool)] = []
+
+    // Too large until both optional sections are gone.
+    let fits = try NativePodcastBackupExporter.shedding(contents, history) { contents, history in
+      attempts.append((contents.learnedAds.isEmpty == false, history != nil))
+      guard contents.learnedAds.isEmpty, history == nil else { throw PodcastStateSnapshotCodecError.tooLarge }
+      return true
+    }
+    #expect(fits)
+    #expect(attempts.map(\.ads) == [true, false, false])
+    #expect(attempts.map(\.history) == [true, true, false])
+
+    // With no learned ads, the history goes first.
+    attempts = []
+    contents.learnedAds = []
+    _ = try NativePodcastBackupExporter.shedding(contents, history) { _, history in
+      attempts.append((false, history != nil))
+      guard history == nil else { throw PodcastStateSnapshotCodecError.tooLarge }
+      return true
+    }
+    #expect(attempts.map(\.history) == [true, false])
+
+    // Still too large with neither: the error stands.
+    #expect(throws: PodcastStateSnapshotCodecError.tooLarge) {
+      try NativePodcastBackupExporter.shedding(contents, nil) { _, _ -> Bool in
+        throw PodcastStateSnapshotCodecError.tooLarge
+      }
+    }
+  }
+
+  private nonisolated static func listeningDay(_ day: String, _ fingerprint: String, _ seconds: Double)
+    -> NativeListeningBackupDay
+  {
+    NativeListeningBackupDay(
+      dayKey: day, feedFingerprint: fingerprint, seconds: seconds, lastCreditedAt: date, showTitle: "Show",
+      showAuthor: nil)
+  }
 }

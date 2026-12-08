@@ -12,6 +12,16 @@ public final class FakeEPUBRendering: EPUBRendering {
   public private(set) var openRequests: [EPUBOpenRequest] = []
   public private(set) var goToPositions: [ReadingPosition] = []
   public private(set) var goToTotalProgressions: [Double] = []
+  public struct ServerLocationRestore: Equatable, Sendable {
+    public let cfi: String
+    public let totalProgression: Double?
+
+    public init(cfi: String, totalProgression: Double?) {
+      self.cfi = cfi
+      self.totalProgression = totalProgression
+    }
+  }
+  public private(set) var goToServerLocations: [ServerLocationRestore] = []
   public private(set) var goToSearchHitIDs: [String] = []
   public private(set) var turnPageDirections: [ReaderPageDirection] = []
   public private(set) var submittedPreferences: [ReaderPreferences] = []
@@ -19,6 +29,22 @@ public final class FakeEPUBRendering: EPUBRendering {
   public private(set) var cancelSearchCallCount = 0
   public private(set) var closeCallCount = 0
   public private(set) var highlightedSearchHitID: String?
+  public private(set) var textElementReadCount = 0
+  public private(set) var goToTextElementIDs: [String] = []
+  public private(set) var highlightedTextElementIDs: [String] = []
+  /// Read-along: each highlight drawn (nil clears), each bracketed move, and the user-move stream.
+  /// See `FakeEPUBRendering+ReadAlong.swift`.
+  public internal(set) var readAlongHighlights: [String?] = []
+  public internal(set) var goToReadAlongTargets: [String] = []
+  /// The sentences each element splits into; an element left out has none, so read-along falls
+  /// back to the paragraph.
+  public var readAlongSentences: [String: [BookTextSentence]] = [:]
+  /// Targets the fake reports as on screen; every other target is off screen.
+  public var onScreenReadAlongTargets: Set<String> = []
+  /// Overrides `onScreenReadAlongTargets` for the targets it names.
+  public var readAlongVisibility: [String: ReadAlongTargetVisibility] = [:]
+  public var readAlongPageTurns = 0
+  var readAlongMoves: AsyncStream<Void>.Continuation?
 
   /// Makes both `go` overloads never return, so a test can pin that a restore cannot hold the
   /// opened book hostage.
@@ -44,6 +70,17 @@ public final class FakeEPUBRendering: EPUBRendering {
   /// immediately; call `releaseNextSearchHitBatch()` to release each following page.
   public var searchHitBatches: [[ReaderSearchHit]] = []
   public var nextSearchFailure: ReaderSearchFailure?
+  /// What `textElements()` returns while a publication is open.
+  public var bookTextElements: [BookTextElement] = []
+  /// What `firstVisibleTextElement()` returns.
+  public var firstVisibleText: BookTextLocation?
+  /// The reading anchors taken, answered for the position each was taken with.
+  public var readingAnchors: [ReadingAnchor] = []
+  /// How long `readingAnchor(for:)` takes, as a pending anchor task would.
+  public var readingAnchorDelay: Duration?
+  /// When true, `textElements()` waits until `releaseTextElements()`.
+  public var holdsTextElements = false
+  private var textElementWaiters: [CheckedContinuation<Void, Never>] = []
 
   public private(set) var positionUpdates: AsyncStream<ReadingPosition>
 
@@ -128,6 +165,12 @@ public final class FakeEPUBRendering: EPUBRendering {
     try await Self.hangIfNeeded(hangsOnRestore)
   }
 
+  public func go(toServerLocation cfi: String, totalProgression: Double?) async throws {
+    goToServerLocations.append(ServerLocationRestore(cfi: cfi, totalProgression: totalProgression))
+    try failNavigationIfScripted()
+    try await Self.hangIfNeeded(hangsOnRestore)
+  }
+
   public func search(query: String) -> AsyncThrowingStream<[ReaderSearchHit], any Error> {
     cancelSearchState()
     searchedQueries.append(query)
@@ -201,6 +244,42 @@ public final class FakeEPUBRendering: EPUBRendering {
       throw ReaderSearchFailure.reading
     }
     goToSearchHitIDs.append(id)
+  }
+
+  public func textElements() async -> [BookTextElement] {
+    textElementReadCount += 1
+    if holdsTextElements {
+      await withCheckedContinuation { textElementWaiters.append($0) }
+    }
+    return lifecycleState == .publicationOpen ? bookTextElements : []
+  }
+
+  /// Test-only: lets held `textElements()` calls return.
+  public func releaseTextElements() {
+    holdsTextElements = false
+    let waiters = textElementWaiters
+    textElementWaiters.removeAll()
+    for waiter in waiters { waiter.resume() }
+  }
+
+  public func firstVisibleTextElement() async -> BookTextLocation? {
+    firstVisibleText
+  }
+
+  public func readingAnchor(for position: ReadingPosition) async -> ReadingAnchor? {
+    if let readingAnchorDelay { try? await Task.sleep(for: readingAnchorDelay) }
+    return readingAnchors.last { $0.position == position }
+  }
+
+  public func go(toTextElement id: String) async throws {
+    guard bookTextElements.contains(where: { $0.id == id }) else {
+      throw ReaderSearchFailure.reading
+    }
+    goToTextElementIDs.append(id)
+  }
+
+  public func highlightTextElements(ids: [String]) async {
+    highlightedTextElementIDs = ids
   }
 
   /// The shape of a Readium navigator whose web view never reports the navigation as finished: the

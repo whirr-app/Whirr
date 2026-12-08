@@ -8,6 +8,4 @@ nonisolated enum VoiceBoostCopy {
   static let settingsHeader = "Audio"
   /// One sentence, naming no device: the same app runs on iPad.
   static let footer = "Makes voices clearer and evens out loud and quiet passages."
-  /// The Settings footer, where the toggle is the default for every show.
-  static let settingsFooter = footer + " Shows can have their own setting."
 }

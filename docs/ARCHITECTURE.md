@@ -53,7 +53,7 @@ with package edges:
 | `ReaderCore` | CoreSupport | Foundation |
 | `AppModel` | CoreSupport, Persistence, SyncEngine, PlayerCore, ReaderCore, PodcastFeeds, AdSkip | Foundation, Observation, CryptoKit, Synchronization |
 | `DesignSystem` | — | SwiftUI plus platform UI/graphics modules; consumed by App only |
-| `AdSkip` | — | Foundation; the pure podcast ad-skip pipeline (D43); its package consumers are AppModel's `AdSkipCoordinator`, `EpisodeTranscriptCoordinator` and `LookBackCoordinator`, which share one recogniser through `TranscriberGate`, and the App implements its adapter protocols |
+| `AdSkip` | — | Foundation; the pure podcast ad-skip pipeline (D43); its package consumers are AppModel's `AdSkipCoordinator`, `EpisodeTranscriptCoordinator`, `LookBackCoordinator`, `PickUpCoordinator` and `ReadAlongCoordinator`, which share one recogniser through `TranscriberGate`, and the App implements its adapter protocols |
 | `TestSupport` | ABSApi, Persistence, SyncEngine, PlayerCore, ReaderCore, AppModel, GRDB (test-only) | Foundation |
 
 `PodcastFeeds` owns the bounded RSS/Atom feed transport, parsing, episode identity, and OPML
@@ -74,8 +74,9 @@ The boundaries are deliberate:
   `SyncEngine`.
 - Screens bind to `AppModel` and persisted projections. Business and sync decisions do not live in
   SwiftUI views. App-only presentation policy may have focused tests in `WhirrTests`.
-- AVFoundation, background `URLSession`, Readium, and non-UI UIKit lifecycle work stay behind
-  protocols/adapters in the app target. DesignSystem may use platform UI/graphics modules; ABSApi
+- AVFoundation, background `URLSession`, Readium, HealthKit, and non-UI UIKit lifecycle work stay
+  behind protocols/adapters in the app target. HealthKit is read-only `sleepAnalysis` for sleep
+  rewind, imported only by `HealthKitSleepDataReader` behind AppModel's `SleepDataReading`. DesignSystem may use platform UI/graphics modules; ABSApi
   has the guarded Keychain/Security exception.
 - Production targets never import `TestSupport`.
 
@@ -191,7 +192,7 @@ default) and for the Watch; an App source scan keeps the phone's account-lifetim
 bound factory. `OutboxDrainRequester` and `SyncEngine`'s refresh return before any row write when
 the current account is not their client's bound account (D48).
 
-Eight narrowly scoped exceptions do not create alternate sync paths:
+Nine narrowly scoped exceptions do not create alternate sync paths:
 
 1. `CoverImageClient` performs cover GETs only, with coalescing, a file-backed cache
    (`CoverFileStore`), and a six-request cap.
@@ -206,8 +207,11 @@ Eight narrowly scoped exceptions do not create alternate sync paths:
 6. `PodcastFeeds` performs direct feed-origin GETs under ADR 0004 through its own four-request gate,
    coalescing, byte cap, redacting logger, backoff, validator, and redirect policies. It never
    receives ABS credentials and does not report feed-origin reachability as ABS reachability.
-7. RSS artwork performs only ADR-0004-authorized show-artwork and directory-thumbnail GETs through
-   a source-specific two-request pool. Its cache, identity, request slots, credential routing,
+7. RSS artwork performs only ADR-0004-authorized show-artwork, episode-artwork and
+   directory-thumbnail GETs through a source-specific two-request pool. Its one background warm
+   (`FollowedShowArtworkWarmPass`) takes at most one of the two requests, runs only in the
+   foreground on an unmetered network with native subscriptions on, and covers followed shows'
+   covers and the own images of Latest's newest 30 episodes. Its cache, identity, request slots, credential routing,
    reachability, and outage state are isolated from `CoverImageClient`'s ABS namespace.
 8. The accepted NP12 native-episode server-save path is a bounded mutation exception, not a second
    RSS transport. AppModel supplies only an opaque feed/episode identity and destination choice.
@@ -220,6 +224,14 @@ Eight narrowly scoped exceptions do not create alternate sync paths:
    of [ADR 0017](adr/0017-edit-server-podcast-automation-settings.md) is a second, separate
    exception: one closed four-field `PATCH /api/items/:id/media`, sent by an account-checked
    `SyncEngine` service rather than this coordinator.
+9. Setup's **Find on my network** (`SyncEngine.LocalServerScanner`) sweeps the device's own /24
+   on one user-chosen port, only when the user taps the link. It sends `GET /status` alone, over
+   `http`, through `ABSClient.probeServerStatus(timeout:maximumResponseBytes:)` on one unbound
+   client per host with an empty token store and no custom-header store: no credential or proxy
+   header can be attached. At most 32 probes are in flight, each with a 1.5 s timeout and a 16 KB
+   body cap; Stop or dismissal cancels new probes. It follows no redirect, stores nothing, logs only
+   a count, and a chosen result re-enters setup as a typed address would. The Wi-Fi address reader
+   and reverse lookup are App adapters behind AppModel protocols.
 
 The five managed request/task pools are independent: foreground API 4, ABS covers 6, downloads 2,
 RSS feeds 4, and RSS artwork 2. Their deliberate aggregate slot limit is 18 while the RSS feature
@@ -343,7 +355,10 @@ mix mid-play.
 
 Readium Swift Toolkit is linked in the App target behind the app-owned renderer boundary. It opens
 validated local EPUB files; `ReaderCore` owns Whirr's `ReadingPosition`, `ReaderPreferences`, table
-of contents values, and debounced/durable position logic.
+of contents values, and debounced/durable position logic. Item detail reads a downloaded book
+without the renderer through two boundaries of its own, each opening its own copy of the
+publication so it can never close the reader's: `EPUBTableOfContentsReading` for the Contents tab
+and `EPUBTextReading` for the listen offer's text (listen offer plan §4.4).
 
 The pinned Readium 3.11.0 archive path is `AssetRetriever` → `DefaultArchiveOpener` →
 `ZIPArchiveOpener` (Minizip first, ZIPFoundation fallback) → `ContainerAsset`. It enumerates entries
@@ -364,10 +379,15 @@ the depth bound making the flatten's recursion finite, where publication nesting
 The admission limit values remain provisional until calibrated against a real library.
 
 The serialized app-owned `ReadingPosition` is the local source of truth; the App maps Readium's
-locator into that bounded value. Current cross-device sync and restore are fraction-only through
-normalized `ebookProgress`: Readium supplies a partial CFI, Whirr's complete-CFI gate drops it, and
-inbound stored CFI is not used for restore. Exact CFI sync remains unimplemented. Readium types,
-WebKit/UIKit details, and locator text context do not cross into Core persistence.
+locator into that bounded value, which stays CFI-free. Cross-device sync carries the normalized
+`ebookProgress` and, when one round-trips, an `ebookLocation` CFI naming the first block on screen
+(D59). Inbound, a server CFI restores only when the row has no local position: the App resolves it
+against the package's own spine and the resource's XML, matches the element by text against the
+Content API, and checks it against the row's fraction, falling back to that fraction. Outbound,
+the reading anchor carries an index-only CFI kept only when an HTML re-parse of the page reaches
+the same tags and the resolver maps it back to the same block; the emitter waits at most a second
+for it. Readium types, WebKit/UIKit details, and locator text context do not cross into Core
+persistence.
 
 ## 6. UI architecture
 
@@ -504,7 +524,7 @@ before resolving a bare `D<n>` found in a source comment.
 | D40 | 2026-08-02 (recorded 2026-08-19) | Retain the custom playback scrubber rather than adopting `Slider` | Its engage threshold, speed-varying precision, and grab feedback are intentional behaviour, and its adjustable accessibility action is the deliberate VoiceOver affordance |
 | D41 | 2026-09-06 | One account, several server addresses | Token and account-fence identity move from the server URL to a credential namespace so LAN, tailnet, and public addresses of one server stay one account with its downloads and progress; a new address is proved by the stored token against `/api/me`, never by its URL; selection is concurrent with a two-second preference window and never switches mid-playback or mid-transfer |
 | D42 | 2026-09-10 | Let the engine's observed extent grow a declared duration that under-ran it, and let only the skip intent finish an item by running past its end | Podcast feed and ABS manifest durations are routinely derived from a stale MP3 header that predates a dynamically inserted advert, so the audio outruns the number. The timeline clamped every reported position to the declared end, freezing the playhead at "0:00 remaining" over audible audio and landing a skip forward back on the advert's first frame. Correction is grow-only and single-track. Completion is carried by an explicit `PlayerIntent.skip(by:)` rather than inferred from a seek's magnitude: `PlaybackModel.play` resumes by seeking to a stored position, and such a position can legitimately sit past a declared duration that under-ran — routed as a skip it would finish the episode the listener asked to resume. The over-running position is sent to `/sync` unclamped: the server marks progress finished when `duration - currentTime` falls below its per-library `markAsFinishedTimeRemaining` (default 10s), which already fired at the declared end before this change, and its stored `progress` is clamped to 1 — so clamping the wire value would preserve the early finish while discarding the only correct position |
-| D43 | 2026-10-06 | Add `AdSkip`, a dependency-free target for the pure podcast ad-skip pipeline | The frozen repetition, arbiter and learned-store rules must reproduce the off-repo harness exactly, so they live in a Foundation-only target testable on macOS and importable by the harness's parity run. It owns no records and no I/O: Persistence keeps the rows without importing it, the App supplies transcription, silence detection and scoring through its protocols, and AppModel's coordinator is its only package consumer (private plan `podcast-ad-skip-plan.md`, OD1). Amended 2026-11-15: `EpisodeTranscriptCoordinator`, the listener's transcript, is a second AppModel consumer, and `TranscriberGate` gives the two one recogniser at a time (transcript plan §4). Amended 2026-11-17: `LookBackCoordinator`, an audiobook's last minutes as text, is a third, served first at the gate; it holds the gate for a whole run and asks a running transcript to yield (Look Back plan §4.4) |
+| D43 | 2026-10-06 | Add `AdSkip`, a dependency-free target for the pure podcast ad-skip pipeline | The frozen repetition, arbiter and learned-store rules must reproduce the off-repo harness exactly, so they live in a Foundation-only target testable on macOS and importable by the harness's parity run. It owns no records and no I/O: Persistence keeps the rows without importing it, the App supplies transcription, silence detection and scoring through its protocols, and AppModel's coordinator is its only package consumer (private plan `podcast-ad-skip-plan.md`, OD1). Amended 2026-11-15: `EpisodeTranscriptCoordinator`, the listener's transcript, is a second AppModel consumer, and `TranscriberGate` gives the two one recogniser at a time (transcript plan §4). Amended 2026-11-17: `LookBackCoordinator`, an audiobook's last minutes as text, is a third, served first at the gate; it holds the gate for a whole run and asks a running transcript to yield (Look Back plan §4.4). Amended 2026-11-28: `PickUpCoordinator`, the reader's Read from here and Listen from here, is a fourth; it claims the gate as Look Back, through a session that holds it across every window of one action (pick-up-in-ebook plan §4.3). Amended 2026-12-02: `ReadAlongCoordinator`, the reader following the audio, is a fifth; it ranks after Look Back and ahead of transcripts and ad skip, takes the gate one burst at a time so ad skip runs between bursts, and keeps podcast transcripts yielded, by a counted yield, for as long as it follows (read-along plan §4.6) |
 | D44 | 2026-10-07 | Drive the player's interactive dismissal from an owned `UIViewControllerInteractiveTransitioning`, not `UIPercentDrivenInteractiveTransition` | The percent-driven transition resumes the animator's own curve from wherever the finger lets go, so the page changed speed on release. `PlayerInteractiveDismissal` scrubs the same interruptible animator linearly and continues it with a critically damped spring whose initial velocity is the finger's (`PlayerDismissalPolicy.releaseVelocity`). The non-interactive slide moved from a duration-fitted spring to an eased cubic over `slideDuration`, and the page is rasterised for the duration of any transition because the in-motion corner mask otherwise forces an offscreen pass per frame. D39's gesture arbitration is unchanged |
 | D45 | 2026-10-08 | Let a sponsor phrase move a kept ad range's start, gated by the phrase and a 90 s cap as well as the arbiter | The sponsor's name is the word the transcriber spells least consistently, so no shingle matches it and a matched range starts after the lead-in. `SponsorPhraseStart` (in `AdSkip`, applied by the coordinator after learning, like `PlaybackEdges`) moves the start back to a strict-form phrase ("this episode is brought to you by", "a word from our sponsors") at most 90 s before the range. It never creates a range, never moves an end, and is not learned. The extended range must still pass the arbiter, but programme bridges score up to 0.13 on the tuning roots, so the phrase form and the cap are a deliberate second gate rather than the arbiter being the single one (private plan `podcast-ad-skip-lead-in-plan.md` §4.3) |
 | D46 | 2026-10-29 | Let a sponsor phrase straight after a recurring break sting create a playback-only range with no arbiter veto | A sponsored segment can be a one-off read several minutes long, so it matches nothing and opens beyond `SponsorPhraseStart`'s 90 s cap. The arbiter scores such a segment's body as programme, and the body is never transcribed. `StingSegment` (in `AdSkip`, applied by the coordinator after learning) skips from a short recurring run to the next kept range or sting when a strict-form phrase starts within 2 s of the run's end, and drops a segment with no end within 360 s. The gate is the sting and the phrase together, plus the cap. The range is never learned, and Undo tombstones it (private plan `podcast-ad-skip-sting-segment-plan.md`, SS-OD3) |
@@ -519,3 +539,5 @@ before resolving a bare `D<n>` found in a source comment.
 | D55 | 2026-11-17 | Now Playing on the Watch shows whichever device listened last when neither is playing | R24 showed the phone whenever it reported a paused title, so pausing on the Watch switched the screen to the phone's older position. The phone now publishes its own last listen to its loaded title on that row (an optional `lastListenedAt`, stamped only by progress events that carry listening, in memory), and the Watch weighs it against its own: a playing device still wins, then the later listen, with a phone that sends none counted as older and a tie going to the Watch. Amends R24. Approved by Rhys, 2026-11-17 |
 | D56 | 2026-11-18 | The Watch offers one move to the Watch when the phone is shown, not "Resume on Watch" beside "Move to Watch" | With the phone on screen and a paused Watch title still loaded, both buttons ended with the Watch playing and the phone paused; "Resume" kept the Watch's older position and "Move" took the phone's, which the focus rule makes the newer listen. Only "Move to Watch" remains (or "Play on Watch" when the phone is unreachable, R27, now also with a Watch title loaded); the Watch-only "Resume" on the player and detail views is unchanged. Amends R24, WPX-OD12. Approved by Rhys, 2026-11-18 |
 | D57 | 2026-11-21 | The iPhone sends Audiobookshelf books and episodes to the Watch as a desired set, and On Apple Watch lists everything the Watch holds | Send to Watch existed only for followed RSS episodes. The phone now publishes a separate `WatchABSSendOffer` (no URL, token or file list) and the Watch plans and downloads with its own sign-in on its existing per-account session, so no new traffic class or credential path. Each ABS download group carries an origin: omission removes only phone-origin groups, a Watch-origin group goes only through the offer's explicit `removals`, and the phone never adopts one. Both ends fence by account stamp; after a sign-in the phone sends nothing until a matching stamped inventory arrives, then re-adopts its phone-origin entries, so signing out and back in removes nothing from the Watch. Phone state is the account-owned `absWatchCopy` table behind one `WatchCopies` front over the RSS and ABS models. Wire stays at version 1 with optional fields only, and capability `absSend` gates sends ([ADR 0021](adr/0021-iphone-sends-audiobookshelf-items-to-the-watch.md); watch-send-all plan, WSA-OD1 to OD14). Approved by Rhys, 2026-11-21 |
+| D58 | 2026-11-26 | Listening to followed podcasts is recorded on the device and merged into the server's stats | The server never hears native RSS playback (ADR 0004), so Stats showed only Audiobookshelf listening. `RSSPlaybackCoordinator` credits each persisted tick's listened amount, clamped to elapsed wall time, to the device-owned `nativeListeningDay` ledger (per device day, per feed fingerprint; no account or feed foreign key). `MergedListeningStatsProvider` in SyncEngine wraps `ListeningStatsCoordinator` behind the existing `ListeningStatsProviding` and returns one merged `ListeningStatsSnapshot`; the merged value is never stored, so the v88 cache keeps only server figures. Native titles carry `Title.Source.native(feedFingerprint:)`. No network request or CloudKit record; the podcast backup file carries it as an optional `listeningHistory` section, restored by keeping the larger figure per show-day (SECURITY.md rule 23; native listening stats plan, NLS-OD1 to OD11). Approved by Rhys, 2026-11-20 |
+| D59 | 2026-11-29 | Sync an exact ebook location as an epub.js-safe CFI of the first block on screen, and restore from another client's CFI; supersedes D6's inbound rule | A fraction lands within a chapter at best, and ABS's web reader and app reopen at their own last CFI however old. Inbound (`ReadiumServerLocationResolver`), the CFI's spine step is read from the OPF (not `readingOrder`, which drops non-linear itemrefs), its element walked in the resource's XML (`XHTMLElementPath`, named entities made numeric first) and matched by text against that resource's Content API elements, never by seek, and placed by a text quote from the CFI's text point when it has one, so Whirr lands on epub.js's first word, not a page back at the block's start; a match too far from the row's fraction (`ServerLocationFreshness`) is stale and the fraction is used. Outbound, `ReadingAnchor.cfi` is `epubcfi(/S/N!/4/…)` with no assertions or text step, at most 255 bytes, kept only when an HTML re-parse reaches the same tags and the resolver maps it back to the on-screen block; `ReaderIntentEmitter` sends it only for an anchor taken at the position written, waiting at most 1,000 ms. `ReadingPosition` keeps no `ebookLocation`; the selector stays device-only (ebook location sync plan, EL-OD1 to OD8; SECURITY.md rule 14) |

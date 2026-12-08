@@ -16,9 +16,8 @@ extension DownloadsView {
   /// Episodes are removed by swipe or on the show screen, so nothing here produces the episode ids
   /// `selectionPlan` still accepts.
   var selectableItems: [HomeItem] {
-    downloadedHomeItems.filter { item in
-      storageModel.rows.contains { $0.itemId == item.serverItemId && !$0.isDeleting }
-    }
+    let removable = Set(storageModel.rows.lazy.filter { !$0.isDeleting }.map(\.itemId))
+    return downloadedHomeItems.filter { removable.contains($0.serverItemId) }
   }
 
   var eligibleSelectionIDs: Set<DownloadsViewPresentation.SelectionID> {
@@ -90,7 +89,7 @@ extension DownloadsView {
       }
       isPerformingSelectionAction = false
       if actionErrorMessage == nil {
-        withAnimation { selectionEditMode = .inactive }
+        withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { selectionEditMode = .inactive }
       } else {
         // Optimistic deleting states can prune a row before its purge fails and restores it.
         selectedDownloadIDs = ids.intersection(eligibleSelectionIDs)

@@ -5,7 +5,7 @@
 /// spends asleep, or a morning resume would look quick.
 struct SleepTimerResumeGrace: Sendable, Equatable {
   /// What the listener chose, kept as chosen: an extension changes the running timer, not this.
-  private var choice: SleepTimerDuration?
+  private(set) var choice: SleepTimerDuration?
   private var expiredAt: Double?
 
   /// The listener chose a timer. `.off` forgets everything; anything else replaces the remembered

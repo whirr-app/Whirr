@@ -132,6 +132,7 @@ public struct DefaultPlaybackBookmarkStoring: PlaybackBookmarkStoring, Sendable 
     let itemTitle: String = row["itemTitle"]
     let itemAuthor: String? = row["itemAuthor"]
     // A podcast bookmark projects the one episode display pair; a book keeps its own title/author.
+    // The bookmark stays raw (`rawPrimary`): the number is lifted out where a surface draws it.
     let displayTitle = episodeID.map { _ in
       EpisodeDisplayTitle(episodeTitle: episodeTitle, showTitle: itemTitle)
     }
@@ -141,7 +142,7 @@ public struct DefaultPlaybackBookmarkStoring: PlaybackBookmarkStoring, Sendable 
         episodeID: episodeID,
         episodeTitle: episodeTitle,
         showTitle: displayTitle?.secondary,
-        title: displayTitle?.primary ?? itemTitle,
+        title: displayTitle?.rawPrimary ?? itemTitle,
         author: displayTitle?.secondary ?? itemAuthor,
         durationSeconds: row["durationSeconds"],
         positionSeconds: (row["progressCurrentTime"] as Double?) ?? 0,

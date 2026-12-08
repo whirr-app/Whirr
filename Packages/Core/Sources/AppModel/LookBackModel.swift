@@ -62,23 +62,38 @@ public final class LookBackModel {
     }
   }
 
+  /// Which way a run reaches from `playhead`.
+  public enum Direction: Sendable, Equatable {
+    case earlier
+    case later
+  }
+
   /// How far the playhead may move from `t` before the text is stale and a new Look Back starts.
   public static let reuseDistance: Double = 60
 
-  /// The book's playhead when Look Back opened, in seconds of book time.
+  /// The text's end, in seconds of book time: the book's playhead when Look Back opened, or the
+  /// end of the stretch the sleep rewind sheet shows.
   public let playhead: Double
   public let source: LookBackSource?
+  /// The furthest book second Show Later may reach; nil hides it. Never past the book's end.
+  public let laterLimit: Double?
 
   public private(set) var state: State = .loading
-  /// How far back before the playhead is asked for, in seconds: `LookBackPlan.initialReach` on
-  /// open, a chunk more each time the listener asks for earlier text, up to `maximumReach`.
-  public private(set) var reach: Double = LookBackPlan.initialReach
+  /// How far back before the playhead is asked for, in seconds: the initial reach on open, a chunk
+  /// more each time the listener asks for earlier text, up to `maximumReach`.
+  public private(set) var reach: Double
+  /// How far forward of the playhead is asked for, in seconds: nothing until Show Later, then a
+  /// chunk more each time, up to `laterLimit`.
+  public private(set) var laterReach: Double = 0
+  /// The direction of the run in flight, or of the run that failed; nil otherwise.
+  public private(set) var runDirection: Direction?
   public private(set) var paragraphs = TranscriptParagraphs.empty
   /// Chapter titles keyed by the paragraph each heads.
   public private(set) var chapterHeadings: [Int: String] = [:]
   /// Where the last tapped sentence started playing from, in book time; nil before a tap.
   public private(set) var playingFrom: Double?
-  /// The sentence drawn highlighted: the newest until a sentence is tapped, then the one playing,
+  /// The sentence drawn highlighted: the opening sentence (the newest by default) until a sentence
+  /// is tapped, then the one playing,
   /// or none once playback has gone past the text. Assigned only when it changes, so the
   /// position tick does not redraw the sheet.
   public private(set) var highlightedSentenceIndex: Int?
@@ -87,24 +102,36 @@ public final class LookBackModel {
   public private(set) var isFollowing = true
 
   private let dependencies: Dependencies
+  /// The sentence to highlight before a tap, in book time; nil highlights the newest.
+  private let openingSentenceTime: Double?
   private let play: (Double) -> Void
   private var words: [TranscriptWord] = []
   /// The playback position since the last tap, in book time.
   private var playbackTime: Double?
   /// Seconds before the playhead already transcribed, contiguous from the playhead.
   private var coveredSeconds: Double = 0
+  /// Seconds after the playhead already transcribed, contiguous from the playhead.
+  private var coveredLaterSeconds: Double = 0
   private var run: Task<Void, Never>?
   /// Tells a cancelled run's late events from the current run's.
   private var runID = 0
   private var isVisible = false
+  /// Transcribing before the sheet shows; `appear()` takes the run over.
+  private var isPrefetching = false
 
   public init(
     source: LookBackSource?, playhead: Double, dependencies: Dependencies,
+    initialReach: Double = LookBackPlan.initialReach,
+    openingSentenceTime: Double? = nil,
+    laterLimit: Double? = nil,
     play: @escaping (Double) -> Void
   ) {
     self.source = source
     self.playhead = playhead
     self.dependencies = dependencies
+    self.reach = initialReach
+    self.openingSentenceTime = openingSentenceTime
+    self.laterLimit = laterLimit
     self.play = play
   }
 
@@ -118,22 +145,50 @@ public final class LookBackModel {
   /// yet done, which on first open is the newest `initialReach`.
   public func appear() async {
     isVisible = true
+    // A prefetched run in flight is now the visible one.
+    isPrefetching = false
+    guard await canTranscribe(), isVisible else { return }
+    startRun()
+  }
+
+  /// Starts transcribing the opening reach before the sheet is shown. `appear()` then shows the
+  /// run in flight rather than starting another. A missing asset starts nothing: the sheet asks.
+  public func prefetch() async {
+    guard isVisible == false, run == nil else { return }
+    isPrefetching = true
+    guard await canTranscribe() else {
+      isPrefetching = false
+      return
+    }
+    guard isPrefetching else { return }
+    startRun()
+  }
+
+  /// The host gave up on a prefetch that was never shown (the player closed, the app
+  /// backgrounded). A run the sheet is showing is left alone.
+  public func cancelPrefetch() {
+    isPrefetching = false
+    guard isVisible == false else { return }
+    run?.cancel()
+    run = nil
+  }
+
+  /// Whether a run may start: sets the state that says why not.
+  private func canTranscribe() async -> Bool {
     guard source != nil else {
       state = .unavailable(.notDownloaded)
-      return
+      return false
     }
     switch await dependencies.assetState() {
     case .unsupported:
       state = .unavailable(.noRecogniser)
-      return
+      return false
     case .downloadable:
       state = .needsAsset
-      return
+      return false
     case .installed:
-      break
+      return true
     }
-    guard isVisible else { return }
-    startRun()
   }
 
   /// The sheet closed or the app left the foreground: cancel the chunk in flight, which releases
@@ -160,6 +215,27 @@ public final class LookBackModel {
     guard state == .ready, canLoadEarlier else { return }
     reach = min(LookBackPlan.maximumReach, reach + LookBackPlan.chunkSeconds)
     startRun()
+  }
+
+  /// Whether Show Later can reach further: a limit is set and neither it nor the book's end is
+  /// asked for yet.
+  public var canLoadLater: Bool { laterLimit != nil && playhead + laterReach < laterEnd }
+
+  /// Whether Show Later has asked for everything up to its limit: where playback stopped.
+  public var reachesLaterLimit: Bool { laterLimit != nil && playhead + laterReach >= laterEnd }
+
+  /// The listener asked for later text: transcribe one chunk further forward. Ignored while any
+  /// run is in flight, as `loadEarlier()` is.
+  public func loadLater() {
+    guard state == .ready, run == nil, canLoadLater else { return }
+    laterReach = min(laterEnd - playhead, laterReach + LookBackPlan.chunkSeconds)
+    startRun()
+  }
+
+  /// Show Later's end: the limit, no later than the book's end.
+  private var laterEnd: Double {
+    let bookEnd = source?.tracks.map { $0.startOffset + $0.duration }.max() ?? playhead
+    return min(laterLimit ?? playhead, bookEnd)
   }
 
   /// Runs the chunks a failure left undone, keeping what landed before it.
@@ -225,24 +301,42 @@ public final class LookBackModel {
 
   // MARK: - Running
 
+  /// Runs outstanding earlier work first, then outstanding later work, so a retry or a reopen
+  /// resumes whichever was left.
   private func startRun() {
-    guard run == nil, isVisible, let source else { return }
-    let chunks = LookBackPlan.chunks(
+    guard run == nil, isVisible || isPrefetching, let source else { return }
+    let earlier = LookBackPlan.chunks(
       playhead: playhead, length: reach, alreadyCovered: coveredSeconds, tracks: source.tracks)
-    guard chunks.isEmpty == false else {
-      state = .ready
+    if earlier.isEmpty == false {
+      begin(earlier, direction: .earlier)
       return
     }
+    let later = LookBackPlan.laterChunks(
+      from: playhead, to: max(playhead, min(playhead + laterReach, laterEnd)),
+      alreadyCovered: coveredLaterSeconds, tracks: source.tracks)
+    if later.isEmpty == false {
+      begin(later, direction: .later)
+      return
+    }
+    state = .ready
+  }
+
+  private func begin(_ chunks: [LookBackSegment], direction: Direction) {
     state = .waiting
     runID += 1
+    runDirection = direction
     let id = runID
     let coordinator = dependencies.coordinator
     let existing = words
     run = Task { [weak self] in
       let result: (any Error)?
       do {
-        _ = try await coordinator.run(chunks, before: existing) { [weak self] event in
+        let events: @Sendable (LookBackEvent) async -> Void = { [weak self] event in
           await self?.handle(event, run: id)
+        }
+        switch direction {
+        case .earlier: _ = try await coordinator.run(chunks, before: existing, events: events)
+        case .later: _ = try await coordinator.run(chunks, after: existing, events: events)
         }
         result = nil
       } catch {
@@ -260,7 +354,11 @@ public final class LookBackModel {
     case .started:
       state = .transcribing
     case .chunk(let segment, let joined):
-      coveredSeconds = max(coveredSeconds, playhead - segment.bookWindow.start)
+      if runDirection == .later {
+        coveredLaterSeconds = max(coveredLaterSeconds, segment.bookWindow.end - playhead)
+      } else {
+        coveredSeconds = max(coveredSeconds, playhead - segment.bookWindow.start)
+      }
       setWords(joined)
     }
   }
@@ -268,6 +366,9 @@ public final class LookBackModel {
   private func runEnded(_ error: (any Error)?, run id: Int) {
     guard id == runID else { return }
     run = nil
+    isPrefetching = false
+    let direction = runDirection
+    runDirection = nil
     switch error {
     case nil:
       state = .ready
@@ -281,6 +382,8 @@ public final class LookBackModel {
     default:
       state = .failed(.unreadable)
     }
+    // A failed run keeps its direction, so its row offers the retry.
+    if case .failed = state { runDirection = direction }
   }
 
   private func setWords(_ joined: [TranscriptWord]) {
@@ -299,6 +402,9 @@ public final class LookBackModel {
       // After the last sentence by more than a pause, playback has gone past the text.
       let isPast = sentences.last.map { playbackTime > $0.end + TranscriptParagraphs.paragraphGap } ?? true
       index = isPast ? nil : paragraphs.sentenceIndex(at: playbackTime)
+    } else if let openingSentenceTime {
+      // Nil until the chunk holding it lands: never the newest, which is after the onset.
+      index = paragraphs.sentenceIndex(at: openingSentenceTime)
     } else {
       index = newestSentenceIndex
     }

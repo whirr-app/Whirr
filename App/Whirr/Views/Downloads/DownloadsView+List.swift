@@ -50,6 +50,8 @@ extension DownloadsView {
   /// only the two destructive footers leave, since batch removal is what selection is for.
   var downloadsList: some View {
     let isSelecting = selectionEditMode.isEditing
+    let storageRowsByID = Dictionary(
+      storageModel.rows.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first })
     return List(selection: isSelecting ? $selectedDownloadIDs : nil) {
       // Only with the Watch app installed, and out of the way while rows are being selected.
       if !isSelecting, watchCopies?.isWatchAppInstalled == true {
@@ -68,19 +70,8 @@ extension DownloadsView {
             .selectionDisabled()
         }
 
-        Text(HomeCopy.downloadedStorageAmount(bytes: storageModel.downloadedItemsTotalBytes))
-          .font(WhirrTypeToken.caption.font)
-          .foregroundStyle(WhirrColorToken.textSecondary.color)
-          .monospacedDigit()
-          .listRowSeparator(.hidden)
-          .listRowBackground(Color.clear)
-          .listRowInsets(
-            EdgeInsets(
-              top: WhirrSpacing.xxSmall, leading: WhirrSpacing.medium,
-              bottom: WhirrSpacing.xSmall, trailing: WhirrSpacing.medium)
-          )
+        DownloadsStorageTotalRow(storageModel: storageModel)
           .selectionDisabled()
-          .accessibilityIdentifier(ScreenAccessibilityID.storageTotals)
 
         if let summary = storageModel.lastStorageCeilingSummary {
           Text(StorageCopy.storageCeilingEvictionSummary(summary))
@@ -92,8 +83,12 @@ extension DownloadsView {
             .accessibilityIdentifier(ScreenAccessibilityID.storageCeilingSummary)
         }
 
+        DownloadsDownloadingSection(
+          activity: downloadActivity, downloadIntents: downloadIntents,
+          washProvider: homeWashProvider, coverClient: coverClient)
+
         ForEach(downloadedHomeItems) { item in
-          downloadRow(item)
+          downloadRow(item, storageRow: storageRowsByID[item.serverItemId])
         }
 
         if nativeSubscriptionsEnabled {
@@ -132,6 +127,13 @@ extension DownloadsView {
     .scrollContentBackground(.hidden)
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
     .primaryScrollEdgeEffect(role: selectionEditMode.isEditing ? .selecting : .titled)
+    // Holds wash publication and cover revalidation until the list settles, as Home does: a
+    // publication mid-fling re-renders every visible row.
+    .onScrollPhaseChange { _, phase in
+      homeWashProvider.setScrollInteractionActive(
+        phase, source: homeWashProvider.scrollSource(for: .downloadsOuter))
+    }
+    .onDisappear { homeWashProvider.retireAllScrollSources() }
     .selectionMarkTint(isSelecting: isSelecting)
     .onChange(of: DownloadsViewPresentation.absItemIDs(from: storageModel.rows), initial: true) {
       _, itemIDs in
@@ -162,13 +164,12 @@ extension DownloadsView {
   }
 
   @ViewBuilder
-  func downloadRow(_ item: HomeItem) -> some View {
+  func downloadRow(_ item: HomeItem, storageRow: StorageModel.ItemRow?) -> some View {
     let presentation = HomeMoreItemRowPresentation(item: item, section: .downloaded)
-    let storageRow = storageModel.rows.first { $0.itemId == item.serverItemId }
     let mediaTypeText = presentation.metadataText
     let sizeText = storageRow.map {
       StorageCopy.itemSizeDetail(
-        totalBytes: $0.totalBytes, removedEpisodeBytes: $0.tombstonedEpisodeBytes)
+        totalBytes: $0.completedBytes, removedEpisodeBytes: $0.tombstonedEpisodeBytes)
     }
     let isPodcast = item.category == .podcast
     let isExpanded = expandedPodcastIDs.contains(item.serverItemId)

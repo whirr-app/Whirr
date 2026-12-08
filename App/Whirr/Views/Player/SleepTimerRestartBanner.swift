@@ -18,6 +18,8 @@ enum SleepTimerRestartPresentation {
 }
 
 /// A brief note over the bottom of the expanded player when a resume brings the sleep timer back.
+/// Drawn above the bookmark confirmation in one stack (`playerBookmarkConfirmation`), so the two
+/// never overlap when a resume and a save land together.
 /// It reacts to the change rather than the value, so opening the player later does not replay a
 /// notice about something that already happened. A leaf of its own because it reads the live
 /// timer, which ticks every second while a countdown runs.
@@ -31,11 +33,11 @@ struct SleepTimerRestartBanner: View {
     let timer = player.quickActionsSleepTimer
     ZStack {
       if let message {
-        banner(message)
-          .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        PlayerToastBanner(systemImage: "moon.zzz", message: message)
+          .transition(PlayerMotion.toastTransition(reduceMotion: reduceMotion))
       }
     }
-    .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.08), value: message)
+    .animation(PlayerMotion.toastAnimation(reduceMotion: reduceMotion), value: message)
     .allowsHitTesting(false)
     .onChange(of: timer.restartedOnResume) { _, restarted in
       message = restarted ? SleepTimerRestartPresentation.message(for: timer) : nil
@@ -48,29 +50,5 @@ struct SleepTimerRestartBanner: View {
       guard Task.isCancelled == false else { return }
       self.message = nil
     }
-  }
-
-  private func banner(_ message: String) -> some View {
-    HStack(spacing: WhirrSpacing.small) {
-      Image(systemName: "moon.zzz")
-        .font(WhirrTypeToken.headline.font)
-        .frame(width: 28, height: 28)
-        .background(.primary.opacity(0.08), in: Circle())
-        .accessibilityHidden(true)
-
-      Text(message)
-        .font(WhirrTypeToken.body.font.weight(.semibold))
-        .lineLimit(2)
-    }
-    .padding(.horizontal, WhirrSpacing.medium)
-    .padding(.vertical, WhirrSpacing.xSmall)
-    .frame(minHeight: WhirrMetric.minimumTouchTarget)
-    .background(.regularMaterial, in: Capsule())
-    .overlay {
-      Capsule().stroke(.primary.opacity(0.1), lineWidth: 0.5)
-    }
-    .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
-    .padding(.horizontal, WhirrSpacing.medium)
-    .padding(.bottom, WhirrSpacing.large)
   }
 }

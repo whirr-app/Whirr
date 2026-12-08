@@ -38,6 +38,20 @@ public enum OutboxOperationKind: String, Sendable {
   case bookmarkCreate
   case bookmarkRename
   case bookmarkDelete
+  /// An open local session's position and cumulative listening, uploaded through `local-all`
+  /// while the listen goes on (progress-stale-write plan PSW.2). It replaces the rule-11a position
+  /// PATCH: the server checks `local-all` newer-wins, so a stale upload cannot rewind another
+  /// device. One unsent row per session under `session-progress:<clientSessionId>`, never the
+  /// session's own `session:` key, whose queue holds the `localSessionUpload` close row. Each
+  /// enqueue replaces the payload (the listening total is cumulative, never added). Sent by the
+  /// ordinary drain; the close deletes any unsent row.
+  case localSessionProgress
+  /// A stale online-session tail converted for upload (PSW.11): a body-less `/close`, then a
+  /// one-session `local-all` under the server's session id carrying the session's cumulative
+  /// listening. Its persisted phase (`SessionTailPhase`) makes a crash after the close resume at
+  /// the upload. Not a session kind: a 404 or a transport failure must not reach the
+  /// `/sync`/`/close` handlers.
+  case sessionTailUpload
 
   // Descriptive aliases for callers that use the wire field's name rather than the
   // position/finish distinction. They resolve to the two canonical kinds, so they cannot create
@@ -57,11 +71,15 @@ public struct OutboxProgressPayload: Equatable, Sendable {
   public var currentTime: Double
   public var isFinished: Bool?
   public var accumulatedDeltaSeconds: Double
+  /// The device time this position was reached (v113). The drainer's staleness check and the
+  /// time-aware merge read it. `nil` only for a writer that has no such time.
+  public var reachedAt: Date?
 
-  public init(currentTime: Double, isFinished: Bool?, accumulatedDeltaSeconds: Double) {
+  public init(currentTime: Double, isFinished: Bool?, accumulatedDeltaSeconds: Double, reachedAt: Date? = nil) {
     self.currentTime = currentTime
     self.isFinished = isFinished
     self.accumulatedDeltaSeconds = accumulatedDeltaSeconds
+    self.reachedAt = reachedAt
   }
 }
 
@@ -74,12 +92,26 @@ public struct OutboxSessionPayload: Equatable, Sendable {
   public var currentTime: Double
   public var accumulatedDeltaSeconds: Double
   public var durationSeconds: Double?
+  /// The session's `lastActivityAt` when this row was written (v113). The acknowledgement records
+  /// it, so a later close knows whether the server has seen every activity.
+  public var reachedAt: Date?
 
-  public init(currentTime: Double, accumulatedDeltaSeconds: Double, durationSeconds: Double? = nil) {
+  public init(
+    currentTime: Double, accumulatedDeltaSeconds: Double, durationSeconds: Double? = nil, reachedAt: Date? = nil
+  ) {
     self.currentTime = currentTime
     self.accumulatedDeltaSeconds = accumulatedDeltaSeconds
     self.durationSeconds = durationSeconds
+    self.reachedAt = reachedAt
   }
+}
+
+/// A `sessionTailUpload` operation's persisted send phase (`outboxOperation.payloadTailPhase`).
+public enum SessionTailPhase: String, Sendable {
+  /// Next: the body-less `POST /api/session/{id}/close`.
+  case close
+  /// Next: the one-session `local-all` upload.
+  case upload
 }
 
 /// The payload for an `ebookPosition` operation (`payloadVersion == 1`). The local Locator JSON
@@ -115,19 +147,39 @@ public struct OutboxStore: Sendable {
   /// until a user action) are excluded: merging would mutate a row something else relies on.
   static let mergeableStates: [OutboxOperationState] = [.pending, .retryWaiting]
 
+  /// The coalescing-key prefix of an explicit user progress operation (set position, mark
+  /// finished or unfinished). Such a row is never preflighted, never superseded by a pull, and
+  /// always outranks one.
+  public static let explicitCoalescingKeyPrefix = "explicit:"
+
   public init(database: AppDatabase) throws {
     self.database = database
     try Self.recoverStaleSendingRows(on: database)
   }
 
-  /// A crash mid-send must not strand an operation in `sending` forever.
-  /// Every store construction (i.e. every app launch) reverts stale `sending` rows to `pending`
-  /// before anything else uses the store.
+  /// A crash mid-send must not strand an operation in `sending` forever, so the first store built
+  /// on a database reverts stale `sending` rows to `pending` before anything else uses it.
+  ///
+  /// Only the first. In a live process a row is `sending` only while a drainer has it in flight,
+  /// and a later store (each compose builds three; a rebuild composes while the old graph may still
+  /// be sending) reverting it would requeue it under that drainer and send a `/sync` twice. Every
+  /// stale `sending` row comes from a previous process, so recovering once per database catches
+  /// all of them. A failed recovery leaves the database unclaimed so the next store retries.
   private static func recoverStaleSendingRows(on database: AppDatabase) throws {
-    try database.write { db in
-      try db.execute(
-        sql: "UPDATE outboxOperation SET state = ? WHERE state = ?",
-        arguments: [OutboxOperationState.pending.rawValue, OutboxOperationState.sending.rawValue])
+    let claimed = database.outboxSendingRowsRecovered.withLock { recovered in
+      defer { recovered = true }
+      return recovered == false
+    }
+    guard claimed else { return }
+    do {
+      try database.write { db in
+        try db.execute(
+          sql: "UPDATE outboxOperation SET state = ? WHERE state = ?",
+          arguments: [OutboxOperationState.pending.rawValue, OutboxOperationState.sending.rawValue])
+      }
+    } catch {
+      database.outboxSendingRowsRecovered.withLock { $0 = false }
+      throw error
     }
   }
 

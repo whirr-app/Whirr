@@ -126,6 +126,21 @@ struct DownloadSettingsView<
       .pickerStyle(.menu)
       .accessibilityIdentifier(ScreenAccessibilityID.settingsSavedShelfAutoDownloadPicker)
 
+      Picker(
+        SettingsCopy.seriesAutoDownloadTitle,
+        selection: Binding(
+          get: { model.seriesAutoDownloadPolicy },
+          set: { policy in Task { await model.setSeriesAutoDownloadPolicy(policy) } }
+        )
+      ) {
+        ForEach(SeriesAutoDownloadPolicy.allCases, id: \.rawValue) { policy in
+          Text(SettingsCopy.seriesAutoDownloadLabel(policy))
+            .tag(policy)
+        }
+      }
+      .pickerStyle(.menu)
+      .accessibilityIdentifier(ScreenAccessibilityID.settingsSeriesAutoDownloadPicker)
+
       Toggle(
         SettingsCopy.deleteWhenFinishedToggleTitle,
         isOn: Binding(

@@ -116,6 +116,7 @@ struct ChapterSelectorList: View {
   /// Queues the chosen rows in the order chosen.
   var onQueueSelection: (([ChapterSelectorRow]) -> Void)? = nil
   let onSelect: (PlaybackChapter) -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var rows: [ChapterSelectorRow] {
     ChapterSelectorPresentation.rows(
@@ -152,20 +153,22 @@ struct ChapterSelectorList: View {
             Text(ChapterSelection.addLabel(count: chosen.count))
               .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
           }
-          // Tint and label are stated, not inherited: the expanded player's tint is near-white in
-          // dark appearance, and a prominent style left to itself paints a white label on it.
-          .tint(AppChrome.tint)
-          .foregroundStyle(AppChrome.onTint)
-          .buttonStyle(.glassProminent)
-          .buttonBorderShape(.capsule)
+          // Stated, not inherited: the expanded player's own tint is near-white in dark appearance.
+          .appPrimaryCapsule()
           .disabled(chosen.count == 0)
           .padding(.horizontal, WhirrSpacing.medium)
           .padding(.vertical, WhirrSpacing.small)
           // Rows scroll under the button; the bar keeps their text from showing through it.
           .background(.bar)
           .accessibilityIdentifier(PlayerAccessibilityID.chapterQueueSelection)
+          .transition(PlayerMotion.toastTransition(reduceMotion: reduceMotion))
         }
       }
+      // Entering or leaving Select mode slides the bar in and lets the rows' indicators replace
+      // in place, rather than both snapping.
+      .animation(
+        PlayerMotion.toastAnimation(reduceMotion: reduceMotion),
+        value: selection.wrappedValue == nil)
     }
   }
 

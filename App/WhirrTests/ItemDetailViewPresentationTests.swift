@@ -27,4 +27,17 @@ struct ItemDetailViewPresentationTests {
         Comment(rawValue: "size class: \(String(describing: sizeClass))"))
     }
   }
+
+  @Test("the overflow menu learns which medium has moved")
+  func mediumProgressFollowsThePlayheadAndTheReader() {
+    let listened = ItemDetailViewPresentation.mediumProgress(
+      listeningSeconds: 600, readAffordance: .read)
+    #expect(listened.listening == true && listened.reading == false)
+    let read = ItemDetailViewPresentation.mediumProgress(
+      listeningSeconds: 0, readAffordance: .continueReading(percent: 40))
+    #expect(read.listening == false && read.reading == true)
+    let unresolved = ItemDetailViewPresentation.mediumProgress(
+      listeningSeconds: 0, readAffordance: .downloading(progress: 0.5))
+    #expect(unresolved.reading == nil)
+  }
 }

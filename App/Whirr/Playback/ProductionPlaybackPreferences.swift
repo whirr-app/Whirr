@@ -10,8 +10,10 @@ struct UserDefaultsPlaybackPreferences: PlaybackPreferences {
   static let sleepTimerResumeGraceKey = "player.sleepTimer.resumeGraceSeconds"
   /// Voice Boost. Read by `VoiceBoostPreferenceObserver`, not `PlayerCore`.
   static let voiceBoostKey = "player.voiceBoost.enabled"
-  /// What Settings offers for the sleep timer's resume window, in seconds. 0 is Off, the default.
+  /// What Settings offers for the sleep timer's resume window, in seconds. 0 is Off.
   static let sleepTimerResumeGraceOptions = [0, 120, 300, 600, 900]
+  /// The window for a listener who never chose one. Settings' `@AppStorage` shows the same value.
+  static let sleepTimerResumeGraceDefault = 300
 
   // `UserDefaults` is documented thread-safe but predates `Sendable`, so `nonisolated(unsafe)`
   // records that it crosses actors safely unverified. `AudioInterruptionRouteAdapter` and
@@ -45,9 +47,13 @@ struct UserDefaultsPlaybackPreferences: PlaybackPreferences {
     defaults.bool(forKey: Self.voiceBoostKey)
   }
 
-  /// Absent reads as 0, which is Off. A value synced from another device is honoured as long as it
-  /// is a usable window; anything else is Off rather than a guess.
+  /// Absent means never chosen, which is the default window; a stored 0 is the listener's Off. A
+  /// value synced from another device is honoured as long as it is a usable window; anything else
+  /// is Off rather than a guess.
   func loadSleepTimerResumeGraceSeconds() -> Double {
+    guard defaults.object(forKey: Self.sleepTimerResumeGraceKey) != nil else {
+      return Double(Self.sleepTimerResumeGraceDefault)
+    }
     let seconds = defaults.integer(forKey: Self.sleepTimerResumeGraceKey)
     return seconds > 0 ? Double(seconds) : 0
   }

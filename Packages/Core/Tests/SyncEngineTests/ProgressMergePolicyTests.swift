@@ -17,7 +17,8 @@ struct ProgressMergePolicyTests {
     serverUpdatedAt: Date? = nil,
     localSequence: Int64 = 10,
     originKey: String = ProgressMergePolicy.serverOriginKey,
-    hasUnacknowledgedLocalOperation: Bool = false
+    hasUnacknowledgedLocalOperation: Bool = false,
+    pendingReachedAt: Date? = nil
   ) -> ProgressMergePolicy.CurrentState {
     ProgressMergePolicy.CurrentState(
       currentTime: currentTime,
@@ -25,7 +26,9 @@ struct ProgressMergePolicyTests {
       serverUpdatedAt: serverUpdatedAt,
       localSequence: localSequence,
       originKey: originKey,
-      hasUnacknowledgedLocalOperation: hasUnacknowledgedLocalOperation
+      hasUnacknowledgedLocalOperation: hasUnacknowledgedLocalOperation,
+      pendingAudioReachedAt: pendingReachedAt,
+      pendingFinishReachedAt: pendingReachedAt
     )
   }
 
@@ -567,5 +570,77 @@ struct ProgressMergePolicyTests {
     let incoming = serverPull(currentTime: 0, serverUpdatedAt: Date(timeIntervalSince1970: 2_000))
 
     #expect(policy.resolve(current: local, incoming: incoming, duration: 6_000) == .needsResolution)
+  }
+
+  // MARK: - Unacknowledged writes ordered by when they were reached (PSW.6)
+
+  /// The phone listened to 40:00 offline, then the iPad listened on to 100:00. The phone's
+  /// unsent claim was reached before the iPad's row was written, so it must not win the pull.
+  private func pendingClaim(reachedAt: Date?) -> ProgressMergePolicy.CurrentState {
+    current(
+      currentTime: 2_400, serverUpdatedAt: Date(timeIntervalSince1970: 1_000), originKey: deviceKey,
+      hasUnacknowledgedLocalOperation: true, pendingReachedAt: reachedAt)
+  }
+
+  private let iPadRow = ProgressMergePolicy.IncomingObservation(
+    currentTime: 6_000, isFinished: false, serverUpdatedAt: Date(timeIntervalSince1970: 2_000),
+    originKey: ProgressMergePolicy.serverOriginKey)
+
+  @Test func anUnacknowledgedWriteReachedBeforeTheServerRowGivesWayToIt() {
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 1_500))
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: iPadRow) == .applyServer)
+  }
+
+  @Test func anUnacknowledgedWriteReachedAfterTheServerRowKeepsLocal() {
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 2_500))
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: iPadRow) == .keepLocal)
+  }
+
+  @Test func anUnacknowledgedWriteReachedAtTheServerRowsInstantKeepsLocal() {
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 2_000))
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: iPadRow) == .keepLocal)
+  }
+
+  @Test func anUnacknowledgedWriteWithNoKnownTimeKeepsLocalAsBefore() {
+    // A pre-v113 row, an explicit user operation, or a session that listened before it recorded
+    // activity all report no time, and the local write keeps winning until it is acknowledged.
+    #expect(ProgressMergePolicy().resolve(current: pendingClaim(reachedAt: nil), incoming: iPadRow) == .keepLocal)
+  }
+
+  @Test func anUndatedServerRowNeverDisplacesAnUnacknowledgedWrite() {
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 1_500))
+    let undated = serverPull(currentTime: 6_000, serverUpdatedAt: nil)
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: undated) == .keepLocal)
+  }
+
+  @Test func aClaimStampedByAFastDeviceClockKeepsLocalAsBefore() {
+    // A device clock an hour fast stamps its claim after the server row. Clamping to server-now
+    // plus tolerance would still leave it at or after the stamp, so the policy does not clamp: a
+    // fast clock keeps today's behaviour, never a worse one.
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 1_500 + 3_600))
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: iPadRow) == .keepLocal)
+  }
+
+  @Test func anOlderClaimStillMeetsTheZeroPositionGuard() {
+    // Falling through the pending rule reaches the ordinary rules, guard included: an older
+    // claim does not let a suspicious zero through unchallenged.
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 1_500))
+    let zero = serverPull(currentTime: 0, serverUpdatedAt: Date(timeIntervalSince1970: 2_000))
+
+    #expect(ProgressMergePolicy().resolve(current: local, incoming: zero, duration: 6_000) == .needsResolution)
+  }
+
+  @Test func anOlderClaimGivesWayForTheSharedFinishToo() {
+    let local = pendingClaim(reachedAt: Date(timeIntervalSince1970: 1_500))
+    let finished = serverPull(currentTime: 6_000, isFinished: true, serverUpdatedAt: Date(timeIntervalSince1970: 2_000))
+
+    #expect(
+      ProgressMergePolicy().resolveComposite(current: local, incoming: finished, duration: 6_000)
+        == .init(audioPosition: .applyServer, ebookPosition: .keepLocal, sharedFinish: .applyServer))
   }
 }

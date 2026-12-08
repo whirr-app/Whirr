@@ -41,8 +41,8 @@ enum LibraryReselectScroll {
   }
 }
 
-/// Drives the compact Library list to its true top after a tab reselect, then checks where it
-/// settled and corrects, a bounded number of times.
+/// Drives the compact Library list to its true top after a tab reselect, and once when it first
+/// appears, then checks where it settled and corrects, a bounded number of times.
 ///
 /// It waits for the offset to hold still before each move, so it never fights the system's own
 /// reselect scroll, and it stands down the moment a finger takes the list.
@@ -61,6 +61,22 @@ final class LibraryReselectScroller {
   private var stillFrames = 0
   private var lastOffset = CGFloat.nan
   private var started: CFTimeInterval = 0
+
+  private var hasSettledInitialTop = false
+
+  /// At larger text sizes the system opens the list short of its true top by the search drawer's
+  /// extra height, and fades the field's contents as though it were collapsing. Settling to the
+  /// true top once, when the list first appears, shows the whole field; a later appearance keeps
+  /// the reader's place. Returns whether it started.
+  @discardableResult
+  func settleInitialTop() -> Bool {
+    guard hasSettledInitialTop == false, let scrollView, scrollView.window != nil else {
+      return false
+    }
+    hasSettledInitialTop = true
+    scrollToTop(animated: false)
+    return true
+  }
 
   func scrollToTop(animated: Bool) {
     guard let scrollView, scrollView.window != nil else { return }
@@ -154,6 +170,7 @@ struct LibraryReselectScrollCapture: UIViewRepresentable {
       while let current = ancestor {
         if let scrollView = current as? UIScrollView {
           scroller?.scrollView = scrollView
+          scroller?.settleInitialTop()
           return
         }
         ancestor = current.superview

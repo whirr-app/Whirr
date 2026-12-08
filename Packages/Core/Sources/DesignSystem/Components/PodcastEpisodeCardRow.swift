@@ -8,6 +8,9 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   /// headings, so a date on every card there only repeats its heading.
   public let dateText: String?
   public let durationText: String
+  /// "Ep 247", lifted out of the title. Secondary, so it ends the time line rather than taking
+  /// room from the show or title. Caller-supplied copy: this target owns no strings.
+  public let episodeNumberText: String?
   public let accessibilityLabel: String
   public let coverSize: CGFloat
   public let wash: CoverWash?
@@ -65,6 +68,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     showTitle: String,
     dateText: String?,
     durationText: String,
+    episodeNumberText: String? = nil,
     accessibilityLabel: String,
     coverSize: CGFloat,
     wash: CoverWash? = nil,
@@ -82,6 +86,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     self.showTitle = showTitle
     self.dateText = dateText
     self.durationText = durationText
+    self.episodeNumberText = episodeNumberText
     self.accessibilityLabel = accessibilityLabel
     self.coverSize = coverSize
     self.wash = wash
@@ -102,7 +107,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   }
 
   public var metadataText: String {
-    [dateText, timeText].compactMap { $0 }.joined(separator: " · ")
+    [dateText, timeText, episodeNumberText].compactMap { $0 }.joined(separator: " · ")
   }
 
   /// The cover bar's fill: part way through only, the same rule as the show row's
@@ -168,7 +173,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   public var showsPlayControl: Bool { !isSelecting }
 
   public var visibleText: [String] {
-    [showTitle, title, dateText, timeText].compactMap { $0 }
+    [showTitle, title, dateText, timeText, episodeNumberText].compactMap { $0 }
   }
 
   /// The card's copy column, identical in both states so a row does not reflow when its screen

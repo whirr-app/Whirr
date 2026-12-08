@@ -67,6 +67,16 @@ final class SiriPlaybackActionRouter {
     guard let handler else { return .unavailable(.accountUnavailable) }
     return handler.extendSleepTimer(by: seconds)
   }
+
+  func navigateChapter(forward: Bool) -> VoicePlaybackActionResult {
+    guard let handler else { return .unavailable(.accountUnavailable) }
+    return handler.navigateChapter(forward: forward)
+  }
+
+  func addBookmark(title: String?) async -> VoicePlaybackActionResult {
+    guard let handler else { return .unavailable(.accountUnavailable) }
+    return await handler.addBookmark(title: title)
+  }
 }
 
 /// Resolves the process router only after starting the process runtime: App Intents can be the
@@ -113,6 +123,10 @@ extension SiriPlaybackIntentResponse {
       case .startFailed: return .startFailed
       case .itemUnavailable: return .itemUnavailable
       case .noSleepTimer: return .noSleepTimer
+      case .noNextChapter: return .noNextChapter
+      case .notBookmarkable: return .notBookmarkable
+      case .alreadyBookmarked: return .alreadyBookmarked
+      case .bookmarkFailed: return .bookmarkFailed
       }
     }
   }
@@ -141,6 +155,9 @@ extension SiriSleepTimerDuration {
     case .fortyFiveMinutes: .fortyFiveMinutes
     case .sixtyMinutes: .sixtyMinutes
     case .endOfChapter: .endOfChapter
+    case .endOfEpisode: .endOfItem
+    case .afterTwoChapters: .endOfChapters(count: 2)
+    case .afterThreeChapters: .endOfChapters(count: 3)
     }
   }
 }
@@ -152,11 +169,12 @@ enum SiriPlaybackIntentPerformer {
   static func perform(_ action: SiriPlaybackIntentAction) async -> SiriPlaybackIntentResponse {
     let response = await perform(action, router: SiriPlaybackIntentRuntime.router)
     switch action {
-    case .setSleepTimer, .extendSleepTimer:
+    case .setSleepTimer, .setSleepTimerMinutes, .extendSleepTimer, .resumeEndedSleepTimer:
       // Inside a `LiveActivityIntent`'s `perform()` the app may start the activity from the
       // background, which the driver's own observation, running later, could not.
       PlaybackHardware.shared.sleepTimerActivity?.reconcile()
-    case .resume, .pause, .skipForward, .skipBack, .playWidgetItem, .playSmartListItem:
+    case .resume, .pause, .skipForward, .skipBack, .playWidgetItem, .playSmartListItem,
+      .nextChapter, .previousChapter, .addBookmark, .dismissEndedSleepTimer:
       break
     }
     return response
@@ -170,6 +188,12 @@ enum SiriPlaybackIntentPerformer {
     resolveWidgetToken: @MainActor (String) -> CompanionSelection? = { WidgetRuntime.shared.selection(for: $0) },
     resolveListToken: @MainActor (String) -> WidgetTokenMap.ListSelection? = {
       WidgetRuntime.shared.listSelection(for: $0)
+    },
+    endedSleepTimer: @MainActor () -> SleepTimerDuration? = {
+      PlaybackHardware.shared.player.sleepTimerEnding?.choice
+    },
+    dismissEndedActivity: @MainActor () -> Void = {
+      PlaybackHardware.shared.sleepTimerActivity?.dismissEnded()
     }
   ) async -> SiriPlaybackIntentResponse {
     switch action {
@@ -188,9 +212,21 @@ enum SiriPlaybackIntentPerformer {
     case .setSleepTimer(let duration):
       return .make(
         for: router.setSleepTimer(duration.playerDuration), success: duration.successResponse)
+    case .setSleepTimerMinutes(let minutes):
+      return .make(
+        for: router.setSleepTimer(.custom(seconds: Double(minutes) * 60)),
+        success: .sleepTimerSetMinutes(minutes))
     case .extendSleepTimer:
       let result = router.extendSleepTimer(by: ExtendSleepTimerIntent.extensionSeconds)
       return .make(for: result, success: .sleepTimerExtended)
+    case .resumeEndedSleepTimer:
+      // Set before playing, so the resume finds a timer running and the restart window leaves it
+      // alone. A timer that cannot be set (no chapters now) still lets playback resume.
+      if let ended = endedSleepTimer() { _ = router.setSleepTimer(ended) }
+      return .make(for: await router.resumeLastPlayed(), success: .resuming)
+    case .dismissEndedSleepTimer:
+      dismissEndedActivity()
+      return .sleepTimerCancelled
     case .playWidgetItem(let token):
       guard let selection = resolveWidgetToken(token) else {
         return router.isBound ? .itemUnavailable : .accountUnavailable
@@ -202,12 +238,20 @@ enum SiriPlaybackIntentPerformer {
       }
       return .make(
         for: await router.playFromList(listID: row.listID, selection: row.selection), success: .resuming)
+    case .nextChapter:
+      return .make(for: router.navigateChapter(forward: true), success: .movedToNextChapter)
+    case .previousChapter:
+      return .make(for: router.navigateChapter(forward: false), success: .movedToPreviousChapter)
+    case .addBookmark(let title):
+      return .make(for: await router.addBookmark(title: title), success: .bookmarkAdded)
     }
   }
 }
 
-/// One provider, five stable App Shortcuts. Every phrase names the application, and the only
-/// parameterized shortcut carries one finite AppEnum value.
+/// One provider, nine stable App Shortcuts. Every phrase names the application, and the only
+/// parameterized phrases carry one finite AppEnum value: Add Bookmark's free-text title is offered
+/// in Shortcuts, never in a phrase. The four after the sleep timer have not yet had the device
+/// phrase re-check described below.
 ///
 /// Phrase order is load-bearing; naming the app does not win a phrase. The first phrase in each
 /// array is the one Shortcuts and Siri advertise, so it must resolve to us. On device, "Resume
@@ -260,5 +304,38 @@ struct WhirrAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "Set Sleep Timer",
       systemImageName: "moon.zzz")
+    AppShortcut(
+      intent: CancelSleepTimerIntent(),
+      phrases: [
+        "Cancel the \(.applicationName) timer",
+        "Turn off the \(.applicationName) timer",
+        "Cancel the sleep timer in \(.applicationName)",
+      ],
+      shortTitle: "Cancel Sleep Timer",
+      systemImageName: "moon")
+    AppShortcut(
+      intent: NextChapterIntent(),
+      phrases: [
+        "Next chapter in \(.applicationName)",
+        "Skip to the next chapter in \(.applicationName)",
+      ],
+      shortTitle: "Next Chapter",
+      systemImageName: "forward.end.fill")
+    AppShortcut(
+      intent: PreviousChapterIntent(),
+      phrases: [
+        "Previous chapter in \(.applicationName)",
+        "Go back a chapter in \(.applicationName)",
+      ],
+      shortTitle: "Previous Chapter",
+      systemImageName: "backward.end.fill")
+    AppShortcut(
+      intent: AddBookmarkIntent(),
+      phrases: [
+        "Add a bookmark in \(.applicationName)",
+        "Bookmark this in \(.applicationName)",
+      ],
+      shortTitle: "Add Bookmark",
+      systemImageName: "bookmark")
   }
 }

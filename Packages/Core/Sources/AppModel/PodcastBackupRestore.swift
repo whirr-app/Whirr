@@ -10,15 +10,18 @@ public struct PodcastBackupDocument: Sendable, Equatable {
   let contents: NativePodcastBackupContents
   /// The file's smart lists, restored separately from the podcast state.
   let smartLists: PodcastSmartListsSnapshot?
+  /// The file's native listening history, likewise.
+  let listeningHistory: PodcastListeningHistorySnapshot?
 
   init(
     exportedAt: Date, showCount: Int, contents: NativePodcastBackupContents,
-    smartLists: PodcastSmartListsSnapshot? = nil
+    smartLists: PodcastSmartListsSnapshot? = nil, listeningHistory: PodcastListeningHistorySnapshot? = nil
   ) {
     self.exportedAt = exportedAt
     self.showCount = showCount
     self.contents = contents
     self.smartLists = smartLists
+    self.listeningHistory = listeningHistory
   }
 }
 
@@ -38,6 +41,10 @@ public protocol PodcastBackupRestoring: Sendable {
   /// Run after `restore` succeeds. Nil when the document has no smart lists.
   func restoreSmartLists(_ document: PodcastBackupDocument) async throws
     -> PodcastSmartListsSnapshotCodec.RestoreOutcome?
+  /// Calendar days of listening `restoreListeningHistory` would add or raise now.
+  func previewListeningHistory(_ document: PodcastBackupDocument) async throws -> Int
+  /// Run after `restore` succeeds. Nil when the document has no listening history.
+  func restoreListeningHistory(_ document: PodcastBackupDocument) async throws -> NativeListeningMergeOutcome?
 }
 
 extension PodcastBackupRestoring {
@@ -45,6 +52,12 @@ extension PodcastBackupRestoring {
 
   public func restoreSmartLists(_ document: PodcastBackupDocument) async throws
     -> PodcastSmartListsSnapshotCodec.RestoreOutcome?
+  { nil }
+
+  public func previewListeningHistory(_ document: PodcastBackupDocument) async throws -> Int { 0 }
+
+  public func restoreListeningHistory(_ document: PodcastBackupDocument) async throws
+    -> NativeListeningMergeOutcome?
   { nil }
 }
 
@@ -74,7 +87,7 @@ public struct NativePodcastBackupRestoreService: PodcastBackupRestoring {
     contents.learnedAds = PodcastBackupLearnedAds.current(contents.learnedAds, asOf: now())
     return PodcastBackupDocument(
       exportedAt: snapshot.exportedAt, showCount: contents.feeds.count, contents: contents,
-      smartLists: snapshot.smartLists)
+      smartLists: snapshot.smartLists, listeningHistory: snapshot.listeningHistory)
   }
 
   public func preview(_ document: PodcastBackupDocument) async throws -> NativePodcastRestoreOutcome {
@@ -105,6 +118,16 @@ public struct NativePodcastBackupRestoreService: PodcastBackupRestoring {
   {
     guard let section = document.smartLists else { return nil }
     return try await PodcastSmartListsSnapshotCodec.restore(section, into: database)
+  }
+
+  public func previewListeningHistory(_ document: PodcastBackupDocument) async throws -> Int {
+    try await PodcastListeningHistorySnapshotCodec.preview(document.listeningHistory, in: database).calendarDays
+  }
+
+  public func restoreListeningHistory(_ document: PodcastBackupDocument) async throws
+    -> NativeListeningMergeOutcome?
+  {
+    try await PodcastListeningHistorySnapshotCodec.restore(document.listeningHistory, into: database)
   }
 }
 
@@ -138,23 +161,35 @@ public final class PodcastBackupRestoreModel {
   public private(set) var smartListOutcome: PodcastSmartListsSnapshotCodec.RestoreOutcome?
   /// The main restore succeeded but the smart-list section did not.
   public private(set) var smartListsFailed = false
+  /// Calendar days of listening the previewed backup would add or raise. They count as a change.
+  public private(set) var listeningDaysPending = 0
+  /// What the last restore did with listening history. Nil when the file had none, or it could
+  /// not be restored.
+  public private(set) var listeningOutcome: NativeListeningMergeOutcome?
+  /// The main restore succeeded but the listening history did not.
+  public private(set) var listeningFailed = false
 
   private let service: any PodcastBackupRestoring
   private let sync: (any PodcastCloudSyncControlling)?
   private let refreshFeeds: @Sendable ([Int64]) async -> Void
   private let learnedAdsRestored: @Sendable () async -> Void
+  private let listeningHistoryRestored: @Sendable () async -> Void
   private var generation = GenerationFence()
 
   /// `learnedAdsRestored` runs after a restore that added or changed learned ads, for the ad-skip
   /// coordinator, which holds the store's audio prints in memory and owes a recompute.
+  /// `listeningHistoryRestored` runs after one that added or raised listening, for the stats
+  /// surfaces, which re-read only when told.
   public init(
     service: any PodcastBackupRestoring, sync: (any PodcastCloudSyncControlling)?,
     learnedAdsRestored: @escaping @Sendable () async -> Void = {},
+    listeningHistoryRestored: @escaping @Sendable () async -> Void = {},
     refreshFeeds: @escaping @Sendable ([Int64]) async -> Void
   ) {
     self.service = service
     self.sync = sync
     self.learnedAdsRestored = learnedAdsRestored
+    self.listeningHistoryRestored = listeningHistoryRestored
     self.refreshFeeds = refreshFeeds
   }
 
@@ -165,8 +200,10 @@ public final class PodcastBackupRestoreModel {
       let document = try await service.read(data)
       let outcome = try await service.preview(document)
       let pending = (try? await service.previewSmartLists(document)) ?? 0
+      let listening = (try? await service.previewListeningHistory(document)) ?? 0
       guard generation.isCurrent(current) else { return }
       smartListsPending = pending
+      listeningDaysPending = listening
       phase = .preview(document, outcome)
     } catch PodcastBackupReadFailure.newerVersion {
       guard generation.isCurrent(current) else { return }
@@ -188,6 +225,8 @@ public final class PodcastBackupRestoreModel {
     phase = .restoring
     smartListOutcome = nil
     smartListsFailed = false
+    listeningOutcome = nil
+    listeningFailed = false
     if let sync, await sync.status() != .off {
       do { try await sync.syncNow() } catch {}
       guard await sync.status() == .upToDate else {
@@ -201,13 +240,22 @@ public final class PodcastBackupRestoreModel {
       do { smartLists = .success(try await service.restoreSmartLists(document)) } catch {
         smartLists = .failure(error)
       }
+      let listening: Result<NativeListeningMergeOutcome?, any Error>
+      do { listening = .success(try await service.restoreListeningHistory(document)) } catch {
+        listening = .failure(error)
+      }
       guard generation.isCurrent(current) else { return }
       switch smartLists {
       case .success(let value): smartListOutcome = value
       case .failure: smartListsFailed = true
       }
+      switch listening {
+      case .success(let value): listeningOutcome = value
+      case .failure: listeningFailed = true
+      }
       phase = .finished(outcome)
       if outcome.learnedAdsAdded > 0 || outcome.learnedAdsChanged > 0 { await learnedAdsRestored() }
+      if (listeningOutcome?.changedDays ?? 0) > 0 { await listeningHistoryRestored() }
       if outcome.addedFeedIDs.isEmpty == false {
         let feeds = outcome.addedFeedIDs
         let refresh = refreshFeeds

@@ -87,6 +87,7 @@ extension OutboxStore {
         (existing.payloadAccumulatedDeltaSeconds ?? 0) + payload.accumulatedDeltaSeconds
       existing.payloadDurationSeconds = payload.durationSeconds
       existing.localSequence = localSequence
+      existing.reachedAt = Self.later(existing.reachedAt, payload.reachedAt)
       try Self.updateRespectingItemQuarantine(db, record: &existing)
       return existing
     }
@@ -103,7 +104,8 @@ extension OutboxStore {
       payloadCurrentTime: payload.currentTime,
       payloadAccumulatedDeltaSeconds: payload.accumulatedDeltaSeconds,
       payloadDurationSeconds: payload.durationSeconds,
-      playbackSessionId: playbackSessionId)
+      playbackSessionId: playbackSessionId,
+      reachedAt: payload.reachedAt)
     try Self.insertRespectingItemQuarantine(db, record: &record)
     return record
   }
@@ -201,4 +203,98 @@ extension OutboxStore {
       return record
     }
   }
+}
+
+// MARK: - In-progress local-session upload (PSW.2)
+
+extension OutboxStore {
+  /// The entity key an open local session's in-progress upload drains under. Deliberately not the
+  /// session's `session:` key: that queue holds the `localSessionUpload` close row.
+  public static func localSessionProgressEntityKey(clientSessionId: String) -> String {
+    "session-progress:\(clientSessionId)"
+  }
+
+  /// Writes the session's one unsent `localSessionProgress` row, replacing its payload rather than
+  /// adding to it: `accumulatedDeltaSeconds` is the session's cumulative listening, and
+  /// `enqueueProgress`'s additive coalescing would count it twice. A row already `.sending` is left
+  /// alone and a new one queues behind it.
+  static func enqueueLocalSessionProgress(
+    _ db: Database,
+    accountId: Int64,
+    playbackSessionId: Int64,
+    clientSessionId: String,
+    localSequence: Int64,
+    payload: OutboxSessionPayload
+  ) throws {
+    let mergeableStateValues = Self.mergeableStates.map(\.rawValue)
+    if var existing =
+      try OutboxOperationRecord
+      .filter(Column("playbackSessionId") == playbackSessionId)
+      .filter(Column("operationKind") == OutboxOperationKind.localSessionProgress.rawValue)
+      .filter(mergeableStateValues.contains(Column("state")))
+      .fetchOne(db)
+    {
+      existing.payloadCurrentTime = payload.currentTime
+      existing.payloadAccumulatedDeltaSeconds = payload.accumulatedDeltaSeconds
+      existing.payloadDurationSeconds = payload.durationSeconds
+      existing.reachedAt = payload.reachedAt
+      existing.localSequence = localSequence
+      try Self.updateRespectingItemQuarantine(db, record: &existing)
+      return
+    }
+    let entityKey = localSessionProgressEntityKey(clientSessionId: clientSessionId)
+    var record = OutboxOperationRecord(
+      accountId: accountId,
+      clientOperationId: UUID().uuidString,
+      entityKey: entityKey,
+      podcastEpisodeId: nil,
+      operationKind: OutboxOperationKind.localSessionProgress.rawValue,
+      coalescingKey: entityKey,
+      payloadVersion: 1,
+      localSequence: localSequence,
+      payloadCurrentTime: payload.currentTime,
+      payloadAccumulatedDeltaSeconds: payload.accumulatedDeltaSeconds,
+      payloadDurationSeconds: payload.durationSeconds,
+      playbackSessionId: playbackSessionId,
+      reachedAt: payload.reachedAt)
+    try Self.insertRespectingItemQuarantine(db, record: &record)
+  }
+
+  /// Deletes a session's unsent in-progress upload. A `.sending` row is left for the drainer.
+  static func deleteUnsentLocalSessionProgress(_ db: Database, playbackSessionId: Int64) throws {
+    let mergeableStateValues = Self.mergeableStates.map(\.rawValue)
+    _ =
+      try OutboxOperationRecord
+      .filter(Column("playbackSessionId") == playbackSessionId)
+      .filter(Column("operationKind") == OutboxOperationKind.localSessionProgress.rawValue)
+      .filter(mergeableStateValues.contains(Column("state")))
+      .deleteAll(db)
+  }
+
+  /// `progressSynced: false` (PSW.5): the server kept a session's listening but its progress was
+  /// newer, so this device's unsent automatic claims for the identity are superseded. Deletes the
+  /// legacy position mirror and finished assertions (`deleteUnsentLocalPlaybackProgress`) and every
+  /// unsent in-progress upload of a session for the same identity. The next pull then adopts the
+  /// server's value.
+  static func deleteSupersededLocalPlayback(
+    _ db: Database, accountId: Int64, itemId: Int64, podcastEpisodeId: Int64?
+  ) throws {
+    if let item = try ItemRecord.fetchOne(db, key: itemId) {
+      try deleteUnsentLocalPlaybackProgress(
+        db, accountId: accountId, entityKey: item.serverItemId, podcastEpisodeId: podcastEpisodeId)
+    }
+    let sessionIds =
+      try Int64
+      .fetchAll(
+        db,
+        sql: """
+          SELECT id FROM playbackSession
+          WHERE accountId = ? AND itemId = ? AND podcastEpisodeId IS ?
+          """,
+        arguments: [accountId, itemId, podcastEpisodeId])
+    for sessionId in sessionIds {
+      try deleteUnsentLocalSessionProgress(db, playbackSessionId: sessionId)
+    }
+  }
+
 }

@@ -17,6 +17,7 @@ struct HomeItemShelfCard: View {
   let context: HomeShelfCardContext
   let layout: HomeViewPresentation.ShelfLayout
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   @ViewBuilder
   var body: some View {
@@ -67,25 +68,19 @@ struct HomeItemShelfCard: View {
       itemCard(usesEbookProgress: usesEbookProgress, progressSeconds: progressSeconds)
     }
 
-    let menuCard = Group {
-      if ItemContextMenuAvailability.offersMenu(for: item.category) {
-        card.itemContextMenu(
-          ItemMenuSubject(
-            item: item,
-            usesEbookProgress: HomeMoreSelectionPolicy.usesEbookProgress(for: item, in: section),
-            coverClient: context.coverClient,
-            playback: context.playback,
-            actions: context.actions),
-          placement: context.itemCardPlacement,
-          onOpen: { openDetail() },
-          onRead: {
-            context.callbacks.onPresentReader(item.serverItemId, item.title, item.category)
-          },
-          onSearch: context.callbacks.onSearch)
-      } else {
-        card
-      }
-    }
+    let menuCard = card.itemContextMenu(
+      ItemMenuSubject(
+        item: item,
+        usesEbookProgress: HomeMoreSelectionPolicy.usesEbookProgress(for: item, in: section),
+        coverClient: context.coverClient,
+        playback: context.playback,
+        actions: context.actions),
+      placement: context.itemCardPlacement,
+      onOpen: { openDetail() },
+      onRead: {
+        context.callbacks.onPresentReader(item.serverItemId, item.title, item.category)
+      },
+      onSearch: context.callbacks.onSearch)
 
     if usesDismissalMotion {
       menuCard.transition(dismissalTransition)
@@ -105,6 +100,12 @@ struct HomeItemShelfCard: View {
       // This title's own speed, not the live player's speed for whichever title is loaded.
       playbackRate: context.playback.effectiveRate(for: item.serverItemId),
       surfaceMixesSources: surfaceMixesSources)
+    // A Continue Reading card opens the reader, so missing audio never dims it. An ebook item's
+    // card dims by its ebook download wherever it appears.
+    let isUnplayableOffline =
+      (usesEbookProgress == false || item.category == .ebook)
+      && offlineAvailability.isUnplayable(
+        itemID: item.serverItemId, episodeID: item.episodeID, category: item.category)
     HomeCardView(
       title: presentation.title,
       subtitle: presentation.subtitle,
@@ -130,7 +131,8 @@ struct HomeItemShelfCard: View {
           client: context.coverClient,
           source: item.itemSummary.providerArtworkSource,
           revision: item.artworkRevision,
-          layout: layout
+          layout: layout,
+          isDimmed: isUnplayableOffline
         )
         .bookZoomTransitionSource(
           bookZoomTransition?.source(item: item.itemSummary, occurrence: occurrence))
@@ -139,6 +141,7 @@ struct HomeItemShelfCard: View {
         selectItem()
       }
     )
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .frame(width: layout.cardWidth)
     #if PERF_INVESTIGATION
       .modifier(MicrostutterCardLayoutAblation())

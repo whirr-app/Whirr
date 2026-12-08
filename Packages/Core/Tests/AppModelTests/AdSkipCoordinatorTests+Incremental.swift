@@ -161,7 +161,8 @@ extension AdSkipCoordinatorTests {
     /// After each step: the canonical outcome and every transcription request so far.
     var outcomes: [CanonicalOutcome] = []
     var windowCalls: [[[TimeSpan]]] = []
-    /// After each step, the episodes whose plan differs from a full replan of the same library.
+    /// After each step, the episodes whose whole plan (windows, audio edges, cross-show and
+    /// same-show alignments) differs from a full replan of the same library.
     var planMismatches: [[String]] = []
     var queries = 0
   }
@@ -212,8 +213,8 @@ extension AdSkipCoordinatorTests {
       await harness.coordinator.waitUntilIdle()
       replay.outcomes.append(try await outcome(of: harness))
       replay.windowCalls.append(calls + harness.transcriber.windowCalls.withLock { $0 })
-      let plans = try await harness.coordinator.stageOnePlansForTests()
-      let full = try await harness.coordinator.fullReplanForTests()
+      let plans = try await harness.coordinator.wholeStageOnePlansForTests()
+      let full = try await harness.coordinator.wholeFullReplanForTests()
       replay.planMismatches.append(
         full.keys.filter { plans[$0] != full[$0] }.map(\.episodeID).sorted())
     }

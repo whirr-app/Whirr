@@ -5,12 +5,9 @@ extension PlayerReducer {
     case .off:
       state.sleepTimer = .off
     case .endOfChapter:
-      guard let item = state.item else {
-        state.sleepTimer = .off
-        break
-      }
-      let target = item.chapters.currentChapter(at: state.globalPosition)?.end ?? item.timeline.totalDuration
-      state.sleepTimer = SleepTimerState(mode: .endOfChapter(atPosition: target))
+      setChapterSleepTimer(count: 1)
+    case .endOfChapters(let count):
+      setChapterSleepTimer(count: count)
     case .endOfItem:
       guard let item = state.item else {
         state.sleepTimer = .off
@@ -33,8 +30,72 @@ extension PlayerReducer {
       // begins already attenuated.
       state.sleepTimer = SleepTimerState(
         mode: .countdown(remainingSeconds: seconds), configuredSeconds: seconds)
+    case .untilClockTime(let seconds):
+      guard seconds.isFinite, seconds > 0 else {
+        state.sleepTimer = .off
+        break
+      }
+      // A countdown the controller keeps in step with the clock (`syncClockSleepTimer`). Not a
+      // preset, so no `configuredSeconds`; the span still drives the progress ring.
+      state.sleepTimer = SleepTimerState(
+        mode: .countdown(remainingSeconds: seconds), spanSeconds: seconds, stopsAtClockTime: true)
     }
     return PlayerStepResult(effects: updateFadeVolume())
+  }
+
+  /// Stops at the end of the `count`th chapter from the playhead, or at the item's end when no
+  /// chapter covers it. The target is fixed now: seeking past it fires at once, and seeking back
+  /// gives more time.
+  private mutating func setChapterSleepTimer(count: Int) {
+    guard count >= 1, let item = state.item else {
+      state.sleepTimer = .off
+      return
+    }
+    let position = state.globalPosition
+    let target =
+      item.chapters.sleepBoundary(chapters: count, from: position) ?? item.timeline.totalDuration
+    state.sleepTimer = SleepTimerState(
+      mode: .endOfChapter(atPosition: target), chapterCount: count,
+      chaptersLeft: item.chapters.sleepChaptersLeft(from: position, until: target))
+  }
+
+  /// Keeps a chapter timer's count of chapters left in step with the playhead. Written only on a
+  /// change, so a steady tick does not touch the state.
+  mutating func refreshSleepChaptersLeft() {
+    guard state.sleepTimer.chapterCount != nil, case .endOfChapter(let target) = state.sleepTimer.mode,
+      let chapters = state.item?.chapters
+    else { return }
+    let left = chapters.sleepChaptersLeft(from: state.globalPosition, until: target)
+    if left != state.sleepTimer.chaptersLeft { state.sleepTimer.chaptersLeft = left }
+  }
+
+  /// Sets a clock-time timer's remainder from the deadline `PlayerController` holds, before the
+  /// step that follows. The reducer's own clock stops while the device sleeps, so it cannot count
+  /// this itself. A deadline that passed while playback was paused cancels the timer; one that
+  /// passed while playback is wanted (playing, buffering) is left at zero for that step to fire.
+  public mutating func syncClockSleepTimer(remainingSeconds: Double, now: Double) -> PlayerStepResult {
+    guard state.sleepTimer.stopsAtClockTime, case .countdown = state.sleepTimer.mode else {
+      return .none
+    }
+    sleepTimerCheckpoint = now
+    if remainingSeconds <= 0, state.isPlaybackIntended == false {
+      state.sleepTimer = .off
+    } else {
+      state.sleepTimer.mode = .countdown(remainingSeconds: remainingSeconds)
+    }
+    return PlayerStepResult(effects: updateFadeVolume())
+  }
+
+  /// The timer a `.load` keeps, read before the load rebuilds the state. A reload of the same
+  /// item (a stream promoted to its download) keeps any timer, since its positions still name the
+  /// same audio. A different item keeps only a countdown: "stop in 15 minutes" is about the
+  /// listener, while a boundary belongs to the item it was set on.
+  func sleepTimerSurvivingLoad(sameItem: Bool) -> SleepTimerState {
+    if sameItem { return state.sleepTimer }
+    switch state.sleepTimer.mode {
+    case .off, .endOfChapter: return .off
+    case .countdown: return state.sleepTimer
+    }
   }
 
   /// Starts `duration` again because the listener resumed shortly after it last stopped playback.
@@ -62,8 +123,25 @@ extension PlayerReducer {
     }
     // Rebuilt, not mutated: an extended countdown is not the preset it started as, so
     // `configuredSeconds` is nil and the menu does not claim a choice is in force.
-    state.sleepTimer = SleepTimerState(mode: .countdown(remainingSeconds: remaining + seconds))
+    state.sleepTimer = SleepTimerState(
+      mode: .countdown(remainingSeconds: remaining + seconds),
+      spanSeconds: (state.sleepTimer.spanSeconds ?? remaining) + seconds,
+      stopsAtClockTime: state.sleepTimer.stopsAtClockTime)
     return PlayerStepResult(effects: updateFadeVolume())
+  }
+
+  /// The controller's own beat while audio plays (`PlayerController.heartbeatInterval`). Steps the
+  /// sleep timer as an engine tick would, so a timer still fires when the engine has gone quiet,
+  /// and, when the controller has judged the engine silent, asks it to resume if its audio is
+  /// still running. A timer that fires on this beat wins: nothing is asked of an engine it has
+  /// just paused.
+  public mutating func handleHeartbeat(now: Double, reassertingPlay: Bool) -> PlayerStepResult {
+    var result = applySleepTimerTick(now: now, wasPlaying: state.phase == .playing, to: .none)
+    if reassertingPlay, state.phase == .playing, state.isPlaybackIntended {
+      result = PlayerStepResult(effects: result.effects + [.resumeIfRunning], progressEvents: result.progressEvents)
+    }
+    refreshPlayingChapterStop()
+    return armingSkipBoundary(result)
   }
 
   /// Advances the sleep timer by the segment that just ended and, on expiry, fires the same pause
@@ -82,6 +160,7 @@ extension PlayerReducer {
     // Short-circuits: `sleepTimerExpired` writes the decremented remainder back, and
     // a frozen timer must not be touched at all.
     let expired = wasPlaying && sleepTimerExpired(elapsed: elapsed)
+    refreshSleepChaptersLeft()
     let fadeEffects = updateFadeVolume()
     guard expired == false else {
       let expiringMode = state.sleepTimer.mode

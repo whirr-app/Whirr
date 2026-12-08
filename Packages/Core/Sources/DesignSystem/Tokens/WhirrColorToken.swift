@@ -242,6 +242,9 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
   case accent
   case editorialBackground
   case brandInk
+  /// Error and failure copy. Not `systemRed`, which is about 3.6:1 on the light grouped grey and
+  /// so fails AA as body text; these literals clear 4.5:1 on every grouped-form ground.
+  case errorText
 
   public static let neutralCoverAccent = WhirrRGBColor(0.92, 0.80, 0.55)
 
@@ -258,6 +261,7 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
     // Solved against the darkest light cover wash (blue, at the wash's saturation and brightness
     // clamps), not against paper: a home card is the dimmest ground this ink is drawn on.
     case .textSecondary: WhirrRGBColor(79.0 / 255.0, 86.0 / 255.0, 98.0 / 255.0)
+    case .errorText: WhirrRGBColor(186.0 / 255.0, 26.0 / 255.0, 26.0 / 255.0)
     default: WhirrRGBColor(0, 0, 0)
     }
   }
@@ -267,6 +271,7 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
     case .editorialBackground: WhirrRGBColor(11.0 / 255.0, 13.0 / 255.0, 14.0 / 255.0)
     case .brandInk: WhirrRGBColor(223.0 / 255.0, 229.0 / 255.0, 238.0 / 255.0)
     case .textSecondary: WhirrRGBColor(155.0 / 255.0, 165.0 / 255.0, 178.0 / 255.0)
+    case .errorText: WhirrRGBColor(255.0 / 255.0, 128.0 / 255.0, 120.0 / 255.0)
     default: WhirrRGBColor(0, 0, 0)
     }
   }
@@ -282,6 +287,7 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
     case .editorialBackground: WhirrRGBColor(1, 1, 1)
     case .brandInk: WhirrRGBColor(8.0 / 255.0, 14.0 / 255.0, 22.0 / 255.0)
     case .textSecondary: WhirrRGBColor(70.0 / 255.0, 76.0 / 255.0, 87.0 / 255.0)
+    case .errorText: WhirrRGBColor(150.0 / 255.0, 12.0 / 255.0, 20.0 / 255.0)
     default: lightRGB
     }
   }
@@ -291,13 +297,14 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
     case .editorialBackground: WhirrRGBColor(0, 0, 0)
     case .brandInk: WhirrRGBColor(247.0 / 255.0, 250.0 / 255.0, 253.0 / 255.0)
     case .textSecondary: WhirrRGBColor(184.0 / 255.0, 193.0 / 255.0, 205.0 / 255.0)
+    case .errorText: WhirrRGBColor(255.0 / 255.0, 165.0 / 255.0, 155.0 / 255.0)
     default: darkRGB
     }
   }
 
   #if canImport(UIKit)
     /// The literal value for a resolved appearance, including Increase Contrast. Only
-    /// `editorialBackground`, `brandInk` and `textSecondary` vary; every other token is
+    /// `editorialBackground`, `brandInk`, `textSecondary` and `errorText` vary; every other token is
     /// system-backed and the platform resolves it.
     func resolved(for traits: UITraitCollection) -> WhirrRGBColor {
       let isDark = traits.userInterfaceStyle == .dark
@@ -320,6 +327,7 @@ public enum WhirrColorToken: String, CaseIterable, Sendable {
     case .accent: return .accentColor
     case .editorialBackground: return .absEditorialBackground
     case .brandInk: return .absBrandInk
+    case .errorText: return .absErrorText
     }
   }
 
@@ -420,6 +428,23 @@ extension Color {
         nsColor: NSColor(name: nil) { appearance in
           let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
           let rgb = isDark ? WhirrColorToken.brandInk.darkRGB : WhirrColorToken.brandInk.lightRGB
+          return NSColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+        })
+    #endif
+  }()
+
+  static let absErrorText: Color = {
+    #if canImport(UIKit)
+      Color(
+        uiColor: UIColor { traits in
+          let rgb = WhirrColorToken.errorText.resolved(for: traits)
+          return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+        })
+    #else
+      Color(
+        nsColor: NSColor(name: nil) { appearance in
+          let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+          let rgb = isDark ? WhirrColorToken.errorText.darkRGB : WhirrColorToken.errorText.lightRGB
           return NSColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })
     #endif

@@ -57,6 +57,9 @@ struct SetupFlowView: View {
     } message: {
       Text(SettingsCopy.logoutFailedMessage)
     }
+    .sensoryFeedback(trigger: model.state) { old, new in
+      SetupFlowHaptics.feedback(from: old, to: new)
+    }
     .onChange(of: model.state) { _, newState in
       // Focus assignment already participates in the system keyboard transaction, so no explicit
       // animation here: it would overlap a whole-form animation and the scroll below.
@@ -120,7 +123,15 @@ struct SetupFlowView: View {
           }
 
           Section {
-            fields
+            // The step's own identity and fade, scoped to this row: only a change of step
+            // animates, so keyboard and scroll changes elsewhere in the Form stay out of it. The
+            // ZStack keeps the row itself stable, so the fields' scroll targets stay inside it.
+            ZStack {
+              fields
+                .id(step)
+                .transition(.opacity)
+            }
+            .animation(SetupFlowMotion.stepAnimation(reduceMotion: reduceMotion), value: step)
           }
           .listRowInsets(
             EdgeInsets(
@@ -164,19 +175,46 @@ struct SetupFlowView: View {
       Text(stateTitle)
         .font(.title2.weight(.bold))
         .multilineTextAlignment(.center)
+        .contentTransition(.opacity)
 
       if let stateMessage {
         Text(stateMessage)
           .font(WhirrTypeToken.body.font)
           .foregroundStyle(
-            isError ? Color.red : WhirrColorToken.textSecondary.color
+            isError ? WhirrColorToken.errorText.color : WhirrColorToken.textSecondary.color
           )
           .multilineTextAlignment(.center)
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier(model.state.copyKey)
+          .transition(.opacity)
+      }
+
+      if let suggestion = model.state.serverSuggestion {
+        suggestionButton(suggestion)
       }
     }
+    .animation(SetupFlowMotion.stepAnimation(reduceMotion: reduceMotion), value: step)
   }
+
+  /// At most one alternative address after a failed check. Tapping it fills the field and menu,
+  /// so the user sees what is tried, and checks it with the headers the failed attempt used.
+  private func suggestionButton(_ suggestion: ServerAddressSuggestion) -> some View {
+    Button {
+      guard case .serverValidationFailed(_, let customHeaders, _) = model.state else { return }
+      draft.serverAddress = suggestion.address.displayAddress
+      draft.scheme = SetupServerScheme(suggestion.address.scheme)
+      focusedField = nil
+      Task { await model.submitServerURL(suggestion.address.url, customHeaders: customHeaders) }
+    } label: {
+      Text(suggestion.title)
+        .font(.subheadline.weight(.semibold))
+    }
+    .buttonStyle(.borderless)
+    .padding(.top, WhirrSpacing.xSmall)
+    .accessibilityIdentifier("setup.serverSuggestion")
+  }
+
+  private var step: SetupFlowStep { SetupFlowStep(model.state) }
 
   @ViewBuilder
   private var fields: some View {
@@ -210,10 +248,7 @@ struct SetupFlowView: View {
           .accessibilityIdentifier("setup.libraryDiscovery.signOut")
       }
     case .authenticated:
-      Image(systemName: "checkmark.circle.fill")
-        .font(.system(size: 44))
-        .foregroundStyle(.tint)
-        .accessibilityHidden(true)
+      SetupSuccessMark(bounces: SetupFlowMotion.bouncesSuccessSymbol(reduceMotion: reduceMotion))
     }
   }
 
@@ -224,7 +259,9 @@ struct SetupFlowView: View {
   }
 
   private var serverURLFields: some View {
-    ServerURLFields(draft: draft, focusedField: $focusedField, onSubmit: submitServer)
+    ServerURLFields(
+      draft: draft, focusedField: $focusedField, onSubmit: submitServer,
+      makeNetworkScan: ServerScanModel.production)
   }
 
   private var credentialsFields: some View {
@@ -303,13 +340,18 @@ struct SetupFlowView: View {
   }
 
   private func submitServer(customHeaders: [String: String]) {
-    let address = draft.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard address.isEmpty == false else { return }
-
-    let urlText = address.contains("://") ? address : "\(draft.scheme.rawValue)://\(address)"
-    guard let url = URL(string: urlText) else { return }
+    guard draft.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
     focusedField = nil
-    Task { await model.submitServerURL(url, customHeaders: customHeaders) }
+    guard let input = ServerAddressInput(text: draft.serverAddress, defaultScheme: draft.scheme.addressScheme)
+    else {
+      model.rejectServerAddress(customHeaders: customHeaders)
+      return
+    }
+    // The field shows the address actually checked, so a pasted browser address visibly becomes
+    // its server base and the menu shows the scheme it carried.
+    draft.serverAddress = input.displayAddress
+    draft.scheme = SetupServerScheme(input.scheme)
+    Task { await model.submitServerURL(input.url, customHeaders: customHeaders) }
   }
 
   private func submitSingleSignOn() {
@@ -346,5 +388,22 @@ struct SetupFlowView: View {
       }
       await model.submitCredentials(username: draft.username)
     }
+  }
+}
+
+/// The success state's checkmark, bouncing once as it appears unless Reduce Motion is on.
+private struct SetupSuccessMark: View {
+  let bounces: Bool
+  @State private var bounceTrigger = false
+
+  var body: some View {
+    Image(systemName: "checkmark.circle.fill")
+      .font(.system(size: 44))
+      .foregroundStyle(.tint)
+      .symbolEffect(.bounce, value: bounceTrigger)
+      .accessibilityHidden(true)
+      .onAppear {
+        if bounces { bounceTrigger.toggle() }
+      }
   }
 }

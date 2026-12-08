@@ -136,7 +136,29 @@ struct PlaybackRatePresetConfigurationTests {
     #expect(PlaybackRatePresetConfiguration.decode("1,1.05,1.1,1.2").isDefault == false)
     #expect(
       PlaybackRatePresetConfiguration.resetMessage
-        == "Your speed shortcuts will go back to 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×.")
+        == "Your speeds will go back to 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×.")
+  }
+
+  /// Settings' Add Speed alert, like Custom Speed, cannot grey out its Add button, so a typed
+  /// speed is rounded and kept in range rather than refused.
+  @Test("a typed shortcut is rounded to 0.05× and kept within the shortcut range")
+  func typedShortcutRoundsAndClamps() {
+    let britain = Locale(identifier: "en_GB")
+    #expect(PlaybackRatePresetConfiguration.presetRate(fromInput: "1.33", locale: britain) == 1.35)
+    #expect(PlaybackRatePresetConfiguration.presetRate(fromInput: "2,6", locale: britain) == 2.6)
+    #expect(PlaybackRatePresetConfiguration.presetRate(fromInput: "9", locale: britain) == 3)
+    #expect(PlaybackRatePresetConfiguration.presetRate(fromInput: "0.1", locale: britain) == 0.5)
+    #expect(PlaybackRatePresetConfiguration.presetRate(fromInput: "fast", locale: britain) == nil)
+  }
+
+  @Test("adding a shortcut sorts it in, and a duplicate or a full set changes nothing")
+  func addingAShortcut() {
+    let configuration = PlaybackRatePresetConfiguration(rates: [1, 1.5])
+    #expect(configuration.adding(1.25).rates == [1, 1.25, 1.5])
+    #expect(configuration.adding(1.5) == configuration)
+
+    let full = PlaybackRatePresetConfiguration(rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5])
+    #expect(full.adding(3) == full)
   }
 
 }

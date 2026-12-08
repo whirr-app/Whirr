@@ -61,7 +61,7 @@ struct SleepTimerLockScreenView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline) {
-        Label(SleepTimerActivityText.title(for: state.label), systemImage: "moon.fill")
+        Label(SleepTimerActivityText.title(for: state), systemImage: "moon.fill")
           .font(.headline)
         Spacer(minLength: 8)
         SleepTimerRemainingText(state: state, isStale: isStale)
@@ -99,7 +99,7 @@ struct SleepTimerIslandCaption: View {
 
   var body: some View {
     VStack(spacing: 2) {
-      Text(SleepTimerActivityText.title(for: state.label))
+      Text(SleepTimerActivityText.title(for: state))
         .font(.subheadline.weight(.semibold))
       Group {
         if let detail = SleepTimerActivityText.detail(for: state, isStale: isStale) {
@@ -122,7 +122,10 @@ struct SleepTimerRemainingText: View {
   let isStale: Bool
 
   var body: some View {
-    if !isStale, let endsAt = state.endsAt, endsAt > .now {
+    if state.hasEnded {
+      Text("Ended")
+        .multilineTextAlignment(.trailing)
+    } else if !isStale, let endsAt = state.endsAt, endsAt > .now {
       Text(timerInterval: Date.now...endsAt, countsDown: true)
         .multilineTextAlignment(.trailing)
     } else {
@@ -137,21 +140,37 @@ struct SleepTimerButtons: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      if state.canExtend {
-        Button(intent: ExtendSleepTimerIntent()) {
-          Label("15 min", systemImage: "plus")
+      if state.hasEnded {
+        Button(intent: ResumeSleepTimerIntent()) {
+          Label(SleepTimerActivityText.resumeTitle(for: state), systemImage: "play.fill")
             .frame(maxWidth: .infinity)
         }
-        .accessibilityLabel("Extend by 15 minutes")
+        Button(intent: DismissSleepTimerIntent()) {
+          Label("Dismiss", systemImage: "xmark")
+            .frame(maxWidth: .infinity)
+        }
+        .accessibilityLabel("Dismiss sleep timer")
+      } else {
+        runningButtons
       }
-      Button(intent: CancelSleepTimerIntent()) {
-        Label("Cancel", systemImage: "xmark")
-          .frame(maxWidth: .infinity)
-      }
-      .accessibilityLabel("Cancel sleep timer")
     }
     .buttonStyle(.bordered)
     .font(.subheadline.weight(.semibold))
+  }
+
+  @ViewBuilder private var runningButtons: some View {
+    if state.canExtend {
+      Button(intent: ExtendSleepTimerIntent()) {
+        Label("15 min", systemImage: "plus")
+          .frame(maxWidth: .infinity)
+      }
+      .accessibilityLabel("Extend by 15 minutes")
+    }
+    Button(intent: CancelSleepTimerIntent()) {
+      Label("Cancel", systemImage: "xmark")
+        .frame(maxWidth: .infinity)
+    }
+    .accessibilityLabel("Cancel sleep timer")
   }
 }
 
@@ -165,11 +184,36 @@ enum SleepTimerActivityText {
     }
   }
 
+  /// "3 Chapters Left" for a timer counting chapters, otherwise the label's own title.
+  static func title(for state: SleepTimerActivityAttributes.ContentState) -> String {
+    if state.hasEnded { return "Sleep Timer Ended" }
+    if state.label == .endOfChapter, let chaptersLeft = state.chaptersLeft, chaptersLeft > 1 {
+      return "\(chaptersLeft) Chapters Left"
+    }
+    return title(for: state.label)
+  }
+
   static func detail(for state: SleepTimerActivityAttributes.ContentState, isStale: Bool) -> String? {
+    if state.hasEnded { return nil }
     if isStale { return "Open Whirr to update" }
     if state.isFading { return "Fading out" }
     if !state.isRunning { return "Paused" }
     return nil
+  }
+
+  /// The ended activity's Resume button: "Resume · 30 min", "Resume · 2 Chapters",
+  /// "Resume · End of Book".
+  static func resumeTitle(for state: SleepTimerActivityAttributes.ContentState) -> String {
+    switch state.label {
+    case .countdown:
+      let minutes = Int((state.remainingSeconds / 60).rounded())
+      return minutes > 0 ? "Resume · \(minutes) min" : "Resume"
+    case .endOfChapter:
+      if let chapters = state.chaptersLeft, chapters > 1 { return "Resume · \(chapters) Chapters" }
+      return "Resume · End of Chapter"
+    case .endOfEpisode, .endOfBook:
+      return "Resume · \(title(for: state.label))"
+    }
   }
 
   /// "14:32", or "1:05:00" from an hour up.
@@ -193,4 +237,7 @@ enum SleepTimerActivityText {
   try! SleepTimerActivityAttributes.ContentState(
     label: .endOfChapter, isRunning: false, endsAt: nil, remainingSeconds: 8 * 60,
     canExtend: false, isFading: false)
+  try! SleepTimerActivityAttributes.ContentState(
+    label: .countdown, isRunning: false, endsAt: nil, remainingSeconds: 30 * 60,
+    canExtend: false, isFading: false, hasEnded: true)
 }

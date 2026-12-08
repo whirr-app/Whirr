@@ -194,29 +194,18 @@ extension DefaultHomeReading {
     let ebookProgress: Double
     let progressRecency: Date?
     let onlyShowLaterBooksInContinueSeries: Bool
+
+    var orderKey: SeriesOrderKey {
+      SeriesOrderKey(
+        sequenceValue: sequenceValue, sequence: sequence, sortTitle: sortTitle,
+        serverItemId: item.serverItemId)
+    }
   }
 
   static func seriesCandidatePrecedes(
     _ lhs: SeriesCandidate, _ rhs: SeriesCandidate
   ) -> Bool {
-    switch (lhs.sequenceValue, rhs.sequenceValue) {
-    case (let left?, let right?) where left != right:
-      return left < right
-    case (.some, .none):
-      return true
-    case (.none, .some):
-      return false
-    default:
-      break
-    }
-
-    if lhs.sequence != rhs.sequence {
-      return (lhs.sequence ?? "") < (rhs.sequence ?? "")
-    }
-    if lhs.sortTitle != rhs.sortTitle {
-      return lhs.sortTitle < rhs.sortTitle
-    }
-    return lhs.item.serverItemId < rhs.item.serverItemId
+    SeriesOrderKey.precedes(lhs.orderKey, rhs.orderKey)
   }
 
   static func makeHomeItem(_ row: Row) -> HomeItem {

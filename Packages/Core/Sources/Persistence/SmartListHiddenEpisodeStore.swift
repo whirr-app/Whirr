@@ -29,6 +29,34 @@ public struct SmartListHiddenEpisodeStore: Sendable {
     }
   }
 
+  /// Hides several episodes in one write, so the list re-emits once and a failure hides none.
+  public func hide(listID: Int64, episodes: [(itemID: String, episodeID: String)]) async throws {
+    guard episodes.isEmpty == false else { return }
+    try await database.writeAsync { db in
+      for episode in episodes {
+        try db.execute(
+          sql: """
+            INSERT OR IGNORE INTO smartListHiddenEpisode (listId, itemID, episodeID) VALUES (?, ?, ?)
+            """,
+          arguments: [listID, episode.itemID, episode.episodeID])
+      }
+    }
+  }
+
+  /// Shows several episodes again in one write: a batch Hide's undo.
+  public func unhide(listID: Int64, episodes: [(itemID: String, episodeID: String)]) async throws {
+    guard episodes.isEmpty == false else { return }
+    try await database.writeAsync { db in
+      for episode in episodes {
+        try db.execute(
+          sql: """
+            DELETE FROM smartListHiddenEpisode WHERE listId = ? AND itemID = ? AND episodeID = ?
+            """,
+          arguments: [listID, episode.itemID, episode.episodeID])
+      }
+    }
+  }
+
   public func hiddenEpisodes(listID: Int64) async throws -> [SmartListHiddenEpisodeRecord] {
     try await database.readAsync { db in
       try SmartListHiddenEpisodeRecord.fetchAll(

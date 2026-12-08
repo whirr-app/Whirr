@@ -144,13 +144,17 @@ extension WatchPhoneSetupModel {
       !login.accessToken.isEmpty,
       !login.refreshToken.isEmpty
     else {
+      WatchSetupFailureLog.record(
+        step: "verify-login", reason: "login was for a different user or server, or had no token pair")
       await login.cleanup(true)
       throw SetupFailure.accountMismatch
     }
 
-    let payload = try await encodeCredentials(
-      login, hello: session.hello, challenge: session.challenge, stamp: stamp,
-      expectedServer: expectedServer)
+    let payload = try await WatchSetupFailureLog.step("encode-credentials") {
+      try await encodeCredentials(
+        login, hello: session.hello, challenge: session.challenge, stamp: stamp,
+        expectedServer: expectedServer)
+    }
     attempt = WatchSetupAttempt(hello: session.hello, challenge: session.challenge, payload: payload)
     pendingCleanup = login.cleanup
     state = .waitingForReceipt
@@ -170,7 +174,9 @@ extension WatchPhoneSetupModel {
     account: AccountRecord,
     reading: any ServerAccountReading
   ) async throws -> (hello: WatchSetupHello, challenge: WatchSetupChallenge, signedIn: LoginResult?)? {
-    let settings = try await reading.readDurableSettings()
+    let settings = try await WatchSetupFailureLog.step("read-settings") {
+      try await reading.readDurableSettings()
+    }
     guard token == setupAttemptEpoch, self.account == account else { return nil }
     guard settings.customHeaders.names.isEmpty else {
       fail(WatchSetupCopy.customHeadersUnsupported)
@@ -185,6 +191,7 @@ extension WatchPhoneSetupModel {
     do {
       handshake = try await self.handshake(stamp: stamp, token: token, account: account)
     } catch {
+      WatchSetupFailureLog.record(step: "handshake", error)
       await signedIn?.cleanup(true)
       throw error
     }

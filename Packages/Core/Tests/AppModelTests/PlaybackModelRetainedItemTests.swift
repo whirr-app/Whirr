@@ -30,16 +30,16 @@ extension PlaybackModelTests {
     await model.start(itemID: "item-1")
     #expect(bookmarkStore.setBookmarkCalls == ["item-1"])
 
-    // The `startSession` throw path (`:144`).
+    // The branch where `sync.startSession` itself throws.
     sync.stubStartSession(.failure(PlaybackCoordinatorError.unknownItem("item-2")))
     await model.start(itemID: "item-2")
     #expect(
       bookmarkStore.setBookmarkCalls == ["item-1"],
       "a failed start must never write over the retained bookmark")
 
-    // The cancelled/invalid-manifest path (`:156`): the session opens durably but the driving
-    // task is cancelled before the player is ever handed the item: closed rather than orphaned,
-    // and no bookmark write for a session that was never actually loaded.
+    // The cancelled/invalid-manifest branch after `startSession` returns: the session opens
+    // durably but the driving task is cancelled before the player is ever handed the item: closed
+    // rather than orphaned, and no bookmark write for a session that was never actually loaded.
     sync.holdStartSession()
     let task = Task { await model.start(itemID: "item-3") }
     await sync.waitForCalls { $0.contains(.startSession(itemID: "item-3", episodeID: nil)) }
@@ -88,39 +88,18 @@ extension PlaybackModelTests {
       "a finished retained item supplies metadata only; it is never presented as now playing")
   }
 
-  @Test func anUnfinishedRetainedBookmarkIsPresented() async throws {
-    let (model, _, _, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
-    let expected = try #require(ListeningIdentity.audiobook(itemID: "item-1"))
-    let bookmark = Self.bookmark(itemID: "item-1")
-    bookmarkStore.push(bookmark)
-    await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-
-    #expect(model.activeItemID == nil)
-    #expect(model.nowPlayingIdentity == expected)
-  }
-
-  @Test func aFinishedRetainedBookmarkIsNeverPresented() async {
-    let (model, _, _, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
-    let bookmark = Self.bookmark(itemID: "item-1", isFinished: true)
-    bookmarkStore.push(bookmark)
-    await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-
-    #expect(model.activeItemID == nil)
-    #expect(model.displayedItem == bookmark, "the retained bookmark still supplies metadata")
-    #expect(model.displayedItem?.isFinished == true)
-    #expect(model.nowPlayingIdentity == nil)
-  }
-
   @Test func aFinishEmissionClearsPresenceAndAResetRestoresIt() async throws {
     let (model, _, _, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
     let expected = try #require(ListeningIdentity.audiobook(itemID: "item-1"))
     let unfinished = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(unfinished)
     await Self.waitForDisplayState(model) { $0.displayedItem == unfinished }
+    #expect(model.activeItemID == nil)
     #expect(model.nowPlayingIdentity == expected)
 
     bookmarkStore.push(Self.bookmark(itemID: "item-1", isFinished: true, positionSeconds: 100))
     await Self.waitForDisplayState(model) { $0.nowPlayingIdentity == nil }
+    #expect(model.activeItemID == nil)
     #expect(model.displayedItem?.isFinished == true)
 
     bookmarkStore.push(Self.bookmark(itemID: "item-1"))
@@ -185,7 +164,7 @@ extension PlaybackModelTests {
     #expect(model.phase == .idle)
     #expect(player.intents.isEmpty)
     #expect(
-      sync.calls.contains { if case .startSession = $0 { return true } else { return false } } == false,
+      Self.startSessionCount(sync.calls) == 0,
       "observing the retained item must never itself start a session")
   }
 
@@ -201,9 +180,13 @@ extension PlaybackModelTests {
 
     #expect(model.displayedItem == nil)
 
-    // Confirms the bookmark-observation task was actually cancelled, not merely that it hadn't
-    // fired yet: a late emission after logout must never resurrect the retained item.
+    // A late emission after logout must never resurrect the retained item. Pushing and then
+    // finishing the stream lets a still-live observation task drain the emission and exit, so
+    // awaiting it gives the emission every chance to land; a cancelled task has already stopped.
+    let observation = try #require(model.bookmarkTask)
     bookmarkStore.push(bookmark)
+    bookmarkStore.finishObservations()
+    await observation.value
     #expect(model.displayedItem == nil)
   }
 
@@ -293,17 +276,11 @@ extension PlaybackModelTests {
     let bookmark = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(bookmark)
     await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-    let startCallCountBefore = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startCallCountBefore = Self.startSessionCount(sync.calls)
 
     await model.skip(itemID: bookmark.serverItemId, by: Self.skipInterval)
 
-    let startCallCountAfter = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startCallCountAfter = Self.startSessionCount(sync.calls)
     #expect(startCallCountAfter == startCallCountBefore, "the already-active item never re-prepares")
     #expect(player.intents.last == .skip(by: Self.skipInterval))
   }
@@ -349,19 +326,13 @@ extension PlaybackModelTests {
     sync.stubStartSession(
       .success(Self.preparedPlayback(itemID: "show-1", episodeID: "episode-b", startPosition: 0)))
     await model.start(itemID: "show-1", episodeID: "episode-b")
-    let startCount = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startCount = Self.startSessionCount(sync.calls)
 
     await model.skip(
       itemID: "show-1", episodeID: "episode-b", by: Self.skipInterval)
 
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == startCount)
+      Self.startSessionCount(sync.calls) == startCount)
     #expect(player.intents.last == .skip(by: Self.skipInterval))
   }
 
@@ -421,7 +392,7 @@ extension PlaybackModelTests {
     let taskB = Task { await model.skip(itemID: bookmark.serverItemId, by: Self.skipInterval) }
     let taskC = Task { await model.skip(itemID: bookmark.serverItemId, by: Self.skipInterval) }
     await waitUntil {
-      sync.calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 1
+      Self.startSessionCount(sync.calls) == 1
     }
 
     sync.releaseStartSession(with: .success(Self.preparedPlayback(startPosition: 0)))
@@ -429,11 +400,9 @@ extension PlaybackModelTests {
     await taskB.value
     await taskC.value
 
-    let startCalls = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }
-    #expect(startCalls.count == 1, "three coalesced taps must prepare exactly once")
+    #expect(
+      Self.startSessionCount(sync.calls) == 1,
+      "three coalesced taps must prepare exactly once")
     let seekIntents = player.intents.filter {
       if case .seek = $0 { return true }
       return false
@@ -452,18 +421,16 @@ extension PlaybackModelTests {
     await sync.waitForCalls { $0.contains(.startSession(itemID: "item-1", episodeID: nil)) }
     let taskB = Task { await model.skip(itemID: bookmark.serverItemId, by: Self.skipInterval) }
     await waitUntil {
-      sync.calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 1
+      Self.startSessionCount(sync.calls) == 1
     }
 
     sync.releaseStartSession(with: .failure(PlaybackCoordinatorError.unknownItem("item-1")))
     await taskA.value
     await taskB.value
 
-    let startCalls = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }
-    #expect(startCalls.count == 1, "a failed preparation must not be retried per coalesced tap")
+    #expect(
+      Self.startSessionCount(sync.calls) == 1,
+      "a failed preparation must not be retried per coalesced tap")
     #expect(model.displayedItem == bookmark, "the retained item must survive a failed preparation")
     #expect(model.startFailureMessage != nil, "the failure is reported")
     #expect(

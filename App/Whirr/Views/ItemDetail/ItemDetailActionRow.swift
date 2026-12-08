@@ -9,13 +9,16 @@ import SyncEngine
 struct ItemDetailActionRow: View {
   let item: ItemSummary
   let playback: PlaybackModel
+  let listenOffer: ListenOfferModel?
   let isFinished: Bool
   let readAffordance: ReadAffordanceState
+  /// The stored ebook progress, whatever the EPUB's download state: the Read capsule's fill.
+  let readingProgressFraction: Double?
   let actionLayout: ItemDetailActionLayout
   /// The canvas's primary-action pair: the page's ink as the fill, and the page's own colour as
   /// the label on it. Neutral, so the capsule cannot clash with the ground however saturated.
   let accentFill: WhirrAccentPair
-  let onPresentReader: (String, String, ItemMediaCategory) -> Void
+  let onPresentReader: (String, String, ItemMediaCategory, ReaderOpening) -> Void
   let onPresentChapters: () -> Void
 
   var body: some View {
@@ -27,6 +30,10 @@ struct ItemDetailActionRow: View {
         stackedActions(for: item, controls: controls)
       }
       ItemDetailWatchStatusLine(itemID: item.serverItemId, playback: playback)
+      UnavailableOfflineLine(
+        title: OfflineTitle(itemID: item.serverItemId, category: item.category)
+      )
+      .frame(maxWidth: .infinity)
     }
   }
 
@@ -111,10 +118,13 @@ struct ItemDetailActionRow: View {
   @ViewBuilder
   private func readerButton(for item: ItemSummary) -> some View {
     if let title = ReaderDetailCopy.detailActionTitle(
-      for: readAffordance, isFinished: isFinished)
+      for: readAffordance, isFinished: isFinished,
+      pairedWithPlay: ItemDetailPlayButtonPresentation.isPairedWithRead(in: actionLayout))
     {
+      let progress =
+        actionLayout.offersPlayAndRead && isFinished == false ? readingProgressFraction : nil
       Button {
-        onPresentReader(item.serverItemId, item.title, item.category)
+        read(item)
       } label: {
         Label(title, systemImage: "book.fill")
           .labelStyle(.titleAndIcon)
@@ -123,14 +133,36 @@ struct ItemDetailActionRow: View {
           .minimumScaleFactor(0.75)
           .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
       }
-      .modifier(ItemDetailPrimaryActionStyle(accentFill: accentFill))
+      // The label already speaks the percent (`readerActionAccessibilityLabel`), so the fill
+      // adds no accessibility value of its own.
+      .modifier(
+        ItemDetailPrimaryActionStyle(
+          accentFill: accentFill, carriesProgress: actionLayout.offersPlayAndRead,
+          progress: progress)
+      )
       .accessibilityIdentifier(ItemDetailReaderAccessibilityID.readButton)
       .accessibilityLabel(readerActionAccessibilityLabel(title: title))
       .accessibilityHint(
         readAffordance == .read
           ? "Opens this book in the reader."
-          : "Opens this book at your saved reading position.")
+          : "Opens this book at your saved reading position."
+      )
+      .modifier(ReadOfferPrompt(offer: listenOffer) { open(item, $0) })
     }
+  }
+
+  /// Asks first when the audio was listened to past the page; without a
+  /// listen offer model the reader decides for itself, as every other entry point does.
+  private func read(_ item: ItemSummary) {
+    guard let listenOffer else { return open(item, .offeringPickUp) }
+    Task {
+      guard await listenOffer.offersOnRead() == false else { return }
+      open(item, .atSavedPage)
+    }
+  }
+
+  private func open(_ item: ItemSummary, _ opening: ReaderOpening) {
+    onPresentReader(item.serverItemId, item.title, item.category, opening)
   }
 
   /// VoiceOver reads one label rather than the visible parenthetical, so the spoken form keeps the
@@ -149,22 +181,41 @@ struct ItemDetailActionRow: View {
   /// surface with a foreground that clears AA (dark capsule on pale paper, cover-coloured on deep).
   private func playButton(for item: ItemSummary) -> some View {
     ItemDetailPlaybackButton(
-      item: item, playback: playback, isFinished: isFinished, accentFill: accentFill)
+      item: item, playback: playback, isFinished: isFinished, accentFill: accentFill,
+      carriesRuntime: ItemDetailPlayButtonPresentation.carriesRuntime(in: actionLayout),
+      pairedWithRead: ItemDetailPlayButtonPresentation.isPairedWithRead(in: actionLayout),
+      showsProgress: actionLayout.offersPlayAndRead,
+      listenOffer: listenOffer)
   }
 }
 
 /// The primary capsule treatment for Play and Read alike, down to the accent pair (any difference
 /// would read as a recommendation). `.titleAndIcon` is stated because a squeezed width can reflow
 /// the automatic style into a tall stack; `lineLimit` and `minimumScaleFactor` bound only text.
+///
+/// On a title with both formats (`carriesProgress`) the capsule leaves glass for
+/// `ItemDetailProgressCapsuleStyle`, which can draw the part already listened to or read; `progress`
+/// is nil there for a format not yet started or a finished title.
 private struct ItemDetailPrimaryActionStyle: ViewModifier {
   let accentFill: WhirrAccentPair
+  var carriesProgress = false
+  var progress: Double? = nil
 
+  @Environment(\.layoutDirection) private var layoutDirection
+
+  @ViewBuilder
   func body(content: Content) -> some View {
-    content
-      .tint(accentFill.fill.color)
-      .foregroundStyle(accentFill.ink.color)
-      .buttonStyle(.glassProminent)
-      .buttonBorderShape(.capsule)
+    if carriesProgress {
+      content.buttonStyle(
+        ItemDetailProgressCapsuleStyle(
+          accentFill: accentFill, fraction: progress ?? 0, layoutDirection: layoutDirection))
+    } else {
+      content
+        .tint(accentFill.fill.color)
+        .foregroundStyle(accentFill.ink.color)
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.capsule)
+    }
   }
 }
 
@@ -189,12 +240,8 @@ private struct ChaptersActionStyle: ViewModifier {
 
   /// The page colour carried `discRung` of the way toward the page ink, opaque.
   private var disc: Color {
-    let page = accentFill.ink
-    let ink = accentFill.fill
-    func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * Self.discRung }
-    return WhirrRGBColor(
-      mix(page.red, ink.red), mix(page.green, ink.green), mix(page.blue, ink.blue)
-    ).color
+    ItemDetailPillProgressFill.blend(accentFill.ink, toward: accentFill.fill, by: Self.discRung)
+      .color
   }
 
   func body(content: Content) -> some View {
@@ -226,12 +273,19 @@ private struct ItemDetailPlaybackButton: View {
   let playback: PlaybackModel
   let isFinished: Bool
   let accentFill: WhirrAccentPair
+  let carriesRuntime: Bool
+  let pairedWithRead: Bool
+  /// A title with both formats: the capsule carries its listening progress as a fill.
+  let showsProgress: Bool
+  /// Asks, after reading, whether to start where reading stopped. Nil
+  /// where the composition has none.
+  let listenOffer: ListenOfferModel?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// The same figure Details prints, under the same gate, so the capsule and the table can never
   /// disagree about a title's length.
   private var unstartedDurationText: String? {
-    guard let durationSeconds = item.durationSeconds,
+    guard carriesRuntime, let durationSeconds = item.durationSeconds,
       ItemDetailDurationPresentation.showsDuration(
         category: item.category, durationSeconds: durationSeconds)
     else { return nil }
@@ -241,8 +295,15 @@ private struct ItemDetailPlaybackButton: View {
   var body: some View {
     let isActive = playback.activeItemID == item.serverItemId
     let isPlaying = isActive && playback.isPlaybackIntended
+    let offerStatus = listenOffer?.status
     let positionSeconds = ItemDetailPlayButtonPresentation.displayedPositionSeconds(
       item: item, playback: playback)
+    let progress =
+      showsProgress
+      ? ItemDetailPlayButtonPresentation.progressFraction(
+        positionSeconds: positionSeconds, durationSeconds: item.durationSeconds,
+        isFinished: isFinished)
+      : nil
     let label = ItemDetailPlayButtonPresentation.label(
       isActive: isActive,
       isPlaying: isPlaying,
@@ -250,34 +311,53 @@ private struct ItemDetailPlaybackButton: View {
       isFinished: isFinished,
       durationSeconds: item.durationSeconds,
       playbackRate: playback.effectiveRate(for: item.serverItemId),
-      unstartedDurationText: unstartedDurationText
+      unstartedDurationText: unstartedDurationText,
+      pairedWithRead: pairedWithRead,
+      listenOffer: offerStatus
     )
     let motion = ItemDetailPlayButtonPresentation.motion(reduceMotion: reduceMotion)
     let takesOver = CompanionDeviceIndicatorPresentation.shows(
       watchPlaying: playback.isPlayingOnCompanion(itemID: item.serverItemId, episodeID: nil),
       playingHere: isPlaying)
     return Button {
-      guard ItemDetailPlayButtonPresentation.acceptsTap(phase: playback.phase, isActive: isActive)
+      guard
+        ItemDetailPlayButtonPresentation.acceptsTap(
+          phase: playback.phase, isActive: isActive, listenOffer: offerStatus)
       else { return }
       if isPlaying {
         playback.togglePlayPause()
       } else if isFinished {
         Task { await playback.start(itemID: item.serverItemId, fromStart: true) }
-      } else if isActive {
-        playback.togglePlayPause()
+      } else if let listenOffer {
+        Task {
+          guard await listenOffer.offersOnPlay(isFinished: false, isPlaying: false) == false
+          else { return }
+          resume()
+        }
       } else {
-        Task { await playback.start(itemID: item.serverItemId) }
+        resume()
       }
     } label: {
       Label {
-        Text(label)
-          .contentTransition(motion.textTransition)
+        ViewThatFits(in: .horizontal) {
+          Text(label)
+          if let narrow = ItemDetailPlayButtonPresentation.narrowLabel(listenOffer: offerStatus) {
+            Text(narrow)
+          }
+        }
+        .contentTransition(motion.textTransition)
       } icon: {
-        Image(
-          systemName: ItemDetailPlayButtonPresentation.symbolName(
-            isPlaying: isPlaying, isFinished: isFinished)
-        )
-        .contentTransition(motion.symbolTransition)
+        if offerStatus == .finding {
+          // The capsule's tint is its fill, which would draw the spinner fill on fill.
+          ProgressView()
+            .tint(accentFill.ink.color)
+        } else {
+          Image(
+            systemName: ItemDetailPlayButtonPresentation.symbolName(
+              isPlaying: isPlaying, isFinished: isFinished)
+          )
+          .contentTransition(motion.symbolTransition)
+        }
       }
       .labelStyle(.titleAndIcon)
       .font(.headline)
@@ -285,7 +365,10 @@ private struct ItemDetailPlaybackButton: View {
       .minimumScaleFactor(0.75)
       .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
     }
-    .modifier(ItemDetailPrimaryActionStyle(accentFill: accentFill))
+    .modifier(
+      ItemDetailPrimaryActionStyle(
+        accentFill: accentFill, carriesProgress: showsProgress, progress: progress)
+    )
     // Animate on the intent itself rather than on the label: the remaining-time copy re-derives
     // twice a second from the live playhead, and animating that would leave the button perpetually
     // in transition. `isActive` and `isFinished` are carried too so activation and replay reset
@@ -296,6 +379,10 @@ private struct ItemDetailPlaybackButton: View {
         isActive: isActive, isPlaying: isPlaying, isFinished: isFinished)
     )
     .accessibilityIdentifier(ScreenAccessibilityID.itemDetailPlayButton)
+    .accessibilityValue(
+      progress.flatMap(ItemDetailPlayButtonPresentation.listenedAccessibilityValue(fraction:))
+        ?? ""
+    )
     .accessibilityHint(
       isPlaying
         ? ""
@@ -305,5 +392,43 @@ private struct ItemDetailPlaybackButton: View {
             ? "Starts playing this title from the beginning."
             : isActive ? "" : "Starts playing this title from where you left off."
     )
+    .modifier(
+      ListenOfferPrompts(
+        offer: listenOffer,
+        actions: ListenOfferPromptActions(
+          jump: { listenOffer?.listenFromPage() }, resume: resume, cancel: {})))
+  }
+
+  /// Play as it did before the offer: toggles this device's loaded session, else starts it. Reads
+  /// the playhead at call time, since a failed listen offer leaves the book loaded paused.
+  private func resume() {
+    if playback.activeItemID == item.serverItemId {
+      playback.togglePlayPause()
+    } else {
+      Task { await playback.start(itemID: item.serverItemId) }
+    }
+  }
+}
+
+/// Read's mirror of the listen offer's dialog. Jump's finding and
+/// failures show in the reader, which runs Go There.
+private struct ReadOfferPrompt: ViewModifier {
+  let offer: ListenOfferModel?
+  let open: (ReaderOpening) -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .confirmationDialog(
+        ReaderCopy.readOfferTitle(gap: offer?.readOfferGap),
+        isPresented: Binding(
+          get: { offer?.isOfferingRead ?? false }, set: { offer?.isOfferingRead = $0 }),
+        titleVisibility: .visible
+      ) {
+        // The default action draws prominent: listening ahead is why the dialog is up.
+        Button(ReaderCopy.readOfferFromAudio) { open(.goingToAudio) }
+          .keyboardShortcut(.defaultAction)
+        Button(ReaderCopy.readOfferResume) { open(.atSavedPage) }
+        Button("Cancel", role: .cancel) {}
+      }
   }
 }

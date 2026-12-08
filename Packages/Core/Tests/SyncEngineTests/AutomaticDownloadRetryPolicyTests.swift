@@ -70,13 +70,32 @@ import Testing
       ])
   }
 
-  @Test func manualRowsAndPermanentFailuresGetNoDeadline() {
+  @Test func manualDeadlinesStepOneTenAndThirtyMinutesThenStop() {
     let timedOut = AutomaticDownloadFailure.transfer(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
-    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: .manual, failure: timedOut) == nil)
+    let deadlines = (0...4).map {
+      policy.nextAttempt(after: failedAt, retriesSoFar: $0, origin: .manual, failure: timedOut)
+    }
+    #expect(
+      deadlines == [
+        failedAt.addingTimeInterval(60), failedAt.addingTimeInterval(600),
+        failedAt.addingTimeInterval(1_800), nil, nil,
+      ])
+  }
+
+  @Test func aUserCancelIsRetriedForAutomaticRowsButNeverForManualOnes() {
+    let cancelled = AutomaticDownloadFailure.transfer(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: .automatic, failure: cancelled) != nil)
+    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: .manual, failure: cancelled) == nil)
+  }
+
+  @Test(arguments: [DownloadOrigin.automatic, .manual])
+  func permanentFailuresGetNoDeadlineForEitherOrigin(origin: DownloadOrigin) {
     #expect(
       policy.nextAttempt(
-        after: failedAt, retriesSoFar: 0, origin: .automatic,
+        after: failedAt, retriesSoFar: 0, origin: origin,
         failure: .transfer(domain: "whirr.adapter.redirectDenied", code: NSURLErrorCancelled)) == nil)
-    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: .automatic, failure: .httpStatus(404)) == nil)
+    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: origin, failure: .httpStatus(404)) == nil)
+    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: origin, failure: .httpStatus(503)) != nil)
+    #expect(policy.nextAttempt(after: failedAt, retriesSoFar: 0, origin: origin, failure: .renewal) != nil)
   }
 }

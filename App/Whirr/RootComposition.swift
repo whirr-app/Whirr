@@ -126,6 +126,7 @@ final class RootComposition {
     hardware.bindPlaybackRateCoordinator(root.playbackRate)
     hardware.bindPlaybackAvailability(
       playback: root.playback, connectivityModel: environment.connectivityModel)
+    root.offlinePrompt.bind(to: environment.connectivityModel)
     hardware.bindVoiceBoostShows(
       settings: environment.voiceBoostShowSettings, playback: root.playback)
     if environment.composition == .runtime {
@@ -133,7 +134,9 @@ final class RootComposition {
         playback: root.playback,
         player: dependencies.player,
         account: dependencies.account,
-        bookmarkStore: dependencies.playbackBookmarkStoring)
+        bookmarkStore: dependencies.playbackBookmarkStoring,
+        audioBookmarks: dependencies.audioBookmarkIntents,
+        defaultBookmarkTitle: PlayerBookmarkPresentation.defaultTitle)
       self.voicePlaybackActions = voicePlaybackActions
       // The router holds both weakly; this composition owns them.
       let smartListPlayback = environment.smartListServices.map { _ in
@@ -224,6 +227,13 @@ final class RootComposition {
     rssNotificationRouteResolver = RSSNotificationRouteResolver(database: database)
     let downloadStatus = DownloadStatusStore(downloadReading: dependencies.downloadReading)
     self.downloadStatus = downloadStatus
+    // Refuses a start that has no network and no audio on disk before it closes the current
+    // session. With no connectivity model, reachability stays `.unknown`, which refuses nothing.
+    root.playback.isUnplayableOffline = OfflinePlayability.startGate(
+      reachability: { [connectivity = environment.connectivityModel] in
+        connectivity?.reachability ?? .unknown
+      },
+      downloadStatus: downloadStatus)
     finishedStatus = FinishedStatusStore(library: dependencies.library)
     actions = ItemActionsModel(
       downloadStatus: downloadStatus,

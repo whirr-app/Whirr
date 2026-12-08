@@ -22,6 +22,9 @@ struct MiniPlayerRegularWidthControls: View {
   @State private var isShowingSpeedCard = false
   @State private var opensCustomSpeedAfterCard = false
   @State private var customSpeed = CustomSpeedPrompt()
+  /// Counts the listener's own picks, so a timer that ends or a remote rate change is not felt:
+  /// see `ControlHaptics`.
+  @State private var pickTaps = 0
 
   var body: some View {
     let quickActions = player.quickActions
@@ -49,6 +52,7 @@ struct MiniPlayerRegularWidthControls: View {
       // is a setting, not a transport action, and the coordinator applies it on load.
       playbackRateMenu(rate: rate)
     }
+    .sensoryFeedback(ControlHaptics.pick, trigger: pickTaps)
   }
 
   private func playbackRateMenu(rate: Double) -> some View {
@@ -67,7 +71,10 @@ struct MiniPlayerRegularWidthControls: View {
         encodedPresets: presets.encodedRatePresets,
         hasRateOverride: playbackRate.hasOverride(forItemID: itemID),
         focusRate: playbackRate.focusRate(forItemID: itemID),
-        onSelectRate: { playbackRate.adjustRate($0, itemID: itemID) },
+        onSelectRate: { rate in
+          pickTaps &+= 1
+          playbackRate.adjustRate(rate, itemID: itemID)
+        },
         onClearRateOverride: { playbackRate.clearOverride(itemID: itemID) },
         onCustomSpeed: {
           opensCustomSpeedAfterCard = true
@@ -83,7 +90,10 @@ struct MiniPlayerRegularWidthControls: View {
         customSpeed.open(currentRate: rate)
       }
     }
-    .customSpeedAlert($customSpeed) { playbackRate.adjustRate($0, itemID: itemID) }
+    .customSpeedAlert($customSpeed) { rate in
+      pickTaps &+= 1
+      playbackRate.adjustRate(rate, itemID: itemID)
+    }
     .accessibilityLabel("Playback speed")
     .accessibilityValue(PlaybackRatePresetConfiguration.display(rate))
     .accessibilityIdentifier(PlayerAccessibilityID.miniPlayerRate)
@@ -105,17 +115,13 @@ struct MiniPlayerRegularWidthControls: View {
           get: { selection },
           set: { id in
             guard let option = options.first(where: { $0.id == id }) else { return }
+            pickTaps &+= 1
             player.send(.setSleepTimer(SleepTimerMenuPresentation.duration(for: option)))
           }
         )
       ) {
         ForEach(options) { option in
-          switch option {
-          case .minutes(let minutes):
-            Text("\(minutes) minutes").tag(Optional(option.id))
-          case .endOf(let completion):
-            Text(completion.title).tag(Optional(option.id))
-          }
+          Text(SleepTimerMenuPresentation.title(for: option)).tag(Optional(option.id))
         }
       }
       .pickerStyle(.inline)
@@ -123,6 +129,7 @@ struct MiniPlayerRegularWidthControls: View {
       Divider()
 
       Button("Turn Off") {
+        pickTaps &+= 1
         player.send(.setSleepTimer(.off))
       }
     } label: {

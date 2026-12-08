@@ -10,11 +10,14 @@ import PlayerCore
 /// which templates exist, the stack, and ending every tap's completion once.
 @MainActor
 final class CarPlayCoordinator {
-  private final class Screen {
+  final class Screen {
     let template: CPListTemplate
     var content: CarPlayListContent?
     var items: [String: CPListItem] = [:]
     var rows: [String: CarPlayBrowseRow] = [:]
+    /// Rows disabled because they can't play offline, compared like `content`, since the rows
+    /// themselves don't change when the network goes.
+    var unplayableOffline: Set<String> = []
     var imaged: Set<String> = []
 
     init(title: String) {
@@ -31,23 +34,27 @@ final class CarPlayCoordinator {
   /// Thumbnails held for the lists a listener can move between without a new read.
   private static let artworkCapacity = 80
 
-  private let environment: CarPlayEnvironment
-  private let interface: any CarPlayInterface
+  let environment: CarPlayEnvironment
+  let interface: any CarPlayInterface
   private let nowPlaying: any CarPlayNowPlayingSurface
   private let selections = CarPlaySelectionOperations()
 
-  private var isConnected = false
+  private(set) var isConnected = false
   private var rootKey: RootKey?
-  private var rootTemplate: CPTemplate?
-  private var graph: CarPlayGraph?
-  private var navigation = CarPlayNavigation()
-  private var screens: [CarPlayScreen: Screen] = [:]
-  private var pagedLists: [CarPlayBrowseRoute: CarPlayPagedList] = [:]
+  var rootTemplate: CPTemplate?
+  private(set) var graph: CarPlayGraph?
+  var navigation = CarPlayNavigation()
+  var screens: [CarPlayScreen: Screen] = [:]
+  var pagedLists: [CarPlayBrowseRoute: CarPlayPagedList] = [:]
   private var artwork: CarPlayArtworkRequests<UIImage>?
-  private var selectedTab = CarPlayTab.continueListening
-  private var controls: CarPlayNowPlayingControls?
+  var selectedTab = CarPlayTab.continueListening
+  var controls: CarPlayNowPlayingControls?
   private var lastSelection: CarPlaySelection?
-  private var alertIsShown = false
+  var alertIsShown = false
+  /// Play's listen offer while it asks or finds.
+  var listenOffer: CarPlayListenOfferRun?
+  /// How long a find may run before the car resumes; shortened in tests.
+  var findDeadline = CarPlayListenOfferCopy.findDeadline
   private var renderEpoch = 0
 
   init(
@@ -158,6 +165,7 @@ final class CarPlayCoordinator {
       layout: current == nil ? nil : CarPlayRootLayout(maximumTabCount: limits.maximumTabCount))
     if key != rootKey { rebuildRoot(key, graph: current) }
     for (screen, entry) in screens { update(entry, with: content(for: screen, limits: limits)) }
+    leaveDeletedSmartLists()
     updateNowPlayingButtons()
     requestArtwork(limits)
   }
@@ -185,6 +193,8 @@ final class CarPlayCoordinator {
     }
     var hasQueue = false
     if case .rows(let rows) = graph.snapshot(.upNext)?.content { hasQueue = rows.isEmpty == false }
+    // A run leads Up Next with its Stop row, so Up Next has something to show.
+    if graph.smartListRun() != nil { hasQueue = true }
     nowPlaying.show(
       CarPlayNowPlayingButtons(
         showsChapters: controls?.chapters != nil, showsRate: controls?.nextRate != nil, showsUpNext: hasQueue))
@@ -230,10 +240,12 @@ final class CarPlayCoordinator {
   /// Everything that belonged to the outgoing graph: its waits, reads, thumbnails and templates.
   private func discardGraph() {
     selections.cancelAll()
+    endListenOffer()
     artwork?.purge()
     artwork = nil
     for list in pagedLists.values { list.cancel() }
     pagedLists = [:]
+    for id in heldSmartLists { graph?.closeSmartList(id) }
     screens = [:]
     navigation.reset()
     controls = nil
@@ -246,182 +258,45 @@ final class CarPlayCoordinator {
     nowPlaying.show(CarPlayNowPlayingButtons())
   }
 
-  private func content(for screen: CarPlayScreen, limits: CarPlayLimits) -> CarPlayListContent {
-    guard let graph else { return .loading }
-    let maximum = limits.maximumItemCount
-    switch screen {
-    case .root:
-      return .rootList(CarPlayTab.allCases)
-    case .tab(.continueListening):
-      return .observed(graph.snapshot(.continueListening), leading: [.resume], maximumItemCount: maximum)
-    case .tab(.books):
-      // Under a root list the Books screen is already a level down, and an author's books would
-      // leave Now Playing no place.
-      let leading: [CarPlayListContent.Entry] =
-        rootTemplate is CPTabBarTemplate ? [.allBooks, .authors, .series] : [.allBooks]
-      return .observed(
-        graph.snapshot(.recentBooks), leading: leading, header: "Recently Added", maximumItemCount: maximum)
-    case .tab(.podcasts):
-      return .podcasts(
-        latest: graph.snapshot(.latestEpisodes), shows: pagedList(.podcastShows, limits: limits),
-        maximumItemCount: maximum)
-    case .tab(.downloads):
-      return .paged(pagedList(.downloads, limits: limits), maximumItemCount: maximum)
-    case .list(let route):
-      return .paged(pagedList(route, limits: limits), maximumItemCount: maximum)
-    case .upNext:
-      return .observed(graph.snapshot(.upNext), maximumItemCount: maximum)
-    case .chapters:
-      return .chapters(controls?.chapters, maximumItemCount: maximum)
-    case .nowPlaying:
-      return .loading
-    }
-  }
-
-  private func pagedList(_ route: CarPlayBrowseRoute, limits: CarPlayLimits) -> CarPlayPagedList {
-    if let list = pagedLists[route] { return list }
-    var capacity = limits.maximumItemCount
-    if route == .podcastShows {
-      capacity -= CarPlayListContent.latestEpisodeSlots(maximumItemCount: capacity)
-    }
-    // A car too restricted to page gets one bounded page, and the list says it is partial.
-    let pageSize =
-      CarPlayListLayout.pageSize(maximumItemCount: capacity, productLimit: CarPlayBrowseModel.maximumPageSize)
-      ?? max(1, capacity)
-    let list = CarPlayPagedList(route: route) { [graph] cursor in
-      await graph?.page(route, cursor, pageSize) ?? .rejected(.staleGeneration)
-    }
-    pagedLists[route] = list
-    list.load()
-    return list
-  }
-
-  private func update(_ screen: Screen, with content: CarPlayListContent) {
-    guard screen.content != content else { return }
-    screen.content = content
-    var items: [String: CPListItem] = [:]
-    var rows: [String: CarPlayBrowseRow] = [:]
-    let sections = content.sections.map { section in
-      CPListSection(
-        items: section.entries.map { entry -> CPListItem in
-          guard case .row(let row) = entry else { return item(for: entry) }
-          // An unchanged row keeps its item, and with it the car's focus and its thumbnail.
-          let item = screen.rows[row.id] == row ? screen.items[row.id] ?? item(for: entry) : item(for: entry)
-          items[row.id] = item
-          rows[row.id] = row
-          return item
-        }, header: section.header, sectionIndexTitle: nil)
-    }
-    screen.imaged = screen.imaged.filter { items[$0] != nil && items[$0] === screen.items[$0] }
-    screen.items = items
-    screen.rows = rows
-    screen.template.emptyViewTitleVariants = content.emptyTitle.map { [$0] } ?? []
-    screen.template.updateSections(sections)
-  }
-
-  private func item(for entry: CarPlayListContent.Entry) -> CPListItem {
-    switch entry {
-    case .tab(let tab):
-      return link(tab.title) { [weak self] in self?.show(.tab(tab)) }
-    case .allBooks:
-      return link("All Books", to: .audiobooks)
-    case .authors:
-      return link("Authors", to: .authors)
-    case .series:
-      return link("Series", to: .series)
-    case .previous(let route):
-      return link("Previous") { [weak self] in self?.pagedLists[route]?.showPrevious() }
-    case .next(let route):
-      return link("More") { [weak self] in self?.pagedLists[route]?.showNext() }
-    case .resume:
-      let item = CPListItem(text: "Resume", detailText: "Pick up where you left off")
-      item.handler = { [weak self] _, completion in self?.select(.resumeLastPlayed, completion) ?? completion() }
-      return item
-    case .row(let row):
-      if let child = row.child {
-        let item = link(row.title, to: child)
-        item.setDetailText(row.subtitle)
-        return item
-      }
-      let item = CPListItem(text: row.title, detailText: row.subtitle)
-      item.isEnabled = row.isPlayable
-      if let progress = row.progress { item.playbackProgress = progress }
-      if let identity = row.identity {
-        let chapter = row.chapter
-        item.handler = { [weak self] _, completion in
-          self?.select(.play(identity, chapter: chapter), completion) ?? completion()
-        }
-      }
-      return item
-    case .chapter(let row):
-      let item = CPListItem(text: row.title, detailText: nil)
-      item.isPlaying = row.isCurrent
-      item.handler = { [weak self] _, completion in
-        self?.selectChapter(row)
-        completion()
-      }
-      return item
-    }
-  }
-
-  private func link(_ title: String, _ action: @escaping @MainActor () -> Void) -> CPListItem {
-    let item = CPListItem(text: title, detailText: nil)
-    item.accessoryType = .disclosureIndicator
-    item.handler = { _, completion in
-      action()
-      completion()
-    }
-    return item
-  }
-
-  private func link(_ title: String, to route: CarPlayBrowseRoute) -> CPListItem {
-    let item = CPListItem(text: title, detailText: nil)
-    item.accessoryType = .disclosureIndicator
-    item.handler = { [weak self] _, completion in self?.open(route, completion) ?? completion() }
-    return item
-  }
-
-  /// Pushes a paged list once its first page has an answer. Until then the car keeps its spinner
-  /// on the tapped row, which reads better than an empty list filling in.
-  private func open(_ route: CarPlayBrowseRoute, _ completion: @escaping () -> Void) {
-    guard isConnected, graph != nil else {
-      completion()
-      return
-    }
-    let origin = navigation.top
-    let tab = selectedTab
-    let list = pagedList(route, limits: environment.limits())
-    Task { [weak self] in
-      await list.settled()
-      defer { completion() }
-      guard let self, self.pagedLists[route] === list else { return }
-      // The listener moved on while the page was read: the push is no longer theirs.
-      let stayed = self.navigation.top == origin && self.selectedTab == tab
-      if stayed == false || self.show(.list(route)) == false, self.screens[.list(route)] == nil {
-        self.pagedLists.removeValue(forKey: route)?.cancel()
-      }
-    }
-  }
-
   // MARK: - Selection
 
   /// `completion` is the car's: it is called exactly once, whatever becomes of the selection.
-  private func select(_ selection: CarPlaySelection, _ completion: @escaping () -> Void) {
+  /// With `asks`, a book that the listen offer would ask about asks instead of starting; the
+  /// decision runs as the selection's own work, so a repeated tap joins it and another
+  /// supersedes it.
+  func select(
+    _ selection: CarPlaySelection, asks: Bool = true, _ completion: @escaping () -> Void
+  ) {
+    endListenOffer()
     guard let graph else {
       completion()
       return
     }
     lastSelection = selection
+    let decision = CarPlayListenOfferDecision()
     Task { [weak self, selections] in
-      let outcome = await selections.select(selection) { await graph.perform(selection) }
+      let outcome = await selections.select(selection) { [weak self] in
+        if asks, let offer = await self?.offerToAsk(for: selection, graph: graph) {
+          decision.offer = offer
+          return .asked
+        }
+        return await graph.perform(selection)
+      }
       completion()
       // An outcome for a graph or a scene that has gone is not this screen's to show.
-      guard let self, self.isConnected, self.graph?.generation == graph.generation else { return }
-      self.apply(CarPlayFeedback(outcome))
+      guard let self, self.isConnected, self.graph?.generation == graph.generation else {
+        decision.offer?.cancel()
+        return
+      }
+      if outcome == .asked, let offer = decision.offer {
+        self.ask(offer, for: selection)
+      } else {
+        self.apply(CarPlayFeedback(outcome))
+      }
     }
   }
 
-  private func selectChapter(_ row: CarPlayChapterRow) {
+  func selectChapter(_ row: CarPlayChapterRow) {
     guard let graph, let list = controls?.chapters else { return }
     if graph.selectChapter(row, list) == .accepted { show(.nowPlaying) }
   }
@@ -456,11 +331,12 @@ final class CarPlayCoordinator {
         })
     }
     actions.append(CPAlertAction(title: "OK", style: .cancel) { [weak self] _ in self?.dismissAlert() })
-    alertIsShown = true
-    interface.presentAlert(CPAlertTemplate(titleVariants: alert.titleVariants, actions: actions))
+    // A failure replaces an offer's alert rather than being dropped behind it.
+    endListenOffer()
+    presentReplacing(CPAlertTemplate(titleVariants: alert.titleVariants, actions: actions))
   }
 
-  private func dismissAlert() {
+  func dismissAlert() {
     guard alertIsShown else { return }
     alertIsShown = false
     interface.dismissAlert()
@@ -469,7 +345,7 @@ final class CarPlayCoordinator {
   // MARK: - Navigation
 
   @discardableResult
-  private func show(_ screen: CarPlayScreen) -> Bool {
+  func show(_ screen: CarPlayScreen) -> Bool {
     guard isConnected, graph != nil, let steps = navigation.show(screen) else { return false }
     for step in steps {
       switch step {
@@ -488,7 +364,7 @@ final class CarPlayCoordinator {
     case .nowPlaying: return nowPlaying.template
     case .tab, .list, .upNext, .chapters:
       if let existing = screens[screen] { return existing.template }
-      let created = Screen(title: Self.title(for: screen))
+      let created = Screen(title: smartListTitle(screen) ?? Self.title(for: screen))
       screens[screen] = created
       return created.template
     }
@@ -503,6 +379,8 @@ final class CarPlayCoordinator {
         continue
       case .tab:
         if tabsAreRoot { continue }
+      case .list(.smartList(let id)):
+        graph?.closeSmartList(id)
       case .list(let route):
         pagedLists.removeValue(forKey: route)?.cancel()
       case .upNext, .chapters:
@@ -556,6 +434,7 @@ final class CarPlayCoordinator {
     case .list(.recentBooks): "Recently Added"
     case .list(.continueListening): "Continue"
     case .list(.upNext), .upNext: "Up Next"
+    case .list(.smartList): "Smart List"
     case .chapters: "Chapters"
     }
   }

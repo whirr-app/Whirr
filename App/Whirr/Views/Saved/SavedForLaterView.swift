@@ -8,7 +8,7 @@ import SwiftUI
 /// The complete Saved for Later destination. It keeps the mixed saved-at ordering from the local
 /// projection intact so books and podcast episodes remain one shelf rather than two lists.
 struct SavedForLaterView: View {
-  static let coverSize: CGFloat = 56
+  static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   @State private var deferredModel = DeferredModel<SavedForLaterListModel>()
   @State private var homeWashProvider: HomeWashProvider
@@ -225,7 +225,9 @@ struct SavedForLaterView: View {
       },
       dismissError: actions.dismissActionError,
       batch: { await actions.performBatch(action.batchAction, on: $0, playback: playback).succeeded },
-      exitEditMode: { withAnimation { editMode = .inactive } })
+      exitEditMode: {
+        withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive }
+      })
   }
 
   private func requestDownload(_ format: ItemDownloadFormat?) {
@@ -242,22 +244,49 @@ struct SavedForLaterView: View {
         filterPicker
           .plainListRow(top: HomePodcastsBrowseLayout.filterRowTopSpacing)
       }
-      if model.state == .loaded {
+      switch model.state {
+      case .loaded:
         ForEach(model.entries) { entry in
           savedRow(entry)
         }
-        .transition(.opacity)
+      case .loading:
+        // In the list, under the filter, so the first load arrives in the shelf's own shape.
+        PlaceholderRowsView(rowCount: 6, accessibilityLabel: "Loading…")
+          .plainListRow()
+      case .empty:
+        EmptyView()
       }
     }
+    // No entrance animation: the rows replace the loading placeholder in one update, as on See
+    // All, so a row's wash is never seen mid-fade.
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
     .primaryScrollEdgeEffect(role: editMode.isEditing ? .selecting : .titled)
+    // Holds wash publication and cover revalidation until the list settles, as Home does: a
+    // publication mid-fling re-renders every visible row.
+    .onScrollPhaseChange { _, phase in
+      homeWashProvider.setScrollInteractionActive(
+        phase, source: homeWashProvider.scrollSource(for: .savedForLaterOuter))
+    }
+    .onDisappear { homeWashProvider.retireAllScrollSources() }
     .selectionMarkTint(isSelecting: editMode.isEditing)
     .overlay {
       placeholderView
         .allowsHitTesting(false)
+        .stateCrossfade(on: model.state)
     }
+    // One batched read of the saved palette rows, so entries Home's shelf never drew still open
+    // coloured; only true record misses go through the rows' lazy visible requests.
+    .task(id: Set(washPreloadSubjects)) {
+      // Memory first, synchronously, so anything another screen already coloured needs no read.
+      homeWashProvider.seedCachedWashes(washPreloadSubjects)
+      await homeWashProvider.preloadCachedWashes(washPreloadSubjects)
+    }
+  }
+
+  private var washPreloadSubjects: [EditorialWashSubject] {
+    model.entries.map(\.washSubject)
   }
 
   /// Saved for Later's own media-type filter. Seeded from whatever filter opened the page, so a
@@ -283,14 +312,12 @@ struct SavedForLaterView: View {
   @ViewBuilder
   private var placeholderView: some View {
     switch model.state {
-    case .loading:
-      LoadingStateView(message: "Loading…")
     case .empty:
       EmptyStateView(
         title: HomeCopy.savedForLaterEmptyTitle(for: model.filter),
         message: HomeCopy.savedForLaterEmpty(for: model.filter),
         systemImage: "bookmark")
-    case .loaded:
+    case .loading, .loaded:
       EmptyView()
     }
   }
@@ -321,7 +348,8 @@ struct SavedForLaterView: View {
     let durationText = ItemDetailDurationPresentation.durationText(
       category: entry.category, durationSeconds: summary.durationSeconds)
     let metadata = [
-      HomeRowPresentation.badgeLabel(for: entry.category),
+      HomeRowPresentation.badgeLabel(
+        for: entry.category, hasReadableEbook: summary.hasReadableEbook),
       durationText,
     ].compactMap { $0 }.joined(separator: " · ")
     let row = WideCompactCard(
@@ -332,6 +360,7 @@ struct SavedForLaterView: View {
       subtitle: subtitle,
       metadata: metadata,
       accessibilityLabel: [title, subtitle, metadata].compactMap { $0 }.joined(separator: ", "),
+      offlineTitle: OfflineTitle(itemID: summary.serverItemId, category: entry.category),
       coverAuthor: summary.author,
       inlineContent: {
         OfflineBadgeRow(
@@ -366,7 +395,7 @@ struct SavedForLaterView: View {
     .accessibilityIdentifier(HomeAccessibilityID.moreItemRowPrefix + summary.serverItemId)
 
     let menuRow = Group {
-      if !isSelecting, ItemContextMenuAvailability.offersMenu(for: entry.category) {
+      if !isSelecting {
         row.itemContextMenu(
           ItemMenuSubject(
             summary: summary, title: title, category: entry.category,
@@ -397,7 +426,7 @@ struct SavedForLaterView: View {
       capability: ItemMediaCapability.derive(
         category: entry.category, hasReadableEbook: summary.hasReadableEbook),
       isSelecting: isSelecting,
-      carriesMenuTwin: !ItemContextMenuAvailability.offersMenu(for: entry.category))
+      carriesMenuTwin: false)
   }
 
   private func episodeRow(
@@ -415,6 +444,7 @@ struct SavedForLaterView: View {
       playback: playback,
       isPlaying: isPlaying,
       isSelecting: isSelecting,
+      dimsWhenUnavailableOffline: true,
       onSelect: {
         onSelectEpisode(episode.itemID, episode.episodeID)
       },
@@ -430,7 +460,7 @@ struct SavedForLaterView: View {
     .accessibilityIdentifier(HomeAccessibilityID.morePodcastRowPrefix + episode.id)
 
     let menuRow = Group {
-      if !isSelecting, ItemContextMenuAvailability.offersMenu(for: .podcast) {
+      if !isSelecting {
         row.itemContextMenu(
           ItemMenuSubject(
             episode: episode, coverClient: coverClient, playback: playback, actions: actions),
@@ -443,7 +473,7 @@ struct SavedForLaterView: View {
     }
     return savedSwipe(
       menuRow, for: entry, capability: .podcast, isSelecting: isSelecting,
-      carriesMenuTwin: !ItemContextMenuAvailability.offersMenu(for: .podcast))
+      carriesMenuTwin: false)
   }
 
   private func unavailableRow(_ entry: SavedShelfItem, isSelecting: Bool) -> some View {

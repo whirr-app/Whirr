@@ -232,6 +232,8 @@ public struct ItemProgressIntentStore: Sendable {
     progress.ebookProgress = 0
     progress.ebookLocation = nil
     progress.readingPositionJSON = nil
+    progress.readingAnchorJSON = nil
+    progress.lastReadAt = nil
     progress.isFinished = false
     progress.localSequence = localSequence
     progress.origin = .local
@@ -368,6 +370,8 @@ public struct ItemProgressIntentStore: Sendable {
         originKey: originKey)
     progress.currentTime = currentTime
     progress.isFinished = isFinished
+    // Marking played or finished is not listening; a reset forgets it.
+    if resetsServerRow { progress.lastListenedAt = nil }
     progress.hideFromContinueListening = false
     progress.localSequence = localSequence
     progress.origin = .local
@@ -392,12 +396,13 @@ public struct ItemProgressIntentStore: Sendable {
       accountId: accountID,
       entityKey: itemID,
       podcastEpisodeId: episodeRowID,
-      coalescingKey: "explicit:\(clientOperationID)",
+      coalescingKey: "\(OutboxStore.explicitCoalescingKeyPrefix)\(clientOperationID)",
       localSequence: localSequence,
       payload: OutboxProgressPayload(
         currentTime: currentTime,
         isFinished: isFinished,
-        accumulatedDeltaSeconds: 0),
+        accumulatedDeltaSeconds: 0,
+        reachedAt: Date()),
       clientOperationId: clientOperationID)
   }
 }

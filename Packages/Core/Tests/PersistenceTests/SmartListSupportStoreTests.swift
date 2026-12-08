@@ -81,6 +81,34 @@ import Testing
     #expect(try await hidden.hiddenEpisodes(listID: b.id).isEmpty)
   }
 
+  @Test func aBatchHidesAndUnhidesTogether() async throws {
+    let (database, a, b) = try await fixture()
+    let hidden = SmartListHiddenEpisodeStore(database: database)
+    try await hidden.hide(listID: b.id, itemID: "rss:1", episodeID: "e1")
+    try await hidden.hide(listID: a.id, episodes: [("rss:1", "e1"), ("rss:1", "e2"), ("s", "e3")])
+    #expect(try await hidden.hiddenEpisodes(listID: a.id).map(\.episodeID) == ["e1", "e2", "e3"])
+
+    try await hidden.unhide(listID: a.id, episodes: [("rss:1", "e1"), ("s", "e3")])
+    #expect(try await hidden.hiddenEpisodes(listID: a.id).map(\.episodeID) == ["e2"])
+    #expect(try await hidden.hiddenEpisodes(listID: b.id).map(\.episodeID) == ["e1"])
+  }
+
+  @Test func aBatchHideThatFailsHidesNothing() async throws {
+    let (database, a, _) = try await fixture()
+    let hidden = SmartListHiddenEpisodeStore(database: database)
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: """
+          CREATE TEMP TRIGGER refuseBad BEFORE INSERT ON smartListHiddenEpisode
+          WHEN NEW.episodeID = 'bad' BEGIN SELECT RAISE(ABORT, 'no'); END
+          """)
+    }
+    await #expect(throws: (any Error).self) {
+      try await hidden.hide(listID: a.id, episodes: [("rss:1", "e1"), ("rss:1", "bad")])
+    }
+    #expect(try await hidden.hiddenEpisodes(listID: a.id).isEmpty)
+  }
+
   @Test func claimsAreOnePerListAndEpisodeAndListable() async throws {
     let (database, a, b) = try await fixture()
     let claims = SmartListDownloadClaimStore(database: database)

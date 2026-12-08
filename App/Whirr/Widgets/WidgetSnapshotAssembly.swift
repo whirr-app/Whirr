@@ -130,10 +130,12 @@ nonisolated struct WidgetSnapshotAssembly: Sendable {
     guard let source = PodcastSourceIdentity(itemId: item.serverItemId) else { return nil }
     let selection = CompanionSelection(source: source, episodeID: item.episodeID)
     let isEpisode = item.episodeID != nil
+    let numbered = (isEpisode ? item.episodeTitle : nil).map { NumberedEpisodeTitle($0) }
     return Row(
       selection: selection, kind: Self.kind(of: selection),
-      title: (isEpisode ? item.episodeTitle : nil) ?? item.title,
-      subtitle: isEpisode ? item.title : item.author,
+      title: numbered?.title ?? item.title,
+      subtitle: isEpisode
+        ? PodcastCopy.numbered(item.title, episodeNumber: numbered?.number) : item.author,
       progressSeconds: item.progressSeconds, durationSeconds: item.durationSeconds,
       isDownloaded: item.isDownloaded,
       cover: coverKey(
@@ -146,10 +148,14 @@ nonisolated struct WidgetSnapshotAssembly: Sendable {
       bookmark.episodeID == selection.episodeID
     else { return nil }
     let isEpisode = bookmark.episodeID != nil
+    let numbered = (isEpisode ? bookmark.episodeTitle : nil).map { NumberedEpisodeTitle($0) }
     return Row(
       selection: selection, kind: Self.kind(of: selection),
-      title: (isEpisode ? bookmark.episodeTitle : nil) ?? bookmark.title,
-      subtitle: isEpisode ? (bookmark.showTitle ?? bookmark.title) : bookmark.author,
+      title: numbered?.title ?? bookmark.title,
+      subtitle: isEpisode
+        ? PodcastCopy.numbered(
+          bookmark.showTitle ?? bookmark.title, episodeNumber: numbered?.number)
+        : bookmark.author,
       progressSeconds: bookmark.positionSeconds, durationSeconds: bookmark.durationSeconds,
       isDownloaded: false,
       // The bookmark carries no cover revision or feed artwork: an ABS cover is drawn
@@ -169,9 +175,11 @@ nonisolated struct WidgetSnapshotAssembly: Sendable {
   ) -> Row? {
     guard let source = PodcastSourceIdentity(itemId: episode.itemID) else { return nil }
     let selection = CompanionSelection(source: source, episodeID: episode.episodeID)
+    let numbered = NumberedEpisodeTitle(episode.title)
     return Row(
-      selection: selection, kind: kind(of: selection), title: episode.title,
-      subtitle: episode.showTitle, progressSeconds: episode.progressSeconds,
+      selection: selection, kind: kind(of: selection), title: numbered.title,
+      subtitle: PodcastCopy.numbered(episode.showTitle, episodeNumber: numbered.number),
+      progressSeconds: episode.progressSeconds,
       durationSeconds: episode.durationSeconds, isDownloaded: isDownloaded,
       cover: coverKey(
         itemID: episode.itemID, providerSource: episode.providerArtworkSource,

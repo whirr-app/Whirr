@@ -26,6 +26,26 @@ struct CarPlayGraph {
   var playerState: () -> PlayerState
   var effectiveRate: (String?) -> Double
   var loadArtwork: CarPlayArtworkRequests<UIImage>.Load
+  /// Play's listen offer for a book; nil where the graph offers none.
+  var listenOffer: (String) -> (any CarPlayListenOffering)? = { _ in nil }
+  /// The book Resume would start, read without starting it; nil for a podcast or nothing.
+  var resumeBookID: () async -> String? = { nil }
+  /// Whether `itemID` is already playing, or about to: such a tap never asks.
+  var isPlaybackIntended: (String) -> Bool = { _ in false }
+  /// The offline start gate's rule, read during a render so an outage or a finished download
+  /// re-renders the lists.
+  var isUnplayableOffline: (ListeningIdentity) -> Bool = { _ in false }
+  /// The Podcasts tab's smart list rows, in the phone's order; empty without smart lists.
+  var smartListRows: () -> [CarPlayBrowseRow] = { [] }
+  var smartListState: (Int64) -> CarPlaySmartListState = { _ in .gone }
+  var openSmartList: (Int64) -> Void = { _ in }
+  /// Returns once an opened list has its first rows, is gone or is closed.
+  var smartListSettled: (Int64) async -> Void = { _ in }
+  var closeSmartList: (Int64) -> Void = { _ in }
+  /// The active smart list run, read from an observable model so the car redraws as it changes.
+  var smartListRun: () -> SmartListRunModel.ActiveRun? = { nil }
+  /// Ends the active run; Up Next plays next.
+  var stopSmartListRun: () async -> Void = {}
 }
 
 /// The coordinator's view of the process: readiness, the current graph and the car's limits.
@@ -60,6 +80,8 @@ extension CarPlayEnvironment {
         let generation = actions.generation
         let player = composition.environment.dependencies.player
         let rate = composition.root.playbackRate
+        let playback = composition.root.playback
+        let run = composition.root.smartListRun
         return CarPlayGraph(
           generation: generation,
           start: { browse.start() },
@@ -70,6 +92,10 @@ extension CarPlayEnvironment {
             case .resumeLastPlayed: await actions.resumeLastPlayed()
             case .play(let identity, let chapter):
               await actions.play(identity: identity, chapter: chapter, generation: generation)
+            case .playList(let listID):
+              await actions.playList(listID: listID, generation: generation)
+            case .playFromList(let listID, let identity):
+              await actions.playFromList(listID: listID, identity: identity, generation: generation)
             }
           },
           selectChapter: { row, list in
@@ -79,7 +105,22 @@ extension CarPlayEnvironment {
           setRate: { actions.setRate($0, generation: generation) },
           playerState: { player.state },
           effectiveRate: { rate.effectiveRate(forItemID: $0) },
-          loadArtwork: CarPlayArtworkLoader.load(client: composition.environment.artworkClient))
+          loadArtwork: CarPlayArtworkLoader.load(client: composition.environment.artworkClient),
+          listenOffer: { itemID in
+            ListenOfferComposition.model(
+              itemID: itemID, playback: playback, environment: composition.environment,
+              leasing: actions.leased)
+          },
+          resumeBookID: { await actions.resumeBookID() },
+          isPlaybackIntended: { playback.isPlaybackIntended(for: $0) },
+          isUnplayableOffline: { playback.isUnplayableOffline?($0.itemID, $0.episodeID) ?? false },
+          smartListRows: { browse.smartListRows },
+          smartListState: { browse.smartListState($0) },
+          openSmartList: { browse.openSmartList($0) },
+          smartListSettled: { await browse.smartListSettled($0) },
+          closeSmartList: { browse.closeSmartList($0) },
+          smartListRun: { run.run },
+          stopSmartListRun: { await run.stop() })
       },
       presets: {
         PlaybackRatePresetConfiguration.decode(

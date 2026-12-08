@@ -133,6 +133,10 @@ public enum PlayerIntent: Sendable, Equatable {
   /// the item does is not armed, so the ordinary item end runs.
   case setSegment(start: Double, end: Double)
   case clearSegment
+  /// Whether to stop at the end of whichever chapter of the loaded audiobook is playing, moving
+  /// with the playhead, whenever no `setSegment` stretch is armed. Reaching it is reported as a
+  /// segment end. A load of another item turns it off; a reload of the same title keeps it.
+  case setChapterStop(Bool)
 }
 
 /// One tick PlayerCore hands upward for AppModel to forward to `SyncEngine` (ARCHITECTURE.md §4).
@@ -223,6 +227,8 @@ public enum PlayerEffect: Sendable, Equatable {
     track: PlaybackTrack, localOffset: Double, rate: Double, generation: Int, trim: PlayerTrimMap? = nil)
   case seekEngine(localOffset: Double)
   case play
+  /// The heartbeat's ask of a silent engine (`AudioEngine.resumeIfRunning`).
+  case resumeIfRunning
   case pause
   case stop
   /// Applies the active rate through `AudioEngine.setRate(_:)`.

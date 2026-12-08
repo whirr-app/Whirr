@@ -104,6 +104,8 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
       hasCurrentItem: { [weak self] in self?.currentItem != nil },
       pendingPositioningGeneration: { [weak self] in self?.pendingPositioningGeneration },
       currentGeneration: { [weak self] in self?.currentGeneration ?? 0 },
+      pendingPositioningTarget: { [weak self] in self?.pendingPositioningTarget },
+      positioningLanded: { [weak self] generation in self?.positioningLanded(generation: generation) },
       trim: { [weak self] in self?.currentItem?.trim },
       emit: { [weak self] event in self?.emit(event) }
     ))
@@ -121,6 +123,8 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   /// until it lands, so no position is worth reporting yet; `PlayerReducer` refuses such a tick
   /// too, but only this side knows when the wait ends.
   private var pendingPositioningGeneration: Int?
+  /// The item-clock (played) time that wait's seek is heading for.
+  private var pendingPositioningTarget: Double?
   /// The rate most recently requested via `load`/`setRate`. Reasserted after every `play()`,
   /// because `AVPlayer.play()` equals setting `rate` to `defaultRate` (1.0), discarding the rate
   /// in effect before a pause.
@@ -150,6 +154,9 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
 
     self.queuePlayer.onBufferingStateChanged = { [weak self] isBuffering in
       self?.handleBufferingChanged(isBuffering)
+    }
+    self.queuePlayer.onMediaServicesReset = { [weak self] in
+      self?.handleMediaServicesReset()
     }
   }
 
@@ -215,8 +222,10 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     if let front = queuePlayer.items().first,
       front.resource == resource, front.trim == prepared?.map, !front.isUnusable
     {
+      PlaybackEngineLog.load(generation: generation, localOffset: localOffset, reused: true)
       reuseFrontItem(front, localOffset: localOffset, rate: rate, generation: generation)
     } else {
+      PlaybackEngineLog.load(generation: generation, localOffset: localOffset, reused: false)
       #if DEBUG
         // Pairs with the next `WHIRRENG emit=ready` to show the audible gap of a map change.
         if let front = queuePlayer.items().first, front.resource == resource {
@@ -231,12 +240,24 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   func play() {
+    PlaybackEngineLog.play(
+      generation: currentGeneration, alreadyRequested: isPlaybackRequested, rate: queuePlayer.rate)
     isPlaybackRequested = true
     transportRequest += 1
     let request = transportRequest
     session.activateForPlayback { [weak self] outcome in
       self?.finishPlay(request: request, outcome: outcome)
     }
+  }
+
+  /// AVPlayer's rate is the truth about whether audio is running; a zero rate means silence the
+  /// listener has heard stop, and the heartbeat must not end it.
+  func resumeIfRunning() {
+    guard queuePlayer.rate != 0 else {
+      PlaybackEngineLog.resumeDeclined(generation: currentGeneration)
+      return
+    }
+    play()
   }
 
   /// Which half of the session handshake a `WHIRRENG session` trace line refers to.
@@ -270,7 +291,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   /// Builds the `WHIRRENG session` trace from validated fields only. As with
-  /// `AVFoundationPlayerItemHandle.failureTraceMessage`, errors contribute domain and code, never
+  /// `RealAudioPlayerItemHandle.failureTraceMessage`, errors contribute domain and code, never
   /// descriptions: DeviceTraceLog messages are public on device, and no unbounded foreign string
   /// may enter one (SECURITY.md).
   nonisolated static func sessionFailureTraceMessage(stage: AudioSessionStage, error: Error) -> String {
@@ -282,6 +303,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   func pause() {
+    PlaybackEngineLog.pause(generation: currentGeneration)
     isPlaybackRequested = false
     transportRequest += 1
     queuePlayer.pause()
@@ -311,6 +333,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   func seek(toLocalOffset offset: Double) {
     guard let currentItem else { return }
     let generation = currentGeneration
+    PlaybackEngineLog.seek(generation: generation, localOffset: offset)
     currentItem.seek(
       to: Self.seekTime(seconds: playedOffset(offset, in: currentItem)), toleranceBefore: .zero,
       toleranceAfter: .zero
@@ -334,6 +357,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   func stop() {
+    PlaybackEngineLog.stop(generation: currentGeneration)
     lastSessionActivation = nil
     isPlaybackRequested = false
     transportRequest += 1
@@ -426,8 +450,10 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     _ item: AudioPlayerItemHandle, localOffset: Double, generation: Int
   ) {
     pendingPositioningGeneration = generation
+    let target = Self.seekTime(seconds: playedOffset(localOffset, in: item))
+    pendingPositioningTarget = target.seconds
     item.seek(
-      to: Self.seekTime(seconds: playedOffset(localOffset, in: item)), toleranceBefore: .zero,
+      to: target, toleranceBefore: .zero,
       toleranceAfter: .zero
     ) { [weak self] _ in
       self?.finishPositioning(generation: generation)
@@ -551,6 +577,15 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   private func finishPositioning(generation: Int) {
     guard pendingPositioningGeneration == generation else { return }
     pendingPositioningGeneration = nil
+    pendingPositioningTarget = nil
+  }
+
+  /// A tick read at the target before the seek's completion arrived (`EnginePositionObserver`).
+  /// The completion is sometimes never delivered, and the wait must not outlive the audio.
+  private func positioningLanded(generation: Int) {
+    guard pendingPositioningGeneration == generation, let currentItem else { return }
+    finishPositioning(generation: generation)
+    emitReadyIfAlreadyReady(item: currentItem, generation: generation)
   }
 
   private func handleReady(item: AudioPlayerItemHandle, generation: Int) {
@@ -596,6 +631,24 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   private func handleDidPlayToEnd(generation: Int) {
     guard generation == currentGeneration else { return }
     emit(.trackFinished(generation: generation))
+  }
+
+  /// iOS reset its media services, so the player and every item on it are dead and silent. Detaches
+  /// the observers from the dead player, takes a fresh one, and reports the loaded item for a
+  /// reload where it was (`PlayerController`). With nothing loaded there is nothing to report.
+  private func handleMediaServicesReset() {
+    let hadItem = currentItem != nil
+    isPlaybackRequested = false
+    transportRequest += 1
+    lastBufferingState = nil
+    pendingPositioningGeneration = nil
+    lastSessionActivation = nil
+    positionObserver.stopPositionObservation()
+    positionObserver.removeBoundaryObserver()
+    tearDownCurrentItems()
+    queuePlayer.replacePlayerAfterMediaServicesReset()
+    guard hadItem else { return }
+    emit(.failed(generation: currentGeneration, .mediaServicesReset))
   }
 
   private func handleBufferingChanged(_ isBuffering: Bool) {
@@ -647,6 +700,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
         "WHIRRENG emit=\(kind) req=\(isPlaybackRequested ? 1 : 0) "
           + "rate=\(String(format: "%.2f", Double(queuePlayer.rate)))")
     #endif
+    PlaybackEngineLog.event(event, requested: isPlaybackRequested, rate: queuePlayer.rate)
     continuation.yield(event)
   }
 }

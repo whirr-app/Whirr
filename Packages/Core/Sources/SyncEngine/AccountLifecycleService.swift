@@ -153,7 +153,7 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
       Self.logger.error("server-status returned a body that is not an Audiobookshelf /status")
       throw AccountLifecycleError.notAudiobookshelfServer
     } catch {
-      throw Self.classifyStatusFailure(error)
+      throw Self.classifyStatusFailure(error, requestedURL: server.baseURL)
     }
 
     // Checked before the version gate: a "version" read off something that is not Audiobookshelf
@@ -162,6 +162,12 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
       Self.logger.error(
         "server-status identified a different app: app=\(status.app ?? "<absent>", privacy: .private)")
       throw AccountLifecycleError.notAudiobookshelfServer
+    }
+    // Before the version gate too: a server with no user yet is finished in a browser, whatever
+    // its version.
+    guard status.isInitialized != false else {
+      Self.logger.error("server-status reported a server that has not been set up")
+      throw AccountLifecycleError.serverNotSetUp
     }
 
     do {
@@ -359,19 +365,46 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
 
   /// A `GET /status` failure. Only this route reads a 401/403 as a proxy refusal: Audiobookshelf
   /// answers it without authentication, while the same status on any authenticated route means
-  /// the credentials.
-  static func classifyStatusFailure(_ error: Error) -> AccountLifecycleError {
+  /// the credentials. Likewise a 404 or 5xx here says where the fault is, because the route needs
+  /// nothing but a running Audiobookshelf at the right path. `requestedURL` is the base that was
+  /// checked, so a redirect to another host can be told apart from one on the same host.
+  static func classifyStatusFailure(_ error: Error, requestedURL: URL) -> AccountLifecycleError {
     if let redirect = error as? RefusedRedirectError {
+      if isCrossHostRedirect(from: requestedURL, to: redirect.target) {
+        logger.error("server-status was redirected to a different host")
+        return .redirectedToSignIn(target: redirect.target)
+      }
       logger.error("server-status was redirected to an address the app does not follow")
       return .redirected(target: redirect.target)
+    }
+    if let urlError = error as? URLError, urlError.code == .secureConnectionFailed,
+      requestedURL.scheme?.lowercased() == "https"
+    {
+      logger.error("server-status failed the TLS handshake")
+      return .httpsNotSupported
     }
     switch error as? APIError {
     case .unauthorized, .forbidden:
       logger.error("server-status was refused before reaching Audiobookshelf")
       return .blockedByProxy
+    case .notFound:
+      logger.error("server-status answered 404")
+      return .notFoundAtPath
+    case .serverFailure(let statusCode) where [502, 503, 504].contains(statusCode):
+      logger.error("server-status answered \(statusCode, privacy: .public) from a proxy")
+      return .upstreamUnavailable
     default:
       return classifyTransportFailure(error, step: "server-status")
     }
+  }
+
+  /// Hosts compare case-insensitively; scheme and port do not count, so an http→https upgrade on
+  /// the same host keeps the ordinary redirect copy. A redirect with no target is not cross-host.
+  static func isCrossHostRedirect(from requested: URL, to target: URL?) -> Bool {
+    guard let targetHost = target?.host(percentEncoded: false), targetHost.isEmpty == false,
+      let requestedHost = requested.host(percentEncoded: false)
+    else { return false }
+    return targetHost.caseInsensitiveCompare(requestedHost) != .orderedSame
   }
 
   /// `step` names the boundary call that threw so a failure report is not just "unreachable".
@@ -394,7 +427,9 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
     return classified
   }
 
-  private static func isTLSFailure(_ error: URLError) -> Bool {
+  /// Shared with `AccountEndpointService`, so a certificate failure reads the same in setup and in
+  /// Settings › Add address.
+  static func isTLSFailure(_ error: URLError) -> Bool {
     switch error.code {
     case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
       .serverCertificateHasUnknownRoot, .clientCertificateRejected, .clientCertificateRequired:

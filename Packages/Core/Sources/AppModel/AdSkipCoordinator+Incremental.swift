@@ -68,4 +68,24 @@ extension AdSkipCoordinator {
       TranscriptionWindows.stageOne(runs: AudioRecurrence.runs(of: $0, in: library.references))
     }
   }
+
+  /// Every stored row's whole stage-1 plan, made as the queue would make it. For tests.
+  func wholeStageOnePlansForTests() async throws -> [AdSkipEpisodeIdentity: StageOnePlan] {
+    var plans: [AdSkipEpisodeIdentity: StageOnePlan] = [:]
+    for row in try await dependencies.episodes.allEpisodes() {
+      if let plan = try await stageOnePlan(of: row) { plans[row.identity] = plan }
+    }
+    return plans
+  }
+
+  /// What a full replan of the current library plans for each of its episodes, whole, leaving
+  /// every plan and count as it is. For tests.
+  func wholeFullReplanForTests() async throws -> [AdSkipEpisodeIdentity: StageOnePlan] {
+    let library = try await loadedAudioLibrary()
+    var plans: [AdSkipEpisodeIdentity: StageOnePlan] = [:]
+    for (identity, index) in library.queryIndex {
+      plans[identity] = await AdSkipPlanBook.query(index, in: library)
+    }
+    return plans
+  }
 }

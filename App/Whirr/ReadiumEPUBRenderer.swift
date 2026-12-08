@@ -44,7 +44,7 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   private(set) var openedPublication: OpenedEPUBPublication?
   private var inputObserverTokens = Set<InputObservableToken>()
   let hostViewController = ReadiumEPUBRendererHostViewController()
-  private var currentPreferences = ReaderPreferences()
+  private(set) var currentPreferences = ReaderPreferences()
 
   private var positionStream: AsyncStream<ReadingPosition>
   private var positionContinuation: AsyncStream<ReadingPosition>.Continuation?
@@ -56,6 +56,30 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   var searchTask: Task<Void, Never>?
   var searchIterator: (any SearchIterator)?
   var searchContinuation: AsyncThrowingStream<[ReaderSearchHit], any Error>.Continuation?
+  /// Pick-up's element locators from the last `textElements()`, by element id. They locate book
+  /// text, so they are dropped when the publication closes.
+  var textElementLocators: [String: Locator] = [:]
+  var textElementOrder: [String] = []
+  /// The first block on screen for the last reported position.
+  var latestReadingAnchor: ReadingAnchor?
+  /// The position whose anchor is being taken, and the task taking it.
+  var anchorRequestPosition: ReadingPosition?
+  var pendingAnchorTask: Task<Void, Never>?
+  /// The outbound CFI's spine and last walked resource. It holds book text, so it is dropped when
+  /// the publication closes.
+  var outboundCFICache: ReadiumOutboundCFI.Cache?
+  /// Read-along's sentence locators by sentence id, and the sentences already tokenised by
+  /// element id. Both hold book text, so they are dropped with `textElementLocators`.
+  var sentenceLocators: [String: Locator] = [:]
+  var sentencesByElement: [String: [BookTextSentence]] = [:]
+  /// The target the `"readalong"` decoration is drawn on and its resource, and a counter that
+  /// lets a superseded highlight call stop between its two applies.
+  var readAlongHighlight: (id: String, href: String)?
+  var readAlongHighlightGeneration = 0
+  /// Whirr's own moves in flight; a location reported outside one is the reader's move.
+  var moveBracket = ReadAlongMoveBracket()
+  var isHoldingWhileInactive = false
+  var userMoveContinuation: AsyncStream<Void>.Continuation?
 
   init() {
     let position = Self.makeStream(ReadingPosition.self)
@@ -67,6 +91,9 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
     tapStream = taps.stream
     taps.continuation.finish()
     tapContinuation = nil
+    hostViewController.onLayoutTransition = { [weak self] finished in
+      self?.layoutTransition(finished: finished)
+    }
   }
 
   var lifecycleState: EPUBRenderingLifecycleState { lifecycle.state }
@@ -160,16 +187,15 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
       ReaderTrace.emit(
         "readium",
         ["stage": "positions", "ms": elapsed(), "count": String(positions?.count ?? -1)])
-      let progressionLocator: Locator?
-      if case .totalProgression(let progression) = request.initialLocation {
-        progressionLocator = await newPublication.locate(progression: progression)
-      } else {
-        progressionLocator = nil
-      }
+      let serverLocator = await Self.serverLocator(for: request.initialLocation, in: newPublication)
+      let progressionLocator =
+        serverLocator == nil
+        ? await Self.progressionLocator(for: request.initialLocation, in: newPublication) : nil
       let initialLocation = Self.resolveInitialLocation(
         for: request.initialLocation,
         positions: positions,
-        progressionLocator: progressionLocator
+        progressionLocator: progressionLocator,
+        serverLocator: serverLocator
       )
       navigatorTarget = initialLocation.target
       let toc = await Self.tableOfContents(from: newPublication)
@@ -252,6 +278,8 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
     guard lifecycle.state == .publicationOpen, let navigator else {
       throw ReadiumEPUBRendererError.noPublication
     }
+    openMoveBracket()
+    defer { closeMoveBracket() }
     guard await navigator.go(to: Self.locator(from: position), options: .none) else {
       throw ReadiumEPUBRendererError.navigationFailed
     }
@@ -259,6 +287,8 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
 
   func turnPage(_ direction: ReaderPageDirection) async -> Bool {
     guard lifecycle.state == .publicationOpen, let navigator else { return false }
+    openMoveBracket()
+    defer { closeMoveBracket() }
     // `goLeft`/`goRight` exist only as nonisolated defaults on `VisualNavigator`, so calling them
     // would carry the navigator's main-actor-isolated conformance into a nonisolated context, an
     // error under the Swift 6 language mode. `goForward`/`goBackward` and `presentation` are
@@ -278,6 +308,8 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
     guard lifecycle.state == .publicationOpen, let publication, let navigator else {
       throw ReadiumEPUBRendererError.noPublication
     }
+    openMoveBracket()
+    defer { closeMoveBracket() }
     guard let locator = await publication.locate(progression: progression) else {
       throw ReadiumEPUBRendererError.navigationFailed
     }
@@ -291,17 +323,25 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
       throw ReadiumEPUBRendererError.noPublication
     }
     currentPreferences = preferences
+    openMoveBracket()
+    defer { closeMoveBracket(grace: ReadAlongMoveBracket.layoutGrace) }
     let mapped = Self.epubPreferences(for: preferences, systemTheme: systemTheme)
     navigator.submitPreferences(mapped)
     setBackgroundColor(for: mapped)
   }
 
-  private var systemTheme: Theme {
+  var systemTheme: Theme {
     hostViewController.traitCollection.userInterfaceStyle == .dark ? .dark : .light
   }
 
   private func closeCurrentPublication() {
     cancelSearchState()
+    clearTextElements()
+    finishReadAlongMoves()
+    pendingAnchorTask?.cancel()
+    pendingAnchorTask = nil
+    anchorRequestPosition = nil
+    outboundCFICache = nil
     guard publication != nil || navigator != nil else { return }
 
     for token in inputObserverTokens {
@@ -395,10 +435,12 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
 
   func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+    reportUserMoveIfUnbracketed()
     guard let position = Self.readingPosition(from: locator) else {
       ReaderTrace.emit("readium", ["stage": "position", "error": "href-bound"])
       return
     }
     positionContinuation?.yield(position)
+    takeReadingAnchor(for: position, href: locator.href.string)
   }
 }

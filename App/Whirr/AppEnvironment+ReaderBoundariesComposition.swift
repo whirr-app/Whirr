@@ -16,6 +16,7 @@ extension AppEnvironment {
     let supplementReading: any ItemSupplementReading
     let readerTableOfContents: any EPUBTableOfContentsReading
     let readerContentsAccess: any EbookTableOfContentsAccess
+    let readerText: any EPUBTextReading
     let readerProgress: any ReaderProgressAccessing
     let readerPreferencesStore: any ReaderPreferencesStoring
     let trimSilencesShowSettings: RoutingTrimSilencesShowSettingsAccess?
@@ -67,6 +68,7 @@ extension AppEnvironment {
       supplementReading: supplementReading,
       readerTableOfContents: readerTableOfContents,
       readerContentsAccess: readerContentsAccess,
+      readerText: ReadiumBookTextExtractor(),
       readerProgress: readerProgress,
       readerPreferencesStore: readerPreferencesStore,
       trimSilencesShowSettings: trimSilencesShowSettings,

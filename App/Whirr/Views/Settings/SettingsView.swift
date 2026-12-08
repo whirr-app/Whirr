@@ -32,6 +32,8 @@ struct SettingsView<
   private let nativePodcastSubscriptionsWriting: any NativePodcastSubscriptionsWriting
   private let podcastNotificationSettingsModel: PodcastNotificationSettingsModel
   private let subscriptionOPMLModel: PodcastSubscriptionOPMLModel
+  /// Clears native listening from Settings > Podcasts > Podcast Data; nil hides that row.
+  private let listeningStatsModel: ListeningStatsModel?
   private let librarySelectionWriting: any LibrarySelectionWriting
   private let sync: any SyncCoordinating
   private let downloadPreferences: any DownloadPreferences
@@ -65,6 +67,8 @@ struct SettingsView<
   /// scratch directory for the harness; the shell passes the real ones.
   private let problemReportSources: ProblemReportSources
   private let problemReportExportDirectory: URL
+  /// Settings › About › Tip Jar; nil in harness compositions without one.
+  @Environment(\.tipJar) private var tipJar
 
   // This view lives inside a `Tab { }` non-escaping `@ViewBuilder`, so it is rebuilt on every
   // `LibraryShellView` body evaluation, whether or not Settings is on screen. Building
@@ -123,6 +127,7 @@ struct SettingsView<
       NoOpNativePodcastSubscriptionsWriting(),
     podcastNotificationSettingsModel: PodcastNotificationSettingsModel? = nil,
     subscriptionOPMLModel: PodcastSubscriptionOPMLModel,
+    listeningStatsModel: ListeningStatsModel? = nil,
     librarySelectionWriting: any LibrarySelectionWriting = NoOpLibrarySelectionStore(),
     sync: any SyncCoordinating = SetupSyncCoordinator(),
     artworkCacheAccess: any ArtworkCacheAccess = NoOpArtworkCacheAccess(),
@@ -164,6 +169,7 @@ struct SettingsView<
         preference: DisabledRSSNotificationIntent(),
         authorizer: NoOpRSSLocalNotificationAuthorizer())
     self.subscriptionOPMLModel = subscriptionOPMLModel
+    self.listeningStatsModel = listeningStatsModel
     self.librarySelectionWriting = librarySelectionWriting
     self.sync = sync
     self.downloadPreferences = downloadPreferences
@@ -285,6 +291,7 @@ struct SettingsView<
               notificationModel: podcastNotificationSettingsModel,
               nativeFeedManaging: nativeFeedManaging,
               subscriptionOPMLModel: subscriptionOPMLModel,
+              listeningStatsModel: listeningStatsModel,
               serverMutationCapability: serverPodcastMutationCapabilityReading,
               automationSettingsWriting: serverPodcastAutomationSettingsWriting)
           } label: {
@@ -404,6 +411,14 @@ struct SettingsView<
   @ViewBuilder
   private var aboutSection: some View {
     Section {
+      if let tipJar {
+        NavigationLink {
+          TipJarView(store: tipJar)
+        } label: {
+          settingsRow(
+            title: TipJarCopy.title, detail: TipJarCopy.rowDetail, systemImage: "heart")
+        }
+      }
       NavigationLink {
         ProblemReportView(
           sources: problemReportSources, exportDirectory: problemReportExportDirectory)

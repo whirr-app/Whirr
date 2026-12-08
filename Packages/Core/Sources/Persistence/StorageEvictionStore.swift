@@ -357,6 +357,24 @@ public struct StorageEvictionStore: Sendable {
                 AND claim.episodeID = episode.serverEpisodeId
             )
           )
+          -- The newest next-in-series claim while its book is unfinished. Claims are one-shot, so
+          -- an evicted successor would never return. Only the newest is held, so an abandoned
+          -- series does not pin its sequel forever.
+          AND NOT (
+            COALESCE(progress.isFinished, 0) = 0
+            AND identity.podcastEpisodeId IS NULL
+            AND EXISTS (
+              SELECT 1
+              FROM seriesSuccessorDownloadClaim AS seriesClaim
+              WHERE seriesClaim.accountId = identity.accountId
+                AND seriesClaim.serverItemId = item.serverItemId
+                AND seriesClaim.claimedAt = (
+                  SELECT MAX(newest.claimedAt)
+                  FROM seriesSuccessorDownloadClaim AS newest
+                  WHERE newest.accountId = identity.accountId
+                )
+            )
+          )
         ORDER BY
           isTombstoned DESC,
           isFinished DESC,

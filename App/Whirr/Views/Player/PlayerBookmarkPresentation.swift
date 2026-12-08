@@ -27,10 +27,9 @@ nonisolated enum PlayerBookmarkPresentation {
 
   static let untitled = "Untitled Bookmark"
 
-  /// Audiobookshelf stores bookmarks per library item, so only a server audiobook takes them: a
-  /// podcast episode shares its show's item id, and a device-owned (`rss:`) item has no server.
+  /// The rule Core's voice bookmark also applies: a server audiobook only.
   static func isBookmarkable(itemID: String, episodeID: String?) -> Bool {
-    episodeID == nil && itemID.isEmpty == false && itemID.hasPrefix("rss:") == false
+    AudioBookmarksModel.isBookmarkable(itemID: itemID, episodeID: episodeID)
   }
 
   /// Adding reads the live playhead, so the item on screen must be the one PlayerCore has loaded.

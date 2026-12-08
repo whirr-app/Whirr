@@ -11,14 +11,16 @@ struct ItemDetailScrollContentView: View {
   let paletteService: CoverPaletteService
   let ambientCanvas: AmbientCanvas
   let playback: PlaybackModel
+  let listenOffer: ListenOfferModel?
   let extrasModel: ItemDetailExtrasModel
   let readAffordance: ReadAffordanceState
+  let readingProgressFraction: Double?
   let readAffordanceCopy: String?
   let actionLayout: ItemDetailActionLayout
   let isFinished: Bool
   let displayScale: CGFloat
   let reduceMotion: Bool
-  let onPresentReader: (String, String, ItemMediaCategory) -> Void
+  let onPresentReader: (String, String, ItemMediaCategory, ReaderOpening) -> Void
   let onPresentChapters: () -> Void
   let supplements: [ItemSupplement]
   let isOffline: Bool
@@ -59,6 +61,7 @@ struct ItemDetailScrollContentView: View {
             metadataLayout: metadataLayout,
             heroLayout: presentation.hero,
             readAffordance: readAffordance,
+            showsTimeLeftOnly: actionLayout.offersPlayAndRead,
             onOpenMetadata: onOpenMetadata),
           cap: presentation.readableWidth
         )
@@ -71,8 +74,10 @@ struct ItemDetailScrollContentView: View {
         ItemDetailActionRow(
           item: item,
           playback: playback,
+          listenOffer: listenOffer,
           isFinished: isFinished,
           readAffordance: readAffordance,
+          readingProgressFraction: readingProgressFraction,
           actionLayout: actionLayout,
           accentFill: accentFill,
           onPresentReader: onPresentReader,

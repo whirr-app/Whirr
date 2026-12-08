@@ -57,6 +57,7 @@ final class WidgetSnapshotPublisher {
   private var absLatest: HomeLatestPodcastEpisodesSnapshot?
   private var nativeLatestEpisodes: [HomePodcastEpisode] = []
   private var statsSnapshot: ListeningStatsSnapshot?
+  private var lastObservedPhase: PlaybackModel.Phase?
 
   private var lastWritten: WidgetSnapshot?
   private var lastWrittenLists: WidgetSmartLists?
@@ -200,8 +201,10 @@ final class WidgetSnapshotPublisher {
     smartListFeed = nil
   }
 
-  /// Re-reads the stored stats whenever `model` publishes a newer fetch. The model only fetches
-  /// when the listener opens Home's stats or the Stats screen, so this adds no network traffic.
+  /// Re-reads the stats whenever `model` completes a server fetch or clears native listening. The
+  /// model only fetches when the listener opens Home's stats or the Stats screen, so this adds no
+  /// network traffic. Its per-minute native republishes are not followed: during playback the
+  /// widget's stats catch up when playback pauses instead (`observePlayback`).
   func observeStats(_ model: ListeningStatsModel) {
     observeStats(model, epoch: epoch)
   }
@@ -209,7 +212,7 @@ final class WidgetSnapshotPublisher {
   private func observeStats(_ model: ListeningStatsModel, epoch: UInt64) {
     guard started, self.epoch == epoch else { return }
     withObservationTracking {
-      _ = model.summary?.fetchedAt
+      _ = model.statsRevision
     } onChange: { [weak self, weak model] in
       Task { @MainActor [weak self, weak model] in
         guard let self, let model, self.started, self.epoch == epoch else { return }
@@ -265,10 +268,19 @@ final class WidgetSnapshotPublisher {
     }
   }
 
+  /// Whether a phase change has just ended a stretch of playing, which is when native listening
+  /// has been credited and the widget's stats should catch up.
+  nonisolated static func leftPlaying(from previous: PlaybackModel.Phase?, to phase: PlaybackModel.Phase)
+    -> Bool
+  {
+    previous == .playing && phase != .playing
+  }
+
   /// Play, pause and item changes. `isPlaybackIntended` is the listener's intent, so a buffer or
   /// a seek does not flip the control.
   private func observePlayback(epoch: UInt64) {
     guard started, self.epoch == epoch, let playback else { return }
+    lastObservedPhase = playback.phase
     withObservationTracking {
       _ = playback.isPlaybackIntended
       _ = playback.phase
@@ -279,6 +291,9 @@ final class WidgetSnapshotPublisher {
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.started, self.epoch == epoch else { return }
+        if let playback = self.playback, Self.leftPlaying(from: self.lastObservedPhase, to: playback.phase) {
+          self.reloadStats()
+        }
         self.schedulePublication()
         self.observePlayback(epoch: epoch)
       }

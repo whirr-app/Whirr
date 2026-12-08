@@ -20,8 +20,8 @@ public struct WhirrContrastDecision: Sendable, Equatable {
 /// The app's Increase Contrast policy.
 ///
 /// Most `WhirrColorToken` cases are system colors the platform already strengthens for this
-/// setting. Two (`editorialBackground` and `brandInk`) and the cover washes carry literal values
-/// and opt out unless this policy tells them.
+/// setting. Four (`editorialBackground`, `brandInk`, `textSecondary` and `errorText`) and the cover
+/// washes carry literal values and opt out unless this policy tells them.
 public enum WhirrContrastPolicy {
   public static func decide(prefersIncreasedContrast: Bool) -> WhirrContrastDecision {
     WhirrContrastDecision(

@@ -103,6 +103,12 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
   /// Read here for the same reason. The speed card's per-show Voice Boost and Trim Silences rows
   /// need it; without it only the app-wide Voice Boost row shows.
   @Environment(\.showPlaybackEffects) private var showPlaybackEffects
+  /// The offer banner, the Look Back tip's hold and the slept-through sheet read it.
+  @Environment(SleepRewindOfferModel.self) private var sleepRewind: SleepRewindOfferModel?
+  /// The Up Next sheet, raised from the player, shows and stops a smart list's run through it.
+  @Environment(SmartListRunModel.self) private var smartListRun: SmartListRunModel?
+  /// The Up Next sheet's covers dim from it while offline.
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   init(
     isPresented: Binding<Bool>,
@@ -139,8 +145,10 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
     context.coordinator.update(
       anchor: anchor,
       content: content,
-      scenePhase: scenePhase,
-      showPlaybackEffects: showPlaybackEffects,
+      environment: PlayerPresentingEnvironment(
+        scenePhase: scenePhase, showPlaybackEffects: showPlaybackEffects,
+        sleepRewind: sleepRewind, smartListRun: smartListRun,
+        offlineAvailability: offlineAvailability),
       collapseStyle: collapseStyle,
       morphGeometry: morphGeometry,
       chromeColorScheme: chromeColorScheme,
@@ -154,8 +162,7 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
 
     private weak var anchor: PlayerPresentationAnchorController?
     private var content: (() -> PlayerContent)?
-    private var scenePhase: ScenePhase = .active
-    private var showPlaybackEffects: ShowPlaybackEffectsAccess?
+    private var environment = PlayerPresentingEnvironment()
     private var isPresented: Binding<Bool>?
     private var onDismissCompleted: (() -> Void)?
     private var pendingPresentation = false
@@ -175,8 +182,7 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
     func update(
       anchor: PlayerPresentationAnchorController,
       content: @escaping () -> PlayerContent,
-      scenePhase: ScenePhase,
-      showPlaybackEffects: ShowPlaybackEffectsAccess?,
+      environment: PlayerPresentingEnvironment,
       collapseStyle: NavigationModel.PlayerCollapseStyle,
       morphGeometry: PlayerMorphGeometry? = nil,
       chromeColorScheme: ColorScheme,
@@ -185,8 +191,7 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
     ) {
       self.anchor = anchor
       self.content = content
-      self.scenePhase = scenePhase
-      self.showPlaybackEffects = showPlaybackEffects
+      self.environment = environment
       self.collapseStyle = collapseStyle
       self.morphGeometry = morphGeometry
       transitionDelegate?.morphGeometry = morphGeometry
@@ -225,7 +230,7 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
       case .updateContent:
         if let content {
           host?.rootView = PresentingEnvironmentForwarding(
-            scenePhase: scenePhase, showPlaybackEffects: showPlaybackEffects, content: content())
+            environment: environment, content: content())
         }
       case .dismiss:
         dismiss()
@@ -249,7 +254,7 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
 
       let host = PlayerHostingController(
         rootView: PresentingEnvironmentForwarding(
-          scenePhase: scenePhase, showPlaybackEffects: showPlaybackEffects, content: content()),
+          environment: environment, content: content()),
         chromeColorScheme: chromeColorScheme)
       let transitionDelegate = PlayerTransitioningDelegate()
       transitionDelegate.morphGeometry = morphGeometry
@@ -348,18 +353,31 @@ private struct InteractivePlayerPresentationBridge<PlayerContent: View>:
   }
 }
 
+/// The presenting side's environment values the player tree reads, captured where the bridge sits
+/// in the scene. `PlayerPresentingEnvironmentTests` fails for a model read through
+/// `@Environment(Type.self)` that is neither carried here nor named as never read in the player.
+struct PlayerPresentingEnvironment {
+  var scenePhase: ScenePhase = .active
+  var showPlaybackEffects: ShowPlaybackEffectsAccess?
+  var sleepRewind: SleepRewindOfferModel?
+  var smartListRun: SmartListRunModel?
+  var offlineAvailability: OfflineAvailability?
+}
+
 /// Carries the presenting side's environment into the player's own hosting controller, which
 /// SwiftUI does not treat as part of that scene: a value not forwarded here reads its default on
 /// the expanded player and in everything it presents.
-private struct PresentingEnvironmentForwarding<Content: View>: View {
-  let scenePhase: ScenePhase
-  let showPlaybackEffects: ShowPlaybackEffectsAccess?
+struct PresentingEnvironmentForwarding<Content: View>: View {
+  let environment: PlayerPresentingEnvironment
   let content: Content
 
   var body: some View {
     content
-      .environment(\.scenePhase, scenePhase)
-      .environment(\.showPlaybackEffects, showPlaybackEffects)
+      .environment(\.scenePhase, environment.scenePhase)
+      .environment(\.showPlaybackEffects, environment.showPlaybackEffects)
+      .environment(environment.sleepRewind)
+      .environment(environment.smartListRun)
+      .environment(\.offlineAvailability, environment.offlineAvailability)
   }
 }
 

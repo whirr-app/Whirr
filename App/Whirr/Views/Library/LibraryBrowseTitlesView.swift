@@ -44,6 +44,7 @@ struct LibraryBrowseTitlesView: View {
   @Environment(\.editMode) private var editMode
   @Environment(\.displayScale) private var displayScale
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   var body: some View {
     let items = currentItems
@@ -149,25 +150,30 @@ struct LibraryBrowseTitlesView: View {
     let itemPlaybackStatus = finishedStatus.playbackStatus(item.serverItemId)
     let playbackStatus = LibraryBrowsePresentation.rowPlaybackStatus(
       playbackStatus: itemPlaybackStatus)
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      itemID: item.serverItemId, episodeID: nil, category: item.category)
 
     let label = ItemListRow(
       title: item.title,
-      author: LibraryBrowsePresentation.subtitle(for: item)
+      author: LibraryBrowsePresentation.subtitle(for: item),
+      metrics: .thumbnail
     ) {
-      ZStack(alignment: .topTrailing) {
-        CoverImageView(
-          itemID: item.serverItemId, title: item.title,
-          displaySize: WhirrMetric.minimumTouchTarget, client: coverClient, source: nil,
-          author: item.author, revision: item.artworkRevision
-        )
-        .bookZoomTransitionSource(
-          bookZoomTransition?.source(item: item, occurrence: "library-title/\(item.serverItemId)"))
-        MediaKindBadgeView(
-          kind: HomeViewPresentation.badgeKind(for: item.category),
-          label: HomeRowPresentation.badgeLabel(for: item.category)
-        )
-        .padding(WhirrSpacing.xxSmall)
-      }
+      // Fitted, not filled: a portrait ebook keeps its shape beside a square audiobook. The kind
+      // badge is an artwork mark so it sits on the cover, not in the slot's empty margin; the
+      // row's own accessibility label speaks the kind.
+      CoverImageView(
+        itemID: item.serverItemId, title: item.title,
+        displaySize: WhirrMetric.thumbnailCoverSize, client: coverClient, source: nil,
+        author: item.author,
+        presentation: .fitTransparent,
+        artworkMarks: CoverArtworkMarks(
+          mediaKind: HomeViewPresentation.badgeKind(
+            for: item.category, hasReadableEbook: item.hasReadableEbook)),
+        isDimmed: isUnplayableOffline,
+        revision: item.artworkRevision
+      )
+      .bookZoomTransitionSource(
+        bookZoomTransition?.source(item: item, occurrence: "library-title/\(item.serverItemId)"))
     } progress: {
       HStack(spacing: WhirrSpacing.xSmall) {
         if let playbackStatus {
@@ -185,12 +191,18 @@ struct LibraryBrowseTitlesView: View {
         label
           .contentShape(Rectangle())
           .accessibilityElement(children: .combine)
+          .accessibilityLabel(
+            LibraryBrowsePresentation.rowAccessibilityLabel(
+              item: item, playbackStatus: itemPlaybackStatus)
+          )
+          .unavailableOfflineAccessibility(isUnplayableOffline)
       } else {
         Button {
           selectItem(item)
         } label: {
           label
         }
+        .unavailableOfflineAccessibility(isUnplayableOffline)
         .libraryBrowseTitleInteractions(
           item: item,
           coverClient: coverClient,
@@ -203,6 +215,7 @@ struct LibraryBrowseTitlesView: View {
         )
       }
     }
+    .listRowInsets(.vertical, ItemListRowMetrics.listVerticalInset)
     // Compact list rows only; the regular-width cover grid is long-press only, like every grid.
     .itemSwipeActions(
       ItemSwipeSubject(
@@ -219,7 +232,7 @@ struct LibraryBrowseTitlesView: View {
       artworkPrefetcher.observe(
         visibleIndex: index,
         orderedIDs: orderedIDs,
-        displaySize: WhirrMetric.minimumTouchTarget,
+        displaySize: WhirrMetric.thumbnailCoverSize,
         displayScale: displayScale,
         client: coverClient, revisionsByID: revisionsByID)
     }
@@ -229,7 +242,7 @@ struct LibraryBrowseTitlesView: View {
     if let bookZoomTransition,
       bookZoomTransition.selectBook(
         item, occurrence: "library-title/\(item.serverItemId)",
-        artworkRole: .libraryThumbnail, displaySize: WhirrMetric.minimumTouchTarget)
+        artworkRole: .libraryThumbnail, displaySize: WhirrMetric.thumbnailCoverSize)
     {
     } else {
       onSelect(item)

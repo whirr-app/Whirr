@@ -11,23 +11,31 @@ struct DownloadedPodcastEpisodesView: View {
   let itemID: String
   let model: PodcastShowModel
   let onRequestDelete: (PendingDownloadDeletion) -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    let content = DownloadsViewPresentation.episodeFolderContent(
+      state: model.state, hasEpisodes: model.filteredEpisodes.isEmpty == false)
     Group {
-      switch DownloadsViewPresentation.episodeFolderContent(
-        state: model.state, hasEpisodes: model.filteredEpisodes.isEmpty == false)
-      {
+      switch content {
       case .episodes:
         ForEach(model.filteredEpisodes) { episode in
           episodeRow(episode)
         }
+        .transition(.opacity)
       case .loading:
-        ProgressView()
+        // A redacted copy of the empty line, so loading, empty and unavailable are one row height
+        // and the folder never jumps as the first answer lands.
+        Text(Self.emptyFolderText)
+          .font(WhirrTypeToken.caption.font)
+          .redacted(reason: .placeholder)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.vertical, WhirrSpacing.small)
+          .accessibilityLabel("Loading…")
           .selectionDisabled()
+          .transition(.opacity)
       case .empty:
-        Text("No downloaded episodes")
+        Text(Self.emptyFolderText)
           .font(WhirrTypeToken.caption.font)
           .foregroundStyle(WashInk.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,11 +59,14 @@ struct DownloadedPodcastEpisodesView: View {
           .selectionDisabled()
       }
     }
+    .animation(StateMotion.crossfade(reduceMotion: reduceMotion), value: content)
   }
+
+  private static let emptyFolderText: LocalizedStringResource = "No downloaded episodes"
 
   @ViewBuilder private func episodeRow(_ episode: PodcastEpisodeSummary) -> some View {
     let label = VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-      Text(episode.title.isEmpty ? PodcastCopy.untitledEpisode : episode.title)
+      Text(DownloadsViewPresentation.episodeTitle(episode))
         .font(WhirrTypeToken.subheadline.font.weight(.semibold))
         .lineLimit(2)
       Text(DownloadsViewPresentation.episodeDetail(episode))

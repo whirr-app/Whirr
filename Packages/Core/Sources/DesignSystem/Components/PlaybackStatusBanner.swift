@@ -43,11 +43,17 @@ public struct PlaybackStatusBanner: View {
     message.isEmpty ? title : "\(title). \(message)"
   }
 
+  /// Whether the glyph stands for work in progress, and so carries an activity effect (unless
+  /// Reduce Motion is on). Computed from `kind` so the banner's semantic snapshot is unchanged.
+  public var glyphShowsActivity: Bool {
+    kind == .buffering || kind == .recoveringSession
+  }
+
   public var body: some View {
     PlayerSurface {
       VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-        Label(title, systemImage: systemImage)
-          .font(WhirrTypeToken.headline.font)
+        PlaybackStatusBannerTitle(
+          title: title, systemImage: systemImage, showsActivity: glyphShowsActivity)
         // A caller that has nothing to add beyond the title (e.g. buffering, whose title already
         // says everything) passes an empty message; render title-only rather than a blank line.
         if !message.isEmpty {
@@ -69,5 +75,26 @@ public struct PlaybackStatusBanner: View {
       // the adjacent player-control card treatment so the two read as the same material.
       .frame(maxWidth: .infinity, alignment: .leading)
     }
+  }
+}
+
+/// The banner's title row. A view of its own so the Reduce Motion read stays out of the public
+/// banner's stored properties.
+private struct PlaybackStatusBannerTitle: View {
+  let title: String
+  let systemImage: String
+  let showsActivity: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Label {
+      Text(title)
+    } icon: {
+      Image(systemName: systemImage)
+        .symbolEffect(
+          .rotate, options: .repeat(.continuous),
+          isActive: PlayerMotion.showsActivityEffect(isActive: showsActivity, reduceMotion: reduceMotion))
+    }
+    .font(WhirrTypeToken.headline.font)
   }
 }

@@ -51,6 +51,8 @@ extension ReadiumEPUBRenderer {
     guard let locator = searchLocators[id] else {
       throw ReadiumEPUBRendererError.navigationFailed
     }
+    openMoveBracket()
+    defer { closeMoveBracket() }
     guard await navigator.go(to: locator, options: .none) else {
       throw ReadiumEPUBRendererError.navigationFailed
     }

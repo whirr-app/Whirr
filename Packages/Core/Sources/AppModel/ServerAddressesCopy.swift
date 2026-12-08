@@ -37,6 +37,14 @@ public enum ServerAddressesCopy {
     "A proxy in front of the server refused the request. Add the headers it requires, then try again."
   public static let invalidCredentials = "Those sign-in credentials were not recognized."
   public static let unreachable = "Could not reach this address. Try again when the server is available."
+  public static let redirectedToSignIn =
+    "This address sends you to a sign-in page. Add the headers your gateway accepts, or use an address that bypasses it."
+  public static let notFoundAtPath =
+    "Audiobookshelf isn't at that path. Include any path it's served under, such as /audiobookshelf."
+  public static let upstreamUnavailable =
+    "The proxy answered, but Audiobookshelf behind it didn't. Check that Audiobookshelf is running."
+  public static let serverNotSetUp = "This Audiobookshelf server hasn't been set up yet."
+  public static let httpsNotSupported = "This address doesn't answer over HTTPS. Try http:// instead."
   public static let tlsUntrusted = "This server's security certificate is not trusted."
   public static let accountMismatch = "Those credentials belong to a different Audiobookshelf user."
   public static let loginRateLimited = "Too many sign-in attempts. Try again shortly."
@@ -74,6 +82,11 @@ public enum ServerAddressesCopy {
     case .notAudiobookshelfServer: notAudiobookshelfServer
     case .blockedByProxy: blockedByProxy
     case .redirected(let target): SetupFlowCopy.redirectedText(target)
+    case .redirectedToSignIn: redirectedToSignIn
+    case .notFoundAtPath: notFoundAtPath
+    case .upstreamUnavailable: upstreamUnavailable
+    case .serverNotSetUp: serverNotSetUp
+    case .httpsNotSupported: httpsNotSupported
     case .localStateUnreadable: localStateUnreadable
     case .keychainUnavailable: keychainUnavailable
     case .localPersistenceFailed: localPersistenceFailed

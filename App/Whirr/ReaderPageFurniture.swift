@@ -111,7 +111,7 @@ struct ReaderPageFurnitureView: View {
         .frame(maxWidth: .infinity)
         .frame(height: insets.top - Self.gapToPage, alignment: .bottom)
         .contentTransition(.opacity)
-        .animation(reduceMotion ? nil : .smooth, value: chromeVisible)
+        .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: chromeVisible)
         .accessibilityHidden(header == nil)
         .allowsHitTesting(Self.isHitTestable)
 
@@ -120,6 +120,8 @@ struct ReaderPageFurnitureView: View {
       Text(furniture.footer)
         .lineLimit(1)
         .monospacedDigit()
+        // Changes in place like a printed folio: any animation here lags the page turn.
+        .animation(nil, value: furniture.footer)
         // The outset is taken back out of the edge clearance, so the text itself does not move.
         .padding(.horizontal, Self.footerTapOutset.width)
         .padding(.vertical, Self.footerTapOutset.height)
@@ -135,7 +137,7 @@ struct ReaderPageFurnitureView: View {
         .frame(maxWidth: .infinity)
         .frame(height: insets.bottom - Self.gapToPage, alignment: .bottom)
         .opacity(Self.showsFooter(chromeVisible: chromeVisible) ? 1 : 0)
-        .animation(reduceMotion ? nil : .smooth, value: chromeVisible)
+        .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: chromeVisible)
         // The progress control already speaks the page and percentage, so the readout and its
         // tap are a sighted convenience rather than another stop on every page.
         .accessibilityHidden(true)

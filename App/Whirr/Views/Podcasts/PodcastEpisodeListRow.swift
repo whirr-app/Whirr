@@ -40,6 +40,7 @@ struct PodcastEpisodeCardWithMenu: View {
       playback: playback,
       isPlaying: isPlaying,
       showsDate: showsDate,
+      dimsWhenUnavailableOffline: true,
       onSelect: onSelect,
       onPlay: {
         if isPlaying {
@@ -69,12 +70,14 @@ struct PodcastEpisodeListRow: View {
   let horizontalInset: CGFloat
   /// A smart list's Hide, offered innermost on the trailing edge. Nil elsewhere.
   var onHide: (() -> Void)?
+  /// A selecting list offers no swipes. Only a smart list's screen selects these rows.
+  var isSelecting = false
 
   var body: some View {
     card
       .podcastEpisodeSwipeActions(
         episode: card.episode, nowPlaying: card.nowPlaying, playback: card.playback,
-        actions: card.actions, hide: onHide
+        actions: card.actions, isSelecting: isSelecting, hide: onHide
       )
       // Leading-aligned, not centred: the page column is what centres on an oversized window, so a
       // card narrower than the column sits at its start.

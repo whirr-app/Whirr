@@ -316,10 +316,12 @@ private final class LifecycleHarness: @unchecked Sendable {
     let drainer = OutboxDrainer(
       outboxStore: outbox, database: database, absClient: client, account: account, accountId: accountId)
 
+    // The drain reads the coordinator's clock, as it reads the device clock in production: a tick
+    // stamped by the fake clock but drained at the real one would look hours stale (PSW.11).
+    let clock = FakeSyncClock(now: Date(timeIntervalSince1970: 1_700_000_000))
     let coordinator = PlaybackSessionCoordinator(
-      client: client, database: database, outbox: outbox,
-      clock: FakeSyncClock(now: Date(timeIntervalSince1970: 1_700_000_000)), scheduler: scheduler,
-      requestDrain: { await drainer.drainOutbox() })
+      client: client, database: database, outbox: outbox, clock: clock, scheduler: scheduler,
+      requestDrain: { await drainer.drainOutbox(now: clock.now()) })
 
     self.http = http
     self.database = database

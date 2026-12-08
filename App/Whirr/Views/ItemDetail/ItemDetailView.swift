@@ -65,7 +65,7 @@ struct ItemDetailView: View {
   private let connectivityModel: ConnectivityModel?
   private let tableOfContentsReading: any EPUBTableOfContentsReading
   private let contentsAccess: any EbookTableOfContentsAccess
-  private let onPresentReader: (String, String, ItemMediaCategory) -> Void
+  private let onPresentReader: (String, String, ItemMediaCategory, ReaderOpening) -> Void
   /// The Contents tab's own reader entry point: the same presentation, plus where in the book
   /// the tapped entry begins. Kept separate from `onPresentReader` so the five screens that
   /// raise the reader from a Read action keep their three-argument callback.
@@ -83,6 +83,8 @@ struct ItemDetailView: View {
   private let downloadStatus: DownloadStatusStore?
   /// Builds the chapters sheet's bookmarks model; nil in the UI harness, which offers none.
   private let makeAudioBookmarksModel: ((String) -> AudioBookmarksModel)?
+  /// Builds Play's listen offer; nil in compositions that offer none.
+  private let makeListenOffer: ((String) -> ListenOfferModel)?
 
   /// The screen's models, resolved together. They share one `itemId` and one lifetime.
   private struct Models {
@@ -92,6 +94,7 @@ struct ItemDetailView: View {
     let history: ItemHistoryModel
     let contents: ItemContentsModel
     let supplements: ItemSupplementsModel
+    let listenOffer: ListenOfferModel?
   }
 
   private var models: Models {
@@ -117,7 +120,8 @@ struct ItemDetailView: View {
           itemId: itemId, readerReading: readerReading, tableOfContents: tableOfContentsReading,
           contentsAccess: contentsAccess),
         supplements: ItemSupplementsModel(
-          itemID: itemId, reading: supplementReading, downloadIntents: downloadIntents))
+          itemID: itemId, reading: supplementReading, downloadIntents: downloadIntents),
+        listenOffer: makeListenOffer?(itemId))
     }
   }
 
@@ -150,12 +154,13 @@ struct ItemDetailView: View {
     requestLocalSessionUploadDrain: @escaping @concurrent @Sendable () async -> Void = {},
     downloadStatus: DownloadStatusStore? = nil,
     makeAudioBookmarksModel: ((String) -> AudioBookmarksModel)? = nil,
+    makeListenOffer: ((String) -> ListenOfferModel)? = nil,
     readerReading: any ReaderStateReading = NoOpReaderStateReading(),
     supplementReading: any ItemSupplementReading = NoOpItemSupplementReading(),
     connectivityModel: ConnectivityModel? = nil,
     tableOfContentsReading: any EPUBTableOfContentsReading = NoOpEPUBTableOfContentsReading(),
     contentsAccess: any EbookTableOfContentsAccess = NoOpEbookTableOfContentsAccess(),
-    onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void = { _, _, _ in },
+    onPresentReader: @escaping (String, String, ItemMediaCategory, ReaderOpening) -> Void = { _, _, _, _ in },
     onPresentReaderAtEntry:
       @escaping (String, String, ItemMediaCategory, ReaderRestoreTarget?) ->
       Void = { _, _, _, _ in },
@@ -168,6 +173,7 @@ struct ItemDetailView: View {
     self.actions = actions
     self.downloadStatus = downloadStatus
     self.makeAudioBookmarksModel = makeAudioBookmarksModel
+    self.makeListenOffer = makeListenOffer
     self.seed = seed
     self.tableOfContentsReading = tableOfContentsReading
     self.contentsAccess = contentsAccess
@@ -234,6 +240,9 @@ struct ItemDetailView: View {
         .foregroundStyle(.primary)
     }
     .animation(.snappy(duration: 0.28), value: isSaved)
+    // On the confirmed flip, not the tap: a failed save stays silent here and buzzes through the
+    // page's action-error alert instead.
+    .sensoryFeedback(ItemActionHaptics.mutation, trigger: isSaved)
     .accessibilityLabel(entry.title)
     .accessibilityHint(
       isSaved
@@ -286,6 +295,10 @@ struct ItemDetailView: View {
         usesEbookProgress: capability == .ebook,
         episodeID: nil,
         playbackStatus: { finishedStatus.playbackStatus(itemId) },
+        // The persisted position, not the live playhead: this builds in the page's body, which
+        // must not re-run on every progress tick (`ItemDetailPlaybackButton`).
+        mediumProgress: ItemDetailViewPresentation.mediumProgress(
+          listeningSeconds: item.progressSeconds, readAffordance: model.readAffordance),
         showsNarratorLink: item.category == .audiobook,
         narratorLabel: ItemContextMenuPresentation.narratorLabel(item.narratorName),
         playback: playback,
@@ -293,7 +306,7 @@ struct ItemDetailView: View {
         placement: .itemDetail,
         bookSurface: .itemDetail,
         onOpen: {},
-        onRead: { onPresentReader(item.serverItemId, item.title, item.category) },
+        onRead: { onPresentReader(item.serverItemId, item.title, item.category, .offeringPickUp) },
         // The menu hands back one whole credit string. This screen supplied the author, so
         // anything else came from the narrator row. Both are comma-joined lists and a name-keyed
         // destination resolves one name, so the first credit is what opens.
@@ -314,6 +327,8 @@ struct ItemDetailView: View {
 
   var body: some View {
     detailSheets(pageAlerts)
+      // Leaving stops a listen offer's run and releases the recogniser.
+      .onDisappear { models.listenOffer?.cancel() }
   }
 
   /// The page's system chrome: its title, toolbar, and the ink the canvas resolves.
@@ -385,8 +400,10 @@ struct ItemDetailView: View {
           paletteService: paletteService,
           ambientCanvas: ambientCanvas,
           playback: playback,
+          listenOffer: models.listenOffer,
           extrasModel: extrasModel,
           readAffordance: model.readAffordance,
+          readingProgressFraction: model.readingProgressFraction,
           readAffordanceCopy: model.readAffordanceCopy,
           actionLayout: model.actionLayout(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
           isFinished: isFinished,
@@ -406,6 +423,7 @@ struct ItemDetailView: View {
         }
       }
     }
+    .stateCrossfade(on: ItemDetailViewPresentation.contentPhase(for: model.state))
   }
 
   /// The reader tip and the three sheets, which only render against a loaded item.
@@ -505,7 +523,13 @@ struct ItemDetailView: View {
       ToolbarItem(placement: .topBarTrailing) {
         ItemDetailDownloadBubbleView(
           model: downloadModel, category: downloadCategory,
-          hasReadableEbook: downloadHasReadableEbook)
+          hasReadableEbook: downloadHasReadableEbook
+        )
+        .sensoryFeedback(
+          trigger: ItemDetailViewPresentation.controlKind(for: downloadModel.status)
+        ) { old, new in
+          ItemDetailViewPresentation.downloadHaptic(from: old, to: new)
+        }
       }
     }
     if case .loaded(let item) = model.state, let actions, capability != .unsupportedDocument {

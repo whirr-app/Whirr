@@ -733,15 +733,17 @@ import Testing
   // MARK: - Sleep timer and listening time
 
   @Test func skippingAcrossAnEndOfChapterTimerStillStops() throws {
+    // Over a minute of chapter One left when the timer is set, so End of Chapter counts it.
     let chapters = PlaybackChapterMap(chapters: [
-      PlaybackChapter(id: "0", title: "One", start: 0, end: 40),
-      PlaybackChapter(id: "1", title: "Two", start: 40, end: 100),
+      PlaybackChapter(id: "0", title: "One", start: 0, end: 70),
+      PlaybackChapter(id: "1", title: "Two", start: 70, end: 100),
     ])
-    var reducer = Self.playingReducer(ranges: [Self.ad], chapters: chapters)
+    let ad = PlayerSkipRange(start: 60, end: 80, endsItem: false)
+    var reducer = Self.playingReducer(ranges: [ad], chapters: chapters)
     _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 1)
-    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 29.5), now: 29.5)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 59.5), now: 59.5)
 
-    let result = reducer.handle(.positionUpdated(generation: 1, localOffset: 30.2), now: 30.2)
+    let result = reducer.handle(.positionUpdated(generation: 1, localOffset: 60.2), now: 60.2)
 
     #expect(reducer.state.isPlaybackIntended == false)
     #expect(reducer.state.sleepTimer == .off)

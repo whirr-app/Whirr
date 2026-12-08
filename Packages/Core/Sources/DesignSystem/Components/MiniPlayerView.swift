@@ -90,6 +90,8 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: PlayerMetric.miniPlayerTitleTextStyle)
+  private var titlePointSize = PlayerMetric.miniPlayerTitlePointSize
 
   /// Fixed regardless of Dynamic Type so the control never shrinks below the HIG minimum.
   public let playPauseButtonSize: CGFloat = PlayerMetric.miniPlayerPlayPauseSize
@@ -210,28 +212,38 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
             .modifier(MiniPlayerCoverAccessibility(label: coverAccessibilityLabel))
 
           VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-            if Self.usesTitleMarquee(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) {
-              MarqueeText(
-                title, font: WhirrTypeToken.headline.font,
-                isActive: isTitleMarqueeActive, alignment: .leading)
-            } else {
-              Text(title)
-                .font(WhirrTypeToken.headline.font)
-                .lineLimit(1)
+            // Keyed by the title and overlaid in a `ZStack`, so an item change crossfades the
+            // outgoing and incoming titles in one line's height rather than stacking them.
+            ZStack(alignment: .leading) {
+              titleLabel
+                .id(title)
+                .transition(.opacity)
             }
             HStack(spacing: WhirrSpacing.xxSmall) {
               if let subtitleSystemImage {
                 Image(systemName: subtitleSystemImage)
+                  .contentTransition(PlayerMotion.symbolSwapTransition(reduceMotion: reduceMotion))
+                  .transition(.opacity)
                   .accessibilityHidden(true)
               }
               Text(subtitle)
                 .lineLimit(1)
+                .contentTransition(.opacity)
             }
             // On the row rather than the label so a status glyph matches the words beside it.
             .font(WhirrTypeToken.caption.font)
             .foregroundStyle(subtitleForegroundStyle.color)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
+          // Scoped to the text column: the transport and its play/pause symbol keep their own
+          // transaction.
+          .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: title)
+          .animation(
+            PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: subtitle
+          )
+          .animation(
+            PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion),
+            value: subtitleSystemImage)
         }
         // The artwork and every spare point before transport form one rectangular expand target,
         // larger and more predictable than making only the text glyphs live.
@@ -304,6 +316,24 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
     // A direct environment override stops at this content hierarchy. `preferredColorScheme` would
     // push upward and repaint the enclosing system presentation.
     .environment(\.colorScheme, contentColorScheme)
+  }
+}
+
+extension MiniPlayerView {
+  private var titleFont: Font {
+    .system(size: titlePointSize, weight: .semibold)
+  }
+
+  @ViewBuilder private var titleLabel: some View {
+    if Self.usesTitleMarquee(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) {
+      MarqueeText(
+        title, font: titleFont,
+        isActive: isTitleMarqueeActive, alignment: .leading, ink: contentForegroundStyle.color)
+    } else {
+      Text(title)
+        .font(titleFont)
+        .lineLimit(1)
+    }
   }
 }
 

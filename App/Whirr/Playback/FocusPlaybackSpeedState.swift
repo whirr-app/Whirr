@@ -9,16 +9,37 @@ import PlayerCore
 nonisolated struct FocusFilterValue: Sendable, Equatable {
   var speed: FocusSpeed?
   var trim: FocusTrim?
-  /// The countdown to start at each play while the Focus is on.
-  var sleepTimerSeconds: Double?
+  /// The timer to start at each play while the Focus is on.
+  var sleepTimer: FocusSleepTimer?
 
-  init(speed: FocusSpeed? = nil, trim: FocusTrim? = nil, sleepTimerSeconds: Double? = nil) {
+  init(speed: FocusSpeed? = nil, trim: FocusTrim? = nil, sleepTimer: FocusSleepTimer? = nil) {
     self.speed = speed
     self.trim = trim
-    self.sleepTimerSeconds = sleepTimerSeconds
+    self.sleepTimer = sleepTimer
   }
 
   static let noFocus = FocusFilterValue()
+}
+
+/// The sleep timer a Focus starts.
+nonisolated enum FocusSleepTimer: Sendable, Equatable {
+  case countdown(seconds: Double)
+  /// Resolved when it starts, since the Focus cannot know what will be playing.
+  case endOfChapter
+
+  /// What to start on `item`. End of Chapter stops an episode, which promises its own end, and a
+  /// book without chapters at the end of the item.
+  func duration(for item: PlayerItem?) -> SleepTimerDuration {
+    switch self {
+    case .countdown(let seconds):
+      return .custom(seconds: seconds)
+    case .endOfChapter:
+      guard let item, item.episodeID == nil, item.chapters.chapters.isEmpty == false else {
+        return .endOfItem
+      }
+      return .endOfChapter
+    }
+  }
 }
 
 /// The process-lifetime home of the Focus filter's speed and trim. The rate coordinator is rebuilt
@@ -39,6 +60,7 @@ final class FocusPlaybackSpeedState {
   private nonisolated static let trimField = "trimStrength"
   private nonisolated static let keepsTrimField = "keepsCustomTrim"
   private nonisolated static let sleepTimerField = "sleepTimerSeconds"
+  private nonisolated static let endOfChapterField = "sleepTimerEndOfChapter"
   /// A Focus that turns trimming off; any other value is a `TrimStrength` raw value.
   private nonisolated static let trimOff = "off"
 
@@ -50,6 +72,11 @@ final class FocusPlaybackSpeedState {
   /// The process's one player, which a Focus sleep timer is started on. Not per account: it
   /// outlives every composition rebuild, as this holder does.
   private var player: (any PlaybackControlling)?
+  /// The player's `sleepTimerTurnOffCount` when the Focus last started its timer; nil until it has
+  /// started one since its sleep timer turned on. A higher count at a later play means the
+  /// listener turned a timer off meanwhile, and the Focus leaves the timer off until it next turns
+  /// on. In memory only: a relaunch forgets the Turn Off and the next play starts the timer.
+  private var turnOffCountWhenStarted: Int?
 
   init(defaults: UserDefaults) {
     self.defaults = defaults
@@ -68,12 +95,14 @@ final class FocusPlaybackSpeedState {
   /// mid-listen is heard; an unchanged one waits for the next play, so a foreground reconcile
   /// never restarts a timer the listener turned off.
   func deliver(_ next: FocusFilterValue) {
-    let sleepTimerChanged = next.sleepTimerSeconds != value.sleepTimerSeconds
+    let sleepTimerChanged = next.sleepTimer != value.sleepTimer
     store(next)
     if sleepTimerChanged { startSleepTimerIfDue() }
   }
 
+  /// A different sleep timer is a Focus turning on, so it forgets any earlier Turn Off.
   private func store(_ next: FocusFilterValue) {
+    if next.sleepTimer != value.sleepTimer { turnOffCountWhenStarted = nil }
     if next != value {
       value = next
       Self.store(next, in: defaults)
@@ -84,6 +113,7 @@ final class FocusPlaybackSpeedState {
   /// Points the holder at the player a Focus sleep timer starts on.
   func attach(player: any PlaybackControlling) {
     self.player = player
+    turnOffCountWhenStarted = nil
   }
 
   /// Playback intent turned on. Reads the current Focus, then starts its sleep timer. A failed
@@ -94,12 +124,16 @@ final class FocusPlaybackSpeedState {
   }
 
   /// Starts the Focus timer while audio is meant to be playing and no timer runs: one the
-  /// listener chose, or one the resume grace restarted during this same play, is left alone.
+  /// listener chose, or one the resume grace restarted during this same play, is left alone, and
+  /// so is a timer the listener turned off since the Focus last started one.
   private func startSleepTimerIfDue() {
-    guard let seconds = value.sleepTimerSeconds, let player, player.isPlaybackIntended,
+    guard let sleepTimer = value.sleepTimer, let player, player.isPlaybackIntended,
       player.state.sleepTimer.mode == .off
     else { return }
-    player.send(.setSleepTimer(.custom(seconds: seconds)))
+    let turnOffCount = player.sleepTimerTurnOffCount
+    if let turnOffCountWhenStarted, turnOffCount > turnOffCountWhenStarted { return }
+    turnOffCountWhenStarted = turnOffCount
+    player.send(.setSleepTimer(sleepTimer.duration(for: player.state.item)))
   }
 
   /// A Focus that changes while Whirr is suspended or closed is not delivered, but
@@ -167,8 +201,12 @@ final class FocusPlaybackSpeedState {
       if raw == trimOff { return FocusTrim(strength: nil, keepsShowSettings: keepsTrim) }
       return TrimStrength(rawValue: raw).map { FocusTrim(strength: $0, keepsShowSettings: keepsTrim) }
     }
-    let sleepTimerSeconds = (stored[sleepTimerField] as? Double).flatMap { $0 > 0 ? $0 : nil }
-    return FocusFilterValue(speed: speed, trim: trim, sleepTimerSeconds: sleepTimerSeconds)
+    return FocusFilterValue(speed: speed, trim: trim, sleepTimer: loadSleepTimer(from: stored))
+  }
+
+  private nonisolated static func loadSleepTimer(from stored: [String: Any]) -> FocusSleepTimer? {
+    if stored[endOfChapterField] as? Bool == true { return .endOfChapter }
+    return (stored[sleepTimerField] as? Double).flatMap { $0 > 0 ? .countdown(seconds: $0) : nil }
   }
 
   private static func store(_ value: FocusFilterValue, in defaults: UserDefaults) {
@@ -185,8 +223,10 @@ final class FocusPlaybackSpeedState {
       stored[trimField] = trim.strength?.rawValue ?? trimOff
       stored[keepsTrimField] = trim.keepsShowSettings
     }
-    if let sleepTimerSeconds = value.sleepTimerSeconds {
-      stored[sleepTimerField] = sleepTimerSeconds
+    switch value.sleepTimer {
+    case .countdown(let seconds): stored[sleepTimerField] = seconds
+    case .endOfChapter: stored[endOfChapterField] = true
+    case nil: break
     }
     defaults.set(stored, forKey: storageKey)
   }

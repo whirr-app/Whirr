@@ -27,6 +27,62 @@ struct PodcastDirectorySearchTests {
     #expect(request.maximumResponseBytes == PodcastDirectorySearchClient.maximumResponseBytes)
   }
 
+  @Test("asks the device's storefront, so a search ranks that region's shows first")
+  func storefrontCountry() async throws {
+    let transport = FakeRedirectCustomizingHTTPClienting(fallback: .success(Self.response()))
+    let client = PodcastDirectorySearchClient(httpClient: transport, storefront: "gb")
+
+    _ = try await client.search(term: "news")
+
+    let request = try #require(transport.requests.first)
+    let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(items.filter { $0.name == "country" }.map(\.value) == ["gb"])
+    #expect(request.routeTemplate.contains("country={cc}"))
+  }
+
+  @Test("sends no country without a storefront, leaving Apple's default")
+  func noStorefront() async throws {
+    let transport = FakeRedirectCustomizingHTTPClienting(fallback: .success(Self.response()))
+    let client = PodcastDirectorySearchClient(httpClient: transport)
+
+    _ = try await client.search(term: "news")
+
+    let request = try #require(transport.requests.first)
+    let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    #expect(items.contains { $0.name == "country" } == false)
+  }
+
+  @Test("takes a storefront only from a two-letter region code")
+  func storefrontValidation() {
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: "GB") == "gb")
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: "us") == "us")
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: "001") == nil)
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: "GBR") == nil)
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: "É1") == nil)
+    #expect(PodcastDirectorySearchClient.storefront(forRegion: nil) == nil)
+  }
+
+  @Test("keeps the directory's primary genre when it is a bounded, non-empty name")
+  func genre() async throws {
+    let oversized = String(repeating: "g", count: PodcastDirectorySearchClient.maximumGenreBytes + 1)
+    let body = Data(
+      """
+      {"results":[
+        {"feedUrl":"https://feeds.example/one.xml","collectionName":"One","primaryGenreName":" History "},
+        {"feedUrl":"https://feeds.example/two.xml","collectionName":"Two","primaryGenreName":"  "},
+        {"feedUrl":"https://feeds.example/three.xml","collectionName":"Three","primaryGenreName":"\(oversized)"},
+        {"feedUrl":"https://feeds.example/four.xml","collectionName":"Four"}
+      ]}
+      """.utf8)
+    let client = PodcastDirectorySearchClient(
+      httpClient: FakeRedirectCustomizingHTTPClienting(
+        fallback: .success(HTTPResponse(statusCode: 200, headers: [:], body: body))))
+
+    let results = try await client.search(term: "shows")
+
+    #expect(results.map(\.genre) == ["History", nil, nil, nil])
+  }
+
   @Test("maps valid results, drops unusable feeds, and deduplicates by feed URL")
   func mapping() async throws {
     let body = Data(

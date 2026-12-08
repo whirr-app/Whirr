@@ -164,7 +164,7 @@ public enum CarPlayFeedback: Sendable, Equatable {
   public init(_ outcome: CarPlaySelectionOutcome) {
     switch outcome {
     case .started: self = .showNowPlaying
-    case .superseded, .cancelled: self = .none
+    case .superseded, .cancelled, .asked: self = .none
     case .failed(let rejection): self.init(rejection)
     }
   }
@@ -185,6 +185,9 @@ public enum CarPlayFeedback: Sendable, Equatable {
       self = .alert(.init(titleVariants: ["This is no longer available", "Not available"], canRetry: false))
     case .nothingToResume:
       self = .alert(.init(titleVariants: ["There is nothing to resume yet", "Nothing to resume"], canRetry: false))
+    case .nothingToPlay:
+      self = .alert(
+        .init(titleVariants: ["There is nothing left to play in this list", "Nothing to play"], canRetry: false))
     }
   }
 
@@ -246,7 +249,7 @@ extension CarPlayBrowseRoute {
     case .authors: "No authors"
     case .series: "No series"
     case .podcastShows: "No shows"
-    case .showEpisodes: "No episodes"
+    case .showEpisodes, .smartList: "No episodes"
     case .downloads: "No downloads"
     }
   }

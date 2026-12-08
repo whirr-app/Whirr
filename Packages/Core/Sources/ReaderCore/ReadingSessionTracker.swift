@@ -40,17 +40,15 @@ public protocol ReadingFinishOffering: Sendable {
   func offerFinish() async
 }
 
-/// The tracker’s ebook-only sync value. A missing `ebookLocation` is valid: `ReadingPosition`
-/// has already applied the genuine-EPUB-CFI gate, while `ebookProgress` remains present.
+/// The tracker’s ebook-only sync value. Its `ebookLocation` comes from the reading anchor taken at
+/// this position, not from the position, so the emitter adds it.
 public struct ReadingSyncIntent: Equatable, Sendable {
   public let position: ReadingPosition
   public let ebookProgress: Double
-  public let ebookLocation: String?
 
   public init(position: ReadingPosition) {
     self.position = position
     ebookProgress = position.ebookProgress
-    ebookLocation = position.ebookLocation
   }
 }
 

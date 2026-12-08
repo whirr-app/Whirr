@@ -93,8 +93,9 @@ extension MediaProgressDAO {
       try Self.validateEbookLocation(ebookLocation)
     }
 
+    let existing = try Self.fetchProgress(db, accountId: accountId, identity: identity)
     var record =
-      try Self.fetchProgress(db, accountId: accountId, identity: identity)
+      existing
       ?? MediaProgressRecord(
         accountId: accountId,
         itemId: identity.itemId,
@@ -110,8 +111,16 @@ extension MediaProgressDAO {
 
     if appliesAudio, let currentTime {
       record.currentTime = currentTime
+      // Listening elsewhere counts, at the row's server time. A missing
+      // row counts as a change; an echo carries the same time, and a pull to zero is a reset.
+      if currentTime > 0, currentTime != existing?.currentTime {
+        record.lastListenedAt = Self.laterActivity(record.lastListenedAt, serverUpdatedAt)
+      }
     }
     if appliesEbook {
+      // Reading elsewhere only ever suppresses the pick-up offer; an echo of this device's own
+      // write carries the same fraction and leaves the stamp.
+      let previousEbookProgress = record.ebookProgress
       if let ebookProgress {
         record.ebookProgress = try Self.validatedEbookProgress(ebookProgress)
       } else {
@@ -120,6 +129,10 @@ extension MediaProgressDAO {
       record.ebookLocation = ebookLocation
       // The server supplies a fraction and an optional CFI, never our local Locator envelope.
       record.readingPositionJSON = nil
+      record.readingAnchorJSON = nil
+      if record.ebookProgress != previousEbookProgress {
+        record.lastReadAt = Self.laterActivity(record.lastReadAt, serverUpdatedAt)
+      }
     }
     if appliesFinish {
       record.isFinished = isFinished
@@ -144,6 +157,11 @@ extension MediaProgressDAO {
     // is not enough: it applies on nearly every pull, including one that still conflicts.
     if appliesAudio || appliesEbook || appliesFinish {
       try Self.deleteConflict(db, accountId: accountId, identity: identity)
+    }
+    if appliesAudio, let serverUpdatedAt {
+      try Self.deleteSupersededAutomaticProgress(
+        db, accountId: accountId, identity: identity, serverUpdatedAt: serverUpdatedAt,
+        includingFinishAssertions: appliesFinish)
     }
     return record
   }
@@ -203,6 +221,11 @@ extension MediaProgressDAO {
     record.origin = .server
     record.originKey = ProgressOrigin.serverOriginKey
     try record.save(db)
+    if let serverUpdatedAt {
+      try Self.deleteSupersededAutomaticProgress(
+        db, accountId: accountId, identity: identity, serverUpdatedAt: serverUpdatedAt,
+        includingFinishAssertions: true)
+    }
     return record
   }
 

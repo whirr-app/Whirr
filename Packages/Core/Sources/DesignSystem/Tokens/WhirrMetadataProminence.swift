@@ -105,10 +105,11 @@ public enum WhirrMetadataProminence: Sendable, Equatable {
   /// narrator beside it to read against.
   public static let playerByline: WhirrMetadataProminence = authorName
 
-  /// The mini-player's show or author line. The floor rung, which clears AA on the glass over both
-  /// the editorial page and a tinted ambient page. The standard ladder is read directly, since the
-  /// system accessory host publishes no ambient ladder.
-  public static let miniPlayerSubtitle: WhirrMetadataProminence = .quinary
+  /// The mini-player's show or author line, at the player byline's rung since it is the same
+  /// author. The glass takes on whatever scrolls beneath it, so a rung that clears AA over an empty
+  /// page washes out over a cover; caption size under the title carries the hierarchy. The
+  /// standard ladder is read directly, since the system accessory host publishes no ambient ladder.
+  public static let miniPlayerSubtitle: WhirrMetadataProminence = playerByline
 
   /// The Up Next row's creator-or-show line and its media glyph. Caption under a headline title,
   /// so size already marks it as supporting; a credit rung rather than the floor keeps it readable

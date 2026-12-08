@@ -207,9 +207,7 @@ import Testing
 
   @Test(
     "failed shows a distinct message per category, including lowDisk and validation",
-    arguments: [
-      DownloadErrorCategory.transport, .auth, .validation, .storage, .lowDisk, .unknown,
-    ]
+    arguments: DownloadErrorCategory.allCases
   )
   func failedShowsDistinctCopyPerCategory(category: DownloadErrorCategory) async {
     let (model, reading, _) = makeModel()
@@ -219,10 +217,41 @@ import Testing
     #expect(model.statusText == ItemDownloadCopy.failed(category: category))
   }
 
+  @Test func aFailureWithAScheduledRetrySaysItWillRetryAutomatically() async {
+    let (model, reading, _) = makeModel()
+    let status = ItemDownloadStatus.failed(category: .transport, retryScheduled: true)
+    reading.pushStatus(status, itemId: Self.itemID)
+    await waitUntil { model.status == status }
+
+    #expect(model.statusText == "Download failed. It will retry automatically.")
+    #expect(ItemDownloadCopy.text(for: status) == ItemDownloadCopy.failedRetryScheduled)
+    #expect(ItemDownloadCopy.retryScheduledReason == "It will retry automatically.")
+    #expect(ItemDownloadCopy.failedRetryScheduled.hasSuffix(ItemDownloadCopy.retryScheduledReason))
+    #expect(ItemDownloadCopy.shortText(for: status) == ItemDownloadCopy.shortRetryScheduled)
+  }
+
+  @Test(arguments: DownloadErrorCategory.allCases)
+  func anUnflaggedFailureKeepsTodaysCopy(category: DownloadErrorCategory) {
+    let status = ItemDownloadStatus.failed(category: category, retryScheduled: false)
+    #expect(ItemDownloadCopy.text(for: status) == ItemDownloadCopy.failed(category: category))
+    #expect(ItemDownloadCopy.shortText(for: status) == ItemDownloadCopy.shortFailed(category: category))
+    #expect(status == .failed(category: category))
+  }
+
   @Test func everyFailureCategoryHasADistinctMessage() {
-    let categories: [DownloadErrorCategory] = [.transport, .auth, .validation, .storage, .lowDisk, .unknown]
+    let categories = DownloadErrorCategory.allCases
     let messages = Set(categories.map(ItemDownloadCopy.failed(category:)))
+    let shortMessages = Set(categories.map(ItemDownloadCopy.shortFailed(category:)))
     #expect(messages.count == categories.count, "two categories must never share a message")
+    #expect(shortMessages.count == categories.count, "two categories must never share a short message")
+  }
+
+  /// A size mismatch is the server's catalogue disagreeing with its own file, which no retry on
+  /// the phone clears, so the copy must send the listener to the server rather than to Try Again.
+  @Test func aSizeMismatchSendsTheListenerToRescanOnTheServer() {
+    let reason = ItemDownloadCopy.failureReason(category: .sizeMismatch)
+    #expect(reason.localizedStandardContains("re-scan"))
+    #expect(reason.localizedStandardContains("server"))
   }
 
   @Test func deletingShowsExactCopyAndDisablesEveryIntentUntilRemovalFinishes() async {

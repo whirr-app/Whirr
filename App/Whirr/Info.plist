@@ -25,6 +25,10 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Whirr reads when you fell asleep so it can offer to play from that point in your book. Sleep data never leaves this iPhone.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>Whirr never saves anything to Health. It only reads when you fell asleep, to offer to play your book from that point.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Whirr connects to your Audiobookshelf server when it is on your local network.</string>
 	<key>UIAppFonts</key>

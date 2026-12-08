@@ -21,9 +21,9 @@ public struct DownloadTransferResponse: Sendable, Equatable {
   }
 }
 
-/// Which of `completeTransfer`'s guards rejected the response. All fail the row as `.validation`,
-/// so the durable category alone cannot say which, and they differ diagnostically: a length
-/// mismatch means the server's recorded size disagrees with the bytes it served (stale library-scan
+/// Which of `completeTransfer`'s guards rejected the response. The two length guards fail the row
+/// as `.sizeMismatch` and the rest as `.validation`, so the durable category alone cannot say
+/// which guard fired, and they differ diagnostically: a length mismatch means the server's recorded size disagrees with the bytes it served (stale library-scan
 /// metadata, which no retry can clear), while a MIME mismatch means the response was not the file
 /// at all. Bounded and privacy-safe: it names the guard, never the values compared.
 public enum DownloadValidationReason: String, Equatable, Sendable {
@@ -145,12 +145,12 @@ public struct DownloadFileStore: Sendable {
     if response.httpStatusCode == 206 {
       if let total = Self.contentRangeTotal(response.contentRange), total != record.expectedBytes {
         try quarantineAndFail(
-          downloadId: downloadId, temporaryFileURL: temporaryFileURL, category: .validation,
+          downloadId: downloadId, temporaryFileURL: temporaryFileURL, category: .sizeMismatch,
           validationReason: .contentRangeTotal)
       }
     } else if let contentLength = response.contentLength, contentLength != record.expectedBytes {
       try quarantineAndFail(
-        downloadId: downloadId, temporaryFileURL: temporaryFileURL, category: .validation,
+        downloadId: downloadId, temporaryFileURL: temporaryFileURL, category: .sizeMismatch,
         validationReason: .contentLength)
     }
 

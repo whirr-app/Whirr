@@ -19,6 +19,8 @@ public struct PlayerReducer: Sendable {
   var trim = TrimState()
   /// The stretch of the loaded item to stop at the end of (`PlayerReducer+Segment.swift`).
   var segment: PlayerSegment?
+  /// Whether `segment` follows the playing chapter when no queue row's is armed.
+  var stopsAtPlayingChapterEnd = false
   var hasEverPlayedThisItem = false
   var lastCheckpoint: Double
   var sequence = 0
@@ -37,6 +39,9 @@ public struct PlayerReducer: Sendable {
   /// carry the old clock. Not derived from `state.phase`, as a streaming engine flaps into
   /// `.buffering` between request and completion, just when the stale ticks arrive.
   var outstandingSeekTarget: Double?
+
+  /// Seeks back since the engine last reported a plausible position (`PlayerReducer+ClockGuard`).
+  var consecutiveClockRecoveries = 0
 
   /// The supported playback-rate range. `setRate` clamps into it; a non-finite value (NaN or
   /// infinity) is rejected rather than clamped.
@@ -61,6 +66,7 @@ public struct PlayerReducer: Sendable {
     noteSkipOrigin(for: intent)
     consumeRangeAtListenerMove(for: intent, result: result)
     clearSegmentAtListenerMove(for: intent, result: result)
+    refreshPlayingChapterStop()
     return armingSkipBoundary(result)
   }
 
@@ -74,15 +80,23 @@ public struct PlayerReducer: Sendable {
       resetSkipRanges()
       resetTrim(for: item, map: trimMap)
       segment = segmentSurvivingReload(of: item, at: initialGlobalPosition)
+      let isSameItem = state.item?.id == item.id && state.item?.episodeID == item.episodeID
+      if isSameItem == false {
+        stopsAtPlayingChapterEnd = false
+      }
+      let carriedTimer = sleepTimerSurvivingLoad(sameItem: isSameItem)
       let result = handleLoad(item: item, initialGlobalPosition: initialGlobalPosition, rate: rate, now: now)
-      // A displaced item's sleep timer must not carry over to its replacement.
-      state.sleepTimer = .off
+      state.sleepTimer = carriedTimer
       sleepTimerCheckpoint = now
+      // Always stated, not diffed: `handleLoad` rebuilt `state.volume` at full, while the engine
+      // may still hold a faded level from the timer it carried or the one it dropped.
+      _ = updateFadeVolume()
       return PlayerStepResult(
-        effects: result.effects + [.setVolume(1.0)], progressEvents: result.progressEvents)
+        effects: result.effects + [.setVolume(state.volume)], progressEvents: result.progressEvents)
     case .stop:
       let result = handleStop(now: now)
       segment = nil
+      stopsAtPlayingChapterEnd = false
       state.sleepTimer = .off
       sleepTimerCheckpoint = now
       return PlayerStepResult(
@@ -138,6 +152,9 @@ public struct PlayerReducer: Sendable {
     case .clearSegment:
       segment = nil
       return applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: .none)
+    case .setChapterStop(let isOn):
+      stopsAtPlayingChapterEnd = isOn
+      return applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: .none)
     }
   }
 
@@ -167,6 +184,7 @@ public struct PlayerReducer: Sendable {
     // playback is requested, and adopting that tick would move the playhead to zero and sync a
     // zero progress tick. A load that starts at the beginning has nothing to wait for.
     outstandingSeekTarget = clamped > 0 ? clamped : nil
+    consecutiveClockRecoveries = 0
     let (track, localOffset) = item.timeline.trackAndLocalOffset(atGlobalOffset: clamped)
     state = PlayerState(
       phase: .preparing, item: item, currentTrackIndex: track.index, globalPosition: clamped, rate: rate)

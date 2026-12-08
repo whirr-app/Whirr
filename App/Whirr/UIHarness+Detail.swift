@@ -22,6 +22,9 @@
       /// The expanded player on a downloaded episode with Reduce Ads off and never chosen, so the
       /// one-time offer shows over the transport controls.
       case playerReduceAdsOffer
+      /// The expanded player on a downloaded book the morning after a night it played into, so the
+      /// sleep rewind banner and its Look Back sheet show over canned transcript text.
+      case playerSleptThrough
       case podcastShow
       /// The real episode-card sheet over a generated long-notes episode, for scroll reachability.
       case episodeCard
@@ -40,6 +43,10 @@
       /// (an always-on edit mode, a long-press menu) can only be checked by driving them. See
       /// `HomeSettingsView`.
       case homeSettings
+      /// Home with the first tip card, reached by days in use, over canned tips.
+      case homeTipPromptFirst
+      /// Home with the second tip card.
+      case homeTipPromptSecond
     }
 
     static var screen: Screen {
@@ -55,6 +62,7 @@
       case "podcasts": return .podcasts
       case "podcasts-notification-offer": return .podcastsNotificationOffer
       case "player-reduce-ads-offer": return .playerReduceAdsOffer
+      case "player-slept-through": return .playerSleptThrough
       case "podcast-show": return .podcastShow
       case "episode-card": return .episodeCard
       case "detail-card": return .detailCard
@@ -62,6 +70,8 @@
       case "reader": return .reader
       case "library": return .library
       case "home-settings": return .homeSettings
+      case "home-tip-first": return .homeTipPromptFirst
+      case "home-tip-second": return .homeTipPromptSecond
       default: return .player
       }
     }
@@ -81,11 +91,32 @@
 
   /// `StorageReading` fake for the storage harness screen: a fixed set of downloaded items and an
   /// account total, yielded once and then idle (no simulated download pipeline).
-  /// `WHIRR_UI_HARNESS_STORAGE=empty` yields no downloaded items, for the empty state.
+  /// `WHIRR_UI_HARNESS_STORAGE=empty` yields no downloaded items, for the empty state;
+  /// `WHIRR_UI_HARNESS_STORAGE=downloading` adds two items still downloading (one running, one
+  /// paused) for the Downloads screen's "Downloading" section.
   struct HarnessStorageReading: StorageReading {
+    static let downloadingActiveItemID = "harness-downloading-active"
+    static let downloadingPausedItemID = "harness-downloading-paused"
+
+    static var isDownloadingScenario: Bool {
+      ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_STORAGE"] == "downloading"
+    }
+
+    private static var inProgressItems: [DownloadedItemTotals] {
+      guard isDownloadingScenario else { return [] }
+      return [
+        DownloadedItemTotals(
+          itemId: downloadingActiveItemID, title: "Dune", totalBytes: 312_000_000,
+          author: "Frank Herbert", source: .abs),
+        DownloadedItemTotals(
+          itemId: downloadingPausedItemID, title: "The Hobbit", totalBytes: 88_000_000,
+          author: "J.R.R. Tolkien", source: .abs),
+      ]
+    }
+
     private static var items: [DownloadedItemTotals] {
       guard ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_STORAGE"] != "empty" else { return [] }
-      return [
+      return inProgressItems + [
         DownloadedItemTotals(
           itemId: "home-cl-audiobook", title: "The Fellowship of the Ring",
           totalBytes: 843_000_000),
@@ -138,6 +169,26 @@
     }
 
     func observeItemDownloadStatus(itemId: String) -> AsyncStream<ItemDownloadStatus> {
+      if HarnessStorageReading.isDownloadingScenario {
+        switch itemId {
+        case HarnessStorageReading.downloadingPausedItemID:
+          return AsyncStream { $0.yield(.paused) }
+        case HarnessStorageReading.downloadingActiveItemID:
+          // Climbs and then holds short of done, so the row stays in the section for a capture.
+          return AsyncStream { continuation in
+            let task = Task {
+              var fraction = 0.12
+              while !Task.isCancelled {
+                continuation.yield(.downloading(progressFraction: fraction))
+                try? await Task.sleep(for: .seconds(1))
+                fraction = min(0.88, fraction + 0.06)
+              }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+          }
+        default: break
+        }
+      }
       switch ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_DOWNLOAD"] {
       case "active":
         return AsyncStream { continuation in
@@ -221,8 +272,8 @@
       if let failed = liveStatuses.first(where: {
         if case .failed = $0 { return true }
         return false
-      }), case .failed(let category) = failed {
-        return .failed(category: category)
+      }), case .failed(let category, let retryScheduled) = failed {
+        return .failed(category: category, retryScheduled: retryScheduled)
       }
       if liveStatuses.contains(.paused) { return .paused }
       if let downloading = liveStatuses.first(where: {
@@ -252,7 +303,29 @@
         presence[UIHarnessFixtures.itemID] = .completed
       default: break
       }
+      if HarnessStorageReading.isDownloadingScenario {
+        presence[HarnessStorageReading.downloadingActiveItemID] = .partial
+        presence[HarnessStorageReading.downloadingPausedItemID] = .partial
+      }
       return AsyncStream { $0.yield(presence) }
+    }
+
+    /// The audio-only projection: the combined one less an ebook-only download, which leaves the
+    /// harness item's audio absent so the offline dim has a case to draw.
+    func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+      guard ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_DOWNLOAD"] == "ebook-only" else {
+        return observeItemDownloadPresence()
+      }
+      return AsyncStream { continuation in
+        Task {
+          for await presence in observeItemDownloadPresence() {
+            var audio = presence
+            audio[UIHarnessFixtures.itemID] = nil
+            continuation.yield(audio)
+          }
+          continuation.finish()
+        }
+      }
     }
 
     /// The episode-scoped projection, taken from the same podcast fixtures the show screen renders

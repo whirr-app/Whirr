@@ -163,4 +163,48 @@ struct ServerStatusEndpointTests {
     #expect(try await buttonText(#"{"authOpenIDButtonText":7}"#) == nil)
     #expect(try await buttonText(#"{"authOpenIDButtonText":"  Company SSO \n"}"#) == "Company SSO")
   }
+
+  /// The local-network scan probes every address on the subnet, so its request must carry its own
+  /// short timeout and small body cap, while a typed address keeps the ordinary limits. The cap
+  /// itself is enforced by `URLSessionHTTPClient`'s accumulator, which has its own regression.
+  @Test("the scan probe carries its own timeout and body cap; a typed address keeps the ordinary ones")
+  func probeCarriesItsOwnLimits() async throws {
+    let body = #"{"app":"audiobookshelf","serverVersion":"2.38.0"}"#
+    let http = FakeHTTPClient(responses: [
+      HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8)),
+      HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8)),
+    ])
+    let client = ABSClient(
+      server: try ABSServerConfig(url: #require(URL(string: "http://192.168.1.20:13378"))),
+      httpClient: http, tokenStore: InMemoryTokenStore())
+
+    let probed = try await client.probeServerStatus(timeout: 1.5, maximumResponseBytes: 16 * 1024)
+    _ = try await client.fetchServerStatus()
+
+    #expect(probed.app == "audiobookshelf")
+    let requests = http.requests
+    #expect(requests.map(\.timeout) == [1.5, HTTPTransportClass.ordinaryAPI.requestTimeout])
+    #expect(
+      requests.map(\.maximumResponseBytes)
+        == [16 * 1024, EndpointDecodeLimits.standard.maximumBodyBytes])
+    #expect(requests.allSatisfy { $0.reportsRefusedRedirect })
+    #expect(requests.allSatisfy { $0.headers["Authorization"] == nil })
+  }
+
+  /// An uninitialised server is finished in a browser, so setup needs `isInit`. A missing or
+  /// malformed value must not fail the probe.
+  @Test(
+    "isInit decodes when it is a boolean and is nil otherwise",
+    arguments: [
+      (#","isInit":false,"ConfigPath":"/config","MetadataPath":"/metadata""#, false),
+      (#","isInit":true"#, true),
+      (#","isInit":"yes""#, nil),
+      ("", nil),
+    ] as [(String, Bool?)])
+  func decodesIsInit(field: String, expected: Bool?) async throws {
+    let status = try await makeClient(
+      body: #"{"app":"audiobookshelf","serverVersion":"2.38.0""# + field + "}"
+    ).fetchServerStatus()
+    #expect(status.isInitialized == expected)
+  }
 }

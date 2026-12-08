@@ -13,18 +13,23 @@ struct StatusBannerSection: View {
   /// through `.buffering` around every play and seek; showing the banner instantly inserts a row
   /// mid-layout and shoves the transport controls out from under the user's finger.
   @State private var isStalled = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     // The gap above the banner belongs to the banner. Padding wrapped around an `EmptyView` is
     // no longer an `EmptyView`, so a stack would give an idle player the space too. The
     // expanded player sizes its cover from this block's height, so that padding would come
     // straight out of the artwork.
-    Group {
+    VStack(spacing: 0) {
       if drawsBanner {
         banner
           .padding(.top, WhirrSpacing.small)
+          .transition(PlayerMotion.statusBannerTransition(reduceMotion: reduceMotion))
       }
     }
+    // Scoped to the banner's own appearance. The cover gives up its room in a matching animation
+    // driven from the page's measurement of this block (`ExpandedPlayerLayoutView`).
+    .animation(PlayerMotion.statusBannerAnimation(reduceMotion: reduceMotion), value: drawsBanner)
     // Restarts whenever the phase changes: entering `.buffering` arms the delay, and any phase
     // change before it fires cancels the sleep, so only a genuine stall shows the banner.
     // Outside the branch above so the debounce still arms while no banner is drawn.

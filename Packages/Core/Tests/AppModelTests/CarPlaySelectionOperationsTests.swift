@@ -133,6 +133,39 @@ import Testing
     #expect(operations.lateFailure(in: Self.state("a", phase: Self.failure)) == nil)
   }
 
+  @Test func aSelectionTheListenOfferAskedOnEndsAsAskedAndArmsNoLateFailure() async throws {
+    let operations = CarPlaySelectionOperations()
+    let book = try Self.book("a")
+
+    #expect(await operations.select(.play(book)) { .asked } == .asked)
+    #expect(operations.isPending == false)
+    #expect(operations.lateFailure(in: Self.state("a", phase: .stalled)) == nil)
+    #expect(CarPlayFeedback(CarPlaySelectionOutcome.asked) == .none)
+  }
+
+  @Test func failureOfTheEpisodeAListPlayStartedIsReportedAndAnotherTitlesIsNot() async throws {
+    let episode = try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "a"))
+    let reporting = CarPlaySelectionOperations()
+    #expect(await reporting.select(.playList(listID: 7)) { .acceptedEpisode(episode) } == .started)
+    #expect(
+      reporting.lateFailure(in: Self.state("show", episodeID: "a", phase: Self.failure))
+        == .failed(isRecoverable: true))
+
+    let replaced = CarPlaySelectionOperations()
+    #expect(await replaced.select(.playList(listID: 7)) { .acceptedEpisode(episode) } == .started)
+    #expect(replaced.lateFailure(in: Self.state("show", episodeID: "b", phase: Self.failure)) == nil)
+    #expect(replaced.lateFailure(in: Self.state("show", episodeID: "a", phase: Self.failure)) == nil)
+  }
+
+  @Test func failureOfAnotherTitleAfterAListEpisodeStartIsNotReported() async throws {
+    let episode = try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "a"))
+    let operations = CarPlaySelectionOperations()
+    #expect(await operations.select(.playFromList(listID: 7, episode)) { .accepted } == .started)
+
+    #expect(operations.lateFailure(in: Self.state("other", phase: Self.failure)) == nil)
+    #expect(operations.lateFailure(in: Self.state("show", episodeID: "a", phase: Self.failure)) == nil)
+  }
+
   // MARK: - Fixtures
 
   /// A start the test finishes when it chooses.
@@ -175,10 +208,11 @@ import Testing
     return operations
   }
 
-  private static func state(_ itemID: String, phase: PlayerPhase) -> PlayerState {
+  private static func state(_ itemID: String, episodeID: String? = nil, phase: PlayerPhase) -> PlayerState {
     let timeline = try? PlaybackTimeline(tracks: [PlaybackTrack(index: 0, duration: 100)])
     return PlayerState(
-      phase: phase, item: timeline.map { PlayerItem(id: itemID, timeline: $0) }, currentTrackIndex: 0,
+      phase: phase, item: timeline.map { PlayerItem(id: itemID, episodeID: episodeID, timeline: $0) },
+      currentTrackIndex: 0,
       globalPosition: 0, rate: 1)
   }
 }

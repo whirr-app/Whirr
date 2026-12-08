@@ -20,6 +20,9 @@ public final class AudioBookmarksModel {
   }
 
   public private(set) var bookmarks: [AudioBookmark] = []
+  /// False until the store's first answer, so an empty `bookmarks` can be told apart from a book
+  /// that has none and the list does not flash its empty state on open.
+  public private(set) var hasLoaded = false
   /// The last write's failure as renderable copy, `nil` once a write succeeds.
   public private(set) var actionErrorMessage: String?
 
@@ -27,6 +30,12 @@ public final class AudioBookmarksModel {
   private let intents: any AudioBookmarkIntents
 
   @ObservationIgnored private var task: Task<Void, Never>?
+
+  /// Audiobookshelf stores bookmarks per library item, so only a server audiobook takes them: a
+  /// podcast episode shares its show's item id, and a device-owned (`rss:`) item has no server.
+  public nonisolated static func isBookmarkable(itemID: String, episodeID: String?) -> Bool {
+    episodeID == nil && itemID.isEmpty == false && itemID.hasPrefix("rss:") == false
+  }
 
   public init(itemID: String, intents: any AudioBookmarkIntents) {
     self.itemID = itemID
@@ -36,6 +45,7 @@ public final class AudioBookmarksModel {
       for await bookmarks in stream {
         guard let self else { return }
         self.bookmarks = bookmarks
+        self.hasLoaded = true
       }
     }
   }

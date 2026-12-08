@@ -76,6 +76,13 @@ struct WhirrApp: App {
         await PauseTrimComposition.runForLaunch()
         await TranscriptComposition.runForLaunch()
       }
+      // Finishes tip transactions StoreKit delivers outside a purchase, for the life of the process.
+      .task {
+        #if DEBUG || PERF_INVESTIGATION
+          guard !UIHarness.isActive else { return }
+        #endif
+        await TipJarComposition.runForLaunch()
+      }
       #if PERF_INVESTIGATION
         .onAppear {
           MicrostutterProbe.shared.startIfRequested()

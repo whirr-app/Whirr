@@ -95,8 +95,6 @@ public enum TrimSilencesCopy {
   public static let title = "Trim Silences"
   public static let strengthTitle = "Strength"
   public static let symbol = "scissors"
-  public static let settingsFooter =
-    "Shortens pauses in downloaded podcast episodes. Shows can have their own setting."
 
   /// Display names only: the stored values stay `moderate` and `maximum`, so nothing migrates.
   public static func strengthLabel(_ strength: TrimStrength) -> String {

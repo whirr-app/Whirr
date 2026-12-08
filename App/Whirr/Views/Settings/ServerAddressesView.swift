@@ -144,7 +144,7 @@ struct ServerAddressesView: View {
           }
           if presentation.showsUnreachableBadge {
             Label(ServerAddressesCopy.unreachableBadge, systemImage: "exclamationmark.triangle.fill")
-              .foregroundStyle(.red)
+              .foregroundStyle(WhirrColorToken.errorText.color)
           }
         }
         .font(.caption)

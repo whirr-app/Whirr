@@ -397,6 +397,7 @@ struct PodcastShowContentView: View {
 private struct PodcastShowEpisodeRow: View {
   @Environment(\.episodeTranscriptOpener) private var transcriptOpener
   @Environment(\.watchCopies) private var watchCopies
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   struct Inputs: Equatable {
     let creator: String?
@@ -418,6 +419,10 @@ private struct PodcastShowEpisodeRow: View {
 
   var body: some View {
     let row = presentation
+    // Read here, so going offline or a download finishing redraws this row alone. The row has no
+    // cover, so the whole row takes the cover's offline fade.
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      itemID: itemID, episodeID: episode.id)
     return PodcastEpisodeRowView(
       title: row.title,
       synopsis: row.synopsis,
@@ -428,7 +433,9 @@ private struct PodcastShowEpisodeRow: View {
       playbackStatus: row.playbackStatus,
       playbackStatusText: row.playbackStatusText,
       serverAvailability: row.serverAvailability,
-      serverAvailabilityText: row.serverAvailabilityText,
+      // The row speaks its states in its value, so the offline copy joins them there.
+      serverAvailabilityText: OfflineAvailability.spokenLabel(
+        row.serverAvailabilityText, isUnplayable: isUnplayableOffline),
       deviceStatus: liveDeviceStatus(row),
       downloadAction: row.downloadAction,
       watchMark: PodcastShowViewPresentation.watchMark(
@@ -441,7 +448,9 @@ private struct PodcastShowEpisodeRow: View {
         "Shows playback, saved, navigation, download, and progress actions.",
       contextActionSections: row.actionSections,
       onSelect: onSelect,
-      onSelectAction: onSelectAction)
+      onSelectAction: onSelectAction
+    )
+    .modifier(CoverOfflineDim(isDimmed: isUnplayableOffline))
   }
 
   /// The row's presentation, built here because the server-save availability it folds into the

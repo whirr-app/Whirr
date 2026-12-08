@@ -11,10 +11,12 @@ public struct PodcastDirectoryResult: Sendable, Equatable, Identifiable {
   /// The directory's 600-pixel image, for a detail header. Same provenance as `artworkURL`.
   public let largeArtworkURL: URL?
   public let episodeCount: Int?
+  /// The directory's primary genre name, as the storefront spells it.
+  public let genre: String?
 
   public init(
     feedURL: URL, title: String, author: String?, artworkURL: URL?, largeArtworkURL: URL? = nil,
-    episodeCount: Int?
+    episodeCount: Int?, genre: String? = nil
   ) {
     self.feedURL = feedURL
     self.title = title
@@ -22,6 +24,7 @@ public struct PodcastDirectoryResult: Sendable, Equatable, Identifiable {
     self.artworkURL = artworkURL
     self.largeArtworkURL = largeArtworkURL
     self.episodeCount = episodeCount
+    self.genre = genre
   }
 }
 
@@ -54,24 +57,34 @@ public enum PodcastDirectorySearchError: Error, Sendable, Equatable {
   case queryTooLong
   case invalidResponse
   case backoffActive(retryAfter: Date)
+  /// The directory has no show with that ID, or lists it without a public feed URL.
+  case showNotFound
 }
 
 public protocol PodcastDirectorySearching: Sendable {
   func search(term: String) async throws -> [PodcastDirectoryResult]
+  /// Resolves a show the user pasted a link to (`DirectoryShowLink`) into its directory entry.
+  /// `storefront` is the store the link names; a store-limited show may not resolve without it.
+  func lookUpShow(id: String, storefront: String?) async throws -> PodcastDirectoryResult
 }
 
 public struct NoOpPodcastDirectorySearch: PodcastDirectorySearching {
   public init() {}
   public func search(term: String) async throws -> [PodcastDirectoryResult] { [] }
+  public func lookUpShow(id: String, storefront: String?) async throws -> PodcastDirectoryResult {
+    throw PodcastDirectorySearchError.showNotFound
+  }
 }
 
-/// Keyless iTunes Search API transport, isolated from every ABS pool and credential path.
+/// Keyless iTunes Search and Lookup API transport, isolated from every ABS pool and credential
+/// path. Lookup shares search's session, gate, coalescing, backoff and byte cap (ADR 0004 class 3).
 public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
   public static let maximumInFlightSearches = 4
   public static let maximumResponseBytes = 2 * 1024 * 1024
   public static let maximumResults = 25
   public static let maximumQueryCharacters = 200
   public static let maximumResultStringBytes = 4 * 1024
+  public static let maximumGenreBytes = 64
 
   private struct ResponseEnvelope: Decodable {
     let results: [WireResult]
@@ -84,34 +97,46 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
     let artworkUrl100: String?
     let artworkUrl600: String?
     let trackCount: Int?
+    let primaryGenreName: String?
   }
 
   private let httpClient: any RedirectCustomizingHTTPClienting
   private let now: @Sendable () -> Date
   private let randomUnit: @Sendable () -> Double
   private let gate: ServerRequestGate
+  /// Lowercase two-letter storefront sent as `country`; nil sends none and Apple answers from US.
+  private let storefront: String?
   private let logger = RedactingHTTPLogger()
   private var pool: URLFlightPool<URL, [PodcastDirectoryResult]>
 
   /// Production directory traffic owns a separate ephemeral URLSession from ABS and feed fetches.
   /// The injected initializer below remains the deterministic transport seam for tests.
+  /// The storefront follows the device's Region setting, not the App Store account's, which an app
+  /// cannot read without StoreKit.
   public init(now: @escaping @Sendable () -> Date = Date.init) {
-    self.init(httpClient: PodcastDirectoryHTTPTransport.shared, now: now)
+    self.init(
+      httpClient: PodcastDirectoryHTTPTransport.shared,
+      storefront: Self.storefront(forRegion: Locale.current.region?.identifier), now: now)
   }
 
   public init(
     httpClient: any RedirectCustomizingHTTPClienting,
+    storefront: String? = nil,
     now: @escaping @Sendable () -> Date = Date.init
   ) {
-    self.init(httpClient: httpClient, now: now, randomUnit: { Double.random(in: 0...1) })
+    self.init(
+      httpClient: httpClient, storefront: storefront, now: now,
+      randomUnit: { Double.random(in: 0...1) })
   }
 
   init(
     httpClient: any RedirectCustomizingHTTPClienting,
+    storefront: String?,
     now: @escaping @Sendable () -> Date,
     randomUnit: @escaping @Sendable () -> Double
   ) {
     self.httpClient = httpClient
+    self.storefront = storefront.flatMap(Self.storefront(forRegion:))
     self.now = now
     self.randomUnit = randomUnit
     pool = URLFlightPool(now: now, randomUnit: randomUnit)
@@ -124,13 +149,31 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
     guard trimmed.count <= Self.maximumQueryCharacters else {
       throw PodcastDirectorySearchError.queryTooLong
     }
-    let url = try Self.searchURL(term: trimmed)
+    let url = try Self.searchURL(term: trimmed, storefront: storefront)
+    return try await fetch(
+      url: url,
+      routeTemplate:
+        "/search?media=podcast&entity=podcast&limit={limit}&country={cc}&term={redacted}")
+  }
+
+  /// The link's own store wins, since a store-limited show may not resolve elsewhere; without one
+  /// the device's storefront applies, as it does for search.
+  public func lookUpShow(id: String, storefront: String?) async throws -> PodcastDirectoryResult {
+    let url = try Self.lookupURL(
+      id: id, storefront: storefront.flatMap(Self.storefront(forRegion:)) ?? self.storefront)
+    let results = try await fetch(
+      url: url, routeTemplate: "/lookup?id={redacted}&entity=podcast&country={cc}")
+    guard let show = results.first else { throw PodcastDirectorySearchError.showNotFound }
+    return show
+  }
+
+  private func fetch(url: URL, routeTemplate: String) async throws -> [PodcastDirectoryResult] {
     if let retryAfter = pool.backoffRetryAfter(for: url) {
       throw PodcastDirectorySearchError.backoffActive(retryAfter: retryAfter)
     }
 
     let waiterID = UUID()
-    let task = joinOrStart(url: url, waiterID: waiterID)
+    let task = joinOrStart(url: url, routeTemplate: routeTemplate, waiterID: waiterID)
     return try await withTaskCancellationHandler {
       do {
         let result = try await task.value
@@ -149,7 +192,9 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
     }
   }
 
-  private func joinOrStart(url: URL, waiterID: UUID) -> Task<[PodcastDirectoryResult], Error> {
+  private func joinOrStart(
+    url: URL, routeTemplate: String, waiterID: UUID
+  ) -> Task<[PodcastDirectoryResult], Error> {
     let client = httpClient
     let gate = gate
     let logger = logger
@@ -158,7 +203,7 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
         let request = HTTPRequest(
           method: .get, url: url,
           headers: ["Accept": "application/json"], body: nil,
-          routeTemplate: "/search?media=podcast&entity=podcast&limit={limit}&term={redacted}",
+          routeTemplate: routeTemplate,
           transportClass: .ordinaryAPI, maximumResponseBytes: Self.maximumResponseBytes)
         let started = Date()
         do {
@@ -195,7 +240,16 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
     pool.finish(key: url, url: url, waiterID: waiterID, cancelling: cancelling, result: result)
   }
 
-  private static func searchURL(term: String) throws -> URL {
+  /// A region code usable as an iTunes storefront: two ASCII letters, lowercased. UN M.49 numeric
+  /// regions such as "001" have no storefront.
+  public static func storefront(forRegion region: String?) -> String? {
+    guard let region, region.count == 2,
+      region.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.letters.contains($0) })
+    else { return nil }
+    return region.lowercased()
+  }
+
+  private static func searchURL(term: String, storefront: String?) throws -> URL {
     var components = URLComponents()
     components.scheme = "https"
     components.host = "itunes.apple.com"
@@ -204,8 +258,34 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
       URLQueryItem(name: "media", value: "podcast"),
       URLQueryItem(name: "entity", value: "podcast"),
       URLQueryItem(name: "limit", value: String(maximumResults)),
-      URLQueryItem(name: "term", value: term),
     ]
+    if let storefront {
+      components.queryItems?.append(URLQueryItem(name: "country", value: storefront))
+    }
+    components.queryItems?.append(URLQueryItem(name: "term", value: term))
+    guard let url = components.url else { throw PodcastDirectorySearchError.invalidResponse }
+    return url
+  }
+
+  /// `id` arrives already validated by `DirectoryShowLink`; it is re-checked here because the
+  /// protocol is public and the value becomes a query parameter.
+  /// `storefront` arrives already normalised by `storefront(forRegion:)`.
+  private static func lookupURL(id: String, storefront: String?) throws -> URL {
+    guard id.isEmpty == false, id.count <= DirectoryShowLink.maximumIDDigits,
+      id.allSatisfy({ $0.isASCII && $0.isNumber })
+    else { throw PodcastDirectorySearchError.showNotFound }
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = "itunes.apple.com"
+    components.path = "/lookup"
+    var items = [
+      URLQueryItem(name: "id", value: id),
+      URLQueryItem(name: "entity", value: "podcast"),
+    ]
+    if let storefront {
+      items.append(URLQueryItem(name: "country", value: storefront))
+    }
+    components.queryItems = items
     guard let url = components.url else { throw PodcastDirectorySearchError.invalidResponse }
     return url
   }
@@ -228,13 +308,18 @@ public actor PodcastDirectorySearchClient: PodcastDirectorySearching {
       }
       let artworkURL = wire.artworkUrl100.flatMap(boundedHTTPURL)
       let largeArtworkURL = wire.artworkUrl600.flatMap(boundedHTTPURL)
+      let genre = wire.primaryGenreName?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let boundedGenre = genre.flatMap {
+        $0.utf8.count <= maximumGenreBytes && $0.isEmpty == false ? $0 : nil
+      }
       results.append(
         PodcastDirectoryResult(
           feedURL: endpoint.url, title: title,
           author: boundedAuthor,
           artworkURL: artworkURL,
           largeArtworkURL: largeArtworkURL,
-          episodeCount: wire.trackCount.map { max(0, $0) }))
+          episodeCount: wire.trackCount.map { max(0, $0) },
+          genre: boundedGenre))
     }
     return results
   }

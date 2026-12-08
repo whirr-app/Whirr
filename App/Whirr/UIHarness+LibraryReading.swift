@@ -41,6 +41,7 @@
         title: UIHarnessFixtures.mixedTitle,
         author: UIHarnessFixtures.mixedAuthor,
         durationSeconds: UIHarnessFixtures.duration,
+        progressSeconds: UIHarnessFixtures.duration * UIHarnessFixtures.dualProgress.listening,
         category: UIHarnessFixtures.mixedCategory,
         hasReadableEbook: UIHarnessFixtures.mixedHasReadableEbook
       )

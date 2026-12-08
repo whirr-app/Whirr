@@ -627,6 +627,16 @@ extension ReaderComponentTests {
     #expect(makeAppearanceControls().customiseLabel == "Customise")
   }
 
+  @Test("a caller can take the customise push itself")
+  func customiseRowHandsThePushToTheCaller() {
+    var opens = 0
+    let controls = makeAppearanceControls(onCustomise: { opens += 1 })
+    controls.onCustomise?()
+    #expect(opens == 1)
+    // Without one, the row is the stack's own link.
+    #expect(makeAppearanceControls().onCustomise == nil)
+  }
+
   @Test("a fixed-layout book explains its disabled rows in the footer below them")
   func fixedLayoutAppearanceControlsExplainThemselvesInAFooter() {
     let controls = makeAppearanceControls(isReflowable: false)

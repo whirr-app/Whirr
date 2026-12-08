@@ -110,7 +110,7 @@ extension PlaybackModelTests {
     sync.holdStartSession()
     let replacement = Task { await model.start(itemID: "item-1") }
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
 
     player.pushProgress(
@@ -261,51 +261,40 @@ extension PlaybackModelTests {
     sync.releaseStopSession()
   }
 
-  @Test func playingPhaseNotificationIsNotBlockedByItsHeldProgressTick() async {
+  @Test(arguments: zip([PlayerPhase.playing, .paused], [PlaybackCadencePhase.playing, .paused]))
+  func phaseNotificationIsNotBlockedByItsHeldProgressTick(
+    phase: PlayerPhase, cadencePhase: PlaybackCadencePhase
+  ) async {
     let (model, player, sync, _, _) = await Self.makeStartedModel()
     _ = model
 
     sync.holdRecordProgressTicks()
     defer { sync.releaseRecordProgressTicks() }
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .playing, currentTime: 10, listenedDelta: 1))
+    let expectedTicks = phase == .playing ? 1 : 2
+    if phase != .playing {
+      player.pushProgress(
+        PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .playing, currentTime: 10, listenedDelta: 1))
+      await sync.waitForCalls { Self.tickCalls($0).count >= 1 }
+      #expect(await waitUntil { sync.notifyPlaybackPhaseCalls.contains(.playing) })
 
-    await sync.waitForCalls { Self.tickCalls($0).count >= 1 }
+      // The forwarding pump is ordered: let the playing event finish, then hold the event under
+      // test's tick as well before checking that its eager phase notification gets through.
+      sync.releaseRecordProgressTicks()
+      sync.holdRecordProgressTicks()
+    }
+    player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: expectedTicks, itemId: "item-1", phase: phase, currentTime: 10 + Double(expectedTicks - 1),
+        listenedDelta: 1))
+
+    await sync.waitForCalls { Self.tickCalls($0).count >= expectedTicks }
     let phaseReachedWhileTickWasHeld = await waitUntil {
-      sync.notifyPlaybackPhaseCalls.contains(.playing)
+      sync.notifyPlaybackPhaseCalls.contains(cadencePhase)
     }
 
     #expect(
       phaseReachedWhileTickWasHeld,
-      "the playing cadence phase must be notified before its progress tick completes")
-  }
-
-  @Test func pausedPhaseNotificationIsNotBlockedByItsHeldProgressTick() async {
-    let (model, player, sync, _, _) = await Self.makeStartedModel()
-    _ = model
-
-    sync.holdRecordProgressTicks()
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .playing, currentTime: 10, listenedDelta: 1))
-    await sync.waitForCalls { Self.tickCalls($0).count >= 1 }
-    #expect(await waitUntil { sync.notifyPlaybackPhaseCalls.contains(.playing) })
-
-    // The forwarding pump is ordered: let the playing event finish, then hold the paused event's
-    // tick as well before checking that its eager phase notification gets through.
-    sync.releaseRecordProgressTicks()
-    sync.holdRecordProgressTicks()
-    defer { sync.releaseRecordProgressTicks() }
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .paused, currentTime: 11, listenedDelta: 1))
-
-    await sync.waitForCalls { Self.tickCalls($0).count >= 2 }
-    let phaseReachedWhileTickWasHeld = await waitUntil {
-      sync.notifyPlaybackPhaseCalls.contains(.paused)
-    }
-
-    #expect(
-      phaseReachedWhileTickWasHeld,
-      "the paused cadence phase must be notified before its progress tick completes")
+      "the \(phase) cadence phase must be notified before its progress tick completes")
   }
 
   @Test func pauseDrainIsRequestedOnlyAfterItsFinalProgressTickPersists() async throws {
@@ -374,13 +363,13 @@ extension PlaybackModelTests {
 
     model.togglePlayPause()
     await sync.waitForCalls { calls in
-      calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount(calls) == 2
     }
     await waitUntil {
-      player.intents.filter { if case .load = $0 { return true } else { return false } }.count == 2
+      Self.loadCount(player.intents) == 2
     }
 
-    #expect(player.intents.filter { if case .load = $0 { return true } else { return false } }.count == 2)
+    #expect(Self.loadCount(player.intents) == 2)
   }
 
   @Test func aLockScreenPlayConsultsTheLatchAndOpensAFreshSessionInsteadOfABareIntent() async {
@@ -402,35 +391,35 @@ extension PlaybackModelTests {
 
     #expect(model.resumeThroughFreshLocalSessionIfLatched() == true)
     await sync.waitForCalls { calls in
-      calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount(calls) == 2
     }
-    #expect(player.intents.filter { if case .load = $0 { return true } else { return false } }.count == 2)
+    // The load follows the session start asynchronously, so wait for it too.
+    await waitUntil {
+      Self.loadCount(player.intents) == 2
+    }
+    #expect(Self.loadCount(player.intents) == 2)
   }
 
-  @Test func aPlayingTickIsRecordedAsAnOrdinaryNonSeekNonFinishedTick() async throws {
+  @Test(arguments: [
+    TickFlagCase(phase: .playing, listenedDelta: 1, isSeek: false, isFinished: false),
+    TickFlagCase(phase: .seeking, listenedDelta: 0, isSeek: true, isFinished: false),
+    TickFlagCase(phase: .ended, listenedDelta: 4, isSeek: false, isFinished: true),
+  ])
+  func aTickIsMarkedAsSeekOrFinishedByItsPhase(_ testCase: TickFlagCase) async throws {
     let (model, player, sync, _, _) = await Self.makeStartedModel()
     _ = model
 
     player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .playing, currentTime: 10, listenedDelta: 1))
+      PlaybackProgressEvent(
+        sequence: 1, itemId: "item-1", phase: testCase.phase, currentTime: 10,
+        listenedDelta: testCase.listenedDelta))
 
     await sync.waitForCalls { Self.tickCalls($0).isEmpty == false }
     let tick = try #require(Self.tickCalls(sync.calls).first)
     #expect(tick.itemID == "item-1")
-    #expect(tick.listenedDelta == 1)
-    #expect(tick.isFinished == false)
-    #expect(tick.isSeek == false)
-  }
-
-  @Test func aSeekingTickIsMarkedAsASeek() async {
-    let (model, player, sync, _, _) = await Self.makeStartedModel()
-    _ = model
-
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .seeking, currentTime: 50, listenedDelta: 0))
-
-    await sync.waitForCalls { Self.tickCalls($0).isEmpty == false }
-    #expect(Self.tickCalls(sync.calls).first?.isSeek == true)
+    #expect(tick.listenedDelta == testCase.listenedDelta)
+    #expect(tick.isSeek == testCase.isSeek)
+    #expect(tick.isFinished == testCase.isFinished)
   }
 
   // MARK: - Cadence phase reporting is de-duplicated
@@ -476,4 +465,14 @@ extension PlaybackModelTests {
       Array(sync.notifyPlaybackPhaseCalls.dropFirst(phaseCallsBefore.count))
         == [.playing, .paused, .playing])
   }
+}
+
+/// One phase's expected progress-tick flags, for `aTickIsMarkedAsSeekOrFinishedByItsPhase`.
+struct TickFlagCase: Sendable, CustomTestStringConvertible {
+  let phase: PlayerPhase
+  let listenedDelta: Double
+  let isSeek: Bool
+  let isFinished: Bool
+
+  var testDescription: String { "\(phase)" }
 }

@@ -152,31 +152,48 @@ extension PlaybackSessionStore {
     try await database.readAsync { db in try Self.fetchActiveOfflineSession(db, accountId: accountId) }
   }
 
-  /// True while `itemId` has a currently-active local (offline) session for this account.
-  /// A local session's ticks never create an outbox row (rule 10), so
-  /// `hasUnacknowledgedSessionWrite` cannot see it. This is the equivalent guard for offline
-  /// sessions: the server has not observed this position while the session is open, so a
-  /// foreground library pull must not overwrite it.
+  /// True while `itemId` has a local (offline) session whose position the server has not yet
+  /// acknowledged: one still open, or one closed whose `local-all` upload is still queued (held
+  /// for skew confirmation, or retrying). Its in-progress and close uploads sit under session
+  /// entity keys, so `hasUnacknowledgedSessionWrite` and the item-keyed check cannot see them, and
+  /// a foreground library pull must not overwrite the position meanwhile (PSW.2).
   public func hasActiveOfflineSession(accountId: Int64, itemId: Int64) throws -> Bool {
-    try database.read { db in
-      try PlaybackSessionRecord
-        .filter(Column("accountId") == accountId)
-        .filter(Column("itemId") == itemId)
-        .filter(Column("isOffline") == true)
-        .filter(Column("state") == PlaybackSessionState.active.rawValue)
-        .fetchCount(db) > 0
-    }
+    try database.read { db in try Self.hasUnacknowledgedLocalSession(db, accountId: accountId, itemId: itemId) }
   }
 
   public func hasActiveOfflineSessionAsync(accountId: Int64, itemId: Int64) async throws -> Bool {
     try await database.readAsync { db in
-      try PlaybackSessionRecord
-        .filter(Column("accountId") == accountId)
-        .filter(Column("itemId") == itemId)
-        .filter(Column("isOffline") == true)
-        .filter(Column("state") == PlaybackSessionState.active.rawValue)
-        .fetchCount(db) > 0
+      try Self.hasUnacknowledgedLocalSession(db, accountId: accountId, itemId: itemId)
     }
+  }
+
+  static func hasUnacknowledgedLocalSession(
+    _ db: Database, accountId: Int64, itemId: Int64
+  ) throws -> Bool {
+    try Bool.fetchOne(
+      db,
+      sql: """
+        SELECT EXISTS (
+          SELECT 1 FROM playbackSession
+          WHERE accountId = ? AND itemId = ? AND isOffline = 1
+            AND (
+              state = ?
+              OR (state = ? AND EXISTS (
+                SELECT 1 FROM outboxOperation
+                WHERE outboxOperation.playbackSessionId = playbackSession.id
+                  AND outboxOperation.operationKind = ?
+                  AND outboxOperation.state IN (?, ?, ?, ?)
+              ))
+            )
+        )
+        """,
+      arguments: [
+        accountId, itemId,
+        PlaybackSessionState.active.rawValue, PlaybackSessionState.closedAwaitingUpload.rawValue,
+        OutboxOperationKind.localSessionUpload.rawValue,
+        OutboxOperationState.pending.rawValue, OutboxOperationState.sending.rawValue,
+        OutboxOperationState.retryWaiting.rawValue, OutboxOperationState.needsResolution.rawValue,
+      ]) ?? false
   }
 
   public func fetchSession(id: Int64) throws -> PlaybackSessionRecord? {

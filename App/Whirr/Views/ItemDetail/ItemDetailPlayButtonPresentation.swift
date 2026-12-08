@@ -45,8 +45,13 @@ enum ItemDetailPlayButtonPresentation {
   ///
   /// Not `.disabled`: under `.glassProminent` that drops the fill and tint, so the button blinks
   /// out for a few frames. Refusing the tap keeps the chrome.
-  nonisolated static func acceptsTap(phase: PlaybackModel.Phase, isActive: Bool) -> Bool {
-    (phase == .preparing && isActive) == false
+  /// While the listen offer is finding the place, the capsule ignores taps (listen offer plan
+  /// §4.3).
+  nonisolated static func acceptsTap(
+    phase: PlaybackModel.Phase, isActive: Bool, listenOffer: ListenOfferStatus? = nil
+  ) -> Bool {
+    guard listenOffer != .finding else { return false }
+    return (phase == .preparing && isActive) == false
   }
 
   /// The control's verb and, for a title nobody has started, its runtime. A finished title is
@@ -63,13 +68,38 @@ enum ItemDetailPlayButtonPresentation {
     isFinished: Bool,
     durationSeconds: Double?,
     playbackRate: Double = 1.0,
-    unstartedDurationText: String? = nil
+    unstartedDurationText: String? = nil,
+    pairedWithRead: Bool = false,
+    listenOffer: ListenOfferStatus? = nil
   ) -> String {
+    if listenOffer == .finding { return ReaderCopy.listenOfferFinding }
     if isPlaying { return "Pause" }
+    // Beside Read both capsules resume, so each names its medium instead of the shared verb.
+    if pairedWithRead { return isFinished ? "Listen Again" : "Listen" }
     if isFinished { return "Play Again" }
     if isActive || positionSeconds > 0 { return "Resume" }
     guard let unstartedDurationText, unstartedDurationText.isEmpty == false else { return "Play" }
     return "Play · \(unstartedDurationText)"
+  }
+
+  /// A shorter label for when `label` does not fit the capsule, or nil when there is none: only
+  /// finding the place has one, since its line is the longest and cut short it reads as broken.
+  nonisolated static func narrowLabel(listenOffer: ListenOfferStatus?) -> String? {
+    listenOffer == .finding ? ReaderCopy.listenOfferFindingNarrow : nil
+  }
+
+  /// Whether the Play capsule may print the runtime. Beside Read the row splits between two
+  /// capsules and a phone width truncates both labels; Details keeps the total either way.
+  static func carriesRuntime(in layout: ItemDetailActionLayout) -> Bool {
+    isPairedWithRead(in: layout) == false
+  }
+
+  /// Whether Play and Read share one horizontal row, the layout where each names its medium.
+  static func isPairedWithRead(in layout: ItemDetailActionLayout) -> Bool {
+    switch layout {
+    case .horizontal(let controls): controls.contains(.read) && controls.contains(.play)
+    case .stacked: false
+    }
   }
 
   static func symbolName(isPlaying: Bool, isFinished: Bool) -> String {
@@ -126,6 +156,15 @@ enum ItemDetailPlayButtonPresentation {
     let percent = Int((clamped * 100).rounded())
     guard percent > 0 else { return nil }
     return "\(percent)% complete"
+  }
+
+  /// The Listen capsule's spoken progress on a title with both formats, where its fill is the
+  /// only place the page shows it. Nil below a whole percent, like `progressPercentLabel`.
+  nonisolated static func listenedAccessibilityValue(fraction: Double) -> String? {
+    let clamped = fraction.isNaN ? 0 : min(max(fraction, 0), 1)
+    let percent = Int((clamped * 100).rounded())
+    guard percent > 0 else { return nil }
+    return "\(percent) percent listened"
   }
 
   static func ebookRemainingLabel(

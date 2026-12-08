@@ -111,9 +111,9 @@ public struct DefaultReaderStateReading: ReaderStateReading, Sendable {
       switch DownloadStore.status(rows: downloads) {
       case .notDownloaded, .deleting:
         return .availableNotDownloaded
-      case .failed(category: .storage):
+      case .failed(category: .storage, _):
         return .downloadedButFileMissing
-      case .failed(category: .validation):
+      case .failed(category: .validation, _), .failed(category: .sizeMismatch, _):
         return .downloadRejected
       case .failed:
         return .downloadFailed

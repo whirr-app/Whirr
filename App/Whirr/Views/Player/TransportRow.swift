@@ -20,6 +20,10 @@ struct TransportRow: View {
   private var storedForwardSkipSeconds = SkipIntervalConfiguration.defaultForwardSeconds
   @AppStorage(SkipIntervalConfiguration.backwardStorageKey)
   private var storedBackwardSkipSeconds = SkipIntervalConfiguration.defaultBackwardSeconds
+  /// Tap counters, so only the listener's own taps are felt: see `ControlHaptics`.
+  @State private var playPauseTaps = 0
+  @State private var skipTaps = 0
+  @Environment(\.listenOfferStarts) private var listenOfferStarts
 
   var body: some View {
     let intended = playback.isPlaybackIntended(for: itemID)
@@ -28,7 +32,8 @@ struct TransportRow: View {
     let backwardSkipSeconds = SkipIntervalConfiguration.resolvedSeconds(
       storedBackwardSkipSeconds, forward: false)
     let intents = PlayerTransportIntents(
-      playback: playback, itemID: itemID, episodeID: episodeID, seekFeedback: seekFeedback)
+      playback: playback, itemID: itemID, episodeID: episodeID, seekFeedback: seekFeedback,
+      offers: listenOfferStarts)
     return TransportControlsView(
       isPlaying: intended,
       playPauseAccessibilityLabel: intended ? "Pause" : "Play",
@@ -46,17 +51,22 @@ struct TransportRow: View {
       skipForwardSystemImage: SkipIntervalConfiguration.systemImage(
         seconds: forwardSkipSeconds, forward: true),
       onPlayPauseTap: {
+        playPauseTaps &+= 1
         intents.toggle()
       },
       onSkipBackTap: {
+        skipTaps &+= 1
         intents.skip(by: -Double(backwardSkipSeconds))
       },
       onSkipForwardTap: {
+        skipTaps &+= 1
         intents.skip(by: Double(forwardSkipSeconds))
       },
       playPauseFill: playPauseFill
     )
     .disabled(isEnabled == false)
+    .sensoryFeedback(ControlHaptics.transport, trigger: playPauseTaps)
+    .sensoryFeedback(ControlHaptics.skip, trigger: skipTaps)
     .accessibilityIdentifier(PlayerAccessibilityID.expandedTransportControls)
   }
 }

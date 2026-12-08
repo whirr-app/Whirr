@@ -2,6 +2,7 @@ import AppModel
 import Foundation
 import Observation
 import Persistence
+import SyncEngine
 import TestSupport
 import Testing
 
@@ -110,6 +111,28 @@ struct AppRuntimeTests {
     runtime.rebuild(keepingPreparedArtwork: true, keepingNavigation: true)
 
     #expect(runtime.composition.root.navigation.section == .podcasts)
+  }
+
+  @Test("a rebuild that keeps navigation keeps a dismissed offline prompt dismissed")
+  func rebuildKeepingNavigationKeepsOfflinePromptDismissal() {
+    let runtime = Factory().runtime()
+    Self.dismissOfflinePrompt(in: runtime)
+
+    runtime.rebuild(keepingPreparedArtwork: true, keepingNavigation: true)
+    runtime.composition.root.offlinePrompt.observe(Self.noNetworkPath)
+
+    #expect(runtime.composition.root.offlinePrompt.isDismissedForOpenOutage)
+  }
+
+  @Test("an account-boundary rebuild does not carry the offline prompt's dismissal")
+  func accountRebuildDropsOfflinePromptDismissal() {
+    let runtime = Factory().runtime()
+    Self.dismissOfflinePrompt(in: runtime)
+
+    runtime.rebuild()
+    runtime.composition.root.offlinePrompt.observe(Self.noNetworkPath)
+
+    #expect(runtime.composition.root.offlinePrompt.isDismissedForOpenOutage == false)
   }
 
   @Test("a logout resets the outgoing graph and replaces it with an automatic one")
@@ -379,6 +402,15 @@ struct AppRuntimeTests {
             }, hasGraph: { false }, perform: { _ in }, networkChanges: { _ in })
         })
     }
+  }
+
+  private static let noNetworkPath = ServerReachability.unreachable(
+    .noNetworkPath, since: Date(timeIntervalSince1970: 0))
+
+  private static func dismissOfflinePrompt(in runtime: AppRuntime) {
+    let prompt = runtime.composition.root.offlinePrompt
+    prompt.observe(noNetworkPath)
+    prompt.dismiss()
   }
 
   @MainActor

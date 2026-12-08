@@ -201,6 +201,7 @@ struct PodcastEpisodeCardView: View {
       VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
         header(presentation, sections: sections)
         playRow(presentation, sections: sections)
+        UnavailableOfflineLine(title: OfflineTitle(itemID: itemID, episodeID: episodeID))
 
         notesSection(presentation.notes, supplementary: presentation.supplementaryNotes)
 

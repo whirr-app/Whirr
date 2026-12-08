@@ -18,6 +18,8 @@ protocol SleepTimerActivitySink: AnyObject {
   /// Ends every activity of this kind with immediate dismissal, including one a previous process
   /// left behind.
   func endAll()
+  /// Ends the activity on screen showing `state`, left for the system to take down at `date`.
+  func end(_ state: SleepTimerActivityAttributes.ContentState, dismissingAt date: Date)
 }
 
 /// What the activity is derived from: the timer, and the parts of the player state it depends
@@ -30,19 +32,36 @@ nonisolated struct SleepTimerActivityInput: Equatable, Sendable {
   var totalDuration: Double?
   var isEpisode: Bool
   var rate: Double
+  /// A clock-time timer runs down whether or not audio plays.
+  var stopsAtClockTime = false
+  /// A chapter timer's chapters left (`SleepTimerState.chaptersLeft`).
+  var chaptersLeft: Int? = nil
+  /// While the timer is off: the one that last stopped playback (`SleepTimerEnding`), if any.
+  var ended: SleepTimerDuration? = nil
+
+  /// Whether the timer is running down now, so the activity shows a live countdown.
+  var isCounting: Bool { isPlaying || stopsAtClockTime }
 
   static let off = SleepTimerActivityInput(
     timer: .off, isPlaying: false, globalPosition: 0, totalDuration: nil, isEpisode: false, rate: 1)
 
   @MainActor
   static func reading(_ player: any PlaybackControlling) -> SleepTimerActivityInput {
-    let timer = player.quickActionsSleepTimer.mode
-    guard timer != .off else { return .off }
+    let sleepTimer = player.quickActionsSleepTimer
+    let timer = sleepTimer.mode
+    guard timer != .off else {
+      guard let ended = player.sleepTimerEnding?.choice else { return .off }
+      var input = SleepTimerActivityInput.off
+      input.ended = ended
+      input.isEpisode = player.quickActions.item?.episodeID != nil
+      return input
+    }
     let state = player.state
     return SleepTimerActivityInput(
       timer: timer, isPlaying: state.phase == .playing, globalPosition: state.globalPosition,
       totalDuration: state.item?.timeline.totalDuration, isEpisode: state.item?.episodeID != nil,
-      rate: state.rate)
+      rate: state.rate, stopsAtClockTime: sleepTimer.stopsAtClockTime,
+      chaptersLeft: sleepTimer.chaptersLeft)
   }
 }
 
@@ -74,11 +93,40 @@ nonisolated enum SleepTimerActivityDerivation {
       let rate = input.rate.isFinite && input.rate > 0 ? input.rate : 1
       let media = atPosition - input.globalPosition
       let remaining = max(0, media.isFinite ? media / rate : 0)
+      let label = label(atPosition: atPosition, input: input)
       return try? SleepTimerActivityAttributes.ContentState(
-        label: label(atPosition: atPosition, input: input), isRunning: isRunning,
+        label: label, isRunning: isRunning,
         endsAt: isRunning ? now.addingTimeInterval(remaining) : nil, remainingSeconds: remaining,
-        canExtend: false, isFading: false)
+        canExtend: false, isFading: false,
+        chaptersLeft: label == .endOfChapter ? input.chaptersLeft.flatMap { $0 > 1 ? $0 : nil } : nil)
     }
+  }
+
+  /// What the activity shows once `choice` has stopped playback: frozen, offering it again.
+  static func endedContentState(
+    for choice: SleepTimerDuration, isEpisode: Bool
+  ) -> SleepTimerActivityAttributes.ContentState? {
+    let label: SleepTimerActivityLabel
+    var seconds: Double = 0
+    var chaptersLeft: Int?
+    switch choice {
+    case .off:
+      return nil
+    case .fifteenMinutes: (label, seconds) = (.countdown, 15 * 60)
+    case .thirtyMinutes: (label, seconds) = (.countdown, 30 * 60)
+    case .fortyFiveMinutes: (label, seconds) = (.countdown, 45 * 60)
+    case .sixtyMinutes: (label, seconds) = (.countdown, 60 * 60)
+    case .custom(let length), .untilClockTime(let length): (label, seconds) = (.countdown, length)
+    case .endOfChapter: label = .endOfChapter
+    case .endOfChapters(let count):
+      label = .endOfChapter
+      chaptersLeft = count > 1 ? count : nil
+    case .endOfItem: label = isEpisode ? .endOfEpisode : .endOfBook
+    }
+    return try? SleepTimerActivityAttributes.ContentState(
+      label: label, isRunning: false, endsAt: nil,
+      remainingSeconds: seconds.isFinite ? max(0, seconds) : 0, canExtend: false, isFading: false,
+      chaptersLeft: chaptersLeft, hasEnded: true)
   }
 
   static func label(atPosition: Double, input: SleepTimerActivityInput) -> SleepTimerActivityLabel {
@@ -94,7 +142,8 @@ nonisolated enum SleepTimerActivityDerivation {
   ) -> Bool {
     guard let old, let new else { return (old == nil) != (new == nil) }
     if old.label != new.label || old.isRunning != new.isRunning || old.canExtend != new.canExtend
-      || old.isFading != new.isFading
+      || old.isFading != new.isFading || old.chaptersLeft != new.chaptersLeft
+      || old.hasEnded != new.hasEnded
     {
       return true
     }
@@ -116,6 +165,8 @@ nonisolated enum SleepTimerActivityDerivation {
 /// performer reconciles inside `perform()`.
 ///
 /// Ending: whenever the timer is off, and at start, so a killed process's activity doesn't linger.
+/// A timer that stopped playback leaves its activity ended but on screen for `endedWindow`,
+/// offering to start it again, unless the listener plays or chooses a timer first.
 @MainActor
 final class SleepTimerActivityDriver {
   static let runningHold: Duration = .milliseconds(1500)
@@ -126,6 +177,8 @@ final class SleepTimerActivityDriver {
   private let sink: any SleepTimerActivitySink
   private let now: @MainActor () -> Date
   private let scheduleHold: HoldScheduler
+  /// How long an ended timer stays on screen, read when it ends.
+  private let endedWindow: @MainActor () -> TimeInterval
 
   private var started = false
   private var generation: UInt64 = 0
@@ -137,21 +190,30 @@ final class SleepTimerActivityDriver {
   private var lastSent: SleepTimerActivityAttributes.ContentState?
   /// The last derived state, sent or not; a start attempt is judged against it.
   private var lastDerived: SleepTimerActivityAttributes.ContentState?
+  /// An ended activity is on screen, waiting for its dismissal date.
+  private var isShowingEnded = false
 
   init(
     read: @escaping @MainActor () -> SleepTimerActivityInput,
     sink: any SleepTimerActivitySink,
     now: @escaping @MainActor () -> Date = Date.init,
-    scheduleHold: @escaping HoldScheduler = SleepTimerActivityDriver.sleepingHold
+    scheduleHold: @escaping HoldScheduler = SleepTimerActivityDriver.sleepingHold,
+    endedWindow: @escaping @MainActor () -> TimeInterval = { SleepTimerEndedPresentation.offWindowSeconds }
   ) {
     self.read = read
     self.sink = sink
     self.now = now
     self.scheduleHold = scheduleHold
+    self.endedWindow = endedWindow
   }
 
   convenience init(player: any PlaybackControlling, sink: any SleepTimerActivitySink) {
-    self.init(read: { SleepTimerActivityInput.reading(player) }, sink: sink)
+    self.init(
+      read: { SleepTimerActivityInput.reading(player) }, sink: sink,
+      endedWindow: {
+        SleepTimerEndedPresentation.windowSeconds(
+          graceSeconds: UserDefaultsPlaybackPreferences().loadSleepTimerResumeGraceSeconds())
+      })
   }
 
   static func sleepingHold(_ duration: Duration, _ expire: @escaping @MainActor () -> Void) -> Task<Void, Never> {
@@ -191,6 +253,14 @@ final class SleepTimerActivityDriver {
   func endForLogout() {
     sink.endAll()
     lastSent = nil
+    isShowingEnded = false
+  }
+
+  /// The ended activity's Dismiss button.
+  func dismissEnded() {
+    guard isShowingEnded else { return }
+    sink.endAll()
+    isShowingEnded = false
   }
 
   private func observe(generation: UInt64) {
@@ -214,7 +284,7 @@ final class SleepTimerActivityDriver {
     if observedInput.timer == .off {
       cancelHold()
       isRunning = false
-    } else if observedInput.isPlaying {
+    } else if observedInput.isCounting {
       cancelHold()
       isRunning = true
     } else if isRunning, holdTask == nil {
@@ -224,7 +294,7 @@ final class SleepTimerActivityDriver {
         self.holdTask = nil
         // Read directly, not through `updateRunning()`, which would start another hold.
         self.observedInput = self.read()
-        if !self.observedInput.isPlaying { self.isRunning = false }
+        if !self.observedInput.isCounting { self.isRunning = false }
         self.apply()
       }
     }
@@ -244,15 +314,35 @@ final class SleepTimerActivityDriver {
     let derived = derive()
     lastDerived = derived
     guard let derived else {
-      if lastSent != nil || sink.hasActivity { sink.endAll() }
-      lastSent = nil
+      endActivity()
       return
+    }
+    if isShowingEnded {
+      sink.endAll()
+      isShowingEnded = false
     }
     if sink.hasActivity {
       send(derived)
     } else if Self.isNewTimer(previous: previous, current: derived) {
       attemptStart(derived)
     }
+  }
+
+  /// The timer is off. One that stopped playback leaves its activity on screen as ended; any other
+  /// way off, or a later Dismiss or play, takes it down.
+  private func endActivity() {
+    let isOnScreen = lastSent != nil || sink.hasActivity
+    if isOnScreen, let ended = observedInput.ended,
+      let state = SleepTimerActivityDerivation.endedContentState(
+        for: ended, isEpisode: observedInput.isEpisode)
+    {
+      sink.end(state, dismissingAt: now().addingTimeInterval(endedWindow()))
+      isShowingEnded = true
+    } else if isOnScreen || (isShowingEnded && observedInput.ended == nil) {
+      sink.endAll()
+      isShowingEnded = false
+    }
+    lastSent = nil
   }
 
   /// Set, replaced or extended: there was no timer, its kind changed, or its time went up.

@@ -11,9 +11,9 @@ import Testing
 struct CoverCacheAllCoordinatorTests {
 
   private static let accountScope = ArtworkAccountScope("https://covers.example.test")
-  private static let libraryThumbnailPixelWidth = 132
+  /// The one thumbnail rung, 56 pt at 3x.
+  private static let libraryThumbnailPixelWidth = 168
   private static let highFidelityPixelWidth = 768
-  private static let podcastEpisodeThumbnailPixelWidth = 168
   private static let homeCardPixelWidth = 420
 
   @Test("fetches both the canonical thumbnail and high-fidelity key per item")
@@ -42,8 +42,8 @@ struct CoverCacheAllCoordinatorTests {
     #expect(revisions == [ArtworkRevision(serverUpdatedAt: updatedAt)])
   }
 
-  @Test("fetches the episode-thumbnail key for podcasts only, and the card key for both")
-  func fetchesPodcastOnlyKeys() async throws {
+  @Test("books and podcasts warm the same three keys: card, thumbnail and detail")
+  func booksAndPodcastsWarmTheSameKeys() async throws {
     let fixture = try await Self.makeFixture(
       itemIDs: ["book-1", "podcast-1"], podcastItemIDs: ["podcast-1"])
     let covers = FakeCoverCacheFilling()
@@ -59,7 +59,6 @@ struct CoverCacheAllCoordinatorTests {
         Self.thumbnailKey(itemID: "podcast-1"),
         Self.highFidelityKey(itemID: "podcast-1"),
         Self.homeCardKey(itemID: "podcast-1"),
-        Self.podcastEpisodeThumbnailKey(itemID: "podcast-1"),
       ])
     #expect(outcome == CoverCacheRunOutcome(fetched: 2, alreadyPresent: 0, failed: 0, finished: true))
   }
@@ -92,29 +91,22 @@ struct CoverCacheAllCoordinatorTests {
     #expect(await coordinator.census() == ItemDAO.MetadataCensus(covered: 1, total: 3))
   }
 
-  @Test("census requires the episode-thumbnail variant only for podcasts")
-  func censusRequiresPodcastOnlyVariants() async throws {
+  @Test("census requires the same three variants of a podcast as of a book")
+  func censusRequiresTheSameVariantsForEveryKind() async throws {
     let fixture = try await Self.makeFixture(
-      itemIDs: [
-        "book-1", "podcast-complete", "podcast-missing-card", "podcast-missing-episode-thumbnail",
-      ],
-      podcastItemIDs: [
-        "podcast-complete", "podcast-missing-card", "podcast-missing-episode-thumbnail",
-      ])
+      itemIDs: ["book-1", "podcast-complete", "podcast-missing-card", "book-missing-thumbnail"],
+      podcastItemIDs: ["podcast-complete", "podcast-missing-card"])
     let covers = FakeCoverCacheFilling(presentKeys: [
       Self.thumbnailKey(itemID: "book-1"),
       Self.highFidelityKey(itemID: "book-1"),
       Self.homeCardKey(itemID: "book-1"),
       Self.thumbnailKey(itemID: "podcast-complete"),
       Self.highFidelityKey(itemID: "podcast-complete"),
-      Self.podcastEpisodeThumbnailKey(itemID: "podcast-complete"),
       Self.homeCardKey(itemID: "podcast-complete"),
       Self.thumbnailKey(itemID: "podcast-missing-card"),
       Self.highFidelityKey(itemID: "podcast-missing-card"),
-      Self.podcastEpisodeThumbnailKey(itemID: "podcast-missing-card"),
-      Self.thumbnailKey(itemID: "podcast-missing-episode-thumbnail"),
-      Self.highFidelityKey(itemID: "podcast-missing-episode-thumbnail"),
-      Self.homeCardKey(itemID: "podcast-missing-episode-thumbnail"),
+      Self.highFidelityKey(itemID: "book-missing-thumbnail"),
+      Self.homeCardKey(itemID: "book-missing-thumbnail"),
     ])
     let coordinator = Self.makeCoordinator(database: fixture.database, covers: covers)
 
@@ -512,14 +504,6 @@ struct CoverCacheAllCoordinatorTests {
       revision: .unversioned)
   }
 
-  private static func podcastEpisodeThumbnailKey(itemID: String) -> ArtworkKey {
-    ArtworkKey(
-      accountScope: accountScope,
-      itemID: itemID,
-      variant: .libraryThumbnail(pixelWidth: podcastEpisodeThumbnailPixelWidth),
-      revision: .unversioned)
-  }
-
   private static func homeCardKey(itemID: String) -> ArtworkKey {
     ArtworkKey(
       accountScope: accountScope,
@@ -546,7 +530,6 @@ struct CoverCacheAllCoordinatorTests {
       covers: covers,
       libraryThumbnailPixelWidth: libraryThumbnailPixelWidth,
       highFidelityPixelWidth: highFidelityPixelWidth,
-      podcastEpisodeThumbnailPixelWidth: podcastEpisodeThumbnailPixelWidth,
       homeCardPixelWidth: homeCardPixelWidth,
       artworkScope: accountScope,
       shapes: shapes,

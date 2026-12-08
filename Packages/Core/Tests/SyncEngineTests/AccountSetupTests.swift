@@ -237,6 +237,104 @@ import Testing
     }
   }
 
+  /// An access gateway answers an unauthenticated request by redirecting to its own sign-in host.
+  /// "Use that address instead" cannot work for a sign-in page, so a different host is named as a
+  /// gateway; the same host on another scheme or port keeps the ordinary redirect copy.
+  @Test(
+    "a redirect to another host is a gateway sign-in, to the same host an ordinary redirect",
+    arguments: [
+      ("https://auth.example.test/login?rd=x", true),
+      ("https://BOOKS.example.test:8443/status", false),
+      ("http://books.example.test/abs/status", false),
+    ])
+  func redirectHostDecidesTheCopy(target: String, isGateway: Bool) async throws {
+    let targetURL = try #require(URL(string: target))
+    let transport = ScriptedAccountTransport()
+    await transport.stub(path: "/status", error: RefusedRedirectError(target: targetURL))
+    let service = try makeService(transport: transport)
+
+    let expected: AccountLifecycleError =
+      isGateway ? .redirectedToSignIn(target: targetURL) : .redirected(target: targetURL)
+    await #expect(throws: expected) {
+      _ = try await service.validateServer(url: try #require(URL(string: "https://books.example.test")))
+    }
+  }
+
+  @Test("a redirect with no target stays an ordinary redirect")
+  func targetlessRedirectIsOrdinary() async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(path: "/status", error: RefusedRedirectError(target: nil))
+    let service = try makeService(transport: transport)
+
+    await #expect(throws: AccountLifecycleError.redirected(target: nil)) {
+      _ = try await service.validateServer(url: try #require(URL(string: "https://books.example.test")))
+    }
+  }
+
+  /// The server answered, so none of these may read as "couldn't reach that server".
+  @Test(
+    "a 404 is a wrong path and a proxy 502, 503 or 504 is a stopped upstream",
+    arguments: [
+      (404, AccountLifecycleError.notFoundAtPath), (502, .upstreamUnavailable),
+      (503, .upstreamUnavailable), (504, .upstreamUnavailable), (500, .unreachable),
+    ])
+  func statusCodesNameTheFault(statusCode: Int, expected: AccountLifecycleError) async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(
+      path: "/abs/status", response: HTTPResponse(statusCode: statusCode, headers: [:], body: Data("x".utf8)))
+    let service = try makeService(transport: transport)
+
+    await #expect(throws: expected) {
+      _ = try await service.validateServer(url: try #require(URL(string: "https://books.example.test/abs")))
+    }
+  }
+
+  /// A plain-HTTP port spoken to over TLS fails the handshake. There is no certificate, so the
+  /// certificate copy would be wrong; over http the same code is ordinary unreachability.
+  @Test("a failed TLS handshake over https is 'not HTTPS', not an untrusted certificate")
+  func handshakeFailureIsHTTPSNotSupported() async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(path: "/status", error: URLError(.secureConnectionFailed))
+    let service = try makeService(transport: transport)
+
+    await #expect(throws: AccountLifecycleError.httpsNotSupported) {
+      _ = try await service.validateServer(url: try #require(URL(string: "https://192.168.1.20:13378")))
+    }
+  }
+
+  @Test("an uninitialised server is refused before the version gate, and its paths are not kept")
+  func uninitialisedServerIsNotSetUp() async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(
+      path: "/status",
+      response: HTTPResponse(
+        statusCode: 200, headers: [:],
+        body: Data(
+          #"{"app":"audiobookshelf","serverVersion":"2.0.0","isInit":false,"ConfigPath":"/config","MetadataPath":"/metadata"}"#
+            .utf8)))
+    let service = try makeService(transport: transport)
+
+    await #expect(throws: AccountLifecycleError.serverNotSetUp) {
+      _ = try await service.validateServer(url: try #require(URL(string: "http://192.168.1.20:13378")))
+    }
+  }
+
+  @Test("an initialised server, or one that omits isInit, validates", arguments: ["true", nil])
+  func initialisedServerValidates(isInit: String?) async throws {
+    let field = isInit.map { #","isInit":\#($0)"# } ?? ""
+    let transport = ScriptedAccountTransport()
+    await transport.stub(
+      path: "/status",
+      response: HTTPResponse(
+        statusCode: 200, headers: [:],
+        body: Data(#"{"app":"audiobookshelf","serverVersion":"2.36.0"\#(field)}"#.utf8)))
+    let service = try makeService(transport: transport)
+
+    let result = try await service.validateServer(url: try #require(URL(string: "http://192.168.1.20:13378")))
+
+    #expect(result.serverVersion == "2.36.0")
+  }
+
   @Test("the app identifier is matched case-insensitively")
   func appIdentifierIsMatchedCaseInsensitively() async throws {
     let transport = ScriptedAccountTransport()

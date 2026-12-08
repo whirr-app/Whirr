@@ -7,6 +7,7 @@ nonisolated enum SelectionChromePresentation {
     case podcastEpisodes
     case homeContinue
     case libraryCollection
+    case smartListEpisodes
 
     /// Names what this screen selects. Titles the navigation bar while nothing is picked yet, and
     /// is the accessibility label of the entry control, which draws the bare verb, so VoiceOver
@@ -19,6 +20,7 @@ nonisolated enum SelectionChromePresentation {
       case .podcastEpisodes: return "Select Episodes"
       case .homeContinue: return "Select Items"
       case .libraryCollection: return "Select Items"
+      case .smartListEpisodes: return "Select Episodes"
       }
     }
 
@@ -31,6 +33,7 @@ nonisolated enum SelectionChromePresentation {
       case .podcastEpisodes: return "podcast"
       case .homeContinue: return "homeMore"
       case .libraryCollection: return "libraryCollection"
+      case .smartListEpisodes: return "smartList"
       }
     }
   }

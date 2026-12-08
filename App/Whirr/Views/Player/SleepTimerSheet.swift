@@ -1,3 +1,4 @@
+import DesignSystem
 import PlayerCore
 import SwiftUI
 import UIKit
@@ -6,8 +7,8 @@ import UIKit
 /// much of the form as the window has. A short window (an iPhone Duo panel, open or closed) halves
 /// to well under the form, and a plain `.medium` clipped the wheel there.
 nonisolated struct SleepTimerSheetDetent: CustomPresentationDetent {
-  /// The form at the default text size: the bar, the segmented picker, the 216-point wheel and
-  /// the summary footer. Larger text still scrolls, and `.large` stays a drag away.
+  /// The form at the default text size: the bar, the segmented picker and the 216-point wheel,
+  /// with room to spare. Larger text still scrolls, and `.large` stays a drag away.
   static let requiredHeight: CGFloat = 470
 
   static func height(maxDetentValue: CGFloat) -> CGFloat {
@@ -20,14 +21,42 @@ nonisolated struct SleepTimerSheetDetent: CustomPresentationDetent {
   }
 }
 
+/// How far the Custom Timer's Chapters mode can count. Pure so it is pinned without a view.
+nonisolated enum SleepTimerSheetChapters {
+  /// The most chapters the stepper offers: this one plus every chapter after the first counted,
+  /// or nil when the item has no chapters to count (a podcast, or a book without a chapter map).
+  static func maximumChapters(chapters: PlaybackChapterMap?, position: Double, isEpisode: Bool)
+    -> Int?
+  {
+    guard isEpisode == false, let chapters, chapters.chapters.isEmpty == false else { return nil }
+    return chapters.chaptersAhead(from: position) + 1
+  }
+
+  /// The live item's count, or, for a cold launch's restored book that has not loaded yet, the
+  /// count its stored chapters give at its saved position, as the menu's End of Chapter row does.
+  /// `restored` is non-nil only while nothing is loaded, so it never shadows a live item.
+  static func maximumChapters(
+    live: PlaybackChapterMap?, livePosition: Double, isEpisode: Bool,
+    restored: PlaybackChapterMap?, restoredPosition: () -> Double
+  ) -> Int? {
+    if let restored {
+      return maximumChapters(chapters: restored, position: restoredPosition(), isEpisode: false)
+    }
+    return maximumChapters(chapters: live, position: livePosition, isEpisode: isEpisode)
+  }
+}
+
 /// Native data-entry for a one-off timer. Presets and timer cancellation live in the player menu;
 /// persistent shortcut configuration lives in Settings.
 struct SleepTimerSheet: View {
   private enum Mode: String, CaseIterable {
     case duration = "Duration"
     case clockTime = "Clock Time"
+    case chapters = "Chapters"
   }
 
+  /// How many chapters the Chapters mode can count to; nil hides the mode.
+  var maximumChapters: Int? = nil
   let onSet: (SleepTimerDuration) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -35,13 +64,16 @@ struct SleepTimerSheet: View {
   @State private var hours = 0
   @State private var minutes = 30
   @State private var stopTime = Date.now.addingTimeInterval(30 * 60)
+  @State private var chapterCount = 1
+  /// Counts Start taps, so setting the timer is felt as a menu pick is (`ControlHaptics`).
+  @State private var startTaps = 0
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
           Picker("Timer Type", selection: $mode) {
-            ForEach(Mode.allCases, id: \.self) { mode in
+            ForEach(modes, id: \.self) { mode in
               Text(mode.rawValue).tag(mode)
             }
           }
@@ -54,9 +86,11 @@ struct SleepTimerSheet: View {
             durationPicker
           case .clockTime:
             clockTimePicker
+          case .chapters:
+            Stepper(
+              "\(chapterCount) chapter\(chapterCount == 1 ? "" : "s")", value: $chapterCount,
+              in: 1...max(1, maximumChapters ?? 1))
           }
-        } footer: {
-          Text(timerSummary)
         }
       }
       .formStyle(.grouped)
@@ -70,7 +104,8 @@ struct SleepTimerSheet: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Start") {
-            onSet(.custom(seconds: secondsUntilStop))
+            startTaps &+= 1
+            onSet(chosenDuration)
             dismiss()
           }
           // The sheet sits over the artwork-driven player, so confirmation uses the page's neutral,
@@ -84,10 +119,15 @@ struct SleepTimerSheet: View {
           .buttonBorderShape(.capsule)
           .tint(.primary)
           .foregroundStyle(Color(uiColor: .systemBackground))
-          .disabled(secondsUntilStop <= 0)
+          .disabled(mode != .chapters && secondsUntilStop <= 0)
         }
       }
     }
+    // The wheels tick on their own; the segmented control and the stepper do not. Each trigger is
+    // this sheet's own state, so only the listener's changes are felt.
+    .sensoryFeedback(ControlHaptics.pick, trigger: mode)
+    .sensoryFeedback(ControlHaptics.pick, trigger: chapterCount)
+    .sensoryFeedback(ControlHaptics.pick, trigger: startTaps)
   }
 
   private var durationPicker: some View {
@@ -106,6 +146,10 @@ struct SleepTimerSheet: View {
     .pickerStyle(.wheel)
   }
 
+  private var modes: [Mode] {
+    maximumChapters == nil ? [.duration, .clockTime] : Mode.allCases
+  }
+
   private var clockTimePicker: some View {
     DatePicker(
       "Stop Playback At",
@@ -115,19 +159,19 @@ struct SleepTimerSheet: View {
     .datePickerStyle(.wheel)
   }
 
-  private var timerSummary: String {
+  /// A duration counts listening time; a clock time keeps to the clock, paused or not, as the
+  /// summary promises.
+  private var chosenDuration: SleepTimerDuration {
     switch mode {
-    case .duration:
-      let totalMinutes = hours * 60 + minutes
-      return "Playback will stop after \(totalMinutes) minute\(totalMinutes == 1 ? "" : "s")."
-    case .clockTime:
-      return "Playback will stop at \(stopTime.formatted(date: .omitted, time: .shortened))."
+    case .duration: .custom(seconds: secondsUntilStop)
+    case .clockTime: .untilClockTime(secondsFromNow: secondsUntilStop)
+    case .chapters: .endOfChapters(count: chapterCount)
     }
   }
 
   private var secondsUntilStop: Double {
     switch mode {
-    case .duration:
+    case .duration, .chapters:
       return Double((hours * 60 + minutes) * 60)
     case .clockTime:
       let calendar = Calendar.current

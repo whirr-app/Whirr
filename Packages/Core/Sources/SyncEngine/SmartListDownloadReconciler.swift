@@ -30,8 +30,6 @@ public protocol SmartListDownloadRequesting: Sendable {
   func isQueuePausedForLowDisk() async -> Bool
 }
 
-extension DownloadCoordinator: SmartListDownloadRequesting {}
-
 // MARK: - Reconciler
 
 /// Keeps the top episodes of every auto-downloading smart list downloaded, whether or

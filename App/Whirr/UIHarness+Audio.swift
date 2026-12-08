@@ -224,8 +224,22 @@
   struct HarnessPlaybackSyncing: PlaybackSyncing {
     /// One downloaded file, the only shape ad skip applies to, for the Reduce Ads offer screen.
     var preparesLocalEpisode = false
+    /// A downloaded copy of the fixture book opened here, for the slept-through screen: Look Back
+    /// reads only local files.
+    var localBookStart: Double?
 
     func startSession(itemID: String, episodeID: String?) async throws -> PreparedPlayback {
+      if let localBookStart {
+        return PreparedPlayback(
+          itemID: itemID, episodeID: nil, startPosition: localBookStart,
+          duration: UIHarnessFixtures.duration,
+          tracks: [
+            PreparedPlaybackTrack(
+              index: 0, startOffset: 0, duration: UIHarnessFixtures.duration,
+              url: URL(fileURLWithPath: "/harness/book.m4b"), mimeType: "audio/mp4", title: nil)
+          ],
+          chapters: [], source: .local)
+      }
       if preparesLocalEpisode {
         return PreparedPlayback(
           itemID: itemID, episodeID: episodeID, startPosition: 45, duration: 3_600,

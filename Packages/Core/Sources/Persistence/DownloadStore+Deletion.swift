@@ -141,6 +141,7 @@ extension DownloadStore {
       row.state = .deleting
       row.holdReason = nil
       row.errorCode = nil
+      row.autoRetryNotBefore = nil
       row.updatedAt = Date()
       try row.update(db)
     }
@@ -163,6 +164,7 @@ extension DownloadStore {
       preTransitionSnapshots.append(row)
       row.holdReason = nil
       row.errorCategory = nil
+      row.autoRetryNotBefore = nil
       row.state = .deleting
       try row.update(db)
     }

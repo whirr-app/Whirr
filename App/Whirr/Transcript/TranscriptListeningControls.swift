@@ -48,10 +48,12 @@ struct TranscriptPlayPauseButton: View {
 /// show-tinted capsule: it floats over the text, often the very sentence it returns to, which
 /// should read through it.
 struct TranscriptNowButton: View {
+  var title = "Now"
+  var symbol = "arrow.down.to.line"
   let action: () -> Void
 
   var body: some View {
-    Button("Now", systemImage: "arrow.down.to.line", action: action)
+    Button(title, systemImage: symbol, action: action)
       .buttonStyle(.glass)
       .buttonBorderShape(.capsule)
       .controlSize(.large)

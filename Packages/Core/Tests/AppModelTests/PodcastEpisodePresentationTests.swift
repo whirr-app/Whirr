@@ -164,12 +164,46 @@ import Testing
     #expect(presentation.timeText == "23 min played")
   }
 
+  @Test("a numbered cross-show title is stripped and its number trails the date and duration")
+  func numberedCrossShowTitleMovesToTheDateLine() {
+    let presentation = HomePodcastEpisodePresentation(
+      episode: homeEpisode(title: "247. Why It Will Backfire", progress: 0, isFinished: false))
+
+    #expect(presentation.title == "Why It Will Backfire")
+    #expect(presentation.dateText == "Jan 1, 2024")
+    #expect(presentation.episodeNumberText == "Ep 247")
+    #expect(presentation.numberedDateText == "Jan 1, 2024 · Ep 247")
+    #expect(
+      presentation.accessibilityLabel.hasPrefix(
+        "Why It Will Backfire, Fixture show, Jan 1, 2024, \(presentation.durationText), Episode 247"))
+  }
+
+  @Test("an un-numbered cross-show title keeps its date line and show line")
+  func unnumberedCrossShowTitleIsUnchanged() {
+    let presentation = HomePodcastEpisodePresentation(
+      episode: homeEpisode(title: "10 Things", progress: 0, isFinished: false))
+
+    #expect(presentation.title == "10 Things")
+    #expect(presentation.dateText == "Jan 1, 2024")
+    #expect(presentation.episodeNumberText == nil)
+    #expect(presentation.numberedDateText == "Jan 1, 2024")
+  }
+
+  @Test("an empty title falls back to the untitled copy")
+  func emptyTitleFallsBack() {
+    let presentation = HomePodcastEpisodePresentation(
+      episode: homeEpisode(title: "", progress: 0, isFinished: false))
+    #expect(presentation.title == PodcastCopy.untitledEpisode)
+    #expect(presentation.dateText == "Jan 1, 2024")
+  }
+
   private func homeEpisode(
-    progress: Double, isFinished: Bool, duration: Double? = 3_600
+    title: String = "Fixture episode", progress: Double, isFinished: Bool,
+    duration: Double? = 3_600
   ) -> HomePodcastEpisode {
     HomePodcastEpisode(
       itemID: "show", showTitle: "Fixture show", showAuthor: nil,
-      episodeID: "episode", title: "Fixture episode", subtitle: nil,
+      episodeID: "episode", title: title, subtitle: nil,
       publishedAt: Date(timeIntervalSince1970: 1_704_067_200), durationSeconds: duration,
       progressSeconds: progress, isFinished: isFinished)
   }

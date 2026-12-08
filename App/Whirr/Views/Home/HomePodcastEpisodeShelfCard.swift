@@ -9,10 +9,11 @@ struct HomePodcastEpisodeShelfCard: View {
   /// Whether this card's shelf mixes server podcasts with followed feeds, and so wants its server
   /// ones marked. Resolved once per shelf by `HomeShelfView`, never per card.
   let surfaceMixesSources: Bool
-  /// The shelf's decision, not this card's: see `HomeViewPresentation.shelfReservesProgressLine`.
+  /// The shelf's decision, not this card's: see `HomeShelfView.shelfReservesProgressLine`.
   var reservesProgressLine = false
   let context: HomeShelfCardContext
   let layout: HomeViewPresentation.ShelfLayout
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   @ViewBuilder
   var body: some View {
@@ -66,6 +67,8 @@ struct HomePodcastEpisodeShelfCard: View {
       for: episode,
       progressSeconds: progressSeconds,
       surfaceMixesSources: surfaceMixesSources)
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      itemID: episode.itemID, episodeID: episode.episodeID)
     HomeCardView(
       title: presentation.title,
       subtitle: presentation.subtitle,
@@ -85,12 +88,13 @@ struct HomePodcastEpisodeShelfCard: View {
           itemID: episode.itemID, title: episode.showTitle, author: nil,
           presentation: .fill, client: context.coverClient,
           source: episode.providerArtworkSource, revision: episode.artworkRevision,
-          layout: layout)
+          layout: layout, isDimmed: isUnplayableOffline)
       },
       onSelect: {
         context.callbacks.onSelectEpisode(episode.itemID, episode.episodeID)
       }
     )
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .frame(width: layout.cardWidth)
     #if PERF_INVESTIGATION
       .modifier(MicrostutterCardLayoutAblation())

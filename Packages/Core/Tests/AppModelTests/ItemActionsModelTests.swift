@@ -82,6 +82,16 @@ struct ItemActionsModelTests {
     #expect(await progress.actions == [.resetEbook("ebook-1")])
   }
 
+  @Test("a mixed title's reading reset leaves its listening position alone")
+  func readingResetUsesEbookProgressIntent() async {
+    let progress = FakeItemProgressIntents()
+    let model = makeModel(progress: progress)
+
+    await model.resetReadingProgress(itemID: "mixed-1")
+
+    #expect(await progress.actions == [.resetEbook("mixed-1")])
+  }
+
   @Test("an episode-scoped reset or finish carries the episode through to the intents")
   func episodeProgressActionsForwardTheEpisode() async {
     let progress = FakeItemProgressIntents()

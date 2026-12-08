@@ -40,12 +40,35 @@ import Testing
     #expect(enqueuedIdentities(harness) == [.abs(rowID: id), .abs(rowID: id)])
   }
 
-  @Test func manualRowsAndPermanentFailuresAreNeverRequeued() async throws {
+  @Test func aTimedOutManualDownloadIsRequeuedOnItsShorterDeadlineAndStarts() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+    let failedAt = harness.clock.value
+    await fail(harness, .abs(rowID: id))
+
+    let failed = try #require(try harness.downloadStore.fetch(downloadId: id))
+    #expect(failed.state == .failed)
+    #expect(failed.autoRetryNotBefore == failedAt.addingTimeInterval(60))
+
+    advance(harness, by: 59)
+    await harness.coordinator.schedule()
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.state == .failed)
+
+    advance(harness, by: 1)
+    await harness.coordinator.schedule()
+    let retried = try #require(try harness.downloadStore.fetch(downloadId: id))
+    #expect(retried.state == .downloading, "the failure marker went with the requeue, so the row starts")
+    #expect(retried.autoRetryCount == 1)
+    #expect(enqueuedIdentities(harness) == [.abs(rowID: id), .abs(rowID: id)])
+  }
+
+  @Test func permanentFailuresAreNeverRequeuedForEitherOrigin() async throws {
     let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
     let manual = try await insertABS(harness, origin: .manual, ino: "100")
     let redirected = try await insertABS(harness, origin: .automatic, ino: "200")
     await harness.coordinator.schedule()
-    await fail(harness, .abs(rowID: manual))
+    await fail(harness, .abs(rowID: manual), domain: "whirr.adapter.redirectDenied", code: NSURLErrorCancelled)
     await fail(harness, .abs(rowID: redirected), domain: "whirr.adapter.redirectDenied", code: NSURLErrorCancelled)
 
     advance(harness, by: 24 * 60 * 60)
@@ -104,17 +127,24 @@ import Testing
     #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryCount == 1)
   }
 
-  @Test func aRowPromotedToManualWhileFailedIsNotRequeued() async throws {
+  @Test func aFailedArmedRowPromotedToManualIsRequeuedUnderTheManualGate() async throws {
     let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
     let id = try await insertABS(harness, origin: .automatic, ino: "100")
     await harness.coordinator.schedule()
     await fail(harness, .abs(rowID: id))
     _ = try await harness.downloadStore.promoteToManualAsync(downloadId: id)
+    let deadline = try #require(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore)
+    #expect(deadline == harness.clock.value.addingTimeInterval(600), "promotion leaves the armed deadline")
 
+    // The automatic gate would hold this link; the manual gate follows the user's setting.
+    harness.networkConditions.isConstrainedOrCellular = true
+    await harness.downloadPreferences.setAllowCellular(true)
     advance(harness, by: 600)
     await harness.coordinator.schedule()
 
-    #expect(try harness.downloadStore.fetch(downloadId: id)?.state == .failed)
+    let row = try #require(try harness.downloadStore.fetch(downloadId: id))
+    #expect(row.state == .downloading)
+    #expect(row.autoRetryCount == 1)
   }
 
   @Test func aFailedRenewalSchedulesARetry() async throws {
@@ -266,6 +296,145 @@ import Testing
     #expect(row.autoRetryCount == 2, "the cap does not reset across coordinator incarnations")
   }
 
+  // MARK: - Manual rows: the gate
+
+  @Test func aDueManualRetryFollowsTheCellularSettingWithoutSpendingAnAttempt() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+    await fail(harness, .abs(rowID: id))
+    let deadline = try #require(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore)
+    advance(harness, by: 60)
+
+    harness.networkConditions.isConstrainedOrCellular = true
+    await harness.coordinator.schedule()
+    try expectStillWaiting(harness, id, deadline: deadline)
+
+    await harness.downloadPreferences.setAllowCellular(true)
+    await harness.coordinator.schedule()
+    let row = try #require(try harness.downloadStore.fetch(downloadId: id))
+    #expect(row.state == .downloading)
+    #expect(row.autoRetryCount == 1)
+  }
+
+  @Test func lowPowerModeHoldsAnAutomaticRetryButNotAManualOne() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let manual = try await insertABS(harness, origin: .manual, ino: "100")
+    let automatic = try await insertABS(harness, origin: .automatic, ino: "200")
+    await harness.coordinator.schedule()
+    await fail(harness, .abs(rowID: manual))
+    await fail(harness, .abs(rowID: automatic))
+    let automaticDeadline = try #require(try harness.downloadStore.fetch(downloadId: automatic)?.autoRetryNotBefore)
+    advance(harness, by: 600)
+
+    harness.networkConditions.isLowPowerMode = true
+    await harness.coordinator.schedule()
+
+    #expect(try harness.downloadStore.fetch(downloadId: manual)?.autoRetryCount == 1)
+    try expectStillWaiting(harness, automatic, deadline: automaticDeadline)
+  }
+
+  @Test func heldAutomaticRowsDoNotStarveADueManualRow() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let automatic = [
+      try await insertABS(harness, origin: .automatic, ino: "100"),
+      try await insertABS(harness, origin: .automatic, ino: "200"),
+    ]
+    await harness.coordinator.schedule()
+    for id in automatic { await fail(harness, .abs(rowID: id)) }
+    // The manual row's deadline is later than both automatic deadlines, and all three are due.
+    advance(harness, by: 1_000)
+    // Low Power holds the automatic sweep while the manual row starts and fails.
+    harness.networkConditions.isLowPowerMode = true
+    let manual = try await insertABS(harness, origin: .manual, ino: "300")
+    await harness.coordinator.schedule()
+    await fail(harness, .abs(rowID: manual))
+    advance(harness, by: 60)
+
+    harness.networkConditions.isLowPowerMode = false
+    harness.networkConditions.isConstrainedOrCellular = true
+    await harness.downloadPreferences.setAllowCellular(true)
+    await harness.coordinator.schedule()
+
+    #expect(try harness.downloadStore.fetch(downloadId: manual)?.state == .downloading)
+    for id in automatic {
+      let row = try #require(try harness.downloadStore.fetch(downloadId: id))
+      #expect(row.state == .failed)
+      #expect(row.autoRetryCount == 0)
+    }
+  }
+
+  // MARK: - Manual rows: cancel and delete disarm
+
+  @Test func aCancelEventBeforeTheDeleteArmsNothingAndTheRowEndsDeleted() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+
+    // The adapter's cancel has run but the row is not yet `.deleting`: the race window between the two.
+    await fail(harness, .abs(rowID: id), code: NSURLErrorCancelled)
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore == nil)
+    try await harness.coordinator.cancelDownload(downloadId: id)
+
+    try await expectNothingRequeued(harness, id)
+  }
+
+  @Test func aCancelEventAfterTheDeleteArmsNothingAndTheRowEndsDeleted() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+
+    try await harness.coordinator.cancelDownload(downloadId: id)
+    await fail(harness, .abs(rowID: id), code: NSURLErrorCancelled)
+
+    try await expectNothingRequeued(harness, id)
+  }
+
+  @Test func deletingAFailedArmedManualRowStopsTheRetry() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+    await fail(harness, .abs(rowID: id))
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore != nil)
+
+    try await harness.coordinator.deleteDownload(downloadId: id)
+
+    try await expectNothingRequeued(harness, id)
+  }
+
+  // MARK: - Manual rows: the multi-pass bound
+
+  @Test func fourManualFailuresSpendThreeRetriesThenTryAgainStartsOver() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(harness, origin: .manual, ino: "100")
+    await harness.coordinator.schedule()
+
+    for (pass, wait) in [60.0, 600, 1_800].enumerated() {
+      let failedAt = harness.clock.value
+      await fail(harness, .abs(rowID: id))
+      let row = try #require(try harness.downloadStore.fetch(downloadId: id))
+      #expect(row.autoRetryNotBefore == failedAt.addingTimeInterval(wait), "failure \(pass + 1)")
+      advance(harness, by: wait)
+      await harness.coordinator.schedule()
+      #expect(try harness.downloadStore.fetch(downloadId: id)?.state == .downloading)
+    }
+
+    await fail(harness, .abs(rowID: id))
+    let exhausted = try #require(try harness.downloadStore.fetch(downloadId: id))
+    #expect(exhausted.autoRetryCount == 3)
+    #expect(exhausted.autoRetryNotBefore == nil)
+    advance(harness, by: 24 * 60 * 60)
+    await harness.coordinator.schedule()
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.state == .failed)
+    #expect(enqueuedIdentities(harness).count == 4)
+
+    try await harness.coordinator.resumeDownload(downloadId: id)
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryCount == 0)
+    let failedAt = harness.clock.value
+    await fail(harness, .abs(rowID: id))
+    #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore == failedAt.addingTimeInterval(60))
+  }
+
   // MARK: - RSS
 
   @Test func aTimedOutAutomaticRSSDownloadIsRequeuedAndStarts() async throws {
@@ -287,20 +456,60 @@ import Testing
     #expect(row.autoRetryCount == 1)
   }
 
-  @Test func manualAndPromotedRSSRowsAreNotRequeued() async throws {
+  @Test func aTimedOutManualRSSDownloadIsRequeuedAndStarts() async throws {
     let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
-    let manual = try await seedRSS(harness, origin: .manual, feedID: 202)
+    let id = try await seedRSS(harness, origin: .manual, feedID: 202)
+    await harness.coordinator.schedule()
+    let failedAt = harness.clock.value
+    await fail(harness, .rss(rowID: id))
+    #expect(try harness.rssDownloadStore.fetch(downloadId: id)?.autoRetryNotBefore == failedAt.addingTimeInterval(60))
+
+    advance(harness, by: 59)
+    await harness.coordinator.schedule()
+    #expect(try harness.rssDownloadStore.fetch(downloadId: id)?.state == .failed)
+
+    advance(harness, by: 1)
+    await harness.coordinator.schedule()
+    let row = try #require(try harness.rssDownloadStore.fetch(downloadId: id))
+    #expect(row.state == .downloading, "the RSS failure marker went with the requeue")
+    #expect(row.autoRetryCount == 1)
+  }
+
+  @Test func aPromotedFailedArmedRSSRowIsRequeuedUnderTheManualGate() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
     let promoted = try await seedRSS(harness, origin: .automatic, feedID: 203)
     await harness.coordinator.schedule()
-    await fail(harness, .rss(rowID: manual))
     await fail(harness, .rss(rowID: promoted))
     _ = try await harness.rssDownloadStore.promoteToManualAsync(downloadId: promoted)
 
+    harness.networkConditions.isConstrainedOrCellular = true
+    await harness.downloadPreferences.setAllowCellular(true)
     advance(harness, by: 600)
     await harness.coordinator.schedule()
 
-    #expect(try harness.rssDownloadStore.fetch(downloadId: manual)?.state == .failed)
-    #expect(try harness.rssDownloadStore.fetch(downloadId: promoted)?.state == .failed)
+    let row = try #require(try harness.rssDownloadStore.fetch(downloadId: promoted))
+    #expect(row.state == .downloading)
+    #expect(row.autoRetryCount == 1)
+  }
+
+  @Test func aManualRSSRetryFollowsTheCellularSetting() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await seedRSS(harness, origin: .manual, feedID: 205)
+    await harness.coordinator.schedule()
+    await fail(harness, .rss(rowID: id))
+    let deadline = try #require(try harness.rssDownloadStore.fetch(downloadId: id)?.autoRetryNotBefore)
+    advance(harness, by: 60)
+
+    harness.networkConditions.isConstrainedOrCellular = true
+    await harness.coordinator.schedule()
+    let held = try #require(try harness.rssDownloadStore.fetch(downloadId: id))
+    #expect(held.state == .failed)
+    #expect(held.autoRetryCount == 0)
+    #expect(held.autoRetryNotBefore == deadline)
+
+    await harness.downloadPreferences.setAllowCellular(true)
+    await harness.coordinator.schedule()
+    #expect(try harness.rssDownloadStore.fetch(downloadId: id)?.autoRetryCount == 1)
   }
 
   @Test func rssTryAgainResetsTheCount() async throws {
@@ -367,6 +576,16 @@ import Testing
     #expect(row.state == .failed, sourceLocation: sourceLocation)
     #expect(row.autoRetryCount == 0, sourceLocation: sourceLocation)
     #expect(row.autoRetryNotBefore == deadline, sourceLocation: sourceLocation)
+  }
+
+  private func expectNothingRequeued(
+    _ harness: DownloadCoordinatorHarness, _ id: Int64, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
+    #expect(try harness.downloadStore.fetch(downloadId: id) == nil, sourceLocation: sourceLocation)
+    advance(harness, by: 24 * 60 * 60)
+    await harness.coordinator.schedule()
+    #expect(try harness.downloadStore.fetch(downloadId: id) == nil, sourceLocation: sourceLocation)
+    #expect(enqueuedIdentities(harness) == [.abs(rowID: id)], sourceLocation: sourceLocation)
   }
 
   private func enqueuedIdentities(_ harness: DownloadCoordinatorHarness) -> [TransferIdentity] {

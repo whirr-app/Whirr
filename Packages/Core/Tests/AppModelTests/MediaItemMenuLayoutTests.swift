@@ -48,7 +48,10 @@ import Testing
     let submenu = Set(
       MediaItemAction.allCases.filter { Layout.fold(for: $0) == .submenu(.progress) })
     #expect(grouped == [.playPause, .playNext, .addToUpNext])
-    #expect(submenu == [.markAsFinished, .resetProgress, .removeFromContinueListening])
+    #expect(
+      submenu == [
+        .markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening,
+      ])
   }
 
   /// Play and the queue pair draw as one horizontal row, as Apple Music's do; Read stays a row.

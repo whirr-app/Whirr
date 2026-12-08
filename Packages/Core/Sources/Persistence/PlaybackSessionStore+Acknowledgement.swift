@@ -48,6 +48,9 @@ extension PlaybackSessionStore {
     // The server added this much to the session's `timeListening` (`/sync` is additive), so the
     // running total moves in the same transaction that drops the operation.
     session.acknowledgedListenedSeconds += acceptedDelta
+    // The activity the server has now seen, so a close need not repeat it in a body (PSW.9).
+    session.acknowledgedActivityAt = OutboxStore.later(
+      session.acknowledgedActivityAt, operation.reachedAt)
     try session.update(db)
     _ = try operation.delete(db)
   }

@@ -238,10 +238,9 @@ public enum ArtworkLedRowMetrics {
 /// The row metrics shared by `PodcastEpisodeCardRow` and the modifier that cards it. They live
 /// outside the generic row type so a call site can read them without naming a `Cover` type.
 public enum PodcastEpisodeCardRowMetrics {
-  /// The artwork square, and the size it is requested at. Larger than the 44pt browse thumbnail
-  /// because these cards carry three lines of text beside the cover. One value for both episode
-  /// lists, so covers have no second decoded variant.
-  public static var coverSize: CGFloat { 56 }
+  /// The artwork square, and the size it is requested at: the one thumbnail size, so episode
+  /// rows share the cached thumbnail every other row uses.
+  public static var coverSize: CGFloat { WhirrMetric.thumbnailCoverSize }
 
   /// The card's inner padding, applied by the row itself.
   public static var contentPadding: CGFloat { EditorialCardSurfaceModifier.contentPadding }

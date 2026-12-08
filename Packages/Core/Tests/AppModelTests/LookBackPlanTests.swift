@@ -94,4 +94,38 @@ import Testing
       LookBackPlan.chunks(playhead: 200, length: 1_800, alreadyCovered: 300, tracks: tracks)
         .isEmpty)
   }
+
+  // MARK: - Forward (Show Later)
+
+  @Test func laterChunksRunOldestFirstAndTheLastIsClampedToTheEnd() {
+    let chunks = LookBackPlan.laterChunks(from: 1_000, to: 1_400, tracks: [track("a", 0, 5_000)])
+    #expect(chunks.map(\.localWindow) == [span(1_000, 1_150), span(1_150, 1_300), span(1_300, 1_400)])
+  }
+
+  @Test func aLaterChunkAcrossATrackBoundaryIsOneCallPerFileEarliestFirst() {
+    let tracks = [track("a", 0, 1_100), track("b", 1_100, 1_000)]
+    let chunks = LookBackPlan.laterChunks(from: 1_000, to: 1_300, tracks: tracks)
+    #expect(chunks.map(\.fileURL) == [url("a"), url("b"), url("b")])
+    #expect(chunks.map(\.bookWindow) == [span(1_000, 1_100), span(1_100, 1_150), span(1_150, 1_300)])
+    #expect(chunks.map(\.localWindow) == [span(1_000, 1_100), span(0, 50), span(50, 200)])
+  }
+
+  @Test func laterChunksStopAtTheLastTracksDeclaredEnd() {
+    let chunks = LookBackPlan.laterChunks(from: 900, to: 1_500, tracks: [track("a", 0, 1_000)])
+    #expect(chunks.map(\.localWindow) == [span(900, 1_000)])
+  }
+
+  @Test func extendingLaterPlansOnlyTheNewerChunks() {
+    let tracks = [track("a", 0, 5_000)]
+    let one = LookBackPlan.laterChunks(from: 1_000, to: 1_150, tracks: tracks)
+    let three = LookBackPlan.laterChunks(from: 1_000, to: 1_450, tracks: tracks)
+    let extended = LookBackPlan.laterChunks(
+      from: 1_000, to: 1_450, alreadyCovered: 150, tracks: tracks)
+    #expect(Array(three.prefix(one.count)) == one)
+    #expect(extended == Array(three.dropFirst(one.count)))
+  }
+
+  @Test func laterChunksUpToTheirStartPlanNothing() {
+    #expect(LookBackPlan.laterChunks(from: 1_000, to: 1_000, tracks: [track("a", 0, 5_000)]).isEmpty)
+  }
 }

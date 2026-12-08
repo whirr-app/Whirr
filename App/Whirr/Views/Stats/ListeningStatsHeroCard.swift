@@ -114,6 +114,7 @@ struct ListeningStatsHeroCard: View {
         Text(ListeningStatsCopy.streak(days: days))
           .foregroundStyle(.primary)
           .contentTransition(.numericText())
+          .animation(StateMotion.valueChange(reduceMotion: reduceMotion), value: days)
       }
       .font(WhirrTypeToken.title.font)
       Text(ListeningStatsCopy.streakLabel)
@@ -131,6 +132,7 @@ struct ListeningStatsHeroCard: View {
         .font(WhirrTypeToken.title.font)
         .foregroundStyle(.primary)
         .contentTransition(.numericText())
+        .animation(StateMotion.valueChange(reduceMotion: reduceMotion), value: summary.totalSeconds)
       Text(ListeningStatsCopy.allTimeLabel)
         .font(WhirrTypeToken.subheadline.font)
         .foregroundStyle(WashInk.secondary)

@@ -44,7 +44,12 @@ extension OutboxDrainer {
     )
     do {
       if operation.operationKind == OutboxOperationKind.sessionClose.rawValue {
-        try await absClient.closePlaybackSession(account: account, sessionID: serverSessionId, finalPosition: update)
+        // A body writes progress, stamped on arrival. Without activity the server has not seen,
+        // that would only re-stamp the row and outrank newer listening elsewhere (PSW.9).
+        let carriesActivity =
+          PlaybackSessionStore.hasUnacknowledgedActivity(session) || update.deltaSeconds > 0
+        try await absClient.closePlaybackSession(
+          account: account, sessionID: serverSessionId, finalPosition: carriesActivity ? update : nil)
       } else {
         try await absClient.syncPlaybackSession(account: account, sessionID: serverSessionId, update: update)
       }

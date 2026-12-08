@@ -69,4 +69,22 @@ struct ItemDetailActionLayoutTests {
         isAccessibilitySize: false)
         == .horizontal([.chapters, .play]))
   }
+
+  @Test(
+    "offers both formats only when Play and Read are both in the row, in either layout",
+    arguments: [false, true])
+  func offersPlayAndReadNeedsBothControls(isAccessibilitySize: Bool) {
+    let both = ItemDetailActionLayout.resolve(
+      capability: .audioAndEbook, hasVisibleReadAction: true,
+      isAccessibilitySize: isAccessibilitySize)
+    let readPending = ItemDetailActionLayout.resolve(
+      capability: .audioAndEbook, hasVisibleReadAction: false,
+      isAccessibilitySize: isAccessibilitySize)
+    let ebookOnly = ItemDetailActionLayout.resolve(
+      capability: .ebook, hasVisibleReadAction: true, isAccessibilitySize: isAccessibilitySize)
+
+    #expect(both.offersPlayAndRead)
+    #expect(readPending.offersPlayAndRead == false)
+    #expect(ebookOnly.offersPlayAndRead == false)
+  }
 }

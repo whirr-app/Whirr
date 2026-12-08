@@ -377,4 +377,107 @@ import Testing
 
     #expect(tags.sorted { ($0 ?? "") < ($1 ?? "") } == ["de", "en"])
   }
+
+  // MARK: - Overnight hints
+
+  private func setABSProgress(
+    _ database: AppDatabase, accountId: Int64, episodeID: String, currentTime: Double,
+    finished: Bool, serverUpdatedAt: Date?, lastListenedAt: Date?, publishedAt: Date?
+  ) async throws {
+    try await database.writeAsync { db in
+      let row = try #require(
+        try Row.fetchOne(
+          db, sql: "SELECT id, itemId FROM podcastEpisode WHERE serverEpisodeId = ?",
+          arguments: [episodeID]))
+      let episodeRowID: Int64 = row["id"]
+      let itemRowID: Int64 = row["itemId"]
+      try db.execute(
+        sql: "UPDATE podcastEpisode SET publishedAt = ? WHERE id = ?",
+        arguments: [publishedAt, episodeRowID])
+      try db.execute(
+        sql: """
+          INSERT INTO mediaProgress
+            (accountId, itemId, podcastEpisodeId, currentTime, isFinished, serverUpdatedAt,
+             lastListenedAt, hideFromContinueListening, localSequence, origin, originKey)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, 'server', 'server')
+          """,
+        arguments: [
+          accountId, itemRowID, episodeRowID, currentTime, finished, serverUpdatedAt,
+          lastListenedAt,
+        ])
+    }
+  }
+
+  @Test func overnightHintsReportABSProgressAndPublishedDates() async throws {
+    let database = try AppDatabase.inMemory()
+    let account = try await absAccount(database, userId: "u1")
+    let listened = Date(timeIntervalSince1970: 1_790_000_000)
+    let pulled = Date(timeIntervalSince1970: 1_780_000_000)
+    let published = Date(timeIntervalSince1970: 1_770_000_000)
+    for (item, episode) in [("it1", "ep1"), ("it2", "ep2"), ("it3", "ep3"), ("it4", "ep4")] {
+      try await seedABS(
+        database, accountId: account, itemID: item, episodeID: episode, states: [.completed])
+    }
+    try await setABSProgress(
+      database, accountId: account, episodeID: "ep1", currentTime: 120, finished: false,
+      serverUpdatedAt: pulled, lastListenedAt: listened, publishedAt: published)
+    try await setABSProgress(
+      database, accountId: account, episodeID: "ep2", currentTime: 60, finished: false,
+      serverUpdatedAt: pulled, lastListenedAt: nil, publishedAt: nil)
+    try await setABSProgress(
+      database, accountId: account, episodeID: "ep3", currentTime: 900, finished: true,
+      serverUpdatedAt: pulled, lastListenedAt: nil, publishedAt: published)
+
+    let hints = try await reader(database).overnightHints()
+
+    #expect(
+      hints[absIdentity(account, "it1", "ep1")]
+        == AdSkipOvernightHint(
+          isInProgress: true, isFinished: false, lastPlayedAt: listened, publishedAt: published))
+    #expect(hints[absIdentity(account, "it2", "ep2")]?.lastPlayedAt == pulled)
+    #expect(hints[absIdentity(account, "it3", "ep3")]?.isInProgress == false)
+    #expect(hints[absIdentity(account, "it3", "ep3")]?.isFinished == true)
+    #expect(
+      hints[absIdentity(account, "it4", "ep4")]
+        == AdSkipOvernightHint(
+          isInProgress: false, isFinished: false, lastPlayedAt: nil, publishedAt: nil))
+  }
+
+  @Test func overnightHintsReportRSSStateAndSkipUnfinishedDownloads() async throws {
+    let database = try AppDatabase.inMemory()
+    let updated = Date(timeIntervalSince1970: 1_790_000_000)
+    let published = Date(timeIntervalSince1970: 1_770_000_000)
+    let started = try await seedRSS(database, suffix: "a", state: .completed)
+    let finished = try await seedRSS(database, suffix: "b", state: .completed)
+    _ = try await seedRSS(database, suffix: "c", state: .downloading)
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: "UPDATE rssEpisode SET publishedAt = ? WHERE id = ?",
+        arguments: [published, started.episodeRowID])
+      for (seed, position, done) in [(started, 30.0, false), (finished, 0.0, true)] {
+        try db.execute(
+          sql: """
+            INSERT INTO rssEpisodeState (episodeId, position, finished, localSequence, updatedAt)
+            VALUES (?, ?, ?, 1, ?)
+            """,
+          arguments: [seed.episodeRowID, position, done, updated])
+      }
+    }
+
+    let hints = try await reader(database).overnightHints()
+    let local = try await reader(database).localEpisodes().map(\.identity)
+
+    #expect(Set(hints.keys) == Set(local))
+    #expect(hints.count == 2)
+    let startedHint = try #require(hints.first { $0.key.episodeID == "a" }?.value)
+    #expect(
+      startedHint
+        == AdSkipOvernightHint(
+          isInProgress: true, isFinished: false, lastPlayedAt: updated, publishedAt: published))
+    let finishedHint = try #require(hints.first { $0.key.episodeID == "b" }?.value)
+    #expect(
+      finishedHint
+        == AdSkipOvernightHint(
+          isInProgress: false, isFinished: true, lastPlayedAt: nil, publishedAt: nil))
+  }
 }

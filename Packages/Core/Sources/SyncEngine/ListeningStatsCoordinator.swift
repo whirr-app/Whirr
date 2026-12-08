@@ -24,6 +24,12 @@ public protocol ListeningStatsProviding: Sendable {
   func refreshListeningStats(
     trigger: ListeningStatsRefreshTrigger, beforeFetch: @escaping @Sendable () async -> Void
   ) async -> Bool
+
+  /// Fires when native listening on this device changes what `cachedListeningStats()` returns.
+  func nativeListeningChanges() -> AsyncStream<Void>
+
+  /// Deletes this device's native listening history. Never touches the server's figures.
+  func clearNativeListening() async throws
 }
 
 extension ListeningStatsProviding {
@@ -31,6 +37,14 @@ extension ListeningStatsProviding {
   public func refreshListeningStats(trigger: ListeningStatsRefreshTrigger) async -> Bool {
     await refreshListeningStats(trigger: trigger, beforeFetch: {})
   }
+
+  /// A provider with no native listening returns a finished stream.
+  public func nativeListeningChanges() -> AsyncStream<Void> {
+    AsyncStream { $0.finish() }
+  }
+
+  /// A provider with no native listening has nothing to clear.
+  public func clearNativeListening() async throws {}
 }
 
 /// For compositions with no server account: always empty, never refreshed.

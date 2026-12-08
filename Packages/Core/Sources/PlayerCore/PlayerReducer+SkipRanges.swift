@@ -118,7 +118,7 @@ extension PlayerReducer {
     switch intent {
     // A trim reload keeps the listener's place, so a skip's seek in flight is still in flight.
     case .play, .pause, .toggle, .setRate, .setSleepTimer, .extendSleepTimer, .setSkipRanges, .setTrimMap,
-      .setSegment, .clearSegment:
+      .setSegment, .clearSegment, .setChapterStop:
       return
     default:
       skip.landingFloor = nil

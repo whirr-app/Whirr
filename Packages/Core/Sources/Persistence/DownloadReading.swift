@@ -39,6 +39,11 @@ public protocol DownloadReading: Sendable {
   /// absent, so the map tracks the downloaded set, not the library.
   func observeItemDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]>
 
+  /// The same item-level projection over audio rows alone. Whether a title can play offline turns
+  /// on its audio: a downloaded ebook must not make an undownloaded book look playable, nor a
+  /// queued ebook make a downloaded one look partial.
+  func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]>
+
   /// The episode-scoped counterpart, keyed by the full `(show, episode)` identity. Covers the
   /// rows `observeItemDownloadPresence` excludes, from both download spines: an account-owned
   /// episode under its server ids, a device-owned one under the reserved `rss:` item id and its
@@ -101,6 +106,9 @@ public struct NoOpDownloadReading: DownloadReading, Sendable {
     AsyncStream { $0.finish() }
   }
   public func observeItemDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+    AsyncStream { $0.finish() }
+  }
+  public func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
     AsyncStream { $0.finish() }
   }
   public func observeEpisodeDownloadPresence()

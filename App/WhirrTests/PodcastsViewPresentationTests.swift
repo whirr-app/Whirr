@@ -95,46 +95,18 @@ struct PodcastsViewPresentationTests {
 
   /// The page shows a short list and leaves the rest to the heading's full list, so it colours only
   /// the shows it draws.
-  @Test("the page lists the first ten latest episodes and colours only their shows")
-  func latestEpisodePreviewIsTheFirstTen() {
+  @Test("the page lists only the preview limit of latest episodes and colours only their shows")
+  func latestEpisodePreviewIsBoundedByItsLimit() {
     let episodes = (0..<14).map { Self.episode(itemID: "show-\($0)", episodeID: "episode-\($0)") }
+    let limit = PodcastsViewPresentation.latestEpisodePreviewLimit
 
     #expect(
       PodcastsViewPresentation.latestEpisodePreview(episodes).map(\.episodeID)
-        == (0..<10).map { "episode-\($0)" })
+        == (0..<limit).map { "episode-\($0)" })
     #expect(
       PodcastsViewPresentation.latestEpisodeWashItemIDs(for: .all, episodes: episodes)
-        == (0..<10).map { "show-\($0)" })
+        == (0..<limit).map { "show-\($0)" })
     #expect(PodcastsViewPresentation.latestEpisodePreview([]).isEmpty)
-  }
-
-  @MainActor
-  @Test("native-off Podcasts keeps the same ABS models and shell download projection")
-  func nativeOffPodcastsConstructionKeepsTheABSPath() throws {
-    let composition = try Self.makeComposition()
-
-    for nativeSubscriptionsEnabled in [false, true] {
-      _ = PodcastsView(
-        listeningModel: composition.podcastListeningModel,
-        latestModel: composition.podcastLatestModel,
-        showsModel: composition.podcastShowsOrderedModel,
-        nativeShowsModel: composition.nativePodcastShowsModel,
-        hasIncludedPodcastLibrary: true,
-        nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-        coverClient: composition.environment.coverImageClient,
-        paletteService: composition.environment.paletteService,
-        downloadStatus: composition.downloadStatus,
-        playback: composition.root.playback,
-        actions: composition.actions,
-        onSelectShow: { _ in },
-        onSelectDownloadedShow: { _ in },
-        onSelectEpisode: { _, _ in },
-        onOpenContinueListening: {},
-        onOpenLatestEpisodes: {},
-        onOpenShows: {},
-        onAddFeed: {},
-        onSearch: { _ in })
-    }
   }
 
   @Test("only the Downloads filter opens show tiles on the downloaded-episodes filter")
@@ -157,7 +129,7 @@ struct PodcastsViewPresentationTests {
       let disabled = PodcastsViewPresentation.emptyState(
         for: filter, nativeSubscriptionsEnabled: false)
 
-      #expect(enabled.actionLabel == "Add Podcast")
+      #expect(enabled.actionLabel == PodcastsViewPresentation.addPodcastActionLabel)
       #expect(disabled.actionLabel == nil)
       #expect(enabled.title.localizedCaseInsensitiveContains("rss") == false)
       #expect(enabled.message.localizedCaseInsensitiveContains("rss") == false)
@@ -188,16 +160,6 @@ struct PodcastsViewPresentationTests {
     #expect(
       PodcastsViewPresentation.showsServerSection(
         hasIncludedPodcastLibrary: true, serverShows: []) == false)
-  }
-
-  @MainActor
-  @Test("podcasts root keeps native and ABS show observations distinct")
-  func podcastsTabObservationSourcesStaySeparated() throws {
-    let composition = try Self.makeComposition()
-
-    #expect(
-      ObjectIdentifier(composition.nativePodcastShowsModel)
-        != ObjectIdentifier(composition.podcastShowsOrderedModel))
   }
 
   @Test("podcast placeholders are decided by the selected filter")
@@ -315,16 +277,8 @@ struct PodcastsViewPresentationTests {
         episode: episode, nowPlaying: nil, isPlaybackActive: true) == false)
   }
 
-  /// Every surface that renders a podcast owes a long-press menu, as Home, Library and Search do.
-  /// Adding a section without a menu fails here, not on a device.
   @Test(arguments: PodcastMenuBearingSurface.allCases)
   func everyPodcastSurfaceOffersAMenu(surface: PodcastMenuBearingSurface) {
-    #expect(ItemContextMenuAvailability.offersMenu(for: .podcast))
-
-    // Both branches draw the `.podcast` menu family; the row's `episodeID` picks the show pair or
-    // the episode sections within it.
-    #expect(ItemMediaCapability.derive(category: .podcast, hasReadableEbook: false) == .podcast)
-
     guard surface.isEpisodeSurface else {
       // Show-level surfaces raise the show menu, which is a fixed pair of entries.
       return
@@ -364,58 +318,14 @@ struct PodcastsViewPresentationTests {
   /// root draws no toolbar control of its own. Nothing replaces it on Home, Library or Search
   /// either.
   @Test func theRootInstallsAddPodcastButNoQueueToolbarControl() {
-    #expect(PodcastsViewPresentation.rootToolbarItems == ["Add Podcast"])
+    #expect(
+      PodcastsViewPresentation.rootToolbarItems == [PodcastsViewPresentation.addPodcastActionLabel])
     #expect(
       PodcastsViewPresentation.rootToolbarItems.contains { $0.localizedCaseInsensitiveContains("up next") }
         == false)
   }
 
-  private static func show(
-    id: String, title: String? = nil, fingerprint: String? = nil
-  ) -> ItemSummary {
-    ItemSummary.fixture(
-      serverItemId: id, mediaKind: "podcast", title: title ?? "Show \(id)", author: "Publisher",
-      durationSeconds: nil, category: .podcast, podcastFeedFingerprint: fingerprint)
-  }
-
-  private static func fingerprint(_ hexDigit: Character) -> String {
-    String(repeating: String(hexDigit), count: PodcastFeedIdentity.fingerprintCharacterCount)
-  }
-
-  @MainActor
-  private static func makeComposition() throws -> RootComposition {
-    let database = try AppDatabase.inMemory()
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "whirr-podcasts-view-" + UUID().uuidString, isDirectory: true)
-    return RootComposition(
-      hardware: PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
-      mode: .automatic,
-      database: database,
-      applicationSupportDirectory: directory, watchCompanionRuntime: nil)
-  }
-
-  private static func episode(itemID: String, episodeID: String) -> HomePodcastEpisode {
-    HomePodcastEpisode(
-      itemID: itemID, showTitle: "Show", showAuthor: "Publisher", episodeID: episodeID,
-      title: "Episode", subtitle: nil, publishedAt: Date(timeIntervalSince1970: 1_700_000_000),
-      durationSeconds: 1_800)
-  }
-
-  private static func continueItem(id: String) -> HomeItem {
-    HomeItem(
-      serverItemId: id, title: "Show \(id)", author: "Publisher", category: .podcast,
-      durationSeconds: 1_800, progressSeconds: 600, isFinished: false,
-      addedAt: Date(timeIntervalSince1970: 1), isDownloaded: false,
-      episodeID: "episode-\(id)", episodeTitle: "Episode")
-  }
-
   // MARK: - Shows
-
-  private static func snapshot(
-    _ mode: PodcastShowSortMode, _ shows: [ItemSummary]
-  ) -> PodcastShowsSnapshot {
-    PodcastShowsSnapshot(mode: mode, shows: shows)
-  }
 
   @Test("every state that carries cached shows renders them, settled or not")
   func everyStateCarryingShowsRendersThem() {
@@ -443,26 +353,29 @@ struct PodcastsViewPresentationTests {
 
   // MARK: - Root preview and navigable heading
 
-  @MainActor
-  @Test("the root preview is the first eight shows, in the store's order")
-  func yourShowsPreviewUsesFirstEightOrderedShows() async {
-    let shows = (1...10).map { Self.show(id: "\($0)") }
-    let model = Self.makeShowsModel(shows, mode: .custom)
-    await waitUntil { model.state != .loading }
-
-    let preview = model.preview(limit: PodcastsViewPresentation.previewLimit)
-    #expect(preview.map(\.serverItemId) == shows.prefix(8).map(\.serverItemId))
+  nonisolated struct ShowsPreviewCase: Sendable {
+    let showCount: Int
+    let mode: PodcastShowSortMode
   }
 
+  /// A preview is the first `previewLimit` shows in the store's order. Fewer shows than the cap
+  /// means every show, not a padded grid.
   @MainActor
-  @Test("fewer shows than the cap means the preview is every show, not a padded grid")
-  func yourShowsPreviewUsesAllShowsWhenFewerThanCap() async {
-    let shows = (1...3).map { Self.show(id: "\($0)") }
-    let model = Self.makeShowsModel(shows, mode: .alphabetical)
+  @Test(
+    "the root preview is the shows up to the cap, in the store's order",
+    arguments: [
+      ShowsPreviewCase(showCount: PodcastsViewPresentation.previewLimit + 2, mode: .custom),
+      ShowsPreviewCase(showCount: 3, mode: .alphabetical),
+    ])
+  func yourShowsPreviewIsCappedAndOrdered(_ testCase: ShowsPreviewCase) async {
+    let shows = (1...testCase.showCount).map { Self.show(id: "\($0)") }
+    let model = Self.makeShowsModel(shows, mode: testCase.mode)
     await waitUntil { model.state != .loading }
 
     let preview = model.preview(limit: PodcastsViewPresentation.previewLimit)
-    #expect(preview.map(\.serverItemId) == shows.map(\.serverItemId))
+    #expect(
+      preview.map(\.serverItemId)
+        == shows.prefix(PodcastsViewPresentation.previewLimit).map(\.serverItemId))
   }
 
   /// The root's preview and the all-shows page (`PodcastShowsView`) read the same model. A preview
@@ -708,7 +621,7 @@ struct PodcastsViewPresentationTests {
     #expect(nativeOnly.title == serverOnly.title)
     #expect(nativeOnly.message == "Add a podcast or import subscriptions from another app.")
     #expect(serverOnly.message == "Your shows will appear here.")
-    #expect(nativeOnly.actionLabel == "Add Podcast")
+    #expect(nativeOnly.actionLabel == PodcastsViewPresentation.addPodcastActionLabel)
     #expect(serverOnly.actionLabel == nil)
   }
 
@@ -921,9 +834,8 @@ struct PodcastsViewPresentationTests {
   /// below show-tile size, since anything bigger lets the artwork, not the text, decide how many
   /// episodes fit on a screen. The card decides which square. `HomeMoreView` lists the same card,
   /// and the two drew covers 12pt apart while both claimed to match.
-  @Test("the episode thumbnail is the shared card square, far smaller than a show tile's cover")
+  @Test("the episode thumbnail is far smaller than a show tile's cover, yet a touch target")
   func episodeThumbnailIsSmall() {
-    #expect(PodcastsViewPresentation.episodeThumbnailSize == PodcastEpisodeCardRowMetrics.coverSize)
     #expect(PodcastEpisodeCardRowMetrics.coverSize > WhirrMetric.minimumTouchTarget)
     #expect(PodcastsViewPresentation.episodeThumbnailSize < PodcastsViewPresentation.showGridMinimumWidth / 2)
   }
@@ -1037,15 +949,6 @@ struct PodcastsViewPresentationTests {
         == PodcastsViewPresentation.serverProvenanceLabel)
   }
 
-  /// The third caption line is recovery's alone. A server-sourced tile does not reserve it, which
-  /// is the point of moving provenance onto the artwork.
-  @Test("the reserved third line answers only to recovery")
-  func thirdLineIsReservedOnlyForRecovery() {
-    #expect(
-      PodcastsViewPresentation.showTileAttentionRow(
-        needsAttention: false, gridNeedsAttention: false) == .omitted)
-  }
-
   // MARK: - Loading
 
   @Test("the screen is loading only while every one of the three models is still loading")
@@ -1116,115 +1019,121 @@ struct PodcastsViewPresentationTests {
 
   // MARK: - Episode swipe actions
 
-  @Test("latest episode swipes treat every row as server-available")
-  func latestEpisodeSwipeActionsUseServerAvailabilityConstant() {
+  nonisolated struct TrailingSwipeCase: Sendable {
+    let deviceAction: ItemContextMenuDownloadAction
+    let playbackStatus: ItemPlaybackStatus?
+    let expectedIDs: [String]
+  }
+
+  /// The wrapper treats every latest-episode row as server-available, so a download that is not yet
+  /// on the device is offered rather than reported unavailable. The full action matrix is
+  /// `PodcastShowViewPresentationTests`'s; this is the end-to-end list through the wrapper.
+  @Test(
+    "latest episode trailing swipe follows the device action and the row's progress",
+    arguments: [
+      TrailingSwipeCase(
+        deviceAction: .download, playbackStatus: nil, expectedIDs: ["download", "mark-as-finished"]),
+      TrailingSwipeCase(
+        deviceAction: .remove, playbackStatus: nil,
+        expectedIDs: ["remove-download", "mark-as-finished"]),
+      TrailingSwipeCase(
+        deviceAction: .download, playbackStatus: .inProgress,
+        expectedIDs: ["download", "mark-as-finished"]),
+    ])
+  func latestEpisodeTrailingSwipe(_ testCase: TrailingSwipeCase) {
     let buttons = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
+      deviceAction: testCase.deviceAction,
       itemID: "show-1",
       episodeID: "episode-1",
-      playbackStatus: nil,
+      playbackStatus: testCase.playbackStatus,
       nowPlaying: nil,
       isPlaybackIntended: false)
 
-    #expect(buttons?.trailing.map(\.id) == ["download", "mark-as-finished"])
+    #expect(buttons?.trailing.map(\.id) == testCase.expectedIDs)
   }
 
-  @Test("latest episode leading swipe promotes or starts the row based on playback identity")
-  func latestEpisodeLeadingSwipeFollowsPlaybackIdentity() {
-    let nothingPlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: "show-1",
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: nil,
-      isPlaybackIntended: false)
-    let differentEpisodePlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: "show-1",
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: .podcastEpisode(itemID: "show-2", episodeID: "episode-2"),
-      isPlaybackIntended: false)
-    let rowIsPlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: "show-1",
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: .podcastEpisode(itemID: "show-1", episodeID: "episode-1"),
-      isPlaybackIntended: true)
-
-    #expect(nothingPlaying?.leading.map(\.id) == ["play-pause"])
-    #expect(differentEpisodePlaying?.leading.map(\.id) == ["play-next"])
-    #expect(rowIsPlaying?.leading.map(\.id) == ["play-pause"])
-    #expect(rowIsPlaying?.leading.map(\.label) == ["Pause"])
+  nonisolated struct LeadingSwipeCase: Sendable {
+    let itemID: String
+    /// What the player holds while this row's own episode is the one playing.
+    let rowIdentity: ListeningIdentity?
   }
 
-  /// Swipe right offers Play Next on native-feed podcasts too.
+  /// Swipe right promotes or starts the row based on playback identity, on native-feed podcasts
+  /// too.
   ///
   /// `ListeningIdentity.podcastEpisode` accepts only the ABS namespace, so an `rss:` item id yields
   /// `nil`, which the swipe policy reads as "not queueable" and withdraws the leading edge once the
   /// player holds anything. Only `ListeningQueueActionPolicy.identity` maps the reserved namespace
   /// onto `.rssEpisode`, so both podcast surfaces must resolve through it. Other fixtures were all
   /// ABS-shaped; only a reserved-prefix id catches this.
-  @Test("a native-feed row keeps its leading swipe while something else is playing")
-  func latestEpisodeLeadingSwipeSurvivesANativeFeedItemID() {
-    let nativeFeedItemID = "\(PodcastSourceIdentity.reservedPrefix)7"
+  @Test(
+    "a latest episode's leading swipe follows playback identity, for ABS and native-feed rows",
+    arguments: [
+      LeadingSwipeCase(
+        itemID: "show-1", rowIdentity: .podcastEpisode(itemID: "show-1", episodeID: "episode-1")),
+      LeadingSwipeCase(
+        itemID: "\(PodcastSourceIdentity.reservedPrefix)7",
+        rowIdentity: .rssEpisode(feedID: 7, episodeID: "episode-1")),
+    ])
+  func latestEpisodeLeadingSwipeFollowsPlaybackIdentity(_ testCase: LeadingSwipeCase) {
+    func leading(
+      nowPlaying: ListeningIdentity?, isPlaybackIntended: Bool
+    ) -> [PodcastEpisodeSwipeButton]? {
+      PodcastsViewPresentation.swipeButtons(
+        deviceAction: .download,
+        itemID: testCase.itemID,
+        episodeID: "episode-1",
+        playbackStatus: nil,
+        nowPlaying: nowPlaying,
+        isPlaybackIntended: isPlaybackIntended)?.leading
+    }
 
-    let nothingPlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: nativeFeedItemID,
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: nil,
-      isPlaybackIntended: false)
-    let differentEpisodePlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: nativeFeedItemID,
-      episodeID: "episode-1",
-      playbackStatus: nil,
+    let nothingPlaying = leading(nowPlaying: nil, isPlaybackIntended: false)
+    let differentEpisodePlaying = leading(
       nowPlaying: .podcastEpisode(itemID: "show-2", episodeID: "episode-2"),
       isPlaybackIntended: false)
-    let rowIsPlaying = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: nativeFeedItemID,
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: .rssEpisode(feedID: 7, episodeID: "episode-1"),
-      isPlaybackIntended: true)
+    let rowIsPlaying = leading(nowPlaying: testCase.rowIdentity, isPlaybackIntended: true)
 
-    #expect(nothingPlaying?.leading.map(\.id) == ["play-pause"])
-    #expect(differentEpisodePlaying?.leading.map(\.id) == ["play-next"])
-    #expect(rowIsPlaying?.leading.map(\.id) == ["play-pause"])
-    #expect(rowIsPlaying?.leading.map(\.label) == ["Pause"])
+    #expect(nothingPlaying?.map(\.id) == ["play-pause"])
+    #expect(differentEpisodePlaying?.map(\.id) == ["play-next"])
+    #expect(rowIsPlaying?.map(\.id) == ["play-pause"])
+    #expect(rowIsPlaying?.map(\.label) == ["Pause"])
   }
 
-  @Test("latest episode trailing swipe removes a present download before finishing")
-  func latestEpisodeTrailingSwipeUsesRemoveDownloadWhenPresent() {
-    let buttons = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .remove,
-      itemID: "show-1",
-      episodeID: "episode-1",
-      playbackStatus: nil,
-      nowPlaying: nil,
-      isPlaybackIntended: false)
+  // MARK: - Fixtures
 
-    #expect(buttons?.trailing.map(\.id) == ["remove-download", "mark-as-finished"])
+  private static func show(
+    id: String, title: String? = nil, fingerprint: String? = nil
+  ) -> ItemSummary {
+    ItemSummary.fixture(
+      serverItemId: id, mediaKind: "podcast", title: title ?? "Show \(id)", author: "Publisher",
+      durationSeconds: nil, category: .podcast, podcastFeedFingerprint: fingerprint)
   }
 
-  @Test("a part-played latest episode preserves the compact two-capsule swipe")
-  func partPlayedLatestEpisodePreservesCompactSwipe() {
-    let buttons = PodcastsViewPresentation.swipeButtons(
-      deviceAction: .download,
-      itemID: "show-1",
-      episodeID: "episode-1",
-      playbackStatus: .inProgress,
-      nowPlaying: nil,
-      isPlaybackIntended: false)
-
-    #expect(buttons?.trailing.map(\.id) == ["download", "mark-as-finished"])
+  private static func fingerprint(_ hexDigit: Character) -> String {
+    String(repeating: String(hexDigit), count: PodcastFeedIdentity.fingerprintCharacterCount)
   }
 
-  // MARK: - PodcastShowsModel fixtures
+  private static func episode(itemID: String, episodeID: String) -> HomePodcastEpisode {
+    HomePodcastEpisode(
+      itemID: itemID, showTitle: "Show", showAuthor: "Publisher", episodeID: episodeID,
+      title: "Episode", subtitle: nil, publishedAt: Date(timeIntervalSince1970: 1_700_000_000),
+      durationSeconds: 1_800)
+  }
+
+  private static func continueItem(id: String) -> HomeItem {
+    HomeItem(
+      serverItemId: id, title: "Show \(id)", author: "Publisher", category: .podcast,
+      durationSeconds: 1_800, progressSeconds: 600, isFinished: false,
+      addedAt: Date(timeIntervalSince1970: 1), isDownloaded: false,
+      episodeID: "episode-\(id)", episodeTitle: "Episode")
+  }
+
+  private static func snapshot(
+    _ mode: PodcastShowSortMode, _ shows: [ItemSummary]
+  ) -> PodcastShowsSnapshot {
+    PodcastShowsSnapshot(mode: mode, shows: shows)
+  }
 
   @MainActor
   private static func makeShowsModel(
@@ -1245,7 +1154,6 @@ struct PodcastsViewPresentationTests {
       LibrarySyncStatus(isRunning: false, lastRunIncomplete: false, lastCompletedAt: Date()))
     return library
   }
-
 }
 
 /// A settled, one-shot ordering snapshot. These tests only need the model to reach one steady

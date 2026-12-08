@@ -263,7 +263,8 @@ enum LibraryBrowsePresentation {
   static func rowAccessibilityLabel(
     item: ItemSummary, playbackStatus: ItemPlaybackStatus?
   ) -> String {
-    let mediaKind = HomeRowPresentation.badgeLabel(for: item.category)
+    let mediaKind = HomeRowPresentation.badgeLabel(
+      for: item.category, hasReadableEbook: item.hasReadableEbook)
     let rowPlaybackStatus = rowPlaybackStatus(playbackStatus: playbackStatus)
     return [item.title, subtitle(for: item), mediaKind, rowPlaybackStatus?.label]
       .compactMap { $0 }

@@ -264,11 +264,11 @@ public struct HomeCardView<Cover: View>: View {
       if HomeCardLayoutInvestigation.nativeTitleReservation {
         if let titleLineLimit {
           Text(title)
-            .font(WhirrTypeToken.headline.font)
+            .font(titleFont)
             .lineLimit(titleLineLimit, reservesSpace: true)
         } else {
           Text(title)
-            .font(WhirrTypeToken.headline.font)
+            .font(titleFont)
         }
       } else {
         sampledTitleArea
@@ -284,15 +284,19 @@ public struct HomeCardView<Cover: View>: View {
       // Type-aware height without hard-coding a line height. An unlimited title samples the
       // actual text, so the reservation follows what it wraps to.
       Text(titlePlaceholder)
-        .font(WhirrTypeToken.headline.font)
+        .font(titleFont)
         .hidden()
         .accessibilityHidden(true)
 
       Text(title)
-        .font(WhirrTypeToken.headline.font)
+        .font(titleFont)
         .lineLimit(titleLineLimit)
     }
   }
+
+  /// A step below `headline`, keeping its weight, so long titles fit more per line on a narrow
+  /// shelf card.
+  private var titleFont: Font { .subheadline.weight(.semibold) }
 
   private var titlePlaceholder: String {
     guard let titleLineLimit else { return title }

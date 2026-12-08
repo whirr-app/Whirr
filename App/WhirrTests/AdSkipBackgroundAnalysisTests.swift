@@ -54,14 +54,31 @@ struct AdSkipBackgroundAnalysisTests {
 
   // MARK: - Overnight pass order
 
-  @Test func theOvernightPassDeliversThenRefreshesThenAnalyses() async {
+  @Test func theOvernightPassDeliversThenRefreshesThenAnalysesThenTranscribes() async {
     let steps = StepRecorder()
     await AdSkipBackgroundAnalysis.runOvernightPass(
       deliver: { await steps.record("deliver") },
       refresh: { await steps.record("refresh") },
-      analyse: { await steps.record("analyse") })
+      analyse: { await steps.record("analyse") },
+      transcribe: { await steps.record("transcribe") })
 
-    #expect(await steps.steps == ["deliver", "refresh", "analyse"])
+    #expect(await steps.steps == ["deliver", "refresh", "analyse", "transcribe"])
+  }
+
+  @Test func aPassCancelledDuringAnalysisNeverTranscribes() async {
+    let steps = StepRecorder()
+    let pass = Task {
+      await AdSkipBackgroundAnalysis.runOvernightPass(
+        deliver: {}, refresh: {},
+        analyse: {
+          await steps.record("analyse")
+          withUnsafeCurrentTask { $0?.cancel() }
+        },
+        transcribe: { await steps.record("transcribe") })
+    }
+    await pass.value
+
+    #expect(await steps.steps == ["analyse"])
   }
 
   @Test func aCancelledOvernightPassStopsAfterTheStepInProgress() async {

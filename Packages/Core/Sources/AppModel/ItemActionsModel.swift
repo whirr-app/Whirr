@@ -351,6 +351,15 @@ public final class ItemActionsModel {
     }
   }
 
+  /// Resets only the ebook position of a title that also has audio. The listening position, and
+  /// any session playing it, are untouched: the server leg restores the audio half after its reset.
+  @discardableResult
+  public func resetReadingProgress(itemID: String) async -> ItemActionResult {
+    await performProgressIntent {
+      try await self.progressIntents.resetEbookProgress(itemID: itemID)
+    }
+  }
+
   @discardableResult
   public func markAsFinished(
     itemID: String, episodeID: String? = nil, duration: Double?

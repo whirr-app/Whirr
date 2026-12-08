@@ -54,12 +54,37 @@ extension PlaybackModel {
   /// launch does: the restored book is shown, but nothing is loaded until playback is asked for.
   /// True when `itemID` is the loaded book afterwards; a failed start leaves its own message.
   public func loadForLookBack(itemID: String) async -> Bool {
+    await loadRestoredAudiobook(itemID: itemID)
+  }
+
+  /// Loads a cold launch's restored book paused, for an action that needs the engine's playhead
+  /// and chapter map before the first Play (Look Back, an End of Chapter sleep timer). True when
+  /// `itemID` is the loaded book afterwards; any other item is refused and left as it is.
+  public func loadRestoredAudiobook(itemID: String) async -> Bool {
     if isLoaded(itemID: itemID, episodeID: nil) { return true }
     guard isRestoredAudiobook(itemID: itemID) else { return false }
     await start(
       itemID: itemID, episodeID: nil, fromStart: false, origin: .requested,
       forceFreshSession: false, expectedGeneration: playbackGeneration, playAfterStart: false)
     return isLoaded(itemID: itemID, episodeID: nil)
+  }
+
+  /// Loads any downloaded audiobook paused at its saved position, for Listen from here, which
+  /// needs the book's files to probe before it plays: the loaded
+  /// book is kept, a restored one loads as for Look Back, and anything else replaces what was
+  /// loaded, as tapping Play on it would. True when `itemID` is the loaded book with its
+  /// files afterwards; a streamed book has none, and a failed start leaves its own message.
+  public func loadPausedForPickUp(itemID: String) async -> Bool {
+    if isLoaded(itemID: itemID, episodeID: nil) == false {
+      if isRestoredAudiobook(itemID: itemID) {
+        _ = await loadRestoredAudiobook(itemID: itemID)
+      } else {
+        await start(
+          itemID: itemID, episodeID: nil, fromStart: false, origin: .requested,
+          forceFreshSession: false, expectedGeneration: playbackGeneration, playAfterStart: false)
+      }
+    }
+    return isLoaded(itemID: itemID, episodeID: nil) && loadedLookBack?.itemID == itemID
   }
 
   /// Pauses the loaded item; does nothing when playback is not intended. `togglePlayPause()` is
@@ -80,7 +105,19 @@ extension PlaybackModel {
   public func play(fromGlobalOffset offset: Double) {
     player.send(.seek(toGlobalOffset: offset))
     guard player.isPlaybackIntended == false else { return }
-    if resumeThroughFreshLocalSessionIfLatched() { return }
+    // After a sleep timer the play reopens the session, which loads at the saved position and
+    // would drop the seek above: the offset rides on that start instead.
+    if let pending = freshLocalSessionOnNextPlay,
+      isLoaded(itemID: pending.itemID, episodeID: pending.episodeID)
+    {
+      Task { [weak self] in
+        await self?.start(
+          itemID: pending.itemID, episodeID: pending.episodeID, fromStart: false,
+          origin: .requested, forceFreshSession: false, expectedGeneration: nil,
+          initialPosition: offset)
+      }
+      return
+    }
     player.send(.play)
   }
 }

@@ -183,6 +183,14 @@ import Testing
     #expect(unknown.deviceDownloadText == "Downloading…")
   }
 
+  @Test func aScheduledRetryReadsAsAutomaticOnTheShowRow() {
+    let status = ItemDownloadStatus.failed(category: .transport, retryScheduled: true)
+    let presentation = PodcastShowPresentation.episode(
+      Self.episode(status: status, isAvailableOnServer: true), surface: .show)
+    #expect(presentation.deviceDownloadText == "Download failed. It will retry automatically.")
+    #expect(presentation.primaryDeviceAction == .resumeDownload)
+  }
+
   @Test("show row episode presentation matches the summary presentation")
   func showRowEpisodePresentationMatchesSummaryPresentation() {
     let summary = PodcastEpisodeSummary(

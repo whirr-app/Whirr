@@ -173,6 +173,12 @@ public final class FakeListeningQueueStoring: ListeningQueueStoring, @unchecked 
     return state.value.rows.first { $0.isTombstone == false }
   }
 
+  /// Recorded as a peek, which is what an advance does with it.
+  public func peekLiveRows(limit: Int) async -> [ListeningQueueItem] {
+    recorder.record(.peekNextLive)
+    return Array(state.value.rows.filter { $0.isTombstone == false }.prefix(limit))
+  }
+
   /// Drops the title's whole-book or episode row and the chapter row `rowID` names; the book's
   /// other chapter rows stay, as in the real store.
   public func acknowledgeStarted(identity: ListeningIdentity, rowID: Int64?) async throws {

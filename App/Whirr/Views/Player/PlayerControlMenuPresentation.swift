@@ -1,4 +1,5 @@
 import AppModel
+import Foundation
 import Persistence
 import PlayerCore
 
@@ -64,14 +65,20 @@ nonisolated enum PlayerOverflowMenuPresentation {
     /// Continue Listening tap starts playback without visiting it, so the player needs its own
     /// route; History stays a direct entry too.
     case viewDetails
-    /// The episode's on-device transcript. Something to read, so
-    /// it joins View Details' group directly after it. Offered only for an episode the transcript
-    /// coordinator reports eligible: downloaded, of an English show.
+    /// The episode's on-device transcript, in the text section. Offered only for an episode the
+    /// transcript coordinator reports eligible: downloaded, of an English show.
     case transcript
-    /// Look Back: the minutes before the playhead of an audiobook as text, to find a lost place. Offered for every audiobook, after View Details; the
-    /// sheet explains when the book is not downloaded. Never beside Transcript, which is
-    /// episodes-only.
+    /// Look Back: the minutes before the playhead of an audiobook as text, to find a lost place.
+    /// Offered for every audiobook, last in the text section; the sheet explains when the book is
+    /// not downloaded. Never beside Transcript, which is episodes-only.
     case lookBack
+    /// Read from here: opens the book's ebook at the audio's place and pauses the audio
+    ///. Offered only when the audio is downloaded and the book has a
+    /// readable ebook; hidden, not explained, for a streamed book.
+    case readFromHere
+    /// Read Along: opens the reader following the playing audio. First in
+    /// the text section, offered under Read from here's conditions.
+    case readAlong
     /// Past listening sessions, which live on the item-detail History tab that a Continue
     /// Listening tap does not visit. In the menu, not the quick-action row: an occasional "where
     /// did I leave off", not a per-session control.
@@ -86,11 +93,14 @@ nonisolated enum PlayerOverflowMenuPresentation {
     case resetProgress
   }
 
-  /// Which family an action belongs to, and therefore where the menu's separators fall: a surface
-  /// to look at, the download this device holds, the progress the server records, and the removal,
-  /// which sits last as it does in every item menu.
+  /// Which family an action belongs to, and therefore where the menu's separators fall: the
+  /// item's text at the playhead, a surface about the item, the download this device holds, the
+  /// progress the server records, and the removal, which sits last as it does in every item menu.
+  /// The text entries are a section of their own because three of them sound alike and differ in
+  /// what they do to the audio; grouped and subtitled, they read as alternatives.
   enum Group: Sendable, Equatable {
     case bookmark
+    case text
     case surface
     case storage
     case progress
@@ -117,6 +127,8 @@ nonisolated enum PlayerOverflowMenuPresentation {
     includesAddBookmark: Bool = false,
     includesTranscript: Bool = false,
     includesLookBack: Bool = false,
+    includesReadFromHere: Bool = false,
+    includesReadAlong: Bool = false,
     playbackStatus: ItemPlaybackStatus?
   ) -> [Action] {
     let download: [Action] = downloadAction == .download ? [.download] : []
@@ -140,8 +152,10 @@ nonisolated enum PlayerOverflowMenuPresentation {
       case .removeFromContinueListening: nil
       }
     }
-    return (includesAddBookmark ? [.addBookmark] : []) + [.viewDetails]
+    let text: [Action] =
+      (includesReadAlong ? [.readAlong] : []) + (includesReadFromHere ? [.readFromHere] : [])
       + (includesTranscript ? [.transcript] : []) + (includesLookBack ? [.lookBack] : [])
+    return (includesAddBookmark ? [.addBookmark] : []) + text + [.viewDetails]
       + (includesHistory ? [.history] : [])
       + (supplementCount > 0 ? [.viewSupplement] : []) + download + progress + removal
   }
@@ -149,10 +163,23 @@ nonisolated enum PlayerOverflowMenuPresentation {
   static func group(_ action: Action) -> Group {
     switch action {
     case .addBookmark: return .bookmark
-    case .viewDetails, .transcript, .lookBack, .history, .viewSupplement: return .surface
+    case .transcript, .lookBack, .readFromHere, .readAlong: return .text
+    case .viewDetails, .history, .viewSupplement: return .surface
     case .download: return .storage
     case .markAsFinished, .resetProgress: return .progress
     case .deleteDownload, .deletingDownload: return .destructive
+    }
+  }
+
+  /// The line under a text entry's title, saying what it does to the audio, short enough for one
+  /// line of a phone-width menu (about 21 characters). The other entries name themselves plainly
+  /// enough; Transcript stands alone in an episode's text section.
+  static func subtitle(_ action: Action) -> String? {
+    switch action {
+    case .readAlong: "Highlight as it plays"
+    case .readFromHere: "Pause and read on"
+    case .lookBack: "Recent audio as text"
+    default: nil
     }
   }
 
@@ -259,20 +286,117 @@ nonisolated enum SleepTimerMenuPresentation {
   /// The item-boundary option a sleep-timer menu may offer: the episode boundary for a podcast,
   /// the chapter boundary for a book with a chapter map, and nothing unless the item on screen is
   /// the one actually loaded (a boundary timer on a retained item would end someone else's audio).
+  /// The one exception is a cold launch's restored book, shown before anything is loaded: its
+  /// stored chapters stand in, and choosing the row loads it paused before the timer is set.
   static func completion(
-    isLiveItem: Bool, episodeID: String?, liveItemHasChapters: Bool
+    isLiveItem: Bool, episodeID: String?, liveItemHasChapters: Bool,
+    restoredBookHasChapters: Bool = false
   ) -> Completion? {
-    guard isLiveItem else { return nil }
+    guard isLiveItem else {
+      return episodeID == nil && restoredBookHasChapters ? .chapter : nil
+    }
     if episodeID != nil { return .episode }
     return liveItemHasChapters ? .chapter : nil
   }
 
+  /// The boundary leads: it is the natural place to stop a book or episode, so it is the row a
+  /// sleepy thumb should meet first. The menu keeps this order (`.menuOrder(.fixed)`) rather than
+  /// letting the system flip it when it opens upward from the bottom of the player.
+  ///
+  /// More than one chapter is set in the Custom Timer sheet, not here: rows for two and three
+  /// chapters made the menu taller than the artwork for a choice rarely made.
   static func options(encodedPresets: String, completion: Completion?) -> [Option] {
-    var options = SleepTimerPresetConfiguration.decode(encodedPresets).minutes.map(Option.minutes)
-    if let completion {
-      options.append(.endOf(completion))
+    let presets = SleepTimerPresetConfiguration.decode(encodedPresets).minutes.map(Option.minutes)
+    guard let completion else { return presets }
+    return [.endOf(completion)] + presets
+  }
+
+  static func title(for option: Option) -> String {
+    switch option {
+    case .minutes(let minutes): "\(minutes) minutes"
+    case .endOf(let completion): completion.title
     }
-    return options
+  }
+
+  /// A duration row has no SF Symbol: it draws a clock face set to its own stop time instead
+  /// (`clockHands(at:calendar:)`), since one repeated clock says nothing its "Until" time does not.
+  static func symbol(for option: Option) -> String? {
+    switch option {
+    case .minutes: nil
+    case .endOf(.chapter): "bookmark"
+    case .endOf(.episode): "flag.checkered"
+    }
+  }
+
+  /// Clockwise angles from twelve o'clock for a duration row's clock face set to `date`.
+  struct ClockHands: Equatable {
+    var hourDegrees: Double
+    var minuteDegrees: Double
+  }
+
+  static func clockHands(at date: Date, calendar: Calendar = .current) -> ClockHands {
+    let parts = calendar.dateComponents([.hour, .minute], from: date)
+    let minute = Double(parts.minute ?? 0)
+    let hour = Double((parts.hour ?? 0) % 12)
+    return ClockHands(hourDegrees: hour * 30 + minute * 0.5, minuteDegrees: minute * 6)
+  }
+
+  /// What the menu's stop times are worked out from. Captured outside `body` on a once-a-minute
+  /// cadence, so the playhead never becomes a dependency of the native menu: an open menu that
+  /// rebuilt on every tick would visibly pulse its backdrop.
+  struct StopTimeSnapshot: Sendable, Equatable {
+    var now: Date
+    var boundary: Boundary? = nil
+  }
+
+  /// The item boundary as the menu describes it: the chapter's name (nil for an episode end) and
+  /// how long until it in listening time, which is what a wall clock will see.
+  struct Boundary: Sendable, Equatable {
+    var title: String?
+    var listeningSecondsLeft: Double
+  }
+
+  static func boundary(
+    completion: Completion?, position: Double, rate: Double, chapter: PlaybackChapter?,
+    itemEnd: Double?
+  ) -> Boundary? {
+    guard let completion, rate.isFinite, rate > 0, position.isFinite else { return nil }
+    let end: Double?
+    let title: String?
+    switch completion {
+    case .chapter:
+      end = chapter?.end ?? itemEnd
+      title = chapter?.title
+    case .episode:
+      end = itemEnd
+      title = nil
+    }
+    guard let end, end.isFinite else { return nil }
+    return Boundary(title: title, listeningSecondsLeft: max(0, end - position) / rate)
+  }
+
+  /// The chapter an End of Chapter timer set at `position` stops at the end of: the one playing,
+  /// or the next when the one playing has under a minute left (`PlaybackChapterMap`).
+  static func stoppingChapter(in chapters: PlaybackChapterMap, at position: Double) -> PlaybackChapter? {
+    guard let end = chapters.sleepBoundary(chapters: 1, from: position) else { return nil }
+    return chapters.chapters.last { $0.end == end }
+  }
+
+  /// The clock time a row's timer would stop at if picked now, or nil when it cannot be known.
+  static func stopDate(for option: Option, snapshot: StopTimeSnapshot) -> Date? {
+    switch option {
+    case .minutes(let minutes):
+      return snapshot.now.addingTimeInterval(Double(minutes * 60))
+    case .endOf:
+      return snapshot.boundary.map { snapshot.now.addingTimeInterval($0.listeningSecondsLeft) }
+    }
+  }
+
+  static let extensionSeconds: Double = ExtendSleepTimerIntent.extensionSeconds
+
+  static func offersExtension(for mode: PlayerQuickActionsSleepTimerMode) -> Bool {
+    if case .countdown = mode { return true }
+    return false
   }
 
   static func activeLabel(
@@ -311,6 +435,9 @@ nonisolated enum SleepTimerMenuPresentation {
       // The end-of-boundary row is only in the menu when a completion is offered; without one
       // there is no row to mark even though a boundary timer is running.
       return completion.map { Option.endOf($0).id }
+    case .afterChapters:
+      // Set from the Custom Timer sheet or Siri; the menu has no row for it.
+      return nil
     case .countdown(let configuredSeconds):
       guard let configuredSeconds, configuredSeconds.isFinite, configuredSeconds > 0 else {
         return nil

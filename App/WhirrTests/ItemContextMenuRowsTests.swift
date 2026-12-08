@@ -21,12 +21,13 @@ struct ItemContextMenuRowsTests {
     sending: Set<String> = [],
     creator: String? = "Books by Ursula K. Le Guin",
     narrator: String? = "Narrated by Ann Narrator",
-    usesEbookProgress: Bool = false
+    usesEbookProgress: Bool = false,
+    splitsProgressReset: Bool = false
   ) -> Context {
     Context(
       isEpisode: false, playback: play, downloadFormats: formats, delivery: delivery,
       sendingDeviceNames: sending, creatorLabel: creator, narratorLabel: narrator,
-      usesEbookProgress: usesEbookProgress)
+      usesEbookProgress: usesEbookProgress, splitsProgressReset: splitsProgressReset)
   }
 
   /// The rows a person can choose: a submenu's parent opens it and dispatches nothing.
@@ -54,7 +55,7 @@ struct ItemContextMenuRowsTests {
       playbackStatus: .inProgress, canSendToEreader: true)
     let context = Self.bookContext(
       formats: ItemMediaCapability.audioAndEbook.downloadFormats,
-      delivery: .single(EbookDeliveryDevice(name: "Kindle")))
+      delivery: .single(EbookDeliveryDevice(name: "Kindle")), splitsProgressReset: true)
     let rows = Presentation.menuSections(
       BookMenuPresentation.actionSections(state, surface: .browse), context: context)
 
@@ -76,7 +77,9 @@ struct ItemContextMenuRowsTests {
         == [nil, nil, MediaActionCopy.addToUpNext.compactTitle])
     #expect(
       rows[4].first?.children.map(\.label)
-        == ["Mark as Finished", "Reset Progress", "Remove from Continue Listening"])
+        == [
+          "Mark as Finished", "Reset Listening", "Reset Reading", "Remove from Continue Listening",
+        ])
     // Every row and every submenu choice dispatches to something.
     for id in Self.leafIDs(rows.flatMap { $0 }) {
       #expect(ItemMenuSelection(id: id) != nil, "\(id) dispatches to nothing")

@@ -29,6 +29,9 @@ public struct AppDependencies: Sendable {
   /// `ItemDownloadModel`'s per-item detailed status observation. Runtime-only: `platform`
   /// supplies the no-op for the setup and removal graphs; a fake graph names its own.
   public let downloadReading: any DownloadReading
+  /// `DownloadActivityModel`'s in-flight projection, for the shell indicator and the Downloading
+  /// section. Runtime-only: the parameter default is the no-op.
+  public let downloadActivityReading: any DownloadActivityReading
   /// `StorageModel`'s purgeable-bytes observation. Runtime-only: `platform` supplies the no-op.
   public let storageReading: any StorageReading
   /// Device-owned RSS download groups for the Downloads screen. Kept separate from account-owned
@@ -74,6 +77,9 @@ public struct AppDependencies: Sendable {
   /// `HomeModel`'s three-section read boundary onto `Persistence`'s `HomeReading`. Runtime-only:
   /// `platform` supplies `NoOpHomeReading()`.
   public let homeReading: any HomeReading
+  /// The Up Next sheet's Next in Series suggestion. Runtime-only: `platform` supplies
+  /// `NoOpSeriesSuccessorReading()`.
+  public let seriesSuccessorReading: any SeriesSuccessorReading
   public let nativeLatestPodcastEpisodesReading: any NativeLatestPodcastEpisodesReading
   public let nativeContinueListeningReading: any NativeContinueListeningReading
   public let podcastReading: any PodcastReading
@@ -201,6 +207,8 @@ public struct AppDependencies: Sendable {
   public let requestReachabilityProbe: @Sendable () -> Void
   /// Device-owned ordering for native shows, distinct from ABS account ordering.
   public let nativePodcastShowOrdering: any NativePodcastShowOrdering
+  /// Sleep rewind's trace store, Health reader and setting. `inert` records and reads nothing.
+  public let sleepRewind: SleepRewindDependencies
 
   public init(
     account: any AccountLifecycle,
@@ -230,6 +238,7 @@ public struct AppDependencies: Sendable {
     listeningStatsAccess: any ListeningStatsProviding,
     audioBookmarkIntents: any AudioBookmarkIntents,
     homeReading: any HomeReading,
+    seriesSuccessorReading: any SeriesSuccessorReading = NoOpSeriesSuccessorReading(),
     nativeLatestPodcastEpisodesReading: any NativeLatestPodcastEpisodesReading,
     nativeContinueListeningReading: any NativeContinueListeningReading,
     playbackBookmarkStoring: any PlaybackBookmarkStoring,
@@ -285,7 +294,9 @@ public struct AppDependencies: Sendable {
     nativeFeedFollowing: any NativeFeedFollowing,
     nativeFeedManaging: any NativeFeedManaging,
     nativeSubscriptionOPMLExporter: any NativeSubscriptionOPMLExporting,
-    nativePodcastShowOrdering: any NativePodcastShowOrdering
+    nativePodcastShowOrdering: any NativePodcastShowOrdering,
+    downloadActivityReading: any DownloadActivityReading = NoOpDownloadActivityReading(),
+    sleepRewind: SleepRewindDependencies = .inert
   ) {
     self.account = account
     self.sync = sync
@@ -301,6 +312,7 @@ public struct AppDependencies: Sendable {
     self.isRemovalPendingSynchronously = isRemovalPendingSynchronously
     self.requestReachabilityProbe = requestReachabilityProbe
     self.downloadReading = downloadReading
+    self.downloadActivityReading = downloadActivityReading
     self.storageReading = storageReading
     self.rssDownloadsReading = rssDownloadsReading
     self.deviceStorageCapacityReading = deviceStorageCapacityReading
@@ -314,6 +326,7 @@ public struct AppDependencies: Sendable {
     self.listeningStatsAccess = listeningStatsAccess
     self.audioBookmarkIntents = audioBookmarkIntents
     self.homeReading = homeReading
+    self.seriesSuccessorReading = seriesSuccessorReading
     self.nativeLatestPodcastEpisodesReading = nativeLatestPodcastEpisodesReading
     self.nativeContinueListeningReading = nativeContinueListeningReading
     self.playbackBookmarkStoring = playbackBookmarkStoring
@@ -370,6 +383,7 @@ public struct AppDependencies: Sendable {
     self.nativeFeedManaging = nativeFeedManaging
     self.nativeSubscriptionOPMLExporter = nativeSubscriptionOPMLExporter
     self.nativePodcastShowOrdering = nativePodcastShowOrdering
+    self.sleepRewind = sleepRewind
   }
 
   /// The inert baseline the setup and removal graphs build from.

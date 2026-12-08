@@ -89,10 +89,16 @@ why = """\
 action came to read "Delete Download" in one menu and "Remove Download" in the next. Generic words \
 (Play, Pause, Download, Remove, Transcript) are left out because they are legitimate copy in too \
 many unrelated places for a text scan to tell apart. The Watch app does not link AppModel and \
-spells its own titles, so it is not scanned here (the retired-wording rule below does cover it)."""
+spells its own titles, so it is not scanned here (the retired-wording rule below does cover it). \
+The Siri intent files are allowed: App Intents reads an intent's `title` and an App Shortcut's \
+`shortTitle` at build time, so each must be a literal and spell the MediaActionCopy wording out."""
 files = ["App/Whirr/**/*.swift", "Packages/Core/Sources/AppModel/**/*.swift"]
 forbid = '"(?:Play Next|Add to Up Next|Save for Later|Remove from Saved|View Details|View Episodes|Listening History|Add Bookmark|Remove Download|Remove Downloads|Removing Download…|Send to Watch|Remove from Watch|Mark as Finished|Reset Progress|Save to Server|Remove from Server)"'
-allow = ["Packages/Core/Sources/AppModel/MediaActionCopy.swift"]
+allow = [
+  "Packages/Core/Sources/AppModel/MediaActionCopy.swift",
+  "App/Whirr/Playback/SiriPlaybackIntents.swift",
+  "App/Whirr/Playback/SiriPlaybackActions.swift",
+]
 example = 'Button("Play Next") { play() }'
 ok = ['Button(MediaActionCopy.playNext) { play() }']
 
@@ -115,8 +121,8 @@ Every full-width item row swipes: a wide row reads as swipeable, so one that doe
 broken (Home's drill-downs, Search and Library once answered only a long press). A list of item \
 cards (`WideCompactCard(item:`) is allowed only in the files below, each of which gives its rows a \
 swipe: Home More and Saved for Later through the shared item swipe vocabulary, Downloads and the RSS \
-downloads list through the confirmed-delete swipe. A new list of item cards joins this list once it \
-swipes."""
+downloads list through the confirmed-delete swipe, and Downloads' in-progress rows through their \
+cancel swipe. A new list of item cards joins this list once it swipes."""
 files = ["App/Whirr/**/*.swift"]
 forbid = 'WideCompactCard\(\s*item:'
 allow = [
@@ -124,6 +130,7 @@ allow = [
   "App/Whirr/**/SavedForLaterView.swift",
   "App/Whirr/**/DownloadsView+List.swift",
   "App/Whirr/**/RSSDownloadsView.swift",
+  "App/Whirr/**/DownloadingItemRow.swift",
 ]
 example = 'WideCompactCard(item: summary, onPlay: play)'
 

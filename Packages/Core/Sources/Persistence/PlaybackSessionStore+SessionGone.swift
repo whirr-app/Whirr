@@ -41,16 +41,21 @@ extension PlaybackSessionStore {
       // Preserve the last known position/finished-state through the ordinary one-shot path
       // (`OutboxDrainer`'s `progress`-kind sender never encodes an `id`, per rule 11). A dedicated
       // coalescing key stops this write merging into, and being superseded by, an unrelated
-      // pending progress mutation for the same item.
-      _ = try OutboxStore.enqueueProgress(
-        db,
-        accountId: session.accountId,
-        entityKey: itemRecord.serverItemId,
-        podcastEpisodeId: session.podcastEpisodeId,
-        coalescingKey: "session-gone:\(session.clientSessionId)",
-        localSequence: session.lastLocalSequence,
-        payload: OutboxProgressPayload(
-          currentTime: lastPosition, isFinished: isFinished, accumulatedDeltaSeconds: 0))
+      // pending progress mutation for the same item. A session that was only opened has nothing
+      // to preserve, and a write would re-stamp the server row (PSW.9). An unfinished row omits
+      // the flag, since `isFinished: false` zeroes the server position (PSW.7).
+      if Self.hadActivity(session) {
+        _ = try OutboxStore.enqueueProgress(
+          db,
+          accountId: session.accountId,
+          entityKey: itemRecord.serverItemId,
+          podcastEpisodeId: session.podcastEpisodeId,
+          coalescingKey: "\(OutboxStore.sessionGoneCoalescingKeyPrefix)\(session.clientSessionId)",
+          localSequence: session.lastLocalSequence,
+          payload: OutboxProgressPayload(
+            currentTime: lastPosition, isFinished: isFinished ? true : nil, accumulatedDeltaSeconds: 0,
+            reachedAt: session.lastActivityAt))
+      }
 
       session.state = .gone
       session.listenedDeltaSeconds = 0
@@ -61,6 +66,13 @@ extension PlaybackSessionStore {
       return PlaybackSessionGoneOutcome(
         accountId: session.accountId, itemServerId: itemRecord.serverItemId, episodeServerId: episodeServerId)
     }
+  }
+
+  /// Whether a session did anything worth preserving. `lastActivityAt` is `nil` on a session from
+  /// before it existed (v113), so listening seconds also count.
+  static func hadActivity(_ session: PlaybackSessionRecord) -> Bool {
+    session.lastActivityAt != nil || session.listenedDeltaSeconds > 0
+      || session.acknowledgedListenedSeconds > 0
   }
 
 }

@@ -157,6 +157,25 @@ import Testing
     #expect(renderer.openRequests.first?.initialLocation == .totalProgression(0.63))
   }
 
+  @Test("a server location opens there and restores through the renderer's CFI path")
+  func serverLocationSavedTargetOpensAndRestoresThere() async throws {
+    let cfi = "epubcfi(/6/8!/4/10)"
+    let progress = TestReaderProgressAccess(
+      restoreTarget: .serverLocation(cfi: cfi, totalProgression: 0.3))
+    let stateReading = TestReaderStateReading()
+    let renderer = FakeEPUBRendering()
+    let model = makeModel(stateReading: stateReading, progress: progress, renderer: renderer)
+
+    await open(model, stateReading: stateReading)
+
+    #expect(
+      renderer.openRequests.first?.initialLocation
+        == .serverLocation(cfi: cfi, totalProgression: 0.3))
+    #expect(
+      renderer.goToServerLocations
+        == [FakeEPUBRendering.ServerLocationRestore(cfi: cfi, totalProgression: 0.3)])
+  }
+
   @Test("an explicit contents target outranks the saved target in the open request")
   func explicitContentsTargetOutranksSavedTargetInOpenRequest() async throws {
     let saved = position(total: 0.1, href: "chapter-1")

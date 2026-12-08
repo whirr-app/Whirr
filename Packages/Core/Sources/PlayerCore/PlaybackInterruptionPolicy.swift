@@ -59,4 +59,11 @@ public struct PlaybackInterruptionPolicy: Sendable, Equatable {
   public mutating func userDidPause() {
     shouldResumeOnEnd = false
   }
+
+  /// Call when the output the listener was hearing disappears (headphones unplugged, Bluetooth or
+  /// CarPlay gone). The system can still end an interruption with `shouldResume`, which would now
+  /// resume out of the phone speaker. Only affects the interruption in progress.
+  public mutating func outputRouteWasLost() {
+    shouldResumeOnEnd = false
+  }
 }

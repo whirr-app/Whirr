@@ -14,6 +14,7 @@ nonisolated enum SmartListRowCopy {
 nonisolated enum SmartListsPresentation {
   static let sectionTitle = "Smart Lists"
   static let sectionHint = "Shows all smart lists"
+  static let loadingMoreLabel = "Loading more episodes"
   static let manageTitle = "Smart Lists"
   static let newTitle = "New Smart List"
   static let newHint = "Start a new list, or start from a template"
@@ -37,6 +38,12 @@ nonisolated enum SmartListsPresentation {
   static let editTitleShort = "Edit"
   static let rowHint = "Opens the list"
   static let hiddenNotice = "Episode hidden from this list"
+  static let episodeActionsLabel = "Episode Actions"
+
+  /// The undo banner after a hide, one episode or a batch.
+  static func hiddenNotice(count: Int) -> String {
+    count <= 1 ? hiddenNotice : "\(count) episodes hidden from this list"
+  }
   static let undoHidden = "Undo"
   static let updatingShows = "Updating shows…"
   static let emptyList = "Nothing matches this list right now."
@@ -68,10 +75,27 @@ nonisolated enum SmartListsPresentation {
   }
 
   static let editRulesHint = "Edits the list's rules"
+  static let listActionsLabel = "List Actions"
+  static let sortMenuTitle = "Sort by"
+  static let editRulesTitle = "Edit Rules"
+  static let sortChangeConfirmationTitle = "Change the order?"
+  static let sortChangeConfirmationAction = "Change Order"
 
-  static func matchCountText(_ count: Int?) -> String? {
+  /// A new order changes which episodes an auto-downloading list keeps.
+  static func sortChangeConfirmationMessage(keptCount: Int) -> String {
+    "This list keeps its first \(keptCount) episodes downloaded, so some downloads will be replaced."
+  }
+
+  static func matchCountText(_ count: Int?, isSearching: Bool = false) -> String? {
     guard let count else { return nil }
+    if isSearching { return count == 1 ? "1 match" : "\(count) matches" }
     return count == 1 ? "1 episode" : "\(count) episodes"
+  }
+
+  /// The empty list, or a search that found nothing in it.
+  static func emptyListText(query: String, isSearching: Bool) -> String {
+    guard isSearching else { return emptyList }
+    return "No episodes match \u{201C}\(query.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}"
   }
 
   /// One spoken element for the row's name and its line of detail.

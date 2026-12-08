@@ -227,6 +227,7 @@ measured 2.2-2.8:1."""
 files = [
   "App/Whirr/**/ExpandedPlayerLayoutView.swift",
   "App/Whirr/**/ListeningQueueSheet.swift",
+  "App/Whirr/**/ListeningQueueSheet+*.swift",
   "Packages/Core/Sources/DesignSystem/Components/ListeningQueueRowView.swift",
 ]
 forbid = '\.foregroundStyle\(\.secondary\)|WhirrColorToken\.textSecondary'
@@ -266,3 +267,27 @@ first. A scheme set on a surface is one the host cannot correct."""
 files = ["App/Whirr/Views/Player/**/*.swift"]
 forbid = 'preferredColorScheme'
 example = 'content.preferredColorScheme(.dark)'
+
+[[rule]]
+id = "thumbnail-covers-request-the-one-thumbnail-size"
+why = """\
+Every thumbnail surface requests `WhirrMetric.thumbnailCoverSize`: the cover byte cache is keyed \
+by URL width, so a cover requested at the 44-point hit-target size is a second cached file per \
+item that the bulk pass never warms. A surface that \
+draws smaller still requests the thumbnail size."""
+files = ["App/Whirr/**/*.swift"]
+forbid = 'displaySize:\s*(?:Double\()?WhirrMetric\.minimumTouchTarget'
+example = 'CoverImageView(itemID: id, title: t, displaySize: WhirrMetric.minimumTouchTarget)'
+ok = ['CoverImageView(itemID: id, title: t, displaySize: WhirrMetric.thumbnailCoverSize)']
+
+[[rule]]
+id = "thumbnail-cover-sizes-derive-from-the-token"
+why = """\
+A thumbnail-sized cover constant written as a literal drifts from the one cached thumbnail width \
+the next time either changes. Derive it from `WhirrMetric.thumbnailCoverSize` \
+."""
+files = ["App/Whirr/**/*.swift", "Packages/Core/Sources/DesignSystem/**/*.swift"]
+exclude = ["Packages/Core/Sources/DesignSystem/Tokens/WhirrSpacing.swift"]
+forbid = '(?:coverSize|CoverSize|rowSize|ThumbnailSize)\s*:\s*CGFloat\s*(?:=\s*|\{\s*)(?:44|48|56)\b'
+example = ['static let coverSize: CGFloat = 56', 'static var itemCoverSize: CGFloat { 56 }']
+ok = ['static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize', 'static let coverSize: CGFloat = 72']

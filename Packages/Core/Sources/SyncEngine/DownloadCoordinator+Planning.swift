@@ -43,6 +43,12 @@ extension DownloadCoordinator {
   /// empty catalog or nonzero `invalidEntryCount`. Whole-show podcast requests are rejected:
   /// podcasts plan per episode via `requestEpisodeDownload`.
   public func requestDownload(itemID: String) async throws {
+    try await planAudioDownload(itemID: itemID, source: nil)
+  }
+
+  /// `requestDownload` for an automatic requester, which stamps `source` on the rows it creates
+  /// (`SourcedDownloadRequests`).
+  func planAudioDownload(itemID: String, source: DownloadRequestSource?) async throws {
     guard isRemovingAccount == false else {
       throw DownloadPlanningError.accountRemovalInProgress
     }
@@ -93,6 +99,7 @@ extension DownloadCoordinator {
       podcastEpisodeId: nil,
       origin: .manual,
       mediaKind: .audio,
+      requestSource: source,
       requests: catalog.files.sorted(by: { $0.index < $1.index }).map { file in
         DownloadEnqueueRequest(
           serverFileIno: file.ino,
@@ -233,6 +240,11 @@ extension DownloadCoordinator {
   /// the item neither suppresses nor is changed by it. The ordinary scheduler applies the
   /// two-transfer and cellular policy.
   public func requestEbookDownload(itemID: String) async throws {
+    try await planEbookDownload(itemID: itemID, source: nil)
+  }
+
+  /// `requestEbookDownload` for an automatic requester (`SourcedDownloadRequests`).
+  func planEbookDownload(itemID: String, source: DownloadRequestSource?) async throws {
     guard isRemovingAccount == false else {
       throw DownloadPlanningError.accountRemovalInProgress
     }
@@ -292,6 +304,7 @@ extension DownloadCoordinator {
       podcastEpisodeId: nil,
       origin: .manual,
       mediaKind: .ebook,
+      requestSource: source,
       requests: [
         DownloadEnqueueRequest(
           serverFileIno: ebookFile.ino,
@@ -308,7 +321,15 @@ extension DownloadCoordinator {
   /// this actor's internal `requestAutomaticEpisodeDownload` may request `.automatic`, never
   /// anything reachable from AppModel or the UI.
   public func requestEpisodeDownload(itemID: String, episodeID: String) async throws {
-    try await planEpisodeDownload(itemID: itemID, episodeID: episodeID, origin: .manual)
+    try await planEpisodeDownload(itemID: itemID, episodeID: episodeID, origin: .manual, source: nil)
+  }
+
+  /// `requestEpisodeDownload` for an automatic requester (`SourcedDownloadRequests`). Still
+  /// `.manual`: the source labels the row, it does not put it in the reaper's reach.
+  func planEpisodeDownload(
+    itemID: String, episodeID: String, source: DownloadRequestSource
+  ) async throws {
+    try await planEpisodeDownload(itemID: itemID, episodeID: episodeID, origin: .manual, source: source)
   }
 
   /// The automatic-download pass's sole entry point into episode planning
@@ -316,11 +337,12 @@ extension DownloadCoordinator {
   /// (cached audio identity only, idempotent, not part of `DownloadIntents` so unreachable from
   /// AppModel or the UI); only the origin stamped on a new row differs.
   public func requestAutomaticEpisodeDownload(itemID: String, episodeID: String) async throws {
-    try await planEpisodeDownload(itemID: itemID, episodeID: episodeID, origin: .automatic)
+    try await planEpisodeDownload(itemID: itemID, episodeID: episodeID, origin: .automatic, source: nil)
   }
 
   private func planRSSEpisodeDownload(
-    itemID: String, feedId: Int64, episodeID: String, origin: DownloadOrigin
+    itemID: String, feedId: Int64, episodeID: String, origin: DownloadOrigin,
+    source: DownloadRequestSource?
   ) async throws {
     guard isRemovingAccount == false else { throw DownloadPlanningError.accountRemovalInProgress }
     guard (try? await accountDAO.fetchAsync()) != nil else { throw DownloadPlanningError.notAuthenticated }
@@ -336,7 +358,8 @@ extension DownloadCoordinator {
       }
       return
     }
-    _ = try await rssDownloadStore.claimOrCreateAsync(episodeId: episode.id!, origin: origin)
+    _ = try await rssDownloadStore.claimOrCreateAsync(
+      episodeId: episode.id!, origin: origin, requestSource: source)
     await schedule()
   }
 
@@ -346,13 +369,13 @@ extension DownloadCoordinator {
   /// it to `.manual`, taking it out of the automatic-download reaper's reach. Nothing else changes
   /// an existing row's origin.
   private func planEpisodeDownload(
-    itemID: String, episodeID: String, origin: DownloadOrigin
+    itemID: String, episodeID: String, origin: DownloadOrigin, source: DownloadRequestSource?
   ) async throws {
     // Source dispatch belongs here, but the authenticated transfer paths remain separate:
     // RSS uses its feed store and ABS uses the account-owned download store.
     if let feedId = PodcastSourceIdentity(itemId: itemID)?.rssFeedId {
       try await planRSSEpisodeDownload(
-        itemID: itemID, feedId: feedId, episodeID: episodeID, origin: origin)
+        itemID: itemID, feedId: feedId, episodeID: episodeID, origin: origin, source: source)
       return
     }
     guard isRemovingAccount == false else {
@@ -401,6 +424,7 @@ extension DownloadCoordinator {
         podcastEpisodeId: episodeRowId,
         origin: origin,
         mediaKind: .audio,
+        requestSource: source,
         requests: [
           DownloadEnqueueRequest(
             serverFileIno: ino,
@@ -434,6 +458,7 @@ extension DownloadCoordinator {
     podcastEpisodeId: Int64?,
     origin: DownloadOrigin,
     mediaKind: DownloadMediaKind,
+    requestSource: DownloadRequestSource? = nil,
     requests: [DownloadEnqueueRequest],
     scheduleAfterEnqueue: Bool = true
   ) async throws {
@@ -456,7 +481,8 @@ extension DownloadCoordinator {
         expectedMimeType: request.expectedMimeType,
         fileDurationSeconds: request.fileDurationSeconds,
         origin: origin,
-        mediaKind: mediaKind)
+        mediaKind: mediaKind,
+        requestSource: requestSource)
     }
     if scheduleAfterEnqueue {
       await schedule()

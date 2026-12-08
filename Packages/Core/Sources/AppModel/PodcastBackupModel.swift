@@ -16,10 +16,12 @@ public struct PodcastBackupExport: Sendable, Equatable {
   public let learnedAdCount: Int
   /// Smart lists in the file.
   public let smartListCount: Int
+  /// Calendar days of native podcast listening in the file.
+  public let listeningDayCount: Int
 
   public init(
     data: Data, showCount: Int, episodeCount: Int, skippedShows: Int = 0, skippedEpisodes: Int = 0,
-    learnedAdCount: Int = 0, smartListCount: Int = 0
+    learnedAdCount: Int = 0, smartListCount: Int = 0, listeningDayCount: Int = 0
   ) {
     self.data = data
     self.showCount = showCount
@@ -28,12 +30,17 @@ public struct PodcastBackupExport: Sendable, Equatable {
     self.skippedEpisodes = skippedEpisodes
     self.learnedAdCount = learnedAdCount
     self.smartListCount = smartListCount
+    self.listeningDayCount = listeningDayCount
   }
 
   /// The file carries no show, no episode and no learned ad, as after a reinstall or a lost
   /// database. Writing it over a real backup would destroy what the backup is for. Learned ads
-  /// count: a listener with only server podcasts has them and no shows here. So do smart lists.
-  public var isEmpty: Bool { showCount == 0 && episodeCount == 0 && learnedAdCount == 0 && smartListCount == 0 }
+  /// count: a listener with only server podcasts has them and no shows here. So do smart lists,
+  /// and listening history, which outlives unfollowing every show.
+  public var isEmpty: Bool {
+    showCount == 0 && episodeCount == 0 && learnedAdCount == 0 && smartListCount == 0
+      && listeningDayCount == 0
+  }
 }
 
 /// How a backup carries learned ads, as far as this layer decides it.
@@ -74,27 +81,45 @@ public struct NativePodcastBackupExporter: PodcastBackupExporting {
     var contents = try await reader.contents()
     contents.learnedAds = PodcastBackupLearnedAds.current(contents.learnedAds, asOf: date)
     let smartLists = try await PodcastSmartListsSnapshotCodec.export(from: database).snapshot
-    do {
-      return try export(contents, smartLists: smartLists, at: date)
-    } catch PodcastStateSnapshotCodecError.tooLarge where contents.learnedAds.isEmpty == false {
-      // The section's budget is an estimate. Podcast state is never lost to a wrong one.
-      contents.learnedAds = []
-      return try export(contents, smartLists: smartLists, at: date)
+    let history = try await PodcastListeningHistorySnapshotCodec.export(from: database).snapshot
+    return try Self.shedding(contents, history) { contents, history in
+      try export(contents, smartLists: smartLists, listeningHistory: history, at: date)
+    }
+  }
+
+  /// Each optional section's size is an estimate. On too large a file, learned ads go first, then
+  /// the listening history; podcast state is never dropped.
+  static func shedding<Result>(
+    _ contents: NativePodcastBackupContents, _ history: PodcastListeningHistorySnapshot?,
+    _ attempt: (NativePodcastBackupContents, PodcastListeningHistorySnapshot?) throws -> Result
+  ) throws -> Result {
+    var contents = contents
+    var history = history
+    while true {
+      do {
+        return try attempt(contents, history)
+      } catch PodcastStateSnapshotCodecError.tooLarge where contents.learnedAds.isEmpty == false {
+        contents.learnedAds = []
+      } catch PodcastStateSnapshotCodecError.tooLarge where history != nil {
+        history = nil
+      }
     }
   }
 
   private func export(
-    _ contents: NativePodcastBackupContents, smartLists: PodcastSmartListsSnapshot?, at date: Date
+    _ contents: NativePodcastBackupContents, smartLists: PodcastSmartListsSnapshot?,
+    listeningHistory: PodcastListeningHistorySnapshot?, at date: Date
   ) throws -> PodcastBackupExport {
     let result = try PodcastBackupSnapshotMapping.snapshot(
       from: contents, exportedAt: date, appBuild: appBuild, learnedAdPrintFormat: PodcastBackupLearnedAds.printFormat,
-      smartLists: smartLists)
+      smartLists: smartLists, listeningHistory: listeningHistory)
     return PodcastBackupExport(
       data: try PodcastStateSnapshotCodec.encodeWrapped(result.snapshot),
       showCount: result.snapshot.subscriptions.count, episodeCount: result.snapshot.episodes.count,
       skippedShows: result.skippedFeeds, skippedEpisodes: result.skippedEpisodes,
       learnedAdCount: result.snapshot.learnedAds?.ads.count ?? 0,
-      smartListCount: result.snapshot.smartLists?.lists.count ?? 0)
+      smartListCount: result.snapshot.smartLists?.lists.count ?? 0,
+      listeningDayCount: result.snapshot.listeningHistory?.calendarDayCount ?? 0)
   }
 }
 

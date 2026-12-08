@@ -159,6 +159,7 @@ extension WatchPhoneSetupModel {
   }
 
   func fail(_ text: String) {
+    WatchSetupFailureLog.recordOutcome(text)
     error = text
     message = nil
     state = .failed

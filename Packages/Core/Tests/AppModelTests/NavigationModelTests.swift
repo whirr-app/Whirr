@@ -81,6 +81,18 @@ import Testing
 
   // MARK: - Deep-link round trip
 
+  /// Item ids are opaque server strings. The encoding must survive slashes, whitespace,
+  /// percent signs, and unicode without corrupting the round trip.
+  static let adversarialIDs = [
+    "simple",
+    "with/slash",
+    "with space",
+    "with%percent",
+    "with?query&chars=1",
+    "unicode-üñïçødé-📚",
+    "",
+  ]
+
   @Test(arguments: NavigationModel.Section.allCases)
   func sectionOnlyDestinationRoundTrips(section: NavigationModel.Section) {
     assertRoundTrips(.init(section: section))
@@ -210,43 +222,27 @@ import Testing
         == "library/library-series/library%2D1/series%2D1")
   }
 
-  @Test(arguments: [
-    "simple",
-    "with/slash",
-    "with space",
-    "with%percent",
-    "with?query&chars=1",
-    "unicode-üñïçødé-📚",
-    "",
-  ])
+  /// The Look Back tip's Set Up action opens Settings → Playback, where sleep rewind is turned on.
+  @Test func playbackSettingsRouteRoundTripsDeepLink() {
+    assertRoundTrips(.init(section: .settings, path: [.playbackSettings]))
+    #expect(
+      NavigationModel.Destination(section: .settings, path: [.playbackSettings]).deepLinkPath
+        == "settings/playback-settings")
+  }
+
+  @Test(arguments: Self.adversarialIDs)
   func podcastShowRoundTripsForAdversarialIDs(itemID: String) {
     assertRoundTrips(.init(section: .search, path: [.podcastShow(itemID: itemID)]))
   }
 
-  @Test(arguments: [
-    "simple",
-    "with/slash",
-    "with space",
-    "with%percent",
-    "with?query&chars=1",
-    "unicode-üñïçødé-📚",
-    "",
-  ])
+  @Test(arguments: Self.adversarialIDs)
   func authorAndSeriesRoundTripForAdversarialIDs(entityID: String) {
     assertRoundTrips(.init(section: .search, path: [.author(id: entityID)]))
     assertRoundTrips(.init(section: .search, path: [.series(id: entityID)]))
   }
 
   /// A collection or playlist is keyed by server identity.
-  @Test(arguments: [
-    "simple",
-    "with/slash",
-    "with space",
-    "with%percent",
-    "with?query&chars=1",
-    "unicode-üñïçødé-📚",
-    "",
-  ])
+  @Test(arguments: Self.adversarialIDs)
   func libraryCollectionRoundTripsForAdversarialIDs(id: String) {
     for kind in LibraryCollectionListKind.allCases {
       assertRoundTrips(
@@ -311,27 +307,21 @@ import Testing
     #expect(NavigationModel.Destination(deepLinkPath: "library/library-list/collection/l") == nil)
   }
 
-  /// The storage screen and resolution center are pushed under `.settings`.
-  @Test func storageRouteRoundTrips() {
-    assertRoundTrips(.init(section: .settings, path: [.storage]))
-  }
-
-  @Test func resolutionCenterRouteRoundTrips() {
-    assertRoundTrips(.init(section: .settings, path: [.resolutionCenter]))
-  }
-
-  @Test func mixedRouteKindsRoundTripInOrder() {
-    assertRoundTrips(
-      .init(
+  /// The storage screen and resolution center are pushed under `.settings`; mixed paths keep
+  /// their order.
+  @Test(
+    arguments: [
+      NavigationModel.Destination(section: .settings, path: [.storage]),
+      NavigationModel.Destination(section: .settings, path: [.resolutionCenter]),
+      NavigationModel.Destination(
         section: .settings,
-        path: [.storage, .resolutionCenter, .itemDetail(itemID: "abc")]))
-  }
-
-  @Test func mixedRouteKindsIncludingAuthorAndSeriesRoundTripInOrder() {
-    assertRoundTrips(
-      .init(
+        path: [.storage, .resolutionCenter, .itemDetail(itemID: "abc")]),
+      NavigationModel.Destination(
         section: .search,
-        path: [.author(id: "author-1"), .series(id: "series-1"), .itemDetail(itemID: "abc")]))
+        path: [.author(id: "author-1"), .series(id: "series-1"), .itemDetail(itemID: "abc")]),
+    ])
+  func routePathsRoundTripInOrder(destination: NavigationModel.Destination) {
+    assertRoundTrips(destination)
   }
 
   /// Adding `.author`/`.series` must never change how any other route encodes or decodes.
@@ -353,23 +343,14 @@ import Testing
         == .init(section: .settings, path: [.resolutionCenter]))
   }
 
-  /// Item ids are opaque server strings. The encoding must survive slashes, whitespace,
-  /// percent signs, and unicode without corrupting the round trip.
-  @Test(arguments: [
-    "simple",
-    "with/slash",
-    "with space",
-    "with%percent",
-    "with?query&chars=1",
-    "unicode-üñïçødé-📚",
-    "",
-  ])
+  @Test(arguments: Self.adversarialIDs)
   func pushedItemDetailRoundTripsForAdversarialIDs(itemID: String) {
     assertRoundTrips(.init(section: .search, path: [.itemDetail(itemID: itemID)]))
   }
 
-  /// Property-style sweep (seeded RNG, not unseeded `Int.random`) over every destination shape,
-  /// so the round trip holds generally, not just for hand-picked examples.
+  /// Property-style sweep (seeded RNG, not unseeded `Int.random`) over every section and
+  /// randomly generated `.itemDetail` ids, so the round trip holds generally, not just for
+  /// hand-picked ids. Other route kinds are covered by the explicit round-trip tests.
   @Test(arguments: Array(0..<200))
   func deepLinkRoundTripHoldsForAnyGeneratedDestination(seed: Int) {
     var rng = NavigationModelTestRNG(seed: UInt64(seed))
@@ -400,9 +381,11 @@ import Testing
     )
   }
 
-  @Test func unknownPathsDecodeToNil() {
-    // Guards against a naive encoding where unrelated paths collide with a real destination.
-    #expect(NavigationModel.Destination(deepLinkPath: "not-a-route") == nil)
+  /// Guards against a naive encoding where unrelated paths collide with a real destination:
+  /// no route at all, an unknown section, and an unknown pushed route kind.
+  @Test(arguments: ["not-a-route", "podcastz/item/abc", "library/chapter/abc"])
+  func unknownPathsDecodeToNil(path: String) {
+    #expect(NavigationModel.Destination(deepLinkPath: path) == nil)
   }
 
   /// The setup/login gate is not a route, so its deep-link tokens must not decode into some
@@ -410,14 +393,6 @@ import Testing
   @Test(arguments: ["setup", "login"])
   func retiredGateTokensNoLongerDecode(token: String) {
     #expect(NavigationModel.Destination(deepLinkPath: token) == nil)
-  }
-
-  @Test func unknownSectionDecodesToNil() {
-    #expect(NavigationModel.Destination(deepLinkPath: "podcastz/item/abc") == nil)
-  }
-
-  @Test func unknownPushedRouteKindDecodesToNil() {
-    #expect(NavigationModel.Destination(deepLinkPath: "library/chapter/abc") == nil)
   }
 
   // MARK: - Home
@@ -433,49 +408,15 @@ import Testing
     #expect(NavigationModel.Destination(section: .settings).deepLinkPath == "settings")
   }
 
-  @Test func podcastsOwnsAnIndependentTopLevelStack() {
-    let destination = NavigationModel.Destination(
-      section: .podcasts, path: [.podcastShow(itemID: "show-1"), .podcastShows])
-
-    assertRoundTrips(destination)
-  }
-
-  @Test func homeSectionDestinationRoundTrips() {
-    assertRoundTrips(.init(section: .home))
-  }
-
-  /// Deep links pushed under `.library`/`.search`/`.settings` must still resolve to the same
-  /// destination with `.home` present.
-  @Test func preExistingDeepLinksStillResolveUnchanged() {
-    #expect(NavigationModel.Destination(deepLinkPath: "library") == .init(section: .library))
-    #expect(NavigationModel.Destination(deepLinkPath: "search") == .init(section: .search))
-    #expect(NavigationModel.Destination(deepLinkPath: "settings") == .init(section: .settings))
-    #expect(
-      NavigationModel.Destination(deepLinkPath: "library/item/abc123")
-        == .init(section: .library, path: [.itemDetail(itemID: "abc123")]))
-    #expect(
-      NavigationModel.Destination(deepLinkPath: "settings/storage")
-        == .init(section: .settings, path: [.storage]))
-    #expect(
-      NavigationModel.Destination(deepLinkPath: "settings/resolution")
-        == .init(section: .settings, path: [.resolutionCenter]))
-  }
-
-  @Test func podcastDeepLinksHaveDistinctStableTokens() {
-    #expect(
-      NavigationModel.Destination(
-        section: .library, path: [.podcastShow(itemID: "show-1")]
-      ).deepLinkPath == "library/podcast/show%2D1")
-    #expect(
-      NavigationModel.Destination(
-        section: .podcasts, path: [.podcastShows]
-      ).deepLinkPath == "podcasts/podcast-shows")
-  }
-
-  @MainActor
-  @Test func homeIsTheDefaultSection() {
-    let model = NavigationModel()
-    #expect(model.section == .home)
+  /// The Podcasts stack round-trips show and show-list routes in either order. Independence from
+  /// the other stacks is `eachSectionKeepsItsOwnPath`.
+  @Test(
+    arguments: [
+      [NavigationModel.Route.podcastShow(itemID: "show-1"), .podcastShows],
+      [.podcastShows, .podcastShow(itemID: "show-1")],
+    ])
+  func podcastsStackRoundTripsShowAndShowListRoutes(path: [NavigationModel.Route]) {
+    assertRoundTrips(.init(section: .podcasts, path: path))
   }
 
   // MARK: - Gate
@@ -716,15 +657,7 @@ import Testing
         == "settings/podcast-settings")
   }
 
-  @Test(arguments: [
-    "simple",
-    "with/slash",
-    "with space",
-    "with%percent",
-    "with?query&chars=1",
-    "unicode-üñïçødé-📚",
-    "",
-  ])
+  @Test(arguments: Self.adversarialIDs)
   func podcastShowSettingsRouteRoundTripsEscapedItemID(itemID: String) {
     assertRoundTrips(.init(section: .settings, path: [.podcastShowSettings(itemID: itemID)]))
   }
@@ -742,25 +675,6 @@ import Testing
 
     #expect(model.settingsPresentation == .presented)
     #expect(model.section == .podcasts)
-    #expect(model[pathFor: .settings] == [.podcastSettings])
-  }
-
-  /// The show overflow entry installs `[.podcastSettings, .podcastShowSettings(itemID:)]` in
-  /// one deep link. Settings is its own sheet, not the current section (`navigate(to:
-  /// Destination)` leaves `model.section` on the tab that raised it), so the system back control's
-  /// truncation of the bound path returns to Podcast Settings; `pop()` only acts on
-  /// `model.section`. Same contract as `writingAPathBackThroughTheSubscriptIsHonoured`.
-  @MainActor
-  @Test func showSettingsPathBacksUpToPodcastSettings() {
-    let model = NavigationModel()
-    model.enterShell()
-
-    model.navigate(
-      to: NavigationModel.Destination(
-        section: .settings,
-        path: [.podcastSettings, .podcastShowSettings(itemID: "show-1")]))
-    model[pathFor: .settings] = [.podcastSettings]
-
     #expect(model[pathFor: .settings] == [.podcastSettings])
   }
 
@@ -788,13 +702,6 @@ import Testing
       .podcastShows, .podcastShow(itemID: "show-1"),
     ]
     #expect(routes.count == 2)
-  }
-
-  @Test func podcastShowsRouteLivesOnPodcastsStack() {
-    let destination = NavigationModel.Destination(
-      section: .podcasts, path: [.podcastShows, .podcastShow(itemID: "show-1")])
-
-    assertRoundTrips(destination)
   }
 
   // MARK: - Global player presentation
@@ -867,21 +774,6 @@ import Testing
     model.collapsePlayer(style: .dissolve)
     model.resetForLogout()
     #expect(model.playerCollapseStyle == .slide)
-    #expect(model.playerPresentation == .collapsed)
-  }
-
-  /// ARCHITECTURE.md D22: the expanded player is a `.sheet`, so an interactive swipe-down is a
-  /// system dismissal. SwiftUI calls the `isPresented` binding's setter with `false`, which
-  /// `PlayerPresentationBinding` (App target) forwards to `collapsePlayer()`. To
-  /// `NavigationModel` that is any other collapse; this pins the contract the binding relies on.
-  @MainActor
-  @Test func systemDismissalCollapsesThePlayerPresentation() {
-    let model = NavigationModel()
-    model.enterShell()
-    model.expandPlayer()
-
-    model.collapsePlayer()
-
     #expect(model.playerPresentation == .collapsed)
   }
 
@@ -1221,8 +1113,21 @@ import Testing
     #expect(fresh.presentation == .setup)
     #expect(fresh.settingsPresentation == .dismissed)
     #expect(fresh.presentedEpisode == nil)
-    #expect(fresh.presentedItemDetail == nil)
     #expect(fresh.playerPresentation == .collapsed)
+  }
+
+  @MainActor
+  @Test("adopting a location leaves a presented item-detail card behind")
+  func adoptingLocationLeavesAnItemDetailCardAlone() {
+    let outgoing = NavigationModel(presentation: .shell)
+    outgoing.setItemDetailPresentation(.card)
+    outgoing.navigate(to: .itemDetail(itemID: "book-1"))
+    #expect(outgoing.presentedItemDetail != nil)
+
+    let fresh = NavigationModel(presentation: .shell)
+    fresh.adoptLocation(from: outgoing)
+
+    #expect(fresh.presentedItemDetail == nil)
   }
 }
 

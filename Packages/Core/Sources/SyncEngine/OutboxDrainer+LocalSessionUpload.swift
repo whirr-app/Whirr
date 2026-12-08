@@ -205,7 +205,10 @@ extension OutboxDrainer {
         let decision = policy.decide(
           outcome: .batchResult(rows: rows, expectedID: session.id), attempts: operation.attempts, now: now,
           randomUnit: randomUnit)
-        if applyLocalUploadDecision(decision, operationId: operationId, sessionId: sessionId, now: now) == false {
+        if applyLocalUploadDecision(
+          decision, operationId: operationId, sessionId: sessionId, now: now,
+          progressNotSynced: result.progressNotSynced.contains(session.id)) == false
+        {
           acknowledgeWriteFailed = true
         }
       }
@@ -287,7 +290,8 @@ extension OutboxDrainer {
   /// due the pass halts rather than replay against the failing write. The next drain retries; the
   /// replay is idempotent.
   private func applyLocalUploadDecision(
-    _ decision: OutboxAcknowledgementPolicy.Decision, operationId: Int64, sessionId: Int64, now: Date
+    _ decision: OutboxAcknowledgementPolicy.Decision, operationId: Int64, sessionId: Int64, now: Date,
+    progressNotSynced: Bool = false
   ) -> Bool {
     switch decision {
     case .acknowledge:
@@ -295,7 +299,9 @@ extension OutboxDrainer {
         if let acknowledgeLocalUploadOverride {
           try acknowledgeLocalUploadOverride(operationId, sessionId)
         } else {
-          try sessionStore.acknowledgeLocalUpload(operationId: operationId, sessionId: sessionId)
+          // `progressNotSynced`: the server kept newer progress (PSW.5).
+          try sessionStore.acknowledgeLocalUpload(
+            operationId: operationId, sessionId: sessionId, progressNotSynced: progressNotSynced)
         }
       } catch {
         _ = try? outboxStore.transition(operationId: operationId, to: .pending)

@@ -75,6 +75,22 @@ enum HomeReadingFixtures {
     }
   }
 
+  /// The shared tail of the per-projection dedup tests: after the initial emission, a commit that
+  /// changes no projected field must not re-emit, and a following title change must emit exactly
+  /// once more.
+  static func expectDedupThenChange<Snapshot: Collection & Sendable>(
+    _ observations: PersistenceObservationCollector<Snapshot>,
+    seed: ReadingSeed, itemId: Int64
+  ) async throws where Snapshot.Element == HomeItem {
+    #expect(await TestSupport.waitUntil { observations.values.count == 1 })
+
+    try await commitUntrackedFieldChange(seed.database, accountId: seed.accountId)
+    try await commitTitleChange(seed.database, itemId: itemId)
+
+    #expect(await TestSupport.waitUntil { observations.contains { $0.first?.title == "Changed" } })
+    #expect(observations.values.count == 2)
+  }
+
   static func writeProgress(
     _ database: AppDatabase, accountId: Int64, itemId: Int64, currentTime: Double,
     ebookProgress: Double? = nil, isFinished: Bool, localSequence: Int64,

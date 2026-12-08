@@ -2,11 +2,12 @@ import Foundation
 import Persistence
 
 /// The figures Home's card and the Stats screen show, derived on the device from the account's
-/// stored snapshot.
+/// stored snapshot with this device's native podcast listening added.
 ///
 /// The server keys each day by its own time zone and counts a session's whole length toward the
 /// day it started. Keys are read in the device's calendar without correction, so a device far from
-/// the server's zone can see today's listening land on yesterday.
+/// the server's zone can see today's listening land on yesterday. Native listening is keyed by the
+/// device's own calendar day when it was heard, and shares a key with the server's on that day.
 public struct ListeningStatsSummary: Sendable, Equatable {
   public struct DailyTotal: Sendable, Equatable, Identifiable {
     /// The start of the day in the calendar the summary was made with.
@@ -44,7 +45,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
   public let todaySeconds: Double
   /// Today and the six days before it.
   public let lastSevenDaysSeconds: Double
-  /// The server's all-time figure, which also covers days older than the snapshot keeps.
+  /// The server's all-time figure plus all of this device's native listening, so it also covers
+  /// days older than the snapshot keeps.
   public let totalSeconds: Double
   /// Consecutive qualifying days ending today, or ending yesterday while today has none yet.
   public let streakDays: Int
@@ -61,6 +63,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
   public let topTitles: [ListeningStatsSnapshot.Title]
   /// Every title the snapshot holds, largest first.
   public let titles: [ListeningStatsSnapshot.Title]
+  /// Whether any of the figures came from this device's native listening.
+  public let includesNativeListening: Bool
 
   public static func make(snapshot: ListeningStatsSnapshot, now: Date, calendar: Calendar) -> ListeningStatsSummary {
     var secondsByKey: [String: Double] = [:]
@@ -112,7 +116,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
       historyStart: historyStart,
       weekdays: weekdays,
       topTitles: Array(titles.prefix(topTitleCount)),
-      titles: titles)
+      titles: titles,
+      includesNativeListening: snapshot.includesNativeListening)
   }
 
   /// Today and the six days before it, oldest first: the tail of `lastThirtyDays`.

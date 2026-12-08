@@ -1,4 +1,5 @@
 import AppModel
+import Foundation
 import Persistence
 import PlayerCore
 import Testing
@@ -97,39 +98,71 @@ struct PlayerControlMenuPresentationTests {
         == [.viewDetails, .history, .download, .markAsFinished])
   }
 
-  /// Transcript is a surface to read, so it joins View Details' group directly after it, and is
-  /// offered only when the coordinator reports the loaded episode eligible.
-  @Test("Transcript follows View Details when the episode is eligible, and is absent otherwise")
-  func transcriptFollowsViewDetailsWhenOffered() {
+  /// The ways into the book's or episode's text form their own section, between the bookmark and
+  /// the "about this item" surfaces, so three similar-sounding entries read as one family.
+  @Test("Read Along, Read from Here and Look Back form a text section ahead of View Details")
+  func textEntriesFormTheirOwnSectionAheadOfDetails() {
+    let offered = PlayerOverflowMenuPresentation.actions(
+      downloadAction: .remove, includesHistory: true, supplementCount: 1,
+      includesAddBookmark: true, includesLookBack: true, includesReadFromHere: true,
+      includesReadAlong: true, playbackStatus: .inProgress)
+    #expect(
+      PlayerOverflowMenuPresentation.sections(offered) == [
+        [.action(.addBookmark)],
+        [.action(.readAlong), .action(.readFromHere), .action(.lookBack)],
+        [.action(.viewDetails), .action(.history), .action(.viewSupplement)],
+        [.submenu(.progress, [.markAsFinished, .resetProgress])],
+        [.action(.deleteDownload)],
+      ])
+    for action: PlayerOverflowMenuPresentation.Action in [
+      .transcript, .lookBack, .readFromHere, .readAlong,
+    ] {
+      #expect(PlayerOverflowMenuPresentation.group(action) == .text)
+    }
+  }
+
+  /// Each text entry is offered only when asked for, so the section disappears with its members.
+  @Test("each text entry is absent unless offered, and the section goes with them")
+  func textEntriesAreAbsentUnlessOffered() {
+    let none = PlayerOverflowMenuPresentation.actions(
+      downloadAction: .remove, includesHistory: true, playbackStatus: .inProgress)
+    for action: PlayerOverflowMenuPresentation.Action in [
+      .transcript, .lookBack, .readFromHere, .readAlong,
+    ] {
+      #expect(none.contains(action) == false)
+    }
+    #expect(PlayerOverflowMenuPresentation.sections(none).first == [.action(.viewDetails), .action(.history)])
+
+    let lookBackOnly = PlayerOverflowMenuPresentation.actions(
+      downloadAction: .download, includesHistory: true, includesLookBack: true,
+      playbackStatus: .inProgress)
+    #expect(lookBackOnly == [.lookBack, .viewDetails, .history, .download, .markAsFinished, .resetProgress])
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: lookBackOnly))
+  }
+
+  /// An episode's Transcript takes the text section's place; Look Back and the reader entries are
+  /// audiobook-only, so it stands alone there.
+  @Test("an eligible episode's Transcript leads the menu in a section of its own")
+  func transcriptStandsInTheTextSection() {
     let offered = PlayerOverflowMenuPresentation.actions(
       downloadAction: .remove, includesHistory: false, includesTranscript: true,
       playbackStatus: .inProgress)
-    #expect(offered == [.viewDetails, .transcript, .markAsFinished, .resetProgress, .deleteDownload])
-    #expect(PlayerOverflowMenuPresentation.group(.transcript) == .surface)
-    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.transcript, in: offered) == false)
-    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.deleteDownload, in: offered))
-
-    #expect(
-      PlayerOverflowMenuPresentation.actions(
-        downloadAction: .remove, includesHistory: false, playbackStatus: .inProgress
-      ).contains(.transcript) == false)
+    #expect(offered == [.transcript, .viewDetails, .markAsFinished, .resetProgress, .deleteDownload])
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: offered))
   }
 
-  /// Look Back is a surface to read too: after View Details, before History, and only when asked
-  /// for, so every existing array above is unchanged by the default.
-  @Test("Look Back follows View Details in the surface group when offered, and is absent otherwise")
-  func lookBackFollowsViewDetailsWhenOffered() {
-    let offered = PlayerOverflowMenuPresentation.actions(
-      downloadAction: .download, includesHistory: true, includesLookBack: true,
-      playbackStatus: .inProgress)
-    #expect(offered == [.viewDetails, .lookBack, .history, .download, .markAsFinished, .resetProgress])
-    #expect(PlayerOverflowMenuPresentation.group(.lookBack) == .surface)
-    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.lookBack, in: offered) == false)
-
-    #expect(
-      PlayerOverflowMenuPresentation.actions(
-        downloadAction: .download, includesHistory: true, playbackStatus: .inProgress
-      ).contains(.lookBack) == false)
+  /// The three book entries sound alike, so each says in a line what it does to the audio.
+  @Test("the text entries explain themselves; the rest carry no subtitle")
+  func textEntriesCarrySubtitles() {
+    #expect(PlayerOverflowMenuPresentation.subtitle(.readAlong) == "Highlight as it plays")
+    #expect(PlayerOverflowMenuPresentation.subtitle(.readFromHere) == "Pause and read on")
+    #expect(PlayerOverflowMenuPresentation.subtitle(.lookBack) == "Recent audio as text")
+    for action: PlayerOverflowMenuPresentation.Action in [
+      .addBookmark, .viewDetails, .transcript, .history, .viewSupplement, .download,
+      .deleteDownload, .deletingDownload, .markAsFinished, .resetProgress,
+    ] {
+      #expect(PlayerOverflowMenuPresentation.subtitle(action) == nil)
+    }
   }
 
   /// Hidden rather than empty: the per-item sessions route answers for an item, and for a podcast
@@ -165,8 +198,9 @@ struct PlayerControlMenuPresentationTests {
 
   /// The player is the one surface that can start a title without ever showing its page: a
   /// Continue Listening tap goes straight to playback. Unlike History it is offered for every
-  /// scope, because both media kinds have a details surface to reach.
-  @Test("View Details leads the overflow menu for every scope")
+  /// scope, because both media kinds have a details surface to reach. Only the bookmark and the
+  /// text section, when offered, come before it.
+  @Test("View Details leads the overflow menu for every scope without a bookmark or text entry")
   func viewDetailsLeadsTheOverflowMenu() {
     for status: ItemPlaybackStatus? in [nil, .inProgress, .finished] {
       for includesHistory in [true, false] {
@@ -190,7 +224,8 @@ struct PlayerControlMenuPresentationTests {
     #expect(
       PlayerOverflowMenuPresentation.sections(actions) == [
         [.action(.addBookmark)],
-        [.action(.viewDetails), .action(.lookBack), .action(.history)],
+        [.action(.lookBack)],
+        [.action(.viewDetails), .action(.history)],
         [.submenu(.progress, [.markAsFinished, .resetProgress])],
         [.action(.deleteDownload)],
       ])
@@ -335,11 +370,11 @@ struct PlayerControlMenuPresentationTests {
     #expect(
       SleepTimerMenuPresentation.options(
         encodedPresets: "15,30", completion: .chapter)
-        == [.minutes(15), .minutes(30), .endOf(.chapter)])
+        == [.endOf(.chapter), .minutes(15), .minutes(30)])
     #expect(
       SleepTimerMenuPresentation.options(
         encodedPresets: "15,30", completion: .episode)
-        == [.minutes(15), .minutes(30), .endOf(.episode)])
+        == [.endOf(.episode), .minutes(15), .minutes(30)])
   }
 
   @Test("the item-boundary option is offered only for the matching live item")
@@ -356,6 +391,23 @@ struct PlayerControlMenuPresentationTests {
     #expect(
       SleepTimerMenuPresentation.completion(
         isLiveItem: false, episodeID: "episode", liveItemHasChapters: true) == nil)
+  }
+
+  @Test("a restored book offers End of Chapter from its stored chapters before it loads")
+  func sleepTimerCompletionOffersChaptersForARestoredBook() {
+    #expect(
+      SleepTimerMenuPresentation.completion(
+        isLiveItem: false, episodeID: nil, liveItemHasChapters: false,
+        restoredBookHasChapters: true) == .chapter)
+    #expect(
+      SleepTimerMenuPresentation.completion(
+        isLiveItem: false, episodeID: nil, liveItemHasChapters: false,
+        restoredBookHasChapters: false) == nil)
+    // Once loaded, the live session's chapter map decides, not the stored one.
+    #expect(
+      SleepTimerMenuPresentation.completion(
+        isLiveItem: true, episodeID: nil, liveItemHasChapters: false,
+        restoredBookHasChapters: true) == nil)
   }
 
   @Test("an item-boundary timer uses the current media kind in its active label")
@@ -421,6 +473,119 @@ struct PlayerControlMenuPresentationTests {
       SleepTimerMenuPresentation.duration(for: .minutes(25)) == .custom(seconds: 1_500))
     #expect(SleepTimerMenuPresentation.duration(for: .endOf(.chapter)) == .endOfChapter)
     #expect(SleepTimerMenuPresentation.duration(for: .endOf(.episode)) == .endOfItem)
+  }
+
+  @Test("a preset row's stop time is the clock time it would end at, from the latest snapshot")
+  func presetStopTimeCountsFromTheSnapshot() {
+    let now = Date(timeIntervalSinceReferenceDate: 10_000)
+    let snapshot = SleepTimerMenuPresentation.StopTimeSnapshot(now: now, boundary: nil)
+
+    #expect(
+      SleepTimerMenuPresentation.stopDate(for: .minutes(15), snapshot: snapshot)
+        == now.addingTimeInterval(900))
+    #expect(SleepTimerMenuPresentation.stopDate(for: .endOf(.chapter), snapshot: snapshot) == nil)
+  }
+
+  @Test("the boundary row ends when the chapter does, in listening time at the current speed")
+  func boundaryStopTimeDividesByRate() {
+    let chapter = PlaybackChapter(title: "The Mender", start: 0, end: 1_000)
+    let boundary = SleepTimerMenuPresentation.boundary(
+      completion: .chapter, position: 400, rate: 1.5, chapter: chapter, itemEnd: 5_000)
+
+    #expect(boundary == .init(title: "The Mender", listeningSecondsLeft: 400))
+
+    let now = Date(timeIntervalSinceReferenceDate: 10_000)
+    let snapshot = SleepTimerMenuPresentation.StopTimeSnapshot(now: now, boundary: boundary)
+    #expect(
+      SleepTimerMenuPresentation.stopDate(for: .endOf(.chapter), snapshot: snapshot)
+        == now.addingTimeInterval(400))
+  }
+
+  @Test("an episode boundary is the item's end and carries no chapter title")
+  func episodeBoundaryUsesTheItemEnd() {
+    let chapter = PlaybackChapter(title: "Ad break", start: 0, end: 1_000)
+    #expect(
+      SleepTimerMenuPresentation.boundary(
+        completion: .episode, position: 1_000, rate: 1, chapter: chapter, itemEnd: 1_600)
+        == .init(title: nil, listeningSecondsLeft: 600))
+  }
+
+  @Test("no boundary is described without a completion, and none is negative or rate-less")
+  func boundaryGuardsItsInputs() {
+    let chapter = PlaybackChapter(title: "One", start: 0, end: 100)
+    #expect(
+      SleepTimerMenuPresentation.boundary(
+        completion: nil, position: 0, rate: 1, chapter: chapter, itemEnd: 100) == nil)
+    #expect(
+      SleepTimerMenuPresentation.boundary(
+        completion: .chapter, position: 0, rate: 0, chapter: chapter, itemEnd: 100) == nil)
+    #expect(
+      SleepTimerMenuPresentation.boundary(
+        completion: .chapter, position: 150, rate: 1, chapter: chapter, itemEnd: 100)?
+        .listeningSecondsLeft == 0)
+  }
+
+  @Test("only a running countdown offers to add time, since a boundary timer cannot be extended")
+  func extensionIsOfferedForCountdownsOnly() {
+    #expect(SleepTimerMenuPresentation.offersExtension(for: .off) == false)
+    #expect(SleepTimerMenuPresentation.offersExtension(for: .endOfChapter) == false)
+    #expect(
+      SleepTimerMenuPresentation.offersExtension(for: .countdown(configuredSeconds: 900)))
+    #expect(SleepTimerMenuPresentation.offersExtension(for: .countdown(configuredSeconds: nil)))
+  }
+
+  @Test("only a boundary row carries a glyph; a duration row's stop time already says when")
+  func onlyBoundaryRowsCarryAGlyph() {
+    #expect(SleepTimerMenuPresentation.symbol(for: .minutes(15)) == nil)
+    #expect(SleepTimerMenuPresentation.symbol(for: .endOf(.chapter)) == "bookmark")
+    #expect(SleepTimerMenuPresentation.symbol(for: .endOf(.episode)) == "flag.checkered")
+  }
+
+  @Test("a duration row's clock face points its hands at the stop time")
+  func clockHandsPointAtTheStopTime() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+    let date = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 20, minute: 27)))
+    let hands = SleepTimerMenuPresentation.clockHands(at: date, calendar: calendar)
+    #expect(hands.hourDegrees == 253.5)
+    #expect(hands.minuteDegrees == 162)
+
+    let midnight = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 0, minute: 0)))
+    let top = SleepTimerMenuPresentation.clockHands(at: midnight, calendar: calendar)
+    #expect(top.hourDegrees == 0)
+    #expect(top.minuteDegrees == 0)
+  }
+
+  // MARK: - After N chapters
+
+  private static let fourChapters = PlaybackChapterMap(
+    chapters: (0..<4).map {
+      PlaybackChapter(title: "Ch \($0 + 1)", start: Double($0) * 1_000, end: Double($0 + 1) * 1_000)
+    })
+
+  @Test("End of Chapter is the menu's only chapter row; more chapters live in Custom Timer")
+  func endOfChapterIsTheOnlyChapterRow() {
+    let ids = SleepTimerMenuPresentation.options(encodedPresets: "", completion: .chapter)
+      .prefix(3).map(\.id)
+    #expect(ids == ["end-of-chapter", "minutes-15", "minutes-30"])
+  }
+
+  @Test("an N-chapter timer set elsewhere marks no row and offers no extension")
+  func anNChapterTimerMarksNoRow() {
+    #expect(
+      SleepTimerMenuPresentation.selectionID(mode: .afterChapters(count: 2), completion: .chapter)
+        == nil)
+    #expect(SleepTimerMenuPresentation.offersExtension(for: .afterChapters(count: 2)) == false)
+  }
+
+  @Test("End of Chapter with under a minute left names and times the next chapter")
+  func theBoundaryRowSkipsAChapterAlmostOver() {
+    #expect(
+      SleepTimerMenuPresentation.stoppingChapter(in: Self.fourChapters, at: 970)?.title == "Ch 2")
+    #expect(
+      SleepTimerMenuPresentation.stoppingChapter(in: Self.fourChapters, at: 900)?.title == "Ch 1")
   }
 }
 

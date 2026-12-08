@@ -200,6 +200,14 @@ extension SyncEngine {
     }
     let hasUnackedAudio = hasUnackedAudioPosition || hasUnackedSession || hasActiveOfflineSession
     let hasUnackedFinishField = hasUnackedFinish || hasUnackedSession || hasActiveOfflineSession
+    // When those writes were reached (PSW.6): a pending write older than the server row loses.
+    let pendingReachedAt: Date? =
+      if hasUnackedAudio || hasUnackedFinishField {
+        try? await mediaProgressDAO.pendingAudioReachedAtAsync(
+          accountId: accountId, identity: .item(itemId: itemRowId))
+      } else {
+        nil
+      }
     let currentState = ProgressMergePolicy.CurrentState(
       currentTime: current?.currentTime ?? 0,
       isFinished: current?.isFinished ?? false,
@@ -211,7 +219,9 @@ extension SyncEngine {
       ebookLocation: current?.ebookLocation,
       hasUnacknowledgedAudioOperation: hasUnackedAudio,
       hasUnacknowledgedEbookOperation: hasUnackedEbookPosition,
-      hasUnacknowledgedFinishOperation: hasUnackedFinishField
+      hasUnacknowledgedFinishOperation: hasUnackedFinishField,
+      pendingAudioReachedAt: pendingReachedAt,
+      pendingFinishReachedAt: pendingReachedAt
     )
     let incoming = ProgressMergePolicy.IncomingObservation(
       // The composite policy is scalar. A missing audio position is represented by the current

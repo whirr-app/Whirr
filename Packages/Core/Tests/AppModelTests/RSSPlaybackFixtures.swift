@@ -93,8 +93,16 @@ extension RSSPlaybackCoordinatorTests {
       requestFinishedDownloadDeletion: requestFinishedDownloadDeletion,
       requestPodcastAutoDownloadReap: requestPodcastAutoDownloadReap,
       settleObserver: settleObserver,
+      listeningLedger: NativeListeningLedgerStore(database: fixture.database),
+      calendar: Self.utcCalendar,
       now: now)
   }
+
+  static let utcCalendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    return calendar
+  }()
 
   /// Ticks the active stream the way the playback model does after a session has started.
   static func tick(
@@ -119,7 +127,8 @@ extension RSSPlaybackCoordinatorTests {
   /// Starts a stream before any file exists, then completes the download beneath it, so the
   /// coordinator is streaming with a promotable local file.
   static func streamThenCompleteDownload(
-    fixture: Fixture, episodeID: Int64, localDuration: Double
+    fixture: Fixture, episodeID: Int64, localDuration: Double,
+    now: @escaping @Sendable () -> Date = { Self.date(100) }
   ) async throws -> (RSSPlaybackCoordinator, URL, PreparedPlayback) {
     let downloads = try RSSDownloadStore(database: fixture.database)
     let row = try downloads.claimOrCreate(episodeId: episodeID)
@@ -129,7 +138,7 @@ extension RSSPlaybackCoordinatorTests {
       rootURL: root, fileAttributes: InertFileAttributes(), downloadStore: downloads)
     let coordinator = makeCoordinator(
       fixture: fixture, loader: RSSPlaybackFixtures.SourceAwareDurationLoader(localResult: localDuration),
-      fileStore: files)
+      fileStore: files, now: now)
     let streamed = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
     let temporary = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
     try Data([1, 2, 3, 4]).write(to: temporary)

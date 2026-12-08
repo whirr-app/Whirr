@@ -32,6 +32,11 @@ final class SharedPlaybackController: PlaybackControlling, @unchecked Sendable {
   /// Forwarded explicitly: the protocol default answers out of `state`, which would put every
   /// play/pause surface back on the position's invalidation cadence.
   var isPlaybackIntended: Bool { underlying.isPlaybackIntended }
+  /// Forwarded explicitly: the protocol default is zero, which would hide every Turn Off from the
+  /// Focus sleep timer.
+  var sleepTimerTurnOffCount: Int { underlying.sleepTimerTurnOffCount }
+  /// Forwarded explicitly: the protocol default is nil, which would hide every ended timer.
+  var sleepTimerEnding: SleepTimerEnding? { underlying.sleepTimerEnding }
 
   var progressEvents: AsyncStream<PlaybackProgressEvent> { multicaster.subscribe() }
   var secondaryProgressEvents: AsyncStream<PlaybackProgressEvent> { multicaster.subscribe() }
@@ -89,6 +94,8 @@ struct SecondaryPlaybackControllingView: PlaybackControlling {
   var quickActions: PlayerQuickActionsState { shared.quickActions }
   var quickActionsSleepTimer: SleepTimerState { shared.quickActionsSleepTimer }
   var isPlaybackIntended: Bool { shared.isPlaybackIntended }
+  var sleepTimerTurnOffCount: Int { shared.sleepTimerTurnOffCount }
+  var sleepTimerEnding: SleepTimerEnding? { shared.sleepTimerEnding }
   var progressEvents: AsyncStream<PlaybackProgressEvent> { shared.secondaryProgressEvents }
   func send(_ intent: PlayerIntent) { shared.send(intent) }
 }

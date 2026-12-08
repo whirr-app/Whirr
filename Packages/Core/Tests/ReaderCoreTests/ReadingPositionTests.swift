@@ -191,6 +191,6 @@ import Testing
     let decoded = try JSONDecoder().decode(ReadingPosition.self, from: data)
 
     #expect(decoded == position)
-    #expect(decoded.ebookLocation == nil)
+    #expect(decoded.cfi == nil)
   }
 }

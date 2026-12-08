@@ -17,9 +17,12 @@ struct RSSArtworkClientTests {
     let tasks = keys.map { key in Task { try await client.fetch(key) } }
 
     #expect(
-      await waitUntil("the artwork gate to admit two requests") {
-        transport.requests.count == 2
+      await waitUntil("the artwork gate to park two requests") {
+        // Parked, not just recorded: a request recorded but not yet parked would miss the
+        // release and take the third request's response.
+        transport.gate.parkedCount == 2
       })
+    #expect(transport.requests.count == 2)
     #expect(transport.maxInFlight == 2)
     transport.gate.release(imageResponse(Data([1])))
     #expect(

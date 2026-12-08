@@ -258,8 +258,8 @@ struct NowPlayingMetadataTests {
   }
 
   /// The end-to-end episode projection the lock screen shows: the library provider puts the
-  /// episode title in the title slot and the parent show in the subtitle slot, matching the
-  /// bookmark row's primary/secondary lines. A book keeps its own author there instead.
+  /// episode title, its leading number lifted out, in the title slot and the number-led show
+  /// ("Ep 12 · Deep Cover") in the subtitle slot. A book keeps its own author there instead.
   @Test("an episode drawn from the library store names itself with the show as the subtitle")
   func libraryEpisodeNamesItselfWithTheShowAsTheSubtitle() throws {
     let database = try AppDatabase.inMemory()
@@ -291,8 +291,8 @@ struct NowPlayingMetadataTests {
       itemInfoProvider: LibraryBackedNowPlayingItemInfoProvider(
         database: database, accountDAO: accountDAO))
 
-    #expect(sink.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "12. The Truth About Sam")
-    #expect(sink.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String == "Deep Cover")
+    #expect(sink.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "The Truth About Sam")
+    #expect(sink.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String == "Ep 12 · Deep Cover")
     #expect(sink.nowPlayingInfo?[MPMediaItemPropertyAlbumTitle] == nil)
     withExtendedLifetime(adapter) {}
   }

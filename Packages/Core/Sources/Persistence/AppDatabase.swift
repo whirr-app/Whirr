@@ -17,6 +17,9 @@ public final class AppDatabase: Sendable {
   private let databaseURL: URL?
   /// Set once every artifact exists (see `protectArtifactsIfNeeded`).
   private let allArtifactsProtected = Mutex(false)
+  /// Whether `OutboxStore` has reverted this database's stale `sending` rows. Held per instance, so
+  /// a later store on the same live database cannot requeue a row a drainer has in flight.
+  let outboxSendingRowsRecovered = Mutex(false)
 
   /// In-memory store: fast, no files, so there is nothing for the protection seam to do.
   ///

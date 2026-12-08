@@ -83,4 +83,25 @@ public enum LookBackPlan {
     }
     return result
   }
+
+  /// The calls that cover book time forward from `from` up to `to`, oldest first, leaving out the
+  /// `alreadyCovered` seconds after `from`. Chunks are cut every `chunkSeconds` forward from
+  /// `from`, the last clamped to `to`, so a later `to` only adds newer chunks; a chunk that crosses
+  /// a track boundary becomes one call per file.
+  public static func laterChunks(
+    from: Double, to: Double, alreadyCovered: Double = 0, tracks: [LookBackTrack]
+  ) -> [LookBackSegment] {
+    let oldest = from + max(0, alreadyCovered)
+    var result: [LookBackSegment] = []
+    var chunkStart = from
+    while chunkStart < to {
+      let chunkEnd = min(to, chunkStart + chunkSeconds)
+      let start = max(chunkStart, oldest)
+      if chunkEnd > start {
+        result.append(contentsOf: segments(window: TimeSpan(start: start, end: chunkEnd), tracks: tracks))
+      }
+      chunkStart += chunkSeconds
+    }
+    return result
+  }
 }

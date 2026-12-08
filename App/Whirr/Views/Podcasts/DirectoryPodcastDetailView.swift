@@ -182,8 +182,8 @@ struct DirectoryPodcastDetailView: View {
           .foregroundStyle(WashInk.secondary)
           .multilineTextAlignment(.center)
       }
-      if let count = detail.episodeCountText {
-        Text(count)
+      if let metadata = detail.metadataText {
+        Text(metadata)
           .font(.subheadline)
           .foregroundStyle(WashInk.secondary)
       }
@@ -353,6 +353,12 @@ struct DirectoryPodcastDetailView: View {
     .frame(maxWidth: .infinity)
     .padding(.horizontal, WhirrSpacing.medium)
     .padding(.bottom, WhirrSpacing.small)
+    // Keyed on the outcome, not the tap: the follow is felt when it lands, and a failure buzzes
+    // with the message that explains it.
+    .sensoryFeedback(ItemActionHaptics.mutation, trigger: model.isDirectoryResultFollowed(feedURL))
+    .sensoryFeedback(trigger: model.directoryFollowErrors[feedURL] != nil) { _, hasError in
+      hasError ? ItemActionHaptics.failure : nil
+    }
   }
 }
 
@@ -377,7 +383,7 @@ private struct DirectoryPodcastHero: View {
   /// and `.highFidelity` rounds this up to it. Fixed so every width shares one cache entry.
   private static let requestSize: CGFloat = 400
   /// The row's thumbnail size in `AddFeedSheetView`, so the placeholder is a prepared-cache hit.
-  private static let rowThumbnailSize: CGFloat = 48
+  private static let rowThumbnailSize: CGFloat = WhirrMetric.thumbnailCoverSize
   /// How far down the artwork the page colour starts taking over.
   private static let fadeHeight: CGFloat = 120
   /// Darkens the top of the artwork so the status bar and close button read on a pale cover.

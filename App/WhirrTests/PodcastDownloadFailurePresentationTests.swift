@@ -59,6 +59,21 @@ import Testing
         for: .paused, episodeID: "episode-1", isAvailableOnServer: true) == nil)
   }
 
+  /// A scheduled retry keeps the title and swaps the reason, so the message still does not repeat
+  /// the title and still completes the full sentence.
+  @Test func aScheduledRetryMakesTheMessageReasonOnly() throws {
+    let status = ItemDownloadStatus.failed(category: .transport, retryScheduled: true)
+    let alert = try #require(
+      PodcastDownloadFailurePresentation.alert(
+        for: status, episodeID: "episode-1", isAvailableOnServer: false))
+    #expect(PodcastDownloadFailurePresentation.title == "Download failed")
+    #expect(alert.message == "It will retry automatically.")
+    #expect(alert.message.hasPrefix("Download failed") == false)
+    #expect(ItemDownloadCopy.text(for: status).hasSuffix(alert.message))
+    #expect(alert.retryAction == .resumeDownload)
+    #expect(PodcastDownloadFailurePresentation.control(for: status) != nil)
+  }
+
   /// Validation covers several causes, none of them a stale feed length, so the copy names no
   /// mismatch with anything and exposes nothing about the feed.
   @Test func validationCopyNoLongerClaimsAMismatch() {

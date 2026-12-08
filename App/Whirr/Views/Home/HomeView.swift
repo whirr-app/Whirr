@@ -33,6 +33,11 @@ struct HomeView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.smartLists) private var smartLists
   @Environment(\.timeSaved) private var timeSaved
+  @Environment(\.tipJar) private var tipJar
+  @Environment(\.calendar) private var calendar
+  /// Decided when Home appears and held for the visit, so the card never pops in mid-scroll while
+  /// playback adds to the time saved.
+  @State private var tipStage: TipPromptStage = .none
 
   /// Not `@AppStorage`: this is a tab root, and that invalidates on any `UserDefaults` write.
   /// See `HomeSectionPreferencesStore`.
@@ -41,7 +46,7 @@ struct HomeView: View {
   /// Measured because the filter row moves with Dynamic Type and the placeholder fills the rest.
   @State private var filterRowHeight: CGFloat = 0
   @State private var availableWidth: CGFloat = 0
-  /// False until Home has been `.loading` for `HomeViewPresentation.loadingPlaceholderDelay`, so a
+  /// False until Home has been `.loading` for `RootPresentationMotion.loadingPlaceholderDelay`, so a
   /// launch that resolves promptly never paints a spinner over already-correct chrome.
   @State private var hasWaitedForContent = false
   /// Held for the duration of a pull-to-refresh. A shelf change animated while the refresh control
@@ -149,6 +154,16 @@ struct HomeView: View {
               }
               .padding(.top, HomePodcastsBrowseLayout.filterRowTopSpacing)
               .padding(.bottom, bottom)
+          case .tipPrompt:
+            if let tipJar {
+              TipPromptCard(
+                store: tipJar, stage: tipStage, timeSaved: timeSaved?.totals ?? .zero,
+                horizontalInset: pageInset, onAnswer: answerTipPrompt
+              )
+              .transition(.opacity)
+              .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: false))
+              .padding(.bottom, bottom)
+            }
           case .section:
             if let section = element.section {
               sectionView(section)
@@ -185,15 +200,7 @@ struct HomeView: View {
     .task(id: Set(washPreloadSubjects)) {
       await homeWashProvider.preloadCachedWashes(washPreloadSubjects)
     }
-    .overlay {
-      if let placeholder = HomeViewPresentation.placeholder(
-        for: pageState, hasWaitedForContent: hasWaitedForContent)
-      {
-        placeholderView(placeholder)
-          .padding(.top, filterRowHeight)
-          .allowsHitTesting(false)
-      }
-    }
+    .overlay { placeholderOverlay }
     // Restarted whenever the page state changes, so each distinct wait is timed from its own
     // start rather than from the screen's first appearance. Cancellation on state change is what
     // stops a load that resolved inside the delay from ever raising the spinner.
@@ -204,16 +211,20 @@ struct HomeView: View {
         return
       }
       hasWaitedForContent = false
-      guard (try? await Task.sleep(for: HomeViewPresentation.loadingPlaceholderDelay)) != nil
+      guard (try? await Task.sleep(for: RootPresentationMotion.loadingPlaceholderDelay)) != nil
       else { return }
       hasWaitedForContent = true
     }
     .navigationTitle("Home")
+    // Each appearance decides the tip card afresh; it holds until Home next appears.
+    .task { await evaluateTipPrompt() }
     // Appearance refreshes are throttled by the coordinator. Keyed so switching back to All, or
-    // showing the section again in Settings, asks once more.
+    // showing the section again in Settings, asks once more. Native listening (background play
+    // included) then reaches the card while Home stays on screen, where this does not re-run.
     .task(id: showsListeningStats) {
       guard showsListeningStats, let listeningStatsModel else { return }
       await listeningStatsModel.refresh(trigger: .appearance)
+      await listeningStatsModel.observeNativeChanges()
     }
     .refreshable {
       isRefreshing = true
@@ -332,11 +343,33 @@ struct HomeView: View {
       availableWidth: availableWidth, horizontalSizeClass: horizontalSizeClass)
   }
 
+  /// Fades in and out over the shelves. Opacity only, and scoped to the overlay rather than the
+  /// scroll view, so a refresh retracting under it is never animated (see `isRefreshing`).
+  private var placeholderOverlay: some View {
+    let placeholder =
+      HomeViewPresentation.placeholderIsPlaceable(filterRowHeight: filterRowHeight)
+      ? HomeViewPresentation.placeholder(for: pageState, hasWaitedForContent: hasWaitedForContent)
+      : nil
+    return Group {
+      if let placeholder {
+        placeholderView(placeholder)
+          .padding(.top, filterRowHeight)
+          .allowsHitTesting(false)
+      }
+    }
+    .stateCrossfade(on: placeholder)
+  }
+
   @ViewBuilder
   private func placeholderView(_ placeholder: HomeViewPresentation.Placeholder) -> some View {
     switch placeholder {
     case .loading:
-      LoadingStateView(message: "Loading…")
+      PlaceholderShelvesView(
+        shelfCount: HomeViewPresentation.loadingPlaceholderShelfCount,
+        cardWidth: Self.cardWidth,
+        coverSize: Self.cardCoverSize,
+        horizontalInset: pageInset,
+        accessibilityLabel: "Loading…")
     case .empty:
       EmptyStateView(
         title: "Nothing Yet",
@@ -359,7 +392,19 @@ struct HomeView: View {
       smartListCount: smartListCount,
       filter: model.filter,
       hiddenSections: HomeSectionVisibility.hidden(in: sectionPreferences.hiddenSections),
-      sectionOrder: sectionPreferences.sectionOrder)
+      sectionOrder: sectionPreferences.sectionOrder,
+      showsTipPrompt: tipJar != nil && tipStage != .none)
+  }
+
+  private func evaluateTipPrompt() async {
+    guard let tipJar else { return }
+    tipStage = await tipJar.promptStage(
+      timeSaved: timeSaved?.totals ?? .zero, now: .now, calendar: calendar)
+  }
+
+  private func answerTipPrompt(_ answer: TipPromptAnswer) {
+    tipJar?.answer(answer, at: tipStage)
+    tipStage = .none
   }
 
   private var pageState: HomeModel.State {

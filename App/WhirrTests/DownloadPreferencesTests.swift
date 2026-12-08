@@ -98,6 +98,24 @@ struct DownloadPreferencesTests {
     #expect(await second.value == true)
   }
 
+  @Test("Next in Series defaults to Wi-Fi Only and persists and broadcasts a change")
+  func seriesPolicyDefaultsToWiFiOnlyAndPersists() async {
+    let suiteName = "DownloadPreferencesTests-\(UUID().uuidString)"
+    let defaults = try! #require(UserDefaults(suiteName: suiteName))
+    defaults.removePersistentDomain(forName: suiteName)
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let preferences = UserDefaultsDownloadPreferences(defaults: defaults)
+    #expect(preferences.seriesAutoDownloadPolicy == .wifiOnly)
+    let stream = preferences.seriesAutoDownloadPolicyChanges
+    var iterator = stream.makeAsyncIterator()
+
+    await preferences.setSeriesAutoDownloadPolicy(.never)
+
+    #expect(await iterator.next() == .never)
+    #expect(UserDefaultsDownloadPreferences(defaults: defaults).seriesAutoDownloadPolicy == .never)
+  }
+
   @Test("storage ceiling preference defaults unlimited and persists its byte value")
   func storageCeilingDefaultsUnlimitedAndPersists() async {
     let suiteName = "DownloadPreferencesTests-\(UUID().uuidString)"

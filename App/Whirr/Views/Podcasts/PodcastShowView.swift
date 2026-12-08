@@ -37,6 +37,7 @@ struct PodcastShowView: View {
   /// Whichever row's failed-download control was tapped last; one alert host for the whole list.
   @State var downloadFailureAlert: PodcastDownloadFailurePresentation.Alert?
   @Environment(\.dismiss) var dismiss
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
   @State private var availableWidth: CGFloat = 0
@@ -260,7 +261,7 @@ struct PodcastShowView: View {
     // attaching this to the long outer modifier chain can exceed SwiftUI's type-checker limit.
     .onChange(of: model.serverSave.batchServerSaveCompletionVersion) { _, _ in
       selection.selected.removeAll()
-      withAnimation { editMode = .inactive }
+      withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive }
     }
     .onGeometryChange(for: CGFloat.self) { geometry in
       geometry.size.width

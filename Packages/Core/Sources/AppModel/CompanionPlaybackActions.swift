@@ -81,20 +81,44 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   public func start(
     source: PodcastSourceIdentity, episodeID: String?, chapter: ListeningQueueRowChapter?
   ) async -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
     let selection = CompanionSelection(source: source, episodeID: episodeID)
+    return await checkedStart(selection) { [playback] in
+      if let chapter,
+        let identity = ListeningIdentity.resolving(itemID: selection.itemID, episodeID: selection.episodeID)
+      {
+        await playback.start(identity: identity, queuedChapter: chapter)
+      } else {
+        await playback.start(itemID: selection.itemID, episodeID: selection.episodeID)
+      }
+    }
+  }
+
+  /// Starts a smart list's episode through `starter`, which begins the list's run once the start
+  /// succeeds, under exactly the checks `start(source:episodeID:)` applies. A list episode is
+  /// always episode-scoped.
+  public func startFromList(
+    listID: Int64, source: PodcastSourceIdentity, episodeID: String,
+    starter: any SmartListPlaybackStarting
+  ) async -> CompanionPlaybackActionResult {
+    let selection = CompanionSelection(source: source, episodeID: episodeID)
+    return await checkedStart(selection) {
+      // The Bool repeats what the checks after the start read from `playback` directly.
+      _ = await starter.startFromList(listID: listID, itemID: selection.itemID, episodeID: episodeID)
+    }
+  }
+
+  /// Account, input and cancellation checks before `perform`; after it, the same again, a later
+  /// request winning, and acceptance only for the selection loaded with no start failure.
+  private func checkedStart(
+    _ selection: CompanionSelection, perform: () async -> Void
+  ) async -> CompanionPlaybackActionResult {
+    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
     guard Self.isValid(selection) else { return .rejected(.invalidSelection) }
     guard Task.isCancelled == false else { return .rejected(.cancelled) }
 
     requestGeneration &+= 1
     let generation = requestGeneration
-    if let chapter,
-      let identity = ListeningIdentity.resolving(itemID: selection.itemID, episodeID: selection.episodeID)
-    {
-      await playback.start(identity: identity, queuedChapter: chapter)
-    } else {
-      await playback.start(itemID: selection.itemID, episodeID: selection.episodeID)
-    }
+    await perform()
 
     guard Task.isCancelled == false else { return .rejected(.cancelled) }
     guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }

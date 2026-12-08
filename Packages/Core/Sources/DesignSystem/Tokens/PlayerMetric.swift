@@ -35,10 +35,19 @@ public enum PlayerMetric {
   /// Mini-player cover slot. Purely visual sizing; the cover's accessibility exposure is
   /// controlled separately by `MiniPlayerView.coverAccessibilityLabel`.
   public static let miniPlayerCoverSize: CGFloat = WhirrMetric.minimumTouchTarget
+  /// The width the mini-player cover is requested at: the one thumbnail size, larger than the
+  /// slot it draws in, so the bar reads the cover every thumbnail row already cached rather than a
+  /// width of its own. Its palette and morph anchor keys use it too.
+  public static let miniPlayerCoverRequestSize: CGFloat = WhirrMetric.thumbnailCoverSize
   /// Mini-player tap-to-expand region (the title/subtitle block). Two lines of text can fall below
   /// the minimum at small Dynamic Type sizes and miss taps beside the glyphs, so the component
   /// pins this height and a rectangular content shape.
   public static let miniPlayerExpandTargetMinHeight: CGFloat = WhirrMetric.minimumTouchTarget
+  /// Mini-player title size at the default Dynamic Type size. The system Music bar sets its title
+  /// at about 13pt; one point more keeps a long book title legible in a bar this compact.
+  public static let miniPlayerTitlePointSize: CGFloat = 14
+  /// The text style the mini-player title scales with, the nearest to its size.
+  public static let miniPlayerTitleTextStyle: Font.TextStyle = .subheadline
 
   /// Full transport cluster's primary (play/pause) hit target. Larger than the minimum so the
   /// primary action is a strong target.
@@ -107,6 +116,10 @@ public enum PlayerMetric {
   /// `ExpandedPlayerView.upperLayout` distributes the remaining height upward.
   public static let chromeBottomClearance: CGFloat = 28
 
+  /// The expanded player's dismiss handle: its tap target's height above the page. Overlays at the
+  /// page's top edge clear it by this much.
+  public static let dismissHandleHeight: CGFloat = 28
+
   /// The chrome's three vertical seams. Not `WhirrSpacing` steps: they are one region's tuned
   /// proportions, and a uniform gap is not what the design wants.
   ///
@@ -161,18 +174,21 @@ public enum PlayerMetric {
   /// Clearance between the title column and the bubble.
   public static let metadataOverflowSpacing: CGFloat = WhirrSpacing.small
 
-  /// Up Next row artwork. Not a control, so not sized from `minimumTouchTarget`: the row's own
-  /// `selectionMinimumHeight` guarantees the hit target, and 44pt is too small to identify a show
-  /// at a glance.
-  public static let queueRowCoverSize: CGFloat = 56
+  /// Up Next row artwork: the one thumbnail size. Not a control, so not sized from
+  /// `minimumTouchTarget`: the row's own `selectionMinimumHeight` guarantees the hit target.
+  public static let queueRowCoverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   public static let chapterRowMinHeight: CGFloat = WhirrMetric.minimumTouchTarget
   /// Previous/next chapter sit beside the chapter label, where their visual scale can be quiet
-  /// without shrinking the target. Their targets are separated by dead space so a tap near the
-  /// selector cannot become a coarse chapter jump.
+  /// without shrinking the target. The target's inset around the symbol, plus the selector's own
+  /// padding, is the dead space that keeps a tap near the label from becoming a chapter jump, so
+  /// the row adds no gap of its own: the width goes to the chapter name.
   public static let chapterNavigationButtonSize: CGFloat = WhirrMetric.minimumTouchTarget
   public static let chapterNavigationSymbolSize: CGFloat = 18
-  public static let chapterNavigationSpacing: CGFloat = WhirrSpacing.small
+  /// How far each stepper's target reaches into the page margin: its symbol inset, so the visible
+  /// symbol sits on the column edge, flush with the title and the scrubber.
+  public static let chapterNavigationEdgeOutset: CGFloat =
+    (chapterNavigationButtonSize - chapterNavigationSymbolSize) / 2
   /// The selector has its own interaction floor; padding makes its visible label a more honest
   /// preview of that target without a filled treatment.
   public static let chapterSelectorButtonMinWidth: CGFloat = WhirrMetric.minimumTouchTarget

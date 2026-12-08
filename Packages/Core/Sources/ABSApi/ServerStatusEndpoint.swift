@@ -1,3 +1,5 @@
+import Foundation
+
 /// Pre-login `GET /status` response (API-CONVENTIONS.md rule 23).
 public struct ServerStatus: Sendable, Equatable {
   /// The server's own name for itself (`"audiobookshelf"` on a real one). Before credentials are
@@ -14,15 +16,20 @@ public struct ServerStatus: Sendable, Equatable {
   /// The administrator's label for the SSO button (`authFormData.authOpenIDButtonText`), sent only
   /// while OpenID is enabled. Nil when absent, blank or not a string.
   public let openIDButtonText: String?
+  /// `isInit`: false until the server's first user has been created in a browser. Nil when absent
+  /// or not a boolean, which is read as initialised. The `ConfigPath` and `MetadataPath` an
+  /// uninitialised server also sends are filesystem paths, and are never decoded.
+  public let isInitialized: Bool?
 
   public init(
     serverVersion: String, app: String? = nil, authMethods: Set<ServerAuthMethod>? = nil,
-    openIDButtonText: String? = nil
+    openIDButtonText: String? = nil, isInitialized: Bool? = nil
   ) {
     self.app = app
     self.serverVersion = serverVersion
     self.authMethods = authMethods
     self.openIDButtonText = openIDButtonText
+    self.isInitialized = isInitialized
   }
 }
 
@@ -48,10 +55,25 @@ extension ABSClient {
   /// Setup calls this before the compatibility gate runs, so it uses the unauthenticated composed
   /// transport floor rather than an account-scoped authenticated client.
   public func fetchServerStatus() async throws -> ServerStatus {
+    try await serverStatus(timeout: nil, maximumResponseBytes: EndpointDecodeLimits.standard.maximumBodyBytes)
+  }
+
+  /// The local-network scan's probe (ARCHITECTURE.md §2): the same unauthenticated `/status`
+  /// request with a short timeout and a small body cap, because it goes to every address on the
+  /// device's subnet. A silent address must not hold a probe for the ordinary fifteen seconds, and
+  /// whatever answers on the LAN must not be able to hand back the ordinary 25 MiB
+  /// (SECURITY.md rule 13). A typed address keeps `fetchServerStatus()`'s ordinary limits.
+  public func probeServerStatus(timeout: TimeInterval, maximumResponseBytes: Int) async throws -> ServerStatus {
+    try await serverStatus(timeout: timeout, maximumResponseBytes: maximumResponseBytes)
+  }
+
+  private func serverStatus(timeout: TimeInterval?, maximumResponseBytes: Int) async throws -> ServerStatus {
     let request = try requestBuilder.makeRequest(
       method: .get,
       path: "/status",
-      routeTemplate: "/status"
+      routeTemplate: "/status",
+      timeout: timeout,
+      maximumResponseBytes: maximumResponseBytes
     ).reportingRefusedRedirect()
     let response = try await send(request)
     try validateSuccess(response)
@@ -63,7 +85,8 @@ extension ABSClient {
       authMethods: dto.authMethods.map { Set($0.compactMap(\.wrappedValue).map(ServerAuthMethod.init(wireValue:))) },
       openIDButtonText: dto.authFormData?.authOpenIDButtonText
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .flatMap { $0.isEmpty ? nil : $0 }
+        .flatMap { $0.isEmpty ? nil : $0 },
+      isInitialized: dto.isInit
     )
   }
 }
@@ -75,6 +98,7 @@ private struct ServerStatusDTO: Decodable {
   let serverVersion: String
   @LossyOptional var authMethods: [LossyOptional<String>]?
   @LossyOptional var authFormData: AuthFormDataDTO?
+  @LossyOptional var isInit: Bool?
 }
 
 private struct AuthFormDataDTO: Decodable {

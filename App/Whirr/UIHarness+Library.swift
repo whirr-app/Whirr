@@ -40,6 +40,10 @@
     @State private var mode = LibraryBrowsePresentation.Mode.titles
     @State private var selectionEntry = LibrarySelectionEntry()
     @State private var authorSeriesDestination: HarnessAuthorSeriesDestination?
+    /// `WHIRR_UI_HARNESS_OFFLINE=1`: an offline prompt already in a no-network outage, for checking
+    /// its placement in both widths. The simulator's network follows the Mac's, so it cannot be
+    /// taken offline on its own.
+    @State private var offlinePrompt: OfflineDownloadedPromptModel?
 
     var body: some View {
       // The production tab shape, not a bare `NavigationStack`: the tab bar and its bottom
@@ -79,8 +83,18 @@
               onPresentReader: { _, _, _ in },
               onSearch: { _ in },
               onSelectCollection: { _ in },
-              scrollToTopRequest: libraryReselects
+              scrollToTopRequest: libraryReselects,
+              offlinePrompt: offlinePrompt
             )
+            .task {
+              guard ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_OFFLINE"] == "1",
+                offlinePrompt == nil
+              else { return }
+              let prompt = OfflineDownloadedPromptModel()
+              prompt.attach(browseModel)
+              prompt.observe(.unreachable(.noNetworkPath, since: .now))
+              offlinePrompt = prompt
+            }
             // Mirrors `LibraryShellView.rootToolbar(for:)`'s persistent trailing items on the
             // Library section (Select, filter, Settings) in the same order. The glass group above
             // the list is part of what the top edge effect resolves against.

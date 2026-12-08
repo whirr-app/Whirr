@@ -1,3 +1,4 @@
+import AppModel
 import Foundation
 import SwiftUI
 import TipKit
@@ -45,25 +46,79 @@ extension View {
   /// On a book's expanded player: a pending sleep-timer pause makes the Look Back tip eligible
   /// when the player appears or the app comes back to it. Kept out of `ExpandedPlayerView`, as the
   /// Look Back sheet is, because that file is at the size where a split is due.
-  func lookBackTipTrigger(isBook: Bool) -> some View {
-    modifier(LookBackTipTriggerModifier(isBook: isBook))
+  ///
+  /// Sleep rewind decides first: the open starts its check, and while the check or its offer is
+  /// pending the pending pause is left alone, to be promoted once the offer comes to nothing or is
+  /// dismissed, or consumed unseen once it is accepted.
+  func lookBackTipTrigger(itemID: String, isBook: Bool) -> some View {
+    modifier(LookBackTipTriggerModifier(itemID: itemID, isBook: isBook))
+  }
+}
+
+/// What a player open or a sleep rewind change does with a pending sleep-timer pause.
+nonisolated enum LookBackTipPromotion: Equatable {
+  /// Leave the pending pause for later.
+  case hold
+  /// Consume the pending pause and make the tip eligible.
+  case promote
+  /// Consume the pending pause without showing the tip: the offer already took them back.
+  case consumeSilently
+
+  static func decide(gate: SleepRewindOfferModel.LookBackTipGate) -> Self {
+    switch gate {
+    case .open: .promote
+    case .held: .hold
+    case .consumed: .consumeSilently
+    }
   }
 }
 
 private struct LookBackTipTriggerModifier: ViewModifier {
+  let itemID: String
   let isBook: Bool
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(SleepRewindOfferModel.self) private var sleepRewind: SleepRewindOfferModel?
 
   func body(content: Content) -> some View {
     content
-      .onAppear(perform: promote)
+      .onAppear(perform: open)
       .onChange(of: scenePhase) { _, phase in
-        if phase == .active { promote() }
+        if phase == .active { open() }
       }
+      .onChange(of: sleepRewind?.lookBackTipGate(for: itemID)) { _, _ in promote() }
+  }
+
+  private func open() {
+    guard isBook else { return }
+    if let sleepRewind, sleepRewind.playerOpened(itemID: itemID) {
+      let itemID = itemID
+      Task { await sleepRewind.check(itemID: itemID) }
+    }
+    promote()
   }
 
   private func promote() {
-    guard isBook, LookBackTipTrigger.consumePending() else { return }
-    LookBackTip.isEligible = true
+    guard isBook else { return }
+    switch LookBackTipPromotion.decide(gate: sleepRewind?.lookBackTipGate(for: itemID) ?? .open) {
+    case .hold:
+      return
+    case .promote:
+      guard LookBackTipTrigger.consumePending() else { return }
+      // Read before this night promotes it, so Set Up never shares the Look Back tip's night.
+      let lookBackRetired = LookBackTip().isRetired
+      LookBackTip.isEligible = true
+      if let sleepRewind,
+        SleepRewindSetUpTipPromotion.makesEligible(
+          lookBackRetired: lookBackRetired,
+          offersSetUp: SleepRewindSettingsPresentation.offersSetUp(
+            isHealthDataAvailable: sleepRewind.isHealthDataAvailable,
+            isEnabled: sleepRewind.isEnabled))
+      {
+        SleepRewindSetUpTip.isEligible = true
+      }
+    case .consumeSilently:
+      _ = LookBackTipTrigger.consumePending()
+      sleepRewind?.lookBackTipConsumed(itemID: itemID)
+    }
   }
 }

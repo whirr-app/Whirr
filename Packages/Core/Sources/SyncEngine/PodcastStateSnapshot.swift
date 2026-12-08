@@ -15,11 +15,14 @@ public struct PodcastStateSnapshot: Codable, Sendable, Equatable {
   public let learnedAds: LearnedAdsSnapshot?
   /// Added after version 1 shipped, under the same rule as `learnedAds`.
   public let smartLists: PodcastSmartListsSnapshot?
+  /// Added after version 1 shipped, under the same rule as `learnedAds`.
+  public let listeningHistory: PodcastListeningHistorySnapshot?
   public init(
     version: Int = 1, exportedAt: Date, appBuild: String? = nil, globalSettings: StampedGlobalSettings,
     subscriptions: [SubscriptionSnapshot], lastPlayed: StampedBookmark? = nil,
     episodeIdentities: [EpisodeIdentitySnapshot], episodes: [EpisodeSnapshot],
-    learnedAds: LearnedAdsSnapshot? = nil, smartLists: PodcastSmartListsSnapshot? = nil
+    learnedAds: LearnedAdsSnapshot? = nil, smartLists: PodcastSmartListsSnapshot? = nil,
+    listeningHistory: PodcastListeningHistorySnapshot? = nil
   ) {
     self.format = Self.format
     self.version = version
@@ -32,6 +35,7 @@ public struct PodcastStateSnapshot: Codable, Sendable, Equatable {
     self.episodes = episodes
     self.learnedAds = learnedAds
     self.smartLists = smartLists
+    self.listeningHistory = listeningHistory
   }
 }
 public struct StampedGlobalSettings: Codable, Sendable, Equatable {

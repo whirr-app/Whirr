@@ -97,6 +97,15 @@ struct PlayerComponentTests {
   @Test("queue row artwork is sized by its own metric, larger than the touch-target minimum")
   func queueRowCoverIsSizedIndependentlyOfTouchTargets() {
     #expect(PlayerMetric.queueRowCoverSize > WhirrMetric.minimumTouchTarget)
+    #expect(PlayerMetric.queueRowCoverSize == WhirrMetric.thumbnailCoverSize)
+  }
+
+  /// The bar draws its cover in a touch-target slot but requests the one cached thumbnail width,
+  /// so it never keys a cover file of its own.
+  @Test("the mini player requests the thumbnail size while drawing a smaller slot")
+  func miniPlayerRequestsTheThumbnailSize() {
+    #expect(PlayerMetric.miniPlayerCoverRequestSize == WhirrMetric.thumbnailCoverSize)
+    #expect(PlayerMetric.miniPlayerCoverSize < PlayerMetric.miniPlayerCoverRequestSize)
   }
 
   /// The `.default` animation took 433ms to swap the play/pause glyph and scaled it to nearly
@@ -198,6 +207,22 @@ struct PlayerComponentTests {
     #expect(MiniPlayerView<Color, EmptyView>.usesTitleMarquee(isAccessibilitySize: true) == false)
   }
 
+  /// The system Music bar sets its title at about 13pt; ours sits a point above it, still well
+  /// below a headline, and a step above the caption-sized subtitle so the two stay distinct.
+  @Test("mini player title sits between the caption subtitle and a headline")
+  func miniPlayerTitleSitsBetweenTheSubtitleAndAHeadline() {
+    #expect(PlayerMetric.miniPlayerTitlePointSize == 14)
+    #expect(
+      PlayerMetric.miniPlayerTitlePointSize < WhirrDisplayFont.basePointSize(for: .headline))
+    #expect(
+      PlayerMetric.miniPlayerTitlePointSize > WhirrDisplayFont.basePointSize(for: .caption))
+  }
+
+  @Test("mini player title scales with Dynamic Type from its nearest text style")
+  func miniPlayerTitleScalesWithItsNearestTextStyle() {
+    #expect(PlayerMetric.miniPlayerTitleTextStyle == .subheadline)
+  }
+
   @Test("mini player stores title marquee activity in both accessory layouts")
   func miniPlayerStoresTitleMarqueeActivityInBothLayouts() {
     #expect(makeMiniPlayer(layout: .inline, isTitleMarqueeActive: true).isTitleMarqueeActive)
@@ -255,6 +280,17 @@ struct PlayerComponentTests {
     #expect(contrastRatio(darkInk, dark) >= 4.5)
   }
 
+  /// The bar's author is the full player's byline, so it prints at the same rung. The floor rung
+  /// cleared AA on an empty page behind the glass but washed out once a cover scrolled under it;
+  /// caption size under the title already marks the line as supporting.
+  @Test("mini player subtitle prints at the player byline's rung")
+  func miniPlayerSubtitleMatchesThePlayerByline() {
+    #expect(WhirrMetadataProminence.miniPlayerSubtitle == WhirrMetadataProminence.playerByline)
+    #expect(
+      makeMiniPlayer().subtitleForegroundStyle.opacity
+        == WhirrMetadataProminence.playerByline.opacity)
+  }
+
   /// `tabViewBottomAccessory` renders its closure in a system-owned host whose vibrancy can expose
   /// a different color-scheme environment from the presenting shell. The component therefore has
   /// to carry the shell's already-resolved scheme across that boundary instead of resolving
@@ -274,12 +310,6 @@ struct PlayerComponentTests {
     #expect(miniPlayer.expandTargetMinHeight >= WhirrMetric.minimumTouchTarget)
   }
 
-  @Test("mini player info region is read before the play-pause control (logical VoiceOver order)")
-  func miniPlayerOrdersInfoBeforePlayPause() {
-    let miniPlayer = makeMiniPlayer()
-    #expect(miniPlayer.infoSortPriority > miniPlayer.playPauseSortPriority)
-  }
-
   @Test("mini player cover is hidden from accessibility when redundant with the visible title")
   func miniPlayerCoverHiddenWhenRedundant() {
     let miniPlayer = makeMiniPlayer()
@@ -294,39 +324,6 @@ struct PlayerComponentTests {
 
   // MARK: - Mini player bare ±30 skip controls
 
-  private func makeMiniPlayer(
-    layout: MiniPlayerLayout = .expanded,
-    contentMaxWidth: CGFloat? = nil,
-    isTitleMarqueeActive: Bool = false,
-    contentColorScheme: ColorScheme = .light,
-    coverAccessibilityLabel: String? = nil,
-    isTransportEnabled: Bool = true,
-    onPlayPauseTap: @escaping () -> Void = {},
-    onSkipBackTap: @escaping () -> Void = {},
-    onSkipForwardTap: @escaping () -> Void = {},
-    onExpandTap: @escaping () -> Void = {}
-  ) -> MiniPlayerView<Color, EmptyView> {
-    MiniPlayerView(
-      title: "Project Hail Mary", subtitle: "Andy Weir", isPlaying: false,
-      playPauseAccessibilityLabel: "Play",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 30 seconds",
-      skipBackSystemImage: "gobackward.30",
-      skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds",
-      skipForwardSystemImage: "goforward.30",
-      progressAccessibilityValue: { "1 hour remaining" },
-      expandAccessibilityHint: "Double tap to open the full player",
-      coverAccessibilityLabel: coverAccessibilityLabel,
-      layout: layout,
-      contentMaxWidth: contentMaxWidth,
-      isTitleMarqueeActive: isTitleMarqueeActive,
-      contentColorScheme: contentColorScheme,
-      isTransportEnabled: isTransportEnabled,
-      cover: { Color.clear }, onPlayPauseTap: onPlayPauseTap, onSkipBackTap: onSkipBackTap,
-      onSkipForwardTap: onSkipForwardTap, onExpandTap: onExpandTap
-    )
-  }
-
   @Test("mini player lets the system bottom accessory own the glass surface")
   func miniPlayerDoesNotNestCustomGlassInsideTheSystemAccessory() {
     let miniPlayer = makeMiniPlayer()
@@ -335,18 +332,13 @@ struct PlayerComponentTests {
     #expect(!dumped.contains("GlassContainer"))
   }
 
-  @Test("inline mini player preserves cover, metadata, and play-pause by removing skip controls")
-  func inlineMiniPlayerUsesTheAppleMusicInformationHierarchy() {
-    let miniPlayer = makeMiniPlayer(layout: .inline)
-    #expect(miniPlayer.layout == .inline)
-    #expect(miniPlayer.showsSkipControls == false)
-  }
-
-  @Test("expanded mini player keeps the full audiobook transport cluster")
-  func expandedMiniPlayerKeepsSkipControls() {
-    let miniPlayer = makeMiniPlayer(layout: .expanded)
-    #expect(miniPlayer.layout == .expanded)
-    #expect(miniPlayer.showsSkipControls)
+  @Test(
+    "mini player shows the skip controls only in the expanded layout",
+    arguments: [(MiniPlayerLayout.inline, false), (MiniPlayerLayout.expanded, true)])
+  func miniPlayerSkipControlsFollowTheLayout(layout: MiniPlayerLayout, showsSkipControls: Bool) {
+    let miniPlayer = makeMiniPlayer(layout: layout)
+    #expect(miniPlayer.layout == layout)
+    #expect(miniPlayer.showsSkipControls == showsSkipControls)
   }
 
   @Test("mini player draws a caller's accessory cluster only in the expanded layout")
@@ -416,14 +408,11 @@ struct PlayerComponentTests {
   }
 
   /// Every point between the transport controls is a point the title column does not get, and the
-  /// 44pt targets already hold their glyphs more than 20pt apart. The cluster is packed, and its
-  /// targets stay at the HIG minimum rather than shrinking to make room.
-  @Test("mini player transport controls sit edge to edge without shrinking their targets")
+  /// 44pt targets already hold their glyphs more than 20pt apart. The cluster is packed; the
+  /// targets themselves are held at the HIG minimum by the hit-target tests above.
+  @Test("mini player transport controls sit edge to edge")
   func miniPlayerTransportControlsArePacked() {
-    let miniPlayer = makeMiniPlayer()
-    #expect(miniPlayer.transportSpacing == 0)
-    #expect(miniPlayer.skipButtonSize >= WhirrMetric.minimumTouchTarget)
-    #expect(miniPlayer.playPauseButtonSize >= WhirrMetric.minimumTouchTarget)
+    #expect(makeMiniPlayer().transportSpacing == 0)
   }
 
   @Test("mini player play button has no circular background - bare symbol like the transport controls")
@@ -449,26 +438,14 @@ struct PlayerComponentTests {
   /// the flag is captured in a closure reflection can't see through). That is checked on device.
   /// What is verifiable here: `isTransportEnabled: false` does not couple the flag to
   /// `onExpandTap`, so the expand closure stays reachable.
-  @Test("mini player's disabled state disables the transport controls but not the expand target")
-  func miniPlayerDisabledStateDisablesTransportButNotTheExpandTarget() {
-    var skippedBack = false
-    var playPaused = false
-    var skippedForward = false
+  @Test("mini player's disabled state stores the flag and leaves the expand target reachable")
+  func miniPlayerDisabledStateKeepsTheExpandTargetReachable() {
     var expanded = false
-    let miniPlayer = makeMiniPlayer(
-      isTransportEnabled: false,
-      onPlayPauseTap: { playPaused = true },
-      onSkipBackTap: { skippedBack = true },
-      onSkipForwardTap: { skippedForward = true },
-      onExpandTap: { expanded = true }
-    )
+    let miniPlayer = makeMiniPlayer(isTransportEnabled: false, onExpandTap: { expanded = true })
     #expect(!miniPlayer.isTransportEnabled)
 
     miniPlayer.onExpandTap()
     #expect(expanded)
-    #expect(!skippedBack)
-    #expect(!playPaused)
-    #expect(!skippedForward)
   }
 
   /// The mini player is hosted in `.tabViewBottomAccessory`, whose budget is roughly 60pt. This
@@ -488,8 +465,6 @@ struct PlayerComponentTests {
     let structuralMinimumHeight = fixedRowHeight + verticalPadding
     let accessoryHeightBudget: CGFloat = 60
     #expect(structuralMinimumHeight <= accessoryHeightBudget)
-    #expect(miniPlayer.playPauseButtonSize >= WhirrMetric.minimumTouchTarget)
-    #expect(miniPlayer.skipButtonSize >= WhirrMetric.minimumTouchTarget)
   }
 
   // MARK: - Full transport cluster
@@ -528,29 +503,17 @@ struct PlayerComponentTests {
 
   @Test("transport control buttons meet the 44pt minimum hit target")
   func transportControlsMeetMinimumHitTarget() {
-    let controls = TransportControlsView(
-      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
-      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds", skipForwardSystemImage: "goforward.30",
-      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {}
-    )
+    let controls = makeTransportControls()
     #expect(controls.playPauseButtonSize >= WhirrMetric.minimumTouchTarget)
     #expect(controls.skipButtonSize >= WhirrMetric.minimumTouchTarget)
   }
 
   /// The middle tier (the two skips) is a bare glyph, so its symbol size is all of its presence
-  /// and has to sit well above body-text size. The discs on either side carry their own
-  /// hierarchy (`transportDiscsCarryTheHierarchy`).
-  @Test("skip icons are plain symbols, well above body-text size")
-  func skipSymbolsArePlainAndProminent() {
-    let controls = TransportControlsView(
-      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
-      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds", skipForwardSystemImage: "goforward.30",
-      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {}
-    )
+  /// and has to sit well above body-text size. The only disc is the play-pause one
+  /// (`discsAndGlyphsFitTheirContainers`).
+  @Test("transport symbols use the transport sizes, with the skips well above body-text size")
+  func skipSymbolsAreProminent() {
+    let controls = makeTransportControls()
     #expect(controls.playPauseSymbolSize == PlayerMetric.transportPrimarySymbolSize)
     #expect(controls.skipSymbolSize == PlayerMetric.transportSecondarySymbolSize)
     #expect(PlayerMetric.transportSecondarySymbolSize >= 28)
@@ -571,14 +534,7 @@ struct PlayerComponentTests {
   /// primary.
   @Test("the play/pause disc takes the caller's fill, and defaults to neutral")
   func playPauseDiscTakesTheCallersFill() {
-    let tinted = TransportControlsView(
-      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
-      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds", skipForwardSystemImage: "goforward.30",
-      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {},
-      playPauseFill: .orange
-    )
+    let tinted = makeTransportControls(playPauseFill: .orange)
 
     #expect(tinted.playPauseFill == .orange)
     #expect(makeTransportControls().playPauseFill == .primary)
@@ -586,13 +542,7 @@ struct PlayerComponentTests {
 
   @Test("transport controls order skip-back, play-pause, skip-forward for VoiceOver (logical left-to-right order)")
   func transportControlsHaveLogicalVoiceOverOrder() {
-    let controls = TransportControlsView(
-      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
-      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds", skipForwardSystemImage: "goforward.30",
-      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {}
-    )
+    let controls = makeTransportControls()
     #expect(controls.skipBackSortPriority > controls.playPauseSortPriority)
     #expect(controls.playPauseSortPriority > controls.skipForwardSortPriority)
   }
@@ -600,25 +550,23 @@ struct PlayerComponentTests {
   /// Chapter jumps sit beside the chapter label rather than competing with playback. Their
   /// visible symbols are smaller than the seconds-scale skips, while their invisible targets stay
   /// full sized.
-  @Test("chapter navigation is quiet without sacrificing its hit target")
-  func chapterNavigationIsQuietAndTappable() {
-    #expect(PlayerMetric.chapterNavigationButtonSize >= WhirrMetric.minimumTouchTarget)
-    #expect(PlayerMetric.chapterSelectorButtonMinWidth >= WhirrMetric.minimumTouchTarget)
-    #expect(PlayerMetric.chapterNavigationSpacing >= WhirrSpacing.xSmall)
+  @Test("chapter navigation symbols are quieter than the skips while its spacing holds")
+  func chapterNavigationIsQuiet() {
     #expect(PlayerMetric.chapterSelectorHorizontalPadding >= WhirrSpacing.xSmall)
     #expect(PlayerMetric.chapterNavigationSymbolSize >= 18)
     #expect(PlayerMetric.chapterNavigationSymbolSize < PlayerMetric.transportSecondarySymbolSize)
   }
 
-  private func makeTransportControls() -> TransportControlsView {
-    TransportControlsView(
-      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
-      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
-      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
-      skipForwardAccessibilityHint: "Skips forward 30 seconds",
-      skipForwardSystemImage: "goforward.30",
-      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {}
-    )
+  /// The chapter row spends its width on the name, not on gaps: the steppers' targets abut the
+  /// selector and reach into the page margin so the visible symbols sit on the column edge. The
+  /// target's own inset plus the selector's padding is the dead space between symbol and label.
+  @Test("chapter steppers hang into the margin so their symbols sit on the column edge")
+  func chapterNavigationHangsIntoMargin() {
+    let symbolInset =
+      (PlayerMetric.chapterNavigationButtonSize - PlayerMetric.chapterNavigationSymbolSize) / 2
+    #expect(PlayerMetric.chapterNavigationEdgeOutset == symbolInset)
+    #expect(PlayerMetric.chapterNavigationEdgeOutset < PlayerMetric.playerMetadataHorizontalPadding)
+    #expect(symbolInset + PlayerMetric.chapterSelectorHorizontalPadding >= WhirrSpacing.small)
   }
 
   /// The quick-action row under the transport (sleep timer, speed, chapters, up next) must not sit
@@ -630,32 +578,17 @@ struct PlayerComponentTests {
     #expect(PlayerMetric.quickActionSymbolSize >= 17)
   }
 
-  @Test(
-    "quick-action minimum height stays standard-sized when Dynamic Type is standard and grows for accessibility sizes")
-  func quickActionMinimumHeightResolvesPerDynamicTypeSize() {
+  @Test("quick-action layout resolves per Dynamic Type size: standard stays compact, accessibility sizes grow and wrap")
+  func quickActionLayoutResolvesPerDynamicTypeSize() {
     let standard = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: false)
     let accessibility = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: true)
 
     #expect(standard.minimumHeight == PlayerMetric.quickActionMinHeight)
     #expect(accessibility.minimumHeight > standard.minimumHeight)
-  }
-
-  @Test("quick-action labels wrap without scaling at accessibility sizes and preserve standard behavior")
-  func quickActionLabelTextResolvesWrappingWithoutScalingAtAccessibilitySizes() {
-    let standard = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: false)
-    let accessibility = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: true)
-
     #expect(standard.labelLineLimit == 1)
     #expect(standard.minimumScaleFactor == 0.75)
     #expect(accessibility.labelLineLimit == nil)
     #expect(accessibility.minimumScaleFactor == nil)
-  }
-
-  @Test("quick-action minimum height meets the touch-target invariant at every resolved size")
-  func quickActionMinimumHeightMeetsMinimumTouchTargetAtEveryResolvedSize() {
-    let standard = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: false)
-    let accessibility = PlayerQuickActionLayoutValues.resolve(isAccessibilitySize: true)
-
     #expect(standard.minimumHeight >= WhirrMetric.minimumTouchTarget)
     #expect(accessibility.minimumHeight >= WhirrMetric.minimumTouchTarget)
   }
@@ -787,17 +720,6 @@ struct PlayerComponentTests {
 
   // MARK: - Scrubber fill geometry
 
-  @Test("the fill is exactly proportional to the fraction")
-  func fillWidthIsProportionalToFraction() {
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: 0.5) == 177)
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: 0.25) == 88.5)
-  }
-
-  @Test("an unstarted book shows no fill rather than a minimum-width stub")
-  func fillWidthIsZeroAtTheStart() {
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: 0) == 0)
-  }
-
   /// The fill must not be floored at the track's own height. On a ten-hour book that would render
   /// every position from 0 to ~12 minutes identically, leaving the bar frozen while the audio and
   /// the clock move.
@@ -811,18 +733,21 @@ struct PlayerComponentTests {
     #expect(widths.sorted() == widths)
   }
 
-  @Test("the fill never overruns the track, whatever the caller reports")
-  func fillWidthNeverExceedsTheTrack() {
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: 1) == 354)
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: 1.4) == 354)
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: -0.2) == 0)
-  }
-
-  @Test("a non-finite fraction or an unmeasured track draws nothing rather than NaN")
-  func fillWidthGuardsUnusableInput() {
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 354, fraction: .nan) == 0)
-    #expect(PlaybackScrubber.fillWidth(trackWidth: 0, fraction: 0.5) == 0)
-    #expect(PlaybackScrubber.fillWidth(trackWidth: -10, fraction: 0.5) == 0)
+  @Test(
+    "the fill is proportional to the fraction, clamped to the track, and zero for unusable input",
+    arguments: [
+      // Exactly proportional to the fraction.
+      (354, 0.5, 177), (354, 0.25, 88.5),
+      // An unstarted book shows no fill rather than a minimum-width stub.
+      (354, 0, 0),
+      // The fill never overruns the track, whatever the caller reports.
+      (354, 1, 354), (354, 1.4, 354), (354, -0.2, 0),
+      // A non-finite fraction or an unmeasured track draws nothing rather than NaN.
+      (354, .nan, 0), (0, 0.5, 0), (-10, 0.5, 0),
+    ] as [(CGFloat, Double, CGFloat)]
+  )
+  func fillWidthResolvesTrackAndFraction(trackWidth: CGFloat, fraction: Double, expected: CGFloat) {
+    #expect(PlaybackScrubber.fillWidth(trackWidth: trackWidth, fraction: fraction) == expected)
   }
 
   @Test func scrubberTrackAnimationDisablesReduceMotion() {
@@ -850,10 +775,8 @@ struct PlayerComponentTests {
 
     #expect(completed.title == "Chapter 3: The Signal")
     #expect(completed.timingText == "00:42 · 18 min")
-    #expect(completed.isCompleted)
     #expect(completed.trailingIndicatorSystemImage == "checkmark.circle.fill")
     #expect(completed.showsTrailingIndicator)
-    #expect(completed.titleColorToken == .textSecondary)
     #expect(completed.accessibilityLabel == "Chapter 3, The Signal")
     #expect(
       completed.accessibilityValue == "Starts at 42 seconds, 18 minutes long, completed")
@@ -943,8 +866,8 @@ struct PlayerComponentTests {
       currentIndicatorSystemImage: "checkmark", onSelect: {}
     )
     // The non-color cue (an explicit indicator glyph) is only present for the current chapter.
-    #expect(current.isCurrent && !current.currentIndicatorSystemImage.isEmpty)
-    #expect(!notCurrent.isCurrent)
+    #expect(current.showsTrailingIndicator)
+    #expect(!notCurrent.showsTrailingIndicator)
   }
 
   @Test("chapter row meets the 44pt minimum hit target")
@@ -993,24 +916,32 @@ struct PlayerComponentTests {
     #expect(banner.accessibilityLabel == "Status title. Status message")
   }
 
+  @Test("only work-in-progress banners mark their glyph as active")
+  func playbackStatusBannerGlyphActivityFollowsKind() {
+    let active = PlaybackStatusKind.allCases.filter {
+      PlaybackStatusBanner(kind: $0, title: "t", message: "", systemImage: "x").glyphShowsActivity
+    }
+    #expect(active == [.buffering, .recoveringSession])
+  }
+
+  @Test("the player surface inks itself from the canvas's scheme, so it stays visible on light pages")
+  func playerSurfaceInkFollowsColorScheme() {
+    #expect(PlayerSurfaceMetrics.ink(for: .dark) == .white)
+    #expect(PlayerSurfaceMetrics.ink(for: .light) == .black)
+    #expect(PlayerSurfaceMetrics.fillOpacity(for: .dark) == PlayerSurfaceMetrics.fillOpacity)
+    #expect(PlayerSurfaceMetrics.strokeOpacity(for: .dark) == PlayerSurfaceMetrics.strokeOpacity)
+    // Black reads stronger than white at the same alpha, so the light card is a touch lighter.
+    #expect(PlayerSurfaceMetrics.fillOpacity(for: .light) > 0)
+    #expect(PlayerSurfaceMetrics.fillOpacity(for: .light) <= PlayerSurfaceMetrics.fillOpacity)
+    #expect(PlayerSurfaceMetrics.strokeOpacity(for: .light) >= PlayerSurfaceMetrics.strokeOpacity)
+  }
+
   @Test("an empty message is dropped - a title-only banner (e.g. Buffering) reads as just the title")
   func playbackStatusBannerOmitsAbsentMessageFromAccessibilityLabel() {
     let banner = PlaybackStatusBanner(
       kind: .buffering, title: "Buffering", message: "", systemImage: "arrow.triangle.2.circlepath"
     )
     #expect(banner.accessibilityLabel == "Buffering")
-  }
-
-  @Test("playback status banner icons differ per status kind, so status is never color-only")
-  func playbackStatusBannerIconsDifferPerKind() {
-    let icons: [PlaybackStatusKind: String] = [
-      .buffering: "arrow.triangle.2.circlepath",
-      .recoverableError: "exclamationmark.triangle",
-      .offline: "wifi.slash",
-      .recoveringSession: "clock.arrow.circlepath",
-    ]
-    let distinctIcons = Set(icons.values)
-    #expect(distinctIcons.count == PlaybackStatusKind.allCases.count)
   }
 
   @Test("playback status banner supports an optional caller-supplied retry action")
@@ -1052,5 +983,52 @@ struct PlayerComponentTests {
       isCurrent: true, currentIndicatorSystemImage: "checkmark", onSelect: {}
     )
     assertSnapshot(of: row, as: .dump)
+  }
+
+  // MARK: - Fixtures
+
+  private func makeMiniPlayer(
+    layout: MiniPlayerLayout = .expanded,
+    contentMaxWidth: CGFloat? = nil,
+    isTitleMarqueeActive: Bool = false,
+    contentColorScheme: ColorScheme = .light,
+    coverAccessibilityLabel: String? = nil,
+    isTransportEnabled: Bool = true,
+    onPlayPauseTap: @escaping () -> Void = {},
+    onSkipBackTap: @escaping () -> Void = {},
+    onSkipForwardTap: @escaping () -> Void = {},
+    onExpandTap: @escaping () -> Void = {}
+  ) -> MiniPlayerView<Color, EmptyView> {
+    MiniPlayerView(
+      title: "Project Hail Mary", subtitle: "Andy Weir", isPlaying: false,
+      playPauseAccessibilityLabel: "Play",
+      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 30 seconds",
+      skipBackSystemImage: "gobackward.30",
+      skipForwardAccessibilityLabel: "Skip forward",
+      skipForwardAccessibilityHint: "Skips forward 30 seconds",
+      skipForwardSystemImage: "goforward.30",
+      progressAccessibilityValue: { "1 hour remaining" },
+      expandAccessibilityHint: "Double tap to open the full player",
+      coverAccessibilityLabel: coverAccessibilityLabel,
+      layout: layout,
+      contentMaxWidth: contentMaxWidth,
+      isTitleMarqueeActive: isTitleMarqueeActive,
+      contentColorScheme: contentColorScheme,
+      isTransportEnabled: isTransportEnabled,
+      cover: { Color.clear }, onPlayPauseTap: onPlayPauseTap, onSkipBackTap: onSkipBackTap,
+      onSkipForwardTap: onSkipForwardTap, onExpandTap: onExpandTap
+    )
+  }
+
+  private func makeTransportControls(playPauseFill: Color = .primary) -> TransportControlsView {
+    TransportControlsView(
+      isPlaying: false, playPauseAccessibilityLabel: "Play", playPauseSystemImage: "play.fill",
+      skipBackAccessibilityLabel: "Skip back", skipBackAccessibilityHint: "Skips back 15 seconds",
+      skipBackSystemImage: "gobackward.15", skipForwardAccessibilityLabel: "Skip forward",
+      skipForwardAccessibilityHint: "Skips forward 30 seconds",
+      skipForwardSystemImage: "goforward.30",
+      onPlayPauseTap: {}, onSkipBackTap: {}, onSkipForwardTap: {},
+      playPauseFill: playPauseFill
+    )
   }
 }

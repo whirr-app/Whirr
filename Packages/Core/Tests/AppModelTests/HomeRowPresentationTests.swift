@@ -160,4 +160,15 @@ import Testing
   func badgeLabelPerCategory(category: ItemMediaCategory, expected: String) {
     #expect(HomeRowPresentation.badgeLabel(for: category) == expected)
   }
+
+  @Test("an audiobook with a readable EPUB names both media")
+  func badgeLabelForDualFormat() {
+    #expect(
+      HomeRowPresentation.badgeLabel(for: .audiobook, hasReadableEbook: true)
+        == "Audiobook and eBook")
+    #expect(HomeRowPresentation.badgeLabel(for: .audiobook, hasReadableEbook: false) == "Audiobook")
+    // An ebook-only item and a podcast never become dual, whatever the flag says.
+    #expect(HomeRowPresentation.badgeLabel(for: .ebook, hasReadableEbook: true) == "eBook")
+    #expect(HomeRowPresentation.badgeLabel(for: .podcast, hasReadableEbook: true) == "Podcast")
+  }
 }

@@ -98,7 +98,8 @@ public enum AuthRecoveryCopy {
       )
     // Server identity is settled during setup and never re-validated here, so these cannot
     // describe a recovery attempt.
-    case .malformedURL, .incompatibleServer, .notAudiobookshelfServer, .blockedByProxy, .redirected:
+    case .malformedURL, .incompatibleServer, .notAudiobookshelfServer, .blockedByProxy, .redirected,
+      .redirectedToSignIn, .notFoundAtPath, .upstreamUnavailable, .serverNotSetUp, .httpsNotSupported:
       return genericRecoveryMessage
     case .singleSignOnFailed(let failure):
       return SetupFlowCopy.singleSignOnMessage(for: failure)

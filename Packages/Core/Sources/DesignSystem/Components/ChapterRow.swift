@@ -131,19 +131,28 @@ public struct ChapterRow: View {
     }
   }
 
-  @ViewBuilder
   private func trailingIndicator(_ systemImage: String) -> some View {
-    if indicatorUsesTint {
-      Image(systemName: systemImage)
-        .font(WhirrTypeToken.subheadline.font.weight(.semibold))
-        .foregroundStyle(.tint)
-        .accessibilityHidden(true)
-    } else {
-      Image(systemName: systemImage)
-        .font(WhirrTypeToken.subheadline.font)
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
-        .accessibilityHidden(true)
-    }
+    ChapterRowIndicator(systemImage: systemImage, usesTint: indicatorUsesTint)
+  }
+}
+
+/// One image for every indicator state, so a change (a select-mode number, completion, the row
+/// becoming current) replaces the symbol in place instead of swapping two views. A view of its own
+/// so the Reduce Motion read stays out of the public row's stored properties.
+private struct ChapterRowIndicator: View {
+  let systemImage: String
+  let usesTint: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Image(systemName: systemImage)
+      .font(WhirrTypeToken.subheadline.font.weight(usesTint ? .semibold : .regular))
+      .foregroundStyle(
+        usesTint ? AnyShapeStyle(.tint) : AnyShapeStyle(WhirrColorToken.textSecondary.color)
+      )
+      .contentTransition(PlayerMotion.symbolSwapTransition(reduceMotion: reduceMotion))
+      .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: systemImage)
+      .accessibilityHidden(true)
   }
 }
 

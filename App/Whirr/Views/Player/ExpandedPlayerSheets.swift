@@ -142,10 +142,34 @@ struct PlayerSleepTimerSheet: View {
   static let compactDetents: Set<PresentationDetent> = [.custom(SleepTimerSheetDetent.self), .large]
 
   let player: any PlaybackControlling
+  /// A cold launch's restored book's stored chapters, nil once it loads or for any other item.
+  /// They stand in for the live map so the Chapters mode is offered before anything has played.
+  var restoredChapters: PlaybackChapterMap? = nil
+  var restoredPosition: () -> Double = { 0 }
+  /// Loads the restored book paused, so a chapter timer has an engine to run on.
+  var loadRestoredBook: () async -> Bool = { true }
+
+  /// Measured once on appearance, not read in `body`: `state` carries the playhead, so a read here
+  /// would rebuild the sheet on every engine tick.
+  @State private var maximumChapters: Int?
 
   var body: some View {
-    SleepTimerSheet { duration in
-      player.send(.setSleepTimer(duration))
+    SleepTimerSheet(maximumChapters: maximumChapters) { duration in
+      guard case .endOfChapters = duration, restoredChapters != nil else {
+        player.send(.setSleepTimer(duration))
+        return
+      }
+      Task {
+        guard await loadRestoredBook() else { return }
+        player.send(.setSleepTimer(duration))
+      }
+    }
+    .onAppear {
+      let state = player.state
+      maximumChapters = SleepTimerSheetChapters.maximumChapters(
+        live: state.item?.chapters, livePosition: state.globalPosition,
+        isEpisode: state.item?.episodeID != nil,
+        restored: restoredChapters, restoredPosition: restoredPosition)
     }
   }
 }

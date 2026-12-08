@@ -45,7 +45,16 @@ struct ListeningMetadataSection: View {
   var onShowTranscript: (() -> Void)? = nil
   /// Raises Look Back; offered here only while this audiobook is the loaded one.
   var onShowLookBack: (() -> Void)? = nil
+  /// Raises the reader at the audio's place; offered under the same condition as Look Back, and
+  /// only when the page supplies it (downloaded audio and a readable ebook).
+  var onReadFromHere: (() -> Void)? = nil
+  /// Raises the reader following the audio; `nil` hides the entry.
+  var onReadAlong: (() -> Void)? = nil
   @Binding var isShowingChapters: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// Counts the listener's chapter steps, so a boundary crossed by playback is not felt.
+  @State private var chapterSteps = 0
+
   var body: some View {
     let liveItem = ExpandedPlayerPresentation.livePlayerItem(
       itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
@@ -98,7 +107,17 @@ struct ListeningMetadataSection: View {
               itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
               loadedEpisodeID: playback.loadedEpisodeID,
               isRestoredAudiobook: playback.isRestoredAudiobook(itemID: itemID))
-              ? onShowLookBack : nil
+              ? onShowLookBack : nil,
+            onReadFromHere: PlayerLookBackPresentation.isOffered(
+              itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
+              loadedEpisodeID: playback.loadedEpisodeID,
+              isRestoredAudiobook: playback.isRestoredAudiobook(itemID: itemID))
+              ? onReadFromHere : nil,
+            onReadAlong: PlayerLookBackPresentation.isOffered(
+              itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
+              loadedEpisodeID: playback.loadedEpisodeID,
+              isRestoredAudiobook: playback.isRestoredAudiobook(itemID: itemID))
+              ? onReadAlong : nil
           )
           // The gate that keeps a position tick from rebuilding the menu source under an open
           // menu. This block's whole body re-runs every tick by design; the bubble's must not.
@@ -190,19 +209,30 @@ struct ListeningMetadataSection: View {
   }
 
   /// Chapter changes are rare and coarse, so they sit with the chapter they change instead of
-  /// bookending the everyday playback controls. Each symbol has a full minimum target and real
-  /// separation from the selector, so the boundaries between the three actions stay predictable.
+  /// bookending the everyday playback controls. The steppers are pinned to the column edges and
+  /// the selector takes everything between, so they hold still as the name changes and a long
+  /// name gets the whole middle. Each symbol keeps a full minimum target; the target's inset and
+  /// the selector's padding separate the three actions.
   private func chapterNavigationRow(
     label: String, spokenLabel: String, chapterMap: PlaybackChapterMap?, isSelectorEnabled: Bool,
     isNavigationEnabled: Bool
   ) -> some View {
-    HStack(spacing: PlayerMetric.chapterNavigationSpacing) {
+    HStack(spacing: 0) {
       chapterNavigationButton(
         direction: .previous, chapterMap: chapterMap, isEnabled: isNavigationEnabled)
       chapterButton(label: label, spokenLabel: spokenLabel, isEnabled: isSelectorEnabled)
       chapterNavigationButton(direction: .next, chapterMap: chapterMap, isEnabled: isNavigationEnabled)
     }
-    .frame(maxWidth: .infinity, alignment: .center)
+    // The targets reach into the page margin by their symbol inset, so the symbols, not the
+    // invisible targets, line up with the title and scrubber edges.
+    .padding(.horizontal, -PlayerMetric.chapterNavigationEdgeOutset)
+    // Scoped to this row: a chapter boundary crossfades the name and eases the stepper's dimming,
+    // and the row's height never changes, so nothing above or below it is in the transaction.
+    .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: label)
+    .animation(
+      PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: isNavigationEnabled
+    )
+    .sensoryFeedback(ControlHaptics.skip, trigger: chapterSteps)
   }
 
   private func chapterNavigationButton(
@@ -211,6 +241,7 @@ struct ListeningMetadataSection: View {
   ) -> some View {
     Button {
       guard let chapterMap else { return }
+      chapterSteps &+= 1
       Task {
         await playback.navigateChapter(
           itemID: itemID, episodeID: episodeID, forward: direction == .next,
@@ -240,17 +271,19 @@ struct ListeningMetadataSection: View {
   /// The chapter row's trigger for `ChapterSelectorSheet`, at the centre of the chapter stepper.
   /// The down chevron is a sheet disclosure cue, not a navigation push chevron.
   ///
-  /// Label and chevron stay one intrinsic-width cluster so the stepper centres all three controls
-  /// as a unit; a long name truncates rather than pushing the chevron out.
+  /// The selector fills the row between the steppers; label and chevron stay one cluster centred
+  /// in it, and a long name truncates rather than pushing the chevron out.
   private func chapterButton(label: String, spokenLabel: String, isEnabled: Bool) -> some View {
     Button {
       isShowingChapters = true
     } label: {
       HStack(spacing: PlayerMetric.chapterRowChevronSpacing) {
-        // Static: the name is already its compact form, and nothing on this page moves.
+        // One line, never a marquee: the name is already its compact form, and nothing on this
+        // page scrolls on its own. A new chapter crossfades in place on the same line.
         Text(label)
           .font(chapterFont)
           .lineLimit(1)
+          .contentTransition(.opacity)
           .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
         Image(systemName: "chevron.down")
           .font(.caption.weight(.semibold))
@@ -260,7 +293,7 @@ struct ListeningMetadataSection: View {
       }
       .padding(.horizontal, PlayerMetric.chapterSelectorHorizontalPadding)
       .frame(
-        minWidth: PlayerMetric.chapterSelectorButtonMinWidth,
+        minWidth: PlayerMetric.chapterSelectorButtonMinWidth, maxWidth: .infinity,
         minHeight: PlayerMetric.chapterRowMinHeight
       )
       .contentShape(Rectangle())

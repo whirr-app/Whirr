@@ -125,6 +125,67 @@ import Testing
     #expect(model.currentAdBreak == 1)
   }
 
+  /// Three breaks in 200 seconds of text, each further from the next than `joinGap`.
+  private let threeBreaks = [
+    TranscriptAdRange(start: 10, end: 20, origin: .detected),
+    TranscriptAdRange(start: 90, end: 100, origin: .detected),
+    TranscriptAdRange(start: 170, end: 180, origin: .detected),
+  ]
+
+  /// Tells the model which paragraphs a hand scroll left on screen: those overlapping `span`.
+  private func scrollByHand(_ model: EpisodeTranscriptModel, showing span: ClosedRange<Double>) {
+    model.stopFollowing()
+    for paragraph in model.transcript.paragraphs {
+      let end = paragraph.sentences.last?.end ?? paragraph.start
+      model.paragraphVisibilityChanged(
+        paragraph.id, isVisible: paragraph.start <= span.upperBound && end >= span.lowerBound)
+    }
+  }
+
+  @Test func aStepAfterAHandScrollGoesFromWhatIsOnScreen() async {
+    let fixture = Fixture(sentences: 100, ads: threeBreaks)
+    defer { fixture.task.cancel() }
+    let model = fixture.model
+    await eventually("the breaks arrive") { model.adBreaks.count == 3 }
+    model.playheadMoved(to: 0)
+    model.nextAdBreak()
+    #expect(model.currentAdBreak == 0)
+
+    // Read on past the second break by hand: the next one down is the third, not the second.
+    scrollByHand(model, showing: 120...150)
+    model.nextAdBreak()
+    #expect(model.currentAdBreak == 2)
+
+    // Back above the second by hand: the one above the screen is the first, not the second.
+    scrollByHand(model, showing: 40...70)
+    model.previousAdBreak()
+    #expect(model.currentAdBreak == 0)
+  }
+
+  @Test func aFirstStepAfterAHandScrollGoesFromWhatIsOnScreenNotThePlayhead() async {
+    let fixture = Fixture(sentences: 100, ads: threeBreaks)
+    defer { fixture.task.cancel() }
+    let model = fixture.model
+    await eventually("the breaks arrive") { model.adBreaks.count == 3 }
+    model.playheadMoved(to: 0)
+    scrollByHand(model, showing: 110...140)
+    model.nextAdBreak()
+    #expect(model.currentAdBreak == 2)
+  }
+
+  @Test func aNudgeThatKeepsTheBreakOnScreenStillStepsPastIt() async {
+    let fixture = Fixture(sentences: 100, ads: threeBreaks)
+    defer { fixture.task.cancel() }
+    let model = fixture.model
+    await eventually("the breaks arrive") { model.adBreaks.count == 3 }
+    model.playheadMoved(to: 0)
+    model.nextAdBreak()
+    #expect(model.currentAdBreak == 0)
+    scrollByHand(model, showing: 14...44)
+    model.nextAdBreak()
+    #expect(model.currentAdBreak == 1)
+  }
+
   @Test func breaksBeyondTheTranscribedTextAreNotOffered() async {
     // 40 seconds of text so far: the ad at 150 has nothing to show yet.
     let fixture = Fixture(sentences: 20, ads: twoBreaks)

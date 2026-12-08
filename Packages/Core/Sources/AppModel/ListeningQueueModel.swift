@@ -1,3 +1,4 @@
+import CoreSupport
 import Foundation
 import Observation
 import Persistence
@@ -40,15 +41,50 @@ public enum ListeningQueueCopy {
 public enum ListeningQueueRowText {
   public static let untitledChapter = "Chapter"
 
+  /// The episode's own title without its leading number, or the chapter's name. A book row keeps
+  /// its title as stored: only an episode's title is in a numbered family.
   public static func primary(_ item: ListeningQueueItem) -> String {
-    guard let chapter = item.chapter else { return item.primaryTitle }
+    guard let chapter = item.chapter else { return episodeTitle(item)?.title ?? item.primaryTitle }
     return chapterTitle(chapter)
   }
 
-  /// Nil when the row has no second line.
+  /// Nil when the row has no second line. An episode's show line leads with its number
+  /// ("Ep 247 · The Rest Is Politics: US"), since the row has no date line to carry it.
   public static func secondary(_ item: ListeningQueueItem) -> String? {
-    guard item.chapter != nil else { return item.secondaryTitle.isEmpty ? nil : item.secondaryTitle }
+    guard item.chapter != nil else { return item.secondaryTitle.isEmpty ? nil : showLine(item) }
     return item.secondaryTitle.isEmpty ? item.primaryTitle : "\(item.primaryTitle) · \(item.secondaryTitle)"
+  }
+
+  /// `secondary(_:)` as VoiceOver should read it ("Episode 247, The Rest Is Politics: US").
+  public static func spokenSecondary(_ item: ListeningQueueItem) -> String? {
+    guard item.chapter == nil, item.secondaryTitle.isEmpty == false,
+      let number = episodeTitle(item)?.number
+    else { return secondary(item) }
+    return PodcastCopy.spokenNumbered(item.secondaryTitle, episodeNumber: number)
+  }
+
+  /// The title, byline and lifted episode number the player opens with for this row, as it has
+  /// them once loaded: an episode's stripped title, its show and its number, kept apart because
+  /// the page and the mini player place the number differently; a book's own title and author.
+  public static func playerSeedLines(_ item: ListeningQueueItem)
+    -> (title: String, author: String, episodeNumber: Int?)
+  {
+    guard let numbered = episodeTitle(item), item.chapter == nil else {
+      return (item.primaryTitle, item.secondaryTitle, nil)
+    }
+    return (numbered.title, item.secondaryTitle, numbered.number)
+  }
+
+  /// The row's title with its number lifted out; nil unless the row is a whole episode. The queue
+  /// keeps the raw title, and a number the store knew is not carried on the row, so this uses the
+  /// title's own prefix.
+  private static func episodeTitle(_ item: ListeningQueueItem) -> NumberedEpisodeTitle? {
+    guard item.identity.episodeID != nil, item.chapter == nil else { return nil }
+    return NumberedEpisodeTitle(item.primaryTitle)
+  }
+
+  private static func showLine(_ item: ListeningQueueItem) -> String {
+    PodcastCopy.numbered(item.secondaryTitle, episodeNumber: episodeTitle(item)?.number)
   }
 
   private static func chapterTitle(_ chapter: ListeningQueueChapter) -> String {
@@ -91,6 +127,19 @@ public final class ListeningQueueModel {
   public private(set) var items: [ListeningQueueItem] = []
   public private(set) var actionErrorMessage: String?
 
+  /// The book after the one playing in its series, offered under the queue. Filtered against the
+  /// live queue on every emission rather than re-read: hidden while the queue loads, while the book
+  /// is already queued, and when it is the book playing.
+  public var seriesSuggestion: SeriesSuccessor? {
+    guard let successor = seriesSuccessor, state != .loading,
+      successor.serverItemId != seriesBaseItemID,
+      items.contains(where: {
+        $0.identity.episodeID == nil && $0.identity.itemID == successor.serverItemId
+      }) == false
+    else { return nil }
+    return successor
+  }
+
   /// Whether the post-clear Undo affordance is still live. Expiry is evaluated on read against the
   /// injected clock rather than scheduled, so there is nothing to cancel.
   public var canUndoClear: Bool {
@@ -99,16 +148,21 @@ public final class ListeningQueueModel {
   }
 
   private let storing: any ListeningQueueStoring
+  private let seriesSuccessors: any SeriesSuccessorReading
   private let clock: any SyncClock
+  private var seriesSuccessor: SeriesSuccessor?
+  private var seriesBaseItemID: String?
   private var clearUndoOffer: ClearUndoOffer?
   @ObservationIgnored private var observationTask: Task<Void, Never>?
 
   public init(
     reading: any ListeningQueueReading = NoOpListeningQueueStore(),
     storing: any ListeningQueueStoring = NoOpListeningQueueStore(),
+    seriesSuccessors: any SeriesSuccessorReading = NoOpSeriesSuccessorReading(),
     clock: any SyncClock = SystemSyncClock()
   ) {
     self.storing = storing
+    self.seriesSuccessors = seriesSuccessors
     self.clock = clock
     let stream = reading.observeQueue()
     observationTask = Task { [weak self] in
@@ -172,9 +226,35 @@ public final class ListeningQueueModel {
     }
   }
 
+  /// Reads the series successor of the audiobook playing; anything else clears it. A failed read
+  /// clears quietly: the suggestion is an offer, not an edit, so it never reports an error. A read
+  /// that finishes after a later refresh began is dropped.
+  public func refreshSeriesSuggestion(nowPlaying: ListeningIdentity?) async {
+    guard let nowPlaying, nowPlaying.source == .audiobook(itemID: nowPlaying.itemID) else {
+      seriesBaseItemID = nil
+      seriesSuccessor = nil
+      return
+    }
+    let baseItemID = nowPlaying.itemID
+    if seriesBaseItemID != baseItemID { seriesSuccessor = nil }
+    seriesBaseItemID = baseItemID
+    let successor: SeriesSuccessor?
+    do {
+      successor = try await seriesSuccessors.successor(afterItem: baseItemID)
+    } catch {
+      Self.log.error(
+        "Series successor read failed: \(String(describing: type(of: error)), privacy: .public)")
+      successor = nil
+    }
+    guard seriesBaseItemID == baseItemID else { return }
+    seriesSuccessor = successor
+  }
+
   public func dismissActionError() {
     actionErrorMessage = nil
   }
+
+  private static let log = CoreLogging.logger(category: "ListeningQueue")
 
   /// Any later queue mutation makes the clear snapshot stale. The store would reject the token on
   /// its revision anyway, so the offer is retired here rather than offering an Undo that fails.

@@ -36,7 +36,7 @@ struct SessionGoneRecoveryTests {
     _ = try harness.recordTick(sessionId: sessionId, position: 50, delta: 10, localSequence: 1)
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let session = try harness.sessionStore.fetchSession(id: sessionId)
     #expect(session?.state == .gone)
@@ -55,7 +55,7 @@ struct SessionGoneRecoveryTests {
     // One pass suffices: the preserved `progress`-kind row is created after `drainOutbox`
     // snapshots its entity keys, so the same pass must re-fetch and drain it. Otherwise the rescued
     // position waits for the next lifecycle trigger, which overnight strands it.
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let progressRequests = await harness.http.requests(forPath: "/api/me/progress/\(Self.itemID)")
     #expect(progressRequests.count == 1)
@@ -70,7 +70,7 @@ struct SessionGoneRecoveryTests {
     _ = try harness.recordTick(sessionId: sessionId, position: 50, delta: 10, localSequence: 1)
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(harness.diagnostics.recorded.count == 1)
     let event = try #require(harness.diagnostics.recorded.first)
@@ -87,7 +87,7 @@ struct SessionGoneRecoveryTests {
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
     await harness.stubPlayResponse(serverSessionID: "server-session-2")
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let deadSession = try harness.sessionStore.fetchSession(id: sessionId)
     #expect(deadSession?.listenedDeltaSeconds == 0, "discarded on the dead session itself")
@@ -107,7 +107,7 @@ struct SessionGoneRecoveryTests {
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
     await harness.stubPlayResponse(serverSessionID: "server-session-2")
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let playRequests = await harness.http.requests(forPath: Self.playPath)
     #expect(playRequests.count == 1, "a replacement session started through the normal /play path")
@@ -129,10 +129,10 @@ struct SessionGoneRecoveryTests {
     await harness.http.stub(
       path: Self.episodeProgressPath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
     // A second pass drains the newly-preserved `progress`-kind row, which must reach the episode's
     // own progress route, not the show's (API-CONVENTIONS.md).
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let progressRequests = await harness.http.requests(forPath: Self.episodeProgressPath)
     #expect(progressRequests.count == 1)
@@ -177,7 +177,7 @@ struct SessionGoneRecoveryTests {
     await harness.coordinator.notifyPlaybackPhase(.paused)
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests(forPath: Self.playPath).isEmpty)
     #expect(try harness.sessionStore.fetchActiveSession(accountId: harness.accountId) == nil)
@@ -191,7 +191,7 @@ struct SessionGoneRecoveryTests {
     // actively playing (cadence phase defaults to `.idle`).
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests(forPath: Self.playPath).isEmpty)
     #expect(try harness.sessionStore.fetchActiveSession(accountId: harness.accountId) == nil)
@@ -211,7 +211,7 @@ struct SessionGoneRecoveryTests {
       path: Self.getSessionPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
     await harness.http.stub(path: Self.mePath, responses: [harness.meResponse(itemID: Self.itemID, currentTime: 100)])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(
       try harness.sessionStore.fetchSession(id: sessionId) == nil,
@@ -257,7 +257,7 @@ struct SessionGoneRecoveryTests {
     await harness.http.stub(
       path: "/api/me/progress/\(Self.itemID)", responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let session = try harness.sessionStore.fetchSession(id: sessionId)
     #expect(session?.state == .gone)
@@ -278,7 +278,7 @@ struct SessionGoneRecoveryTests {
     await harness.http.stub(
       path: "/api/me/progress/unrelated-item", responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let session = try harness.sessionStore.fetchSession(id: sessionId)
     #expect(session?.state == .gone, "the session endpoint's 404 is classified as session-gone")

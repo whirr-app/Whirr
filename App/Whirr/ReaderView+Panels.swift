@@ -9,21 +9,27 @@ extension ReaderView {
   /// (an inline title and the glass close button) rather than a hand-built header bar. Every
   /// panel applies its changes as they are made, so there is nothing for a confirm to commit.
   func panelSheet<Content: View>(
-    title: String, isPresented: Binding<Bool>, @ViewBuilder content: () -> Content
+    title: String, isPresented: Binding<Bool>, path: Binding<[ReaderAppearanceLevel]>? = nil,
+    @ViewBuilder content: () -> Content
   ) -> some View {
-    NavigationStack {
-      content()
-        // The theme's accent is for the panel's controls. The sheet's chrome stays the app's, so
-        // the close button matches the reader's own rather than taking a sepia or dark blue.
-        .tint(palette.accentColor)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button(role: .close) { isPresented.wrappedValue = false }
-              .tint(AppChrome.tint)
-          }
+    let page = content()
+      // The theme's accent is for the panel's controls. The sheet's chrome stays the app's, so
+      // the close button matches the reader's own rather than taking a sepia or dark blue.
+      .tint(palette.accentColor)
+      .navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .close) { isPresented.wrappedValue = false }
+            .tint(AppChrome.tint)
         }
+      }
+    return Group {
+      if let path {
+        NavigationStack(path: path) { page }
+      } else {
+        NavigationStack { page }
+      }
     }
     .environment(\.colorScheme, theme == .dark ? .dark : .light)
     // The environment only reaches the content. The sheet is its own presentation, and the

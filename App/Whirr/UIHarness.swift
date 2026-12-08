@@ -106,6 +106,8 @@
         podcastsNotificationOfferBody
       case .playerReduceAdsOffer:
         playerReduceAdsOfferBody
+      case .playerSleptThrough:
+        playerSleptThroughBody
       case .podcastShow:
         podcastShowBody
       case .episodeCard:
@@ -120,6 +122,10 @@
         libraryBody
       case .homeSettings:
         homeSettingsBody
+      case .homeTipPromptFirst:
+        homeTipPromptBody(stage: .first)
+      case .homeTipPromptSecond:
+        homeTipPromptBody(stage: .second)
       }
     }
 
@@ -128,35 +134,9 @@
     static var harnessColorScheme: ColorScheme { UIHarness.harnessColorScheme }
 
     /// `WHIRR_UI_HARNESS_SCREEN=storage`: the shared Downloads screen in a `NavigationStack`.
-    ///
-    /// Scenario fake: the byte totals and item rows come from downloaded files on disk, which a
-    /// serverless harness process does not have.
     private var storageBody: some View {
-      NavigationStack {
-        DownloadsView(
-          makeHomeModel: {
-            HomeMoreModel(
-              section: .downloaded, filter: .all,
-              home: session.homeReading, sync: session.homeSync,
-              storageReading: session.storageReading)
-          },
-          makePodcastShowModel: { itemID, filter in
-            PodcastShowModel(
-              itemID: itemID, reading: HarnessPodcastReading(scenario: UIHarness.podcastScenario),
-              episodeIntents: NoOpPodcastEpisodeIntents(), initialFilter: filter)
-          },
-          storageReading: session.storageReading,
-          nativeSubscriptionsEnabled: false,
-          downloadIntents: session.downloadIntents,
-          coverClient: session.coverClient,
-          paletteService: session.paletteService,
-          playback: session.playback,
-          actions: session.actions,
-          onSelectItem: { _ in },
-          onPresentReader: { _, _, _ in },
-          onSearch: { _ in })
-      }
-      .preferredColorScheme(Self.harnessColorScheme)
+      NavigationStack { HarnessDownloadsScreen(session: session) }
+        .preferredColorScheme(Self.harnessColorScheme)
     }
 
     private var harnessPlayer: some View {
@@ -292,6 +272,12 @@
     static let mixedCategory = ItemMediaCategory.derive(
       mediaKind: "book", numAudioFiles: mixedNumAudioFiles, ebookFormat: mixedEbookFormat)
     static let mixedHasReadableEbook = ItemMediaCategory.hasReadableEbook(ebookFormat: mixedEbookFormat)
+    /// The mixed item's two positions under `WHIRR_UI_HARNESS_DUAL_PROGRESS=1`, deliberately out of
+    /// step, so item detail shows each capsule's own fill; both zero otherwise.
+    static var dualProgress: (listening: Double, reading: Double?) {
+      ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_DUAL_PROGRESS"] == "1"
+        ? (0.3, 0.12) : (0, nil)
+    }
     /// Screenshot-review fixtures: a short-titled series audiobook, an audiobook with no series at
     /// all, and an ebook-only item. The default fixture is long-titled and serialised, so on its
     /// own it cannot show what the hero does when a title fits on one line or when the credit
@@ -346,6 +332,8 @@
     let navigation = NavigationModel(presentation: .shell)
     let library: any LibraryReading = HarnessLibraryReading()
     let downloadReading: any DownloadReading = HarnessDownloadReading()
+    /// The shell's one activity model, shared by the home shell's indicator and Downloads.
+    let downloadActivity = DownloadActivityModel(reading: HarnessDownloadActivityReading())
     let downloadIntents: any DownloadIntents = HarnessDownloadIntents()
     let storageReading: any StorageReading = HarnessStorageReading()
     let extrasAccess: any ItemDetailExtrasAccess = HarnessItemDetailExtrasAccess()
@@ -442,6 +430,42 @@
         applicationSupportDirectory: directory,
         watchCompanionRuntime: nil,
         widgetRuntime: nil)
+    }
+  }
+
+  /// The shared Downloads screen over the harness's fakes, for `storage` and for the home shell's
+  /// download indicator to open.
+  ///
+  /// Scenario fake: the byte totals and item rows come from downloaded files on disk, which a
+  /// serverless harness process does not have.
+  struct HarnessDownloadsScreen: View {
+    let session: UIHarnessSession
+
+    var body: some View {
+      DownloadsView(
+        makeHomeModel: {
+          HomeMoreModel(
+            section: .downloaded, filter: .all,
+            home: session.homeReading, sync: session.homeSync,
+            storageReading: session.storageReading)
+        },
+        makePodcastShowModel: { itemID, filter in
+          PodcastShowModel(
+            itemID: itemID, reading: HarnessPodcastReading(scenario: UIHarness.podcastScenario),
+            episodeIntents: NoOpPodcastEpisodeIntents(), initialFilter: filter)
+        },
+        storageReading: session.storageReading,
+        nativeSubscriptionsEnabled: false,
+        downloadIntents: session.downloadIntents,
+        downloadStatus: session.downloadStatus,
+        downloadActivity: session.downloadActivity,
+        coverClient: session.coverClient,
+        paletteService: session.paletteService,
+        playback: session.playback,
+        actions: session.actions,
+        onSelectItem: { _ in },
+        onPresentReader: { _, _, _ in },
+        onSearch: { _ in })
     }
   }
 #endif

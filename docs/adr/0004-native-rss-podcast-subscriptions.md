@@ -9,6 +9,10 @@
   a larger size of the image a search result returned)
 - Amended: 2026-11-21 (class 5, Watch-origin enclosure fetch; see
   [ADR 0020](0020-watch-fetches-rss-episodes-and-reports-status.md))
+- Amended: 2026-12-01 (class 4 adds an episode's own `<itunes:image>`, fetched when drawn or in a
+  bounded warm of the newest 30 Latest episodes; see the RSS Latest episode artwork warm plan)
+- Amended: 2026-12-02 (class 3 adds one iTunes Lookup request for a pasted Apple Podcasts or
+  Overcast show link; see the Apple Podcasts link paste plan)
 
 ## Decision
 
@@ -27,14 +31,23 @@ PRODUCT-REQUIREMENTS requirement 7, for exactly five classes of non-ABS traffic:
    credential unless the user supplied one for that preview.
 2. **Enclosure transfer** — streaming or downloading a subscribed episode's audio from the URL the
    feed declares, including the cross-origin CDN redirects real feeds use.
-3. **Directory search origin** — show discovery through the iTunes Search API (keyless,
-   accountless). Add-by-URL and OPML import work without it.
-4. **Artwork fetch** — show artwork explicitly declared by a followed feed, plus iTunes thumbnail
-   URLs returned on directory-search results. A returned `…/600x600bb.<ext>` image on the
+3. **Directory origin** — show discovery through the iTunes Search API, and resolving an Apple
+   Podcasts or Overcast show link the user pasted, which carries an iTunes ID, into the show's feed
+   URL through the iTunes Lookup API: one request per paste, only on the user's submit (keyless,
+   accountless, same transport and bounds as search). Add-by-URL and OPML import work without it.
+4. **Artwork fetch** — show artwork explicitly declared by a followed feed, and an image a
+   followed feed declares for one of its stored episodes with an item-level `<itunes:image href>`,
+   plus iTunes thumbnail URLs returned on directory-search results. An episode image is fetched
+   only when a surface draws that episode or prefetches the shelf it is on, or in one bounded warm:
+   the newest 30 episodes in Latest, foreground and unmetered only. It is never fetched in bulk for
+   a feed's back catalogue, nor for a feed that is only being previewed. It is subject to every
+   class-4 rule: source-specific pool, cache identity, byte and MIME limits, redirect policy, and
+   feed credentials only on the feed's exact origin, so the warm includes private feeds on those
+   terms. A returned `…/600x600bb.<ext>` image on the
    directory's own `mzstatic.com` host may also be requested as `…/1200x1200bb.<ext>`, which is the
    same image at the size a full-width detail hero draws; nothing else about the URL may change,
-   and a failure falls back to the returned URL. HTML/page scraping, description images, arbitrary
-   episode links, and unrelated third-party artwork are not artwork inputs.
+   and a failure falls back to the returned URL. HTML/page scraping, description images, links
+   found in show notes, and unrelated third-party artwork are not artwork inputs.
 5. **Watch-origin enclosure fetch** — the Apple Watch app downloads one subscribed episode's audio
    from the enclosure URL in an offer the iPhone sent after the listener chose that episode, under
    the bounds and post-completion redirect rule of
@@ -128,8 +141,9 @@ background refresh leg disarmed, and active RSS playback stopped — data retain
 - NP12 does not add a timer, persistent poller, socket, or pool/reachability composition; its
   account-owned attempt transitions are durable before each next network step and its uncertain
   responses reconcile before an explicit retry.
-- HTML/page scraping, description-image discovery, arbitrary episode artwork links, unrelated
-  third-party artwork, or credential forwarding beyond the feed's exact origin.
+- HTML/page scraping, description-image discovery, episode artwork other than an item's
+  `<itunes:image>`, links found in show notes, unrelated third-party artwork, or credential
+  forwarding beyond the feed's exact origin.
 - Enclosure requests from the Watch that no iPhone offer named, and any Watch-originated request
   for a private (credentialed) feed (ADR 0020).
 - Contacting RSS origins while the native-subscriptions toggle is off, or for shows that are ABS

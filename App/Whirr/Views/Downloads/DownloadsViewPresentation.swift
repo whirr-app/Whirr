@@ -246,8 +246,16 @@ enum DownloadsViewPresentation {
     "Remove “\(title)”?"
   }
 
-  /// The episode row's second line. The published date uses the pinned POSIX/GMT convention every
-  /// absolute episode date surface shares, so one instant renders one day here too.
+  /// The episode row's title: the raw title without its leading episode number, which moves to
+  /// `episodeDetail`.
+  static func episodeTitle(_ episode: PodcastEpisodeSummary) -> String {
+    let title = numberedTitle(episode).title
+    return title.isEmpty ? PodcastCopy.untitledEpisode : title
+  }
+
+  /// The episode row's second line, led by "Ep 247" when the title carried a number. The published
+  /// date uses the pinned POSIX/GMT convention every absolute episode date surface shares, so one
+  /// instant renders one day here too.
   static func episodeDetail(_ episode: PodcastEpisodeSummary) -> String {
     var parts: [String] = []
     if let publishedAt = episode.publishedAt {
@@ -260,7 +268,15 @@ enum DownloadsViewPresentation {
     if parts.isEmpty, let duration = episode.durationSeconds {
       parts.append(PodcastCopy.duration(seconds: duration))
     }
-    return parts.joined(separator: " · ")
+    let detail = parts.joined(separator: " · ")
+    guard let number = numberedTitle(episode).number else { return detail }
+    return detail.isEmpty
+      ? PodcastCopy.episodeNumber(number)
+      : PodcastCopy.trailingNumbered(detail, episodeNumber: number)
+  }
+
+  private static func numberedTitle(_ episode: PodcastEpisodeSummary) -> NumberedEpisodeTitle {
+    NumberedEpisodeTitle(episode.title, storedNumberText: episode.episodeNumber)
   }
 
   /// The motion a confirmed removal leaves with. Removals arrive from a persistence observation,

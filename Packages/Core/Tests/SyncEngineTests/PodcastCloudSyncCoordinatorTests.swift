@@ -121,6 +121,69 @@ import Testing
     }
   }
 
+  private static let recordNameKey = try! PodcastCloudRecordNameKey(bytes: Data(repeating: 7, count: 32))
+  private static let fixedNowMilliseconds = Int64(fixedNow.timeIntervalSince1970 * 1000)
+
+  private func deliverFetched(
+    _ modifications: [PodcastCloudFetchedRecord], deletions: [String] = [],
+    undeclared: [String] = [], in h: Harness
+  ) async throws {
+    try await h.cloud.deliver(
+      .fetchedChanges(
+        PodcastCloudFetchedChanges(
+          modifications: modifications, deletions: deletions, undeclaredRecordNames: undeclared)))
+  }
+
+  /// A sent batch in which none of the saves succeeded and each failed record carries its failure.
+  private func deliverFailed(_ failed: [PodcastCloudFailedRecord], in h: Harness) async throws {
+    try await h.cloud.deliver(.sentRecords(PodcastCloudSentRecords(saved: [], failed: failed)))
+  }
+
+  private func reject(_ recordName: String, in h: Harness) async throws {
+    try await deliverFailed(
+      [PodcastCloudFailedRecord(recordName: recordName, failure: .malformedRecord, serviceCode: 12)],
+      in: h)
+  }
+
+  private func acknowledge(_ recordName: String, in h: Harness) async throws {
+    try await h.cloud.deliver(
+      .sentRecords(
+        PodcastCloudSentRecords(
+          saved: [PodcastCloudAcknowledgedRecord(recordName: recordName, systemFields: Data([1]))],
+          failed: [])))
+  }
+
+  /// Puts the local clock far ahead of any server date, so the next fetched record is quarantined.
+  private func setClockFarAhead(_ h: Harness) async throws {
+    try await h.database.writeAsync { db in
+      try db.execute(
+        sql: "UPDATE podcastCloudInstallation SET physicalMilliseconds = 900000000000 WHERE id = 1")
+    }
+  }
+
+  /// A local clock far ahead of the first server date it meets: the admission quarantines it.
+  private func quarantineClock(_ h: Harness) async throws {
+    try await setClockFarAhead(h)
+    try await deliverFetched([fetched(try globals(at: 1_000), modifiedAt: 1_000)], in: h)
+  }
+
+  private func installationClock(_ h: Harness) async throws -> PodcastCloudClockFields? {
+    try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor)
+      .clock(mint: false)
+  }
+
+  private func clockRequiresRepair(_ h: Harness) async throws -> Bool? {
+    try await installationClock(h)?.repairRequired
+  }
+
+  /// The commands a call issued, without the scheduling a drain may add alongside them.
+  private func commands(after count: Int, in h: Harness) -> [FakePodcastCloudSyncing.RecordedCall] {
+    h.cloud.calls.dropFirst(count).filter {
+      if case .schedule = $0 { return false }
+      return true
+    }
+  }
+
   // MARK: - Bootstrap barrier
 
   @Test func firstEnableCreatesTheZoneFetchesThenReplacesTheEngine() async throws {
@@ -343,14 +406,11 @@ import Testing
     try await enqueue(try subscription("v1.sub.b", at: 1_000), in: h)
     _ = try await h.cloud.requestBatch()
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [
-            PodcastCloudFailedRecord(recordName: "v1.sub.a", failure: .batchRequestFailed),
-            PodcastCloudFailedRecord(recordName: "v1.sub.b", failure: .malformedRecord),
-          ])))
+    try await deliverFailed(
+      [
+        PodcastCloudFailedRecord(recordName: "v1.sub.a", failure: .batchRequestFailed),
+        PodcastCloudFailedRecord(recordName: "v1.sub.b", failure: .malformedRecord),
+      ], in: h)
 
     // The sibling goes again; the culprit stays in the outbox, held at its generation.
     #expect(try await h.cloud.requestBatch()?.saves.map(\.recordName) == ["v1.sub.a"])
@@ -368,13 +428,10 @@ import Testing
     let batch = try #require(try await h.cloud.requestBatch())
     #expect(batch.saves.count == 4)
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: batch.saves.map {
-            PodcastCloudFailedRecord(recordName: $0.recordName, failure: .limitExceeded)
-          })))
+    try await deliverFailed(
+      batch.saves.map {
+        PodcastCloudFailedRecord(recordName: $0.recordName, failure: .limitExceeded)
+      }, in: h)
 
     #expect(h.cloud.scheduledWork.last?.saves.sorted() == ["v1.sub.a", "v1.sub.b", "v1.sub.c", "v1.sub.d"])
     #expect(try await h.cloud.requestBatch()?.saves.count == 2)
@@ -386,10 +443,7 @@ import Testing
     try await enqueue(try subscription("v1.sub.a", at: 1_000), in: h)
     _ = try await h.cloud.requestBatch()
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [], failed: [PodcastCloudFailedRecord(recordName: "v1.sub.a", failure: .limitExceeded)])))
+    try await deliverFailed([PodcastCloudFailedRecord(recordName: "v1.sub.a", failure: .limitExceeded)], in: h)
 
     #expect(try await h.cloud.requestBatch() == nil)
     #expect(
@@ -404,14 +458,11 @@ import Testing
     _ = try await h.cloud.requestBatch()
     let server = fetched(try globals(at: 1_000), modifiedAt: 1_000)
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [
-            PodcastCloudFailedRecord(
-              recordName: "v1.globals", failure: .serverRecordChanged, serverRecord: server)
-          ])))
+    try await deliverFailed(
+      [
+        PodcastCloudFailedRecord(
+          recordName: "v1.globals", failure: .serverRecordChanged, serverRecord: server)
+      ], in: h)
 
     #expect(h.cloud.scheduledWork.last?.saves == ["v1.globals"])
     let retry = try await h.cloud.requestBatch()
@@ -425,15 +476,12 @@ import Testing
     _ = try await h.cloud.requestBatch()
     let serverFields = try globals(at: 2_000, keepLatest: 5)
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [
-            PodcastCloudFailedRecord(
-              recordName: "v1.globals", failure: .serverRecordChanged,
-              serverRecord: fetched(serverFields, modifiedAt: 2_000))
-          ])))
+    try await deliverFailed(
+      [
+        PodcastCloudFailedRecord(
+          recordName: "v1.globals", failure: .serverRecordChanged,
+          serverRecord: fetched(serverFields, modifiedAt: 2_000))
+      ], in: h)
 
     #expect(try await h.cloud.requestBatch() == nil)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(2_000, mutation: 5)))
@@ -445,11 +493,7 @@ import Testing
     try await enqueue(try globals(at: 1_000), in: h)
     _ = try await h.cloud.requestBatch()
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [PodcastCloudFailedRecord(recordName: "v1.globals", failure: .serverRecordChanged)])))
+    try await deliverFailed([PodcastCloudFailedRecord(recordName: "v1.globals", failure: .serverRecordChanged)], in: h)
 
     #expect(
       try await h.transport.heldRecords(namespace: h.namespace).map(\.category)
@@ -503,11 +547,8 @@ import Testing
     try await enqueue(try globals(at: 1_000), in: h)
     _ = try await h.cloud.requestBatch()
 
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [PodcastCloudFailedRecord(recordName: "v1.globals", failure: .other, retryAfter: 60)])))
+    try await deliverFailed(
+      [PodcastCloudFailedRecord(recordName: "v1.globals", failure: .other, retryAfter: 60)], in: h)
 
     #expect(await h.coordinator.currentStatus == .waiting(until: Self.fixedNow.addingTimeInterval(60)))
     #expect(h.cloud.scheduledWork.isEmpty)
@@ -521,17 +562,13 @@ import Testing
     let h = try await running()
     let newer = try globals(at: 5_000, keepLatest: 5)
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(modifications: [fetched(newer, modifiedAt: 5_000)], deletions: [])))
+    try await deliverFetched([fetched(newer, modifiedAt: 5_000)], in: h)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(5_000, mutation: 5)))
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [
-            fetched(try globals(at: 4_000), modifiedAt: 5_500), fetched(newer, modifiedAt: 5_000),
-          ], deletions: [])))
+    try await deliverFetched(
+      [
+        fetched(try globals(at: 4_000), modifiedAt: 5_500), fetched(newer, modifiedAt: 5_000),
+      ], in: h)
 
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(5_000, mutation: 5)))
     #expect(try await h.transport.outstandingWork(namespace: h.namespace).isEmpty)
@@ -540,13 +577,9 @@ import Testing
   @Test func aFetchedRecordAdvancesTheLocalClock() async throws {
     let h = try await running()
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 9_000), modifiedAt: 9_000)], deletions: [])))
+    try await deliverFetched([fetched(try globals(at: 9_000), modifiedAt: 9_000)], in: h)
 
-    let clock = try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor)
-      .clock(mint: false)
+    let clock = try await installationClock(h)
     #expect(clock?.physicalMilliseconds == 9_000)
     #expect(clock?.anchorServerMilliseconds == 9_000)
   }
@@ -556,10 +589,7 @@ import Testing
     let local = try globals(at: 6_000, keepLatest: 5)
     try await enqueue(local, in: h)
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 5_000), modifiedAt: 5_000)], deletions: [])))
+    try await deliverFetched([fetched(try globals(at: 5_000), modifiedAt: 5_000)], in: h)
 
     let batch = try await h.cloud.requestBatch()
     #expect(batch?.saves == [local])
@@ -570,11 +600,7 @@ import Testing
     let h = try await running()
     try await enqueue(try globals(at: 4_000), in: h)
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 5_000, keepLatest: 5), modifiedAt: 5_000)],
-          deletions: [])))
+    try await deliverFetched([fetched(try globals(at: 5_000, keepLatest: 5), modifiedAt: 5_000)], in: h)
 
     #expect(try await h.cloud.requestBatch() == nil)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(5_000, mutation: 5)))
@@ -583,14 +609,12 @@ import Testing
   @Test func aFieldInTheClearIsHeldAndNotApplied() async throws {
     let h = try await running()
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [
-            fetched(
-              try globals(at: 5_000), modifiedAt: 5_000,
-              plaintext: [PodcastCloudRecordLayout.schemaFieldName, "keepLatestCount"])
-          ], deletions: [])))
+    try await deliverFetched(
+      [
+        fetched(
+          try globals(at: 5_000), modifiedAt: 5_000,
+          plaintext: [PodcastCloudRecordLayout.schemaFieldName, "keepLatestCount"])
+      ], in: h)
 
     #expect(try await acceptedStamp("v1.globals", in: h) == nil)
     #expect(
@@ -607,8 +631,7 @@ import Testing
     let h = try await running()
     let record = PodcastCloudFetchedRecord(fields: try globals(at: 5_000), systemFields: Data())
 
-    try await h.cloud.deliver(
-      .fetchedChanges(PodcastCloudFetchedChanges(modifications: [record], deletions: [])))
+    try await deliverFetched([record], in: h)
 
     #expect(try await acceptedStamp("v1.globals", in: h) == nil)
     #expect(
@@ -620,62 +643,20 @@ import Testing
     let h = try await running()
     let dayAndMore: Int64 = 25 * 60 * 60 * 1000
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 1_000 + dayAndMore), modifiedAt: 1_000)],
-          deletions: [])))
+    try await deliverFetched([fetched(try globals(at: 1_000 + dayAndMore), modifiedAt: 1_000)], in: h)
 
     #expect(try await acceptedStamp("v1.globals", in: h) == nil)
-    let clock = try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor)
-      .clock(mint: false)
+    let clock = try await installationClock(h)
     #expect(clock?.physicalMilliseconds == 0)
     #expect(clock?.repairRequired == false)
     #expect(await h.coordinator.currentStatus == .needsAttention)
-  }
-
-  @Test func aLocalClockFarAheadOfTheServerRequiresRepair() async throws {
-    let h = try await running()
-    try await h.database.writeAsync { db in
-      try db.execute(
-        sql: "UPDATE podcastCloudInstallation SET physicalMilliseconds = 900000000000 WHERE id = 1")
-    }
-
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 1_000), modifiedAt: 1_000)], deletions: [])))
-
-    let clock = try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor)
-      .clock(mint: false)
-    #expect(clock?.repairRequired == true)
-    #expect(await h.coordinator.currentStatus == .clockRepairRequired)
-  }
-
-  private static let recordNameKey = try! PodcastCloudRecordNameKey(bytes: Data(repeating: 7, count: 32))
-  private static let fixedNowMilliseconds = Int64(fixedNow.timeIntervalSince1970 * 1000)
-
-  /// A local clock far ahead of the first server date it meets: the admission quarantines it.
-  private func quarantineClock(_ h: Harness) async throws {
-    try await h.database.writeAsync { db in
-      try db.execute(
-        sql: "UPDATE podcastCloudInstallation SET physicalMilliseconds = 900000000000 WHERE id = 1")
-    }
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 1_000), modifiedAt: 1_000)], deletions: [])))
-  }
-
-  private func clockRequiresRepair(_ h: Harness) async throws -> Bool? {
-    try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor)
-      .clock(mint: false)?.repairRequired
   }
 
   @Test func theExplicitClockRepairLeavesTheRepairStateAndAdmitsWhatArrivesNext() async throws {
     let h = try await running()
     h.coordinator.recordNameKeys.set(Self.recordNameKey)
     try await quarantineClock(h)
+    #expect(try await clockRequiresRepair(h) == true)
     #expect(await h.coordinator.currentStatus == .clockRepairRequired)
 
     try await h.coordinator.repairClock()
@@ -684,11 +665,7 @@ import Testing
     #expect(await h.coordinator.currentStatus == .upToDate)
 
     let current = Self.fixedNowMilliseconds
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: current, keepLatest: 5), modifiedAt: current)],
-          deletions: [])))
+    try await deliverFetched([fetched(try globals(at: current, keepLatest: 5), modifiedAt: current)], in: h)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(current, mutation: 5)))
     #expect(await h.coordinator.currentStatus == .upToDate)
   }
@@ -712,10 +689,7 @@ import Testing
   @Test func aClockQuarantinedByTheBootstrapFetchRequiresRepairOnceThroughTheBarrier() async throws {
     let h = try await harness()
     _ = try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor).clock()
-    try await h.database.writeAsync { db in
-      try db.execute(
-        sql: "UPDATE podcastCloudInstallation SET physicalMilliseconds = 900000000000 WHERE id = 1")
-    }
+    try await setClockFarAhead(h)
     h.cloud.scriptSend([.zoneSave(succeeded: true)])
     h.cloud.scriptFetch([
       .fetchedChanges(
@@ -747,9 +721,7 @@ import Testing
         position: 30, isFinished: false, isDismissed: false, writeStamp: try stamp(5_000)),
       identity: PodcastCloudEpisodeIdentityFields(identityKey: "guid:one"), recordName: recordName)
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(modifications: [fetched(fields, modifiedAt: 5_000)], deletions: [])))
+    try await deliverFetched([fetched(fields, modifiedAt: 5_000)], in: h)
 
     let held = try await PodcastCloudRegistryStore(database: h.database).unresolved(
       subscriptionUUID: subscription, generationUUID: generation)
@@ -759,14 +731,10 @@ import Testing
 
   @Test func aRemoteDeletionForgetsTheArchiveButNeverTheRegister() async throws {
     let h = try await running()
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(try globals(at: 5_000), modifiedAt: 5_000)], deletions: [])))
+    try await deliverFetched([fetched(try globals(at: 5_000), modifiedAt: 5_000)], in: h)
     #expect(try await archive("v1.globals", in: h) != nil)
 
-    try await h.cloud.deliver(
-      .fetchedChanges(PodcastCloudFetchedChanges(modifications: [], deletions: ["v1.globals"])))
+    try await deliverFetched([], deletions: ["v1.globals"], in: h)
 
     #expect(try await archive("v1.globals", in: h) == nil)
     #expect(try await acceptedStamp("v1.globals", in: h) != nil)
@@ -775,10 +743,7 @@ import Testing
   @Test func undeclaredRecordsSurfaceAsNeedingAttention() async throws {
     let h = try await running()
 
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [], deletions: [], undeclaredRecordNames: ["v2.future.a", "v2.future.b"])))
+    try await deliverFetched([], undeclared: ["v2.future.a", "v2.future.b"], in: h)
 
     #expect(await h.coordinator.currentStatus == .needsAttention)
     let held = try await h.transport.heldRecords(namespace: h.namespace)
@@ -792,24 +757,6 @@ import Testing
   }
 
   // MARK: - Recovering from holds
-
-  private func reject(_ recordName: String, in h: Harness) async throws {
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [],
-          failed: [
-            PodcastCloudFailedRecord(recordName: recordName, failure: .malformedRecord, serviceCode: 12)
-          ])))
-  }
-
-  private func acknowledge(_ recordName: String, in h: Harness) async throws {
-    try await h.cloud.deliver(
-      .sentRecords(
-        PodcastCloudSentRecords(
-          saved: [PodcastCloudAcknowledgedRecord(recordName: recordName, systemFields: Data([1]))],
-          failed: [])))
-  }
 
   /// A rejection can be the service's doing (a schema not yet deployed), so a held send goes
   /// again once per launch instead of waiting for the listener to edit the record.
@@ -881,11 +828,7 @@ import Testing
   @Test func aHeldFetchedRecordSurvivesARelaunchUntilItIsAdmitted() async throws {
     let h = try await running()
     let fields = try globals(at: 1_000)
-    try await h.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(
-          modifications: [fetched(fields, modifiedAt: 1_000, plaintext: ["schema", "showOrderMode"])],
-          deletions: [])))
+    try await deliverFetched([fetched(fields, modifiedAt: 1_000, plaintext: ["schema", "showOrderMode"])], in: h)
     #expect(try await h.transport.heldRecords(namespace: h.namespace).count == 1)
 
     let relaunch = try await harness(database: h.database, anchor: h.anchor)
@@ -893,9 +836,7 @@ import Testing
     #expect(try await relaunch.transport.heldRecords(namespace: relaunch.namespace).count == 1)
     #expect(await relaunch.coordinator.currentStatus == .needsAttention)
 
-    try await relaunch.cloud.deliver(
-      .fetchedChanges(
-        PodcastCloudFetchedChanges(modifications: [fetched(fields, modifiedAt: 1_000)], deletions: [])))
+    try await deliverFetched([fetched(fields, modifiedAt: 1_000)], in: relaunch)
     #expect(try await relaunch.transport.heldRecords(namespace: relaunch.namespace).isEmpty)
     #expect(await relaunch.coordinator.currentStatus == .upToDate)
   }
@@ -935,14 +876,6 @@ import Testing
   }
 
   // MARK: - Explicit sends and catch-up
-
-  /// The commands a call issued, without the scheduling a drain may add alongside them.
-  private func commands(after count: Int, in h: Harness) -> [FakePodcastCloudSyncing.RecordedCall] {
-    h.cloud.calls.dropFirst(count).filter {
-      if case .schedule = $0 { return false }
-      return true
-    }
-  }
 
   @Test func sendingPendingChangesSendsWithoutWaitingForTheEngine() async throws {
     let h = try await running()
@@ -1160,18 +1093,5 @@ import Testing
     #expect(base == (try PodcastCloudSyncCoordinator.namespace(for: Self.fence())))
     #expect(base != (try PodcastCloudSyncCoordinator.namespace(for: Self.fence(epoch: 2))))
     #expect(base != (try PodcastCloudSyncCoordinator.namespace(for: Self.fence(user: "_other"))))
-  }
-
-  @Test func statusTokensRoundTrip() {
-    let all: [PodcastCloudSyncStatus] = [
-      .off, .bootstrapping, .upToDate, .waiting(until: Self.fixedNow), .accountUnavailable,
-      .quotaExceeded, .zoneLost(.zoneNotFound), .zoneLost(.userDeletedZone), .clockRepairRequired,
-      .needsAttention, .interrupted,
-    ]
-    for status in all {
-      #expect(PodcastCloudSyncStatus(token: status.token, retryAfter: status.retryAfter) == status)
-    }
-    #expect(PodcastCloudSyncStatus(token: "fromTheFuture", retryAfter: nil) == nil)
-    #expect(PodcastCloudSyncStatus(token: nil, retryAfter: nil) == nil)
   }
 }

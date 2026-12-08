@@ -14,6 +14,8 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
   public let metadataText: String
   /// The countdown line ("25% · 9h 0m left" or "Finished"), for progress-bearing sections only.
   public let progressText: String?
+  /// `progressText` as VoiceOver reads it: "Episode 593", not the letters of "Ep".
+  let spokenProgressText: String?
   public let progressFraction: Double?
   public let isFinished: Bool
 
@@ -35,13 +37,15 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
     isFinished = item.isFinished
     progressFraction = text.progressFraction
 
-    let badge = HomeRowPresentation.badgeLabel(for: text.badgeCategory)
+    let badge = HomeRowPresentation.badgeLabel(
+      for: text.badgeCategory, hasReadableEbook: text.badgeHasReadableEbook)
 
     let metadata: String
     if section.showsProgress {
       metadata = badge
+      let status: String?
       if item.isFinished {
-        progressText =
+        status =
           section == .continueReading
           ? HomeRowPresentation.ebookProgressCaption(
             ebookProgress: item.ebookProgress, isFinished: true)
@@ -53,11 +57,17 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
           progressSeconds: listenedSeconds, durationSeconds: item.durationSeconds,
           isFinished: false, category: item.category, playbackRate: playbackRate)
         let percent = "\(Int((fraction * 100).rounded()))%"
-        progressText =
+        status =
           section == .continueReading || item.category == .ebook
           ? percent : "\(percent) · \(remaining)"
       } else {
-        progressText = nil
+        status = nil
+      }
+      progressText = status.map {
+        PodcastCopy.trailingNumbered($0, episodeNumber: text.episodeNumber)
+      }
+      spokenProgressText = status.map {
+        PodcastCopy.spokenTrailingNumbered($0, episodeNumber: text.episodeNumber)
       }
     } else {
       // The Downloaded page already appends the local file size. A book's total listening time
@@ -71,6 +81,7 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
           category: item.category, durationSeconds: item.durationSeconds)
       metadata = [downloadedBadge, duration].compactMap { $0 }.joined(separator: " · ")
       progressText = nil
+      spokenProgressText = nil
     }
 
     let sourceMark = PodcastSourceMarkPolicy.mark(
@@ -105,15 +116,21 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
   }
 
   public var accessibilityLabel: String {
-    [title, subtitle, metadataText, progressText].compactMap { $0 }.joined(separator: ", ")
+    [title, subtitle, metadataText, spokenProgressText].compactMap { $0 }.joined(separator: ", ")
   }
 }
 
 public struct HomePodcastEpisodePresentation: Sendable, Equatable {
+  /// The title without its leading episode number; the number is on `dateText`.
   public let title: String
   public let showTitle: String
   public let subtitle: String?
+  /// The published date alone; the number, when there is one, is `episodeNumberText`.
   public let dateText: String
+  /// The number lifted out of the title; nil when the title had none.
+  public let episodeNumber: Int?
+  /// "Ep 247", or nil. A card ends its time line with it.
+  public let episodeNumberText: String?
   public let durationText: String
   public let listening: PodcastEpisodeListeningState
   /// The card row's one time fact once the episode is started ("37 min left", or "Played").
@@ -126,10 +143,14 @@ public struct HomePodcastEpisodePresentation: Sendable, Equatable {
   /// `PlaybackModel.displayedPositionSeconds` so the playing episode reads live. It defaults to the
   /// persisted position. `playbackRate` is the show's speed, so the remainder is listening time.
   public init(episode: HomePodcastEpisode, progressSeconds: Double? = nil, playbackRate: Double = 1.0) {
-    title = episode.title.isEmpty ? PodcastCopy.untitledEpisode : episode.title
+    let numbered = NumberedEpisodeTitle(episode.title)
+    title = numbered.title.isEmpty ? PodcastCopy.untitledEpisode : numbered.title
     showTitle = episode.showTitle
     subtitle = episode.subtitle
-    dateText = PodcastCopy.podcastPublishedDate(episode.publishedAt)
+    episodeNumber = numbered.number
+    let published = PodcastCopy.podcastPublishedDate(episode.publishedAt)
+    dateText = published
+    episodeNumberText = numbered.number.map(PodcastCopy.episodeNumber)
     durationText = PodcastCopy.duration(seconds: episode.durationSeconds)
     let position = progressSeconds ?? episode.progressSeconds
     listening = PodcastEpisodeListeningState(
@@ -158,8 +179,16 @@ public struct HomePodcastEpisodePresentation: Sendable, Equatable {
     startedTimeText ?? durationText
   }
 
+  /// The date ended by the number, for a caption that is the row's only detail line.
+  public var numberedDateText: String {
+    PodcastCopy.trailingNumbered(dateText, episodeNumber: episodeNumber)
+  }
+
   public var accessibilityLabel: String {
-    [title, showTitle, subtitle, dateText, durationText, startedTimeAccessibilityText]
-      .compactMap { $0 }.joined(separator: ", ")
+    [
+      title, showTitle, subtitle, dateText, durationText,
+      episodeNumber.map(PodcastCopy.spokenEpisodeNumber), startedTimeAccessibilityText,
+    ]
+    .compactMap { $0 }.joined(separator: ", ")
   }
 }

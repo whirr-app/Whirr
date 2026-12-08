@@ -32,7 +32,10 @@ struct PlayerPresentationBinding {
 struct PlayerMetadataSeed: Equatable, Sendable {
   let identity: ListeningIdentity
   let title: String
+  /// The show or author, without the episode number: `episodeNumber` carries that, and each
+  /// surface places it (`ExpandedPlayerPresentation.DisplayedMetadata`).
   let author: String?
+  var episodeNumber: Int? = nil
   /// The cover's provider source and revision, as the mini player already keys its cover, so the
   /// page draws the same cover from its first frame and the open's cover flight can match it.
   var artworkSource: ArtworkSource? = nil

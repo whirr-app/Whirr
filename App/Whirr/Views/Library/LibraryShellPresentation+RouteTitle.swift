@@ -27,7 +27,7 @@ extension LibraryShellPresentation {
     case .smartList: .inlineLarge
     case .itemDetail, .podcastShow, .podcastShows, .nativePodcastShows, .homeMore, .storage,
       .resolutionCenter, .author, .authorName, .series, .seriesName, .narrator, .podcastSettings,
-      .podcastShowSettings, .libraryCollection, .smartLists:
+      .playbackSettings, .podcastShowSettings, .libraryCollection, .smartLists:
       .inline
     }
   }

@@ -126,6 +126,16 @@ public struct DefaultDownloadReading: DownloadReading, Sendable {
         .removeDuplicates())
   }
 
+  /// The audio-only item projection, deduplicated like `observeItemDownloadPresence`.
+  public func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+    ObservationBridge.stream(
+      in: database.dbWriter,
+      observation:
+        ValueObservation
+        .tracking { db in try DownloadStore.itemPresence(db, mediaKind: .audio) }
+        .removeDuplicates())
+  }
+
   /// The episode-scoped presence projection, deduplicated like `observeItemDownloadPresence` so
   /// byte-progress writes don't re-emit the map.
   ///

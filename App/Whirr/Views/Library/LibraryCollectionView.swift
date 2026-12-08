@@ -57,17 +57,30 @@ nonisolated enum LibraryCollectionPresentation {
     }
   }
 
+  /// An episode's show line, led by the number its title gave up: these rows have no date line.
   static func subtitle(for entry: LibraryCollectionEntry) -> String? {
     switch entry {
     case .title(let summary, _): LibraryBrowsePresentation.subtitle(for: summary)
-    case .episode(let episode): episode.showTitle
+    case .episode(let episode):
+      PodcastCopy.numbered(
+        episode.showTitle, episodeNumber: NumberedEpisodeTitle(episode.title).number)
     }
   }
 
   static func title(for entry: LibraryCollectionEntry) -> String {
     switch entry {
     case .title(let summary, _): summary.title
-    case .episode(let episode): episode.title
+    case .episode(let episode): NumberedEpisodeTitle(episode.title).title
+    }
+  }
+
+  /// `subtitle(for:)` as VoiceOver reads it: "Episode 593", not the letters of "Ep".
+  private static func spokenSubtitle(for entry: LibraryCollectionEntry) -> String? {
+    switch entry {
+    case .title: subtitle(for: entry)
+    case .episode(let episode):
+      PodcastCopy.spokenNumbered(
+        episode.showTitle, episodeNumber: NumberedEpisodeTitle(episode.title).number)
     }
   }
 
@@ -77,7 +90,9 @@ nonisolated enum LibraryCollectionPresentation {
     var parts: [String] = []
     if case .episode = entry { parts.append("Episode") }
     parts.append(title(for: entry))
-    if let subtitle = subtitle(for: entry), subtitle.isEmpty == false { parts.append(subtitle) }
+    if let subtitle = spokenSubtitle(for: entry), subtitle.isEmpty == false {
+      parts.append(subtitle)
+    }
     if entry.isFinished { parts.append(ItemFinishedCopy.badgeLabel) }
     return parts.joined(separator: ", ")
   }
@@ -108,6 +123,8 @@ struct LibraryCollectionView: View {
   @State private var isAddingToUpNext = false
   @State private var isDescriptionExpanded = false
   @State private var isHeaderTitleVisible = true
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  @Environment(\.offlineAvailability) private var offlineAvailability
   @State var editMode: EditMode = .inactive
   @State var selection = BatchSelectionController<String, LibraryCollectionSelectionAction>()
 
@@ -138,12 +155,23 @@ struct LibraryCollectionView: View {
         ForEach(model.entries, id: \.id) { entry in
           entryRow(entry, isSelecting: isSelecting)
             .editorialListRow()
+            .listRowInsets(.vertical, ItemListRowMetrics.listVerticalInset)
             .tag(entry.id)
         }
+        .transition(.opacity)
         LibraryCollectionsEditingNote()
           .selectionDisabled()
+      } else if model.state == .loading {
+        // Under the header, which is usually already known from the listing.
+        PlaceholderRowsView(rowCount: 6, accessibilityLabel: "Loading…")
+          .plainListRow()
+          .selectionDisabled()
+          .transition(.opacity)
       }
     }
+    // `State` carries no rows (loading/empty/loaded only), so this fires on a phase change and
+    // never on an entry update; it is the transaction the rows' and placeholder's fades need.
+    .animation(StateMotion.crossfade(reduceMotion: reduceMotion), value: model.state)
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
@@ -166,23 +194,21 @@ struct LibraryCollectionView: View {
                 hasHeader: hasHeader, isHeaderTitleVisible: isHeaderTitleVisible)
               ? 1 : 0
           )
-          .animation(.easeInOut(duration: 0.2), value: isHeaderTitleVisible)
+          .animation(StateMotion.crossfade(reduceMotion: reduceMotion), value: isHeaderTitleVisible)
           .accessibilityHidden(!isSelecting && hasHeader && isHeaderTitleVisible)
       }
     }
     .overlay {
-      if let placeholder = LibraryCollectionPresentation.placeholder(for: model.state, kind: kind) {
-        switch placeholder {
-        case .loading(let message):
-          LoadingStateView(message: message)
-            .allowsHitTesting(false)
-        case .empty(let title, let message, let systemImage):
+      Group {
+        // Loading draws placeholder rows inside the list instead.
+        if let placeholder = LibraryCollectionPresentation.placeholder(for: model.state, kind: kind),
+          case .empty(let title, let message, let systemImage) = placeholder
+        {
           EmptyStateView(title: title, message: message, systemImage: systemImage)
             .allowsHitTesting(false)
-        case .error:
-          EmptyView()
         }
       }
+      .stateCrossfade(on: model.state)
     }
     .itemActionErrorAlert(actions, isSuppressed: isAddingToUpNext || selection.isPerforming)
     pinnedDownloadHost(selectionHost(list))
@@ -265,11 +291,13 @@ struct LibraryCollectionView: View {
 
   @ViewBuilder
   private func entryRow(_ entry: LibraryCollectionEntry, isSelecting: Bool) -> some View {
+    let isUnplayableOffline = isUnplayableOffline(entry)
     let row = ItemListRow(
       title: LibraryCollectionPresentation.title(for: entry),
-      author: LibraryCollectionPresentation.subtitle(for: entry)
+      author: LibraryCollectionPresentation.subtitle(for: entry),
+      metrics: .thumbnail
     ) {
-      cover(entry)
+      cover(entry, isDimmed: isUnplayableOffline)
     } progress: {
       if entry.isFinished {
         LibraryPlaybackStatusBadge(itemID: entry.itemID, status: .finished)
@@ -292,22 +320,34 @@ struct LibraryCollectionView: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(LibraryCollectionPresentation.accessibilityLabel(for: entry))
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .accessibilityAddTraits(isSelecting ? [] : .isButton)
   }
 
+  private func isUnplayableOffline(_ entry: LibraryCollectionEntry) -> Bool {
+    switch entry {
+    case .title(let summary, _):
+      offlineAvailability.isUnplayable(
+        itemID: summary.serverItemId, episodeID: nil, category: summary.category)
+    case .episode(let episode):
+      offlineAvailability.isUnplayable(itemID: episode.itemID, episodeID: episode.episodeID)
+    }
+  }
+
   @ViewBuilder
-  private func cover(_ entry: LibraryCollectionEntry) -> some View {
+  private func cover(_ entry: LibraryCollectionEntry, isDimmed: Bool) -> some View {
     switch entry {
     case .title(let summary, _):
       CoverImageView(
         itemID: summary.serverItemId, title: summary.title,
-        displaySize: WhirrMetric.minimumTouchTarget, client: coverClient, source: nil,
-        author: summary.author, revision: summary.artworkRevision)
+        displaySize: WhirrMetric.thumbnailCoverSize, client: coverClient, source: nil,
+        author: summary.author, presentation: .fitTransparent, isDimmed: isDimmed,
+        revision: summary.artworkRevision)
     case .episode(let episode):
       CoverImageView(
         itemID: episode.itemID, title: episode.showTitle,
-        displaySize: WhirrMetric.minimumTouchTarget, client: coverClient,
-        source: episode.providerArtworkSource, author: episode.showAuthor,
+        displaySize: WhirrMetric.thumbnailCoverSize, client: coverClient,
+        source: episode.providerArtworkSource, author: episode.showAuthor, isDimmed: isDimmed,
         revision: episode.artworkRevision)
     }
   }

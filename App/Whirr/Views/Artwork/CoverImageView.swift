@@ -25,8 +25,9 @@ struct CoverImageView: View {
   /// How the decoded cover fills its square frame. Only the image composition changes, never the
   /// frame, so no layout, grid, or cache-key geometry moves with the choice.
   enum Presentation: Equatable, Sendable {
-    /// Fill the square, cropping whatever overflows. The only mode on dense rows, where cropping is
-    /// imperceptible and row geometry is heavily pinned.
+    /// Fill the square, cropping whatever overflows. For square artwork (podcasts) and surfaces
+    /// small enough that the crop goes unnoticed. Library's 56pt rows fit instead: at that size a
+    /// cropped portrait ebook reads as square, losing the shape that tells it from an audiobook.
     case fill
     /// Fit the whole cover inside the square, leaving the residual margins transparent so the
     /// surface's own background (a detail hero's wash, a Home tile's card) shows through. For
@@ -52,8 +53,8 @@ struct CoverImageView: View {
   let client: any ArtworkServing
   /// Explicit provider identity for non-ABS artwork. Nil means ABS.
   var source: ArtworkSource?
-  /// Drawn when `source` ends unavailable or failed (an episode's own image that cannot be had falls
-  /// back to its show's). Nil keeps the generated cover or blank placeholder.
+  /// Drawn while `source` loads (see `standInKeys`) and when it ends unavailable or failed: an
+  /// episode's own image stands on its show's. Nil keeps the generated cover or blank placeholder.
   var fallbackSource: ArtworkSource?
   /// Only used to set the generated cover shown when the server has no artwork for the item.
   var author: String?
@@ -71,6 +72,10 @@ struct CoverImageView: View {
   /// it reaches as far as the caller's clip lets it. No glow while the placeholder shows: the art's
   /// shape is not known yet.
   var artworkGlow = false
+  /// Fades the artwork, not its marks or rim, for a title that can't play offline
+  /// (`OfflineAvailability`). Suppresses the glow, which at full strength behind a faded cover
+  /// reads as a rendering fault.
+  var isDimmed = false
   /// Row-thumbnail radius by default. A much larger tile passes its own: the same clip that reads
   /// as slightly softened at 44pt reads as a hard square at 72.
   var cornerRadius: CGFloat = WhirrSpacing.xxSmall
@@ -98,6 +103,7 @@ struct CoverImageView: View {
     artworkMarks: CoverArtworkMarks = .none,
     artworkRim: Rim? = nil,
     artworkGlow: Bool = false,
+    isDimmed: Bool = false,
     cornerRadius: CGFloat = WhirrSpacing.xxSmall,
     revision: ArtworkRevision,
     priority: ArtworkPriority = .visible,
@@ -118,6 +124,7 @@ struct CoverImageView: View {
     self.artworkMarks = artworkMarks
     self.artworkRim = artworkRim
     self.artworkGlow = artworkGlow
+    self.isDimmed = isDimmed
     self.cornerRadius = cornerRadius
     self.revision = revision
     self.priority = priority
@@ -155,8 +162,12 @@ struct CoverImageView: View {
   @State private var promptKey: ArtworkKey?
   /// The fallback's cover, drawn for `fallbackDrawnFor` (the primary key it stands in for) while
   /// the primary cannot be had.
-  @State private var fallbackImage: UIImage?
-  @State private var fallbackDrawnFor: ArtworkKey?
+  @State var fallbackImage: UIImage?
+  @State var fallbackDrawnFor: ArtworkKey?
+  /// The fallback's cover as fetched for `standInFor` while that primary is still loading, when
+  /// the prepared cache did not already hold it (see `standInKeys`).
+  @State var standInImage: UIImage?
+  @State var standInFor: ArtworkKey?
 
   /// The ablation branch is `_ConditionalContent`, not `AnyView`: an erased baseline would change
   /// the structural identity of every cover and make the control arm the thing being measured.
@@ -191,7 +202,8 @@ struct CoverImageView: View {
     let isPreparedHit = preparedImage != nil && loadedKey != key
     let _ = retained.notePainted(preparedImage != nil ? key : nil)
     let _ = drawnArtwork?.note(primaryImage, for: key)
-    let seed = missingKey == key ? nil : (preparedSeed?.image ?? validSeedImage(for: key))
+    let primarySeed = missingKey == key ? nil : (preparedSeed?.image ?? validSeedImage(for: key))
+    let seed = primarySeed ?? (image == nil ? standIn(for: key) : nil)
     let marks = HarnessSwitch.coverMarks(artworkMarks)
     #if PERF_INVESTIGATION
       // Every tile evaluates this body exactly twice on a device against a real library, and an
@@ -213,7 +225,7 @@ struct CoverImageView: View {
         $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       }
       .background {
-        if artworkGlow, let drawn = image ?? seed {
+        if artworkGlow, isDimmed == false, let drawn = image ?? seed {
           CoverGlow(
             aspectRatio: Self.glowAspectRatio(presentation: presentation, imageSize: drawn.size),
             alignment: fitAlignment
@@ -242,13 +254,13 @@ struct CoverImageView: View {
     if let image {
       CoverArtImage(
         uiImage: image, presentation: presentation, cornerRadius: cornerRadius,
-        fitAlignment: fitAlignment, marks: marks, rim: artworkRim
+        fitAlignment: fitAlignment, marks: marks, rim: artworkRim, isDimmed: isDimmed
       )
       .transition(.opacity)
     } else if let seed {
       CoverArtImage(
         uiImage: seed, presentation: presentation, cornerRadius: cornerRadius,
-        fitAlignment: fitAlignment, marks: marks, rim: artworkRim
+        fitAlignment: fitAlignment, marks: marks, rim: artworkRim, isDimmed: isDimmed
       )
       .transition(.opacity)
     } else {
@@ -258,6 +270,7 @@ struct CoverImageView: View {
         author: author,
         state: isMissing ? .missing : .loading
       )
+      .modifier(CoverOfflineDim(isDimmed: isDimmed))
       // A placeholder paints the whole frame, so its corners are the artwork's corners.
       .overlay { CoverArtworkMarksOverlay(marks: marks) }
       .overlay { CoverArtRim(rim: artworkRim, cornerRadius: cornerRadius) }
@@ -337,7 +350,13 @@ struct CoverImageView: View {
       seedKey = seed.key
       seedImage = seed.image
     }
-    defer { seedTask.cancel() }
+    // Only a view with a fallback spawns this: most tiles have none.
+    let standInTask: Task<Void, Never>? =
+      fallbackSource == nil ? nil : Task { @MainActor in await loadStandInIfNeeded(for: key) }
+    defer {
+      seedTask.cancel()
+      standInTask?.cancel()
+    }
 
     let outcome = await realOutcome
     guard Task.isCancelled == false else { return }
@@ -385,6 +404,9 @@ struct CoverImageView: View {
     // only do it when this task ends, and the waits below would keep a byte read alive for
     // minutes.
     seedTask.cancel()
+    // The primary has an answer, so nothing stands in any more: the fallback path draws the show's
+    // cover from here on if the primary could not be had.
+    standInTask?.cancel()
     await reprobe(key: key, after: outcome)
   }
 
@@ -413,6 +435,8 @@ struct CoverImageView: View {
         missingKey = nil
         fallbackImage = nil
         fallbackDrawnFor = nil
+        standInImage = nil
+        standInFor = nil
         seedKey = nil
         seedImage = nil
         return
@@ -435,21 +459,6 @@ struct CoverImageView: View {
     }
   }
 
-  /// Fetches the fallback's cover for a primary that ended without an image, once. A seed of the
-  /// primary on screen outranks it (see `shouldDrawFallback`).
-  private func drawFallbackIfNeeded(for key: ArtworkKey, after outcome: ArtworkFetchOutcome) async {
-    guard fallbackDrawnFor != key,
-      Self.shouldDrawFallback(
-        after: outcome, fallbackKey: Self.fallbackKey(for: key, fallbackSource: fallbackSource),
-        seeded: validSeedImage(for: key) != nil),
-      let fallbackKey = Self.fallbackKey(for: key, fallbackSource: fallbackSource)
-    else { return }
-    let fetched = await pipeline.outcome(for: fallbackKey, priority: priority, client: client)
-    guard Task.isCancelled == false, let image = fetched.image else { return }
-    fallbackImage = image
-    fallbackDrawnFor = key
-  }
-
   /// The image and its seed present identically (else the shape pops on completion). A fitted
   /// image is inset from the frame, so the enclosing square clip's corners fall in the margin:
   /// the image is rounded here, at its own edges.
@@ -460,6 +469,7 @@ struct CoverImageView: View {
     var fitAlignment: Alignment = .center
     var marks: CoverArtworkMarks = .none
     var rim: Rim?
+    var isDimmed = false
 
     var body: some View {
       switch presentation {
@@ -473,6 +483,7 @@ struct CoverImageView: View {
             Image(uiImage: uiImage)
               .resizable()
               .aspectRatio(contentMode: .fill)
+              .modifier(CoverOfflineDim(isDimmed: isDimmed))
           }
           // The layout is the frame and only the drawing overflows, so the frame's corners
           // are the artwork's corners and the marks go here.
@@ -486,6 +497,7 @@ struct CoverImageView: View {
           .resizable()
           .aspectRatio(contentMode: .fit)
           .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+          .modifier(CoverOfflineDim(isDimmed: isDimmed))
           // Inside the fitted image's own bounds, so before the frame below. A portrait cover
           // fitted into a square box is inset on both sides, and a mark on the box's corner would
           // hang in that inset.
@@ -531,22 +543,19 @@ struct CoverImageView: View {
       revision: revision)
   }
 
-  /// Widths of the smaller surfaces in use: Home/podcast cards (140pt), show header (120pt),
-  /// episode rows and card (56pt), browse/search rows and mini-player (44pt). Largest-first so the
-  /// best cache hit wins. Add a width only while a surface requests it: probing one nothing caches
-  /// always misses.
-  private var seedVariants: [ArtworkVariant] {
-    let scale = Double(displayScale)
-    return [
+  var seedVariants: [ArtworkVariant] {
+    Self.seedVariants(displayScale: Double(displayScale))
+  }
+
+  /// Widths of the smaller surfaces in use: the 140pt card rung and the one 56pt thumbnail rung.
+  /// Largest-first so the best cache hit wins. Add a width only while a surface requests it:
+  /// probing one nothing caches always misses.
+  static func seedVariants(displayScale scale: Double) -> [ArtworkVariant] {
+    [
       // 140pt: HomeView.cardCoverSize; PodcastsView/PodcastShowsView cardSize are also 140pt.
       .homeCard(displaySize: Double(HomeView.cardCoverSize), displayScale: scale),
-      // 120pt: PodcastShowView.coverSize.
-      .libraryThumbnail(displaySize: 120, displayScale: scale),
-      // 56pt: HomeMoreView.coverSize, PlayerMetric.queueRowCoverSize, and the episode card's
-      // borrowed PodcastEpisodeCardViewPresentation.Metric.artworkDisplaySize.
-      .libraryThumbnail(displaySize: Double(HomeMoreView.coverSize), displayScale: scale),
-      // 44pt: WhirrMetric.minimumTouchTarget.
-      .libraryThumbnail(displaySize: Double(WhirrMetric.minimumTouchTarget), displayScale: scale),
+      // 56pt: WhirrMetric.thumbnailCoverSize, every thumbnail row and the mini player.
+      .libraryThumbnail(displaySize: Double(WhirrMetric.thumbnailCoverSize), displayScale: scale),
     ]
   }
 
@@ -560,8 +569,25 @@ struct CoverImageView: View {
     return nil
   }
 
-  private func validSeedImage(for key: ArtworkKey) -> UIImage? {
+  func validSeedImage(for key: ArtworkKey) -> UIImage? {
     guard let seedKey, let seedImage, Self.canUseSeed(from: seedKey, for: key) else { return nil }
     return seedImage
+  }
+}
+
+/// The offline fade on a cover's artwork. The app's disabled opacity, lifted under Increase
+/// Contrast so the art stays legible. The contrast read lives here, not in `CoverImageView`, so an
+/// undimmed cover's body takes no extra environment dependency beyond this leaf.
+struct CoverOfflineDim: ViewModifier {
+  let isDimmed: Bool
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  static func opacity(isDimmed: Bool, contrast: ColorSchemeContrast) -> Double {
+    guard isDimmed else { return 1 }
+    return contrast == .increased ? 0.6 : 0.45
+  }
+
+  func body(content: Content) -> some View {
+    content.opacity(Self.opacity(isDimmed: isDimmed, contrast: contrast))
   }
 }

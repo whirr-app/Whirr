@@ -10,6 +10,7 @@ import SwiftUI
 struct StorageBarView: View {
   let bar: StorageBarPresentation
   let height: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     GeometryReader { proxy in
@@ -22,6 +23,8 @@ struct StorageBarView: View {
               .frame(width: proxy.size.width * CGFloat(segment.fraction))
           }
         }
+        // Segments grow and shrink to a new size rather than stepping as bytes land or go.
+        .animation(StateMotion.valueChange(reduceMotion: reduceMotion), value: bar)
       }
       .clipShape(Capsule())
     }
@@ -43,6 +46,7 @@ struct StorageBarView: View {
 /// The bar's key: one row per segment, naming the kind and its size.
 struct StorageBarLegend: View {
   let bar: StorageBarPresentation
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
@@ -50,6 +54,7 @@ struct StorageBarLegend: View {
         LabeledContent {
           Text(SettingsCopy.storageBytes(segment.bytes))
             .monospacedDigit()
+            .contentTransition(.numericText())
             .fixedSize(horizontal: false, vertical: true)
         } label: {
           HStack(spacing: WhirrSpacing.xSmall) {
@@ -65,5 +70,6 @@ struct StorageBarLegend: View {
         .accessibilityElement(children: .combine)
       }
     }
+    .animation(StateMotion.valueChange(reduceMotion: reduceMotion), value: bar)
   }
 }

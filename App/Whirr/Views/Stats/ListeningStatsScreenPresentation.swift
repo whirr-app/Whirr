@@ -28,8 +28,9 @@ nonisolated enum ListeningStatsScreenPresentation {
     let name: String
     let author: String?
     let duration: String
-    /// Set only when the item is in the local catalogue; the row is plain text otherwise, since
-    /// item detail cannot resolve a title the device has never synced.
+    /// Set only when the item is in the local catalogue, or, for native listening, while the show
+    /// is still followed; the row is plain text otherwise, since item detail cannot resolve a
+    /// title the device has never synced or a show it no longer follows.
     let item: ItemSummary?
     /// The row's bar: this title's time as a fraction of the most-listened title's, or of the
     /// most-listened title of its own kind when the rows are filtered to one tab.
@@ -37,8 +38,9 @@ nonisolated enum ListeningStatsScreenPresentation {
     /// What the split calls this title. `other` rows are in no tab.
     let kind: ListeningStatsChartsPresentation.MediaKind
     /// The cover the row's card colours from. An item the device has not catalogued is still a
-    /// server item, so its own cover answers at the unversioned revision.
-    let washSubject: EditorialWashSubject
+    /// server item, so its own cover answers at the unversioned revision. A show no longer
+    /// followed has none: its listening is device-only and must not become a server request.
+    let washSubject: EditorialWashSubject?
 
     var accessibilityLabel: String {
       [name, author, duration].compactMap { $0 }.joined(separator: ", ")
@@ -47,9 +49,10 @@ nonisolated enum ListeningStatsScreenPresentation {
 
   static func titleRows(
     _ titles: [ListeningStatsSnapshot.Title],
-    catalogued: (String) -> ItemSummary?
+    catalogued: (String) -> ItemSummary?,
+    followedShow: (String) -> ItemSummary? = { _ in nil }
   ) -> [TitleRow] {
-    titleRows(titles, catalogued: catalogued, kind: nil, limit: nil)
+    titleRows(titles, catalogued: catalogued, followedShow: followedShow, kind: nil, limit: nil)
   }
 
   /// A title with the catalogue row it resolved to, and the side that puts it on.
@@ -60,16 +63,19 @@ nonisolated enum ListeningStatsScreenPresentation {
 
   /// Rows of one kind, or every row when `kind` is nil. The bar of a filtered row is its share of
   /// that kind's leader, so a books tab is not squeezed by a podcast that has run for years.
-  /// `limit` keeps the top rows of the (already largest-first) list.
+  /// `limit` keeps the top rows of the (already largest-first) list. `catalogued` resolves a
+  /// server item id; `followedShow` resolves a native title's feed fingerprint.
   static func titleRows(
     _ titles: [ListeningStatsSnapshot.Title],
     catalogued: (String) -> ItemSummary?,
+    followedShow: (String) -> ItemSummary? = { _ in nil },
     kind: ListeningStatsChartsPresentation.MediaKind?,
     limit: Int?
   ) -> [TitleRow] {
     let classified: [Classified] = titles.map { title in
-      let item = catalogued(title.serverItemId)
-      return (title, item, ListeningStatsChartsPresentation.kind(of: item))
+      let item = ListeningStatsChartsPresentation.item(
+        for: title, catalogued: catalogued, followedShow: followedShow)
+      return (title, item, ListeningStatsChartsPresentation.kind(of: title, item: item))
     }
     let selected = kind.map { wanted in classified.filter { $0.kind == wanted } } ?? classified
     let leader = selected.map { $0.title.seconds }.max() ?? 0
@@ -77,16 +83,20 @@ nonisolated enum ListeningStatsScreenPresentation {
     return limited.map { entry in
       let author = entry.title.author?.trimmingCharacters(in: .whitespacesAndNewlines)
       return TitleRow(
-        id: entry.title.serverItemId,
+        id: entry.title.id,
         name: ListeningStatsCopy.titleName(entry.title),
         author: author?.isEmpty == false ? author : nil,
         duration: ListeningStatsSummary.durationText(seconds: entry.title.seconds),
         item: entry.item,
         share: leader > 0 ? min(max(entry.title.seconds / leader, 0), 1) : 0,
         kind: entry.kind,
-        washSubject: entry.item?.washSubject
-          ?? .audiobookshelf(entry.title.serverItemId, revision: .unversioned))
+        washSubject: entry.item?.washSubject ?? fallbackWashSubject(entry.title))
     }
+  }
+
+  private static func fallbackWashSubject(_ title: ListeningStatsSnapshot.Title) -> EditorialWashSubject? {
+    guard case .server(let itemId) = title.source else { return nil }
+    return .audiobookshelf(itemId, revision: .unversioned)
   }
 
   /// One day of Home's and the Stats screen's week strip.
@@ -169,10 +179,74 @@ nonisolated enum ListeningStatsScreenPresentation {
     "\(weekdayName(total.weekday, calendar: calendar, short: false)), \(ListeningStatsSummary.durationText(seconds: total.seconds))"
   }
 
-  /// The native-podcasts note appears only while that feature can have added listening.
-  static func footnotes(nativePodcastsEnabled: Bool) -> [String] {
+  /// The native-listening note appears only while the figures include some, whatever the
+  /// native subscriptions setting is now.
+  static func footnotes(includesNativeListening: Bool) -> [String] {
     var notes = [ListeningStatsCopy.dayBoundaryFootnote]
-    if nativePodcastsEnabled { notes.append(ListeningStatsCopy.nativePodcastsFootnote) }
+    if includesNativeListening { notes.append(ListeningStatsCopy.nativeListeningFootnote) }
     return notes
+  }
+
+  /// Followed native shows by feed fingerprint, for resolving native titles. Empty while native
+  /// subscriptions are off, so those rows stay plain text.
+  static func followedShowsByFingerprint(
+    _ shows: [ItemSummary], nativePodcastsEnabled: Bool
+  ) -> [String: ItemSummary] {
+    guard nativePodcastsEnabled else { return [:] }
+    var byFingerprint: [String: ItemSummary] = [:]
+    for show in shows {
+      guard let fingerprint = show.podcastFeedFingerprint else { continue }
+      byFingerprint[fingerprint] = byFingerprint[fingerprint] ?? show
+    }
+    return byFingerprint
+  }
+}
+
+// MARK: - Screen states
+
+extension ListeningStatsScreenPresentation {
+  /// Which of the screen's states is showing; the screen crossfades when this changes.
+  enum ContentPhase: Hashable {
+    case loading
+    case figures
+    /// Nothing recorded yet: a settled, successful answer.
+    case empty
+    /// No snapshot, and the fetch failed.
+    case unavailable
+  }
+
+  static func contentPhase(
+    hasSummary: Bool, isRefreshing: Bool, hasRefreshed: Bool, isStale: Bool
+  ) -> ContentPhase {
+    if hasSummary { return .figures }
+    if isRefreshing || hasRefreshed == false { return .loading }
+    return isStale ? .unavailable : .empty
+  }
+
+  /// The empty state's glyph and title say which of the two it is, rather than repeating the
+  /// screen's name over a generic chart.
+  struct EmptyState: Equatable {
+    let title: String
+    let message: String
+    let systemImage: String
+  }
+
+  static let retryLabel = "Try Again"
+
+  static func emptyState(for phase: ContentPhase) -> EmptyState? {
+    switch phase {
+    case .empty:
+      EmptyState(
+        title: "No Listening Yet", message: ListeningStatsCopy.emptyMessage,
+        systemImage: "chart.bar.xaxis")
+    case .unavailable:
+      // Not `ListeningStatsCopy.unavailableMessage`: that says to pull, and this state has a
+      // button instead, since an empty placeholder is not a scroll view to pull.
+      EmptyState(
+        title: "Stats Unavailable", message: "Your stats couldn’t be loaded.",
+        systemImage: "wifi.exclamationmark")
+    case .loading, .figures:
+      nil
+    }
   }
 }

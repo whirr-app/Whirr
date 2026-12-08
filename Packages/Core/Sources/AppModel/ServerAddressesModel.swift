@@ -90,18 +90,24 @@ public final class ServerAddressesModel {
     }
   }
 
-  public func add(address: String, headers: [String: String]) async {
-    await add(address: address, headers: headers, credentials: nil)
+  /// `scheme` is the protocol menu's value, used when `address` carries no scheme of its own.
+  public func add(address: String, scheme: ServerAddressScheme = .https, headers: [String: String]) async {
+    await add(address: address, scheme: scheme, headers: headers, credentials: nil)
   }
 
-  public func add(address: String, headers: [String: String], username: String, password: String) async {
+  public func add(
+    address: String, scheme: ServerAddressScheme = .https, headers: [String: String], username: String,
+    password: String
+  ) async {
     await add(
-      address: address, headers: headers,
+      address: address, scheme: scheme, headers: headers,
       credentials: .password(username: username, password: password))
   }
 
-  public func add(address: String, headers: [String: String], apiToken: String) async {
-    await add(address: address, headers: headers, credentials: .apiToken(apiToken))
+  public func add(
+    address: String, scheme: ServerAddressScheme = .https, headers: [String: String], apiToken: String
+  ) async {
+    await add(address: address, scheme: scheme, headers: headers, credentials: .apiToken(apiToken))
   }
 
   public func remove(id: Int64) async {
@@ -151,12 +157,12 @@ public final class ServerAddressesModel {
   }
 
   private func add(
-    address: String, headers: [String: String],
+    address: String, scheme: ServerAddressScheme, headers: [String: String],
     credentials: AccountEndpointService.EndpointProofCredentials?
   ) async {
     addState = .probing
     do {
-      let url = try makeURL(from: address)
+      let url = try makeURL(from: address, scheme: scheme)
       let record: AccountEndpointRecord
       if let credentials {
         record = try await service.add(url: url, customHeaders: headers, credentials: credentials)
@@ -198,13 +204,11 @@ public final class ServerAddressesModel {
     return ServerAddressesCopy.generic
   }
 
-  private func makeURL(from address: String) throws -> URL {
-    let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
-    guard let url = URL(string: candidate), url.host != nil else {
+  private func makeURL(from address: String, scheme: ServerAddressScheme) throws -> URL {
+    guard let input = ServerAddressInput(text: address, defaultScheme: scheme) else {
       throw AccountLifecycleError.malformedURL
     }
-    return url
+    return input.url
   }
 
   private static func displayAddress(for normalizedURL: String) -> String {

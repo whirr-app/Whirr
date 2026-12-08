@@ -37,6 +37,25 @@ struct ReaderDetailCopyTests {
         == "Continue reading")
   }
 
+  /// Beside Play the pair names media, not states: "Continue reading" cannot fit half a phone row,
+  /// and the progress line already says how far in the book is.
+  @Test("paired with Play, the reader action names its medium")
+  func pairedTitleNamesTheMedium() {
+    #expect(
+      ReaderDetailCopy.detailActionTitle(
+        for: .continueReading(percent: 37), isFinished: false, pairedWithPlay: true) == "Read")
+    #expect(
+      ReaderDetailCopy.detailActionTitle(for: .read, isFinished: false, pairedWithPlay: true)
+        == "Read")
+    #expect(
+      ReaderDetailCopy.detailActionTitle(
+        for: .continueReading(percent: 100), isFinished: true, pairedWithPlay: true)
+        == "Read Again")
+    #expect(
+      ReaderDetailCopy.detailActionTitle(for: .none, isFinished: false, pairedWithPlay: true)
+        == nil)
+  }
+
   @Test("the reading remainder and its bar are gated together")
   func readingRemainderAndBarAreGatedTogether() {
     #expect(ReaderDetailCopy.detailReadingRemaining(for: .continueReading(percent: 37)) == "63% left")

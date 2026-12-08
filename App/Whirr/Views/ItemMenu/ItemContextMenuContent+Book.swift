@@ -34,7 +34,9 @@ extension ItemContextMenuContent {
         canOpenReader: onRead != nil,
         hasCreatorOrNarratorLink: bookCreatorLabel != nil || bookNarratorLabel != nil,
         canSendToEreader: deliveryEntry != nil,
-        watchCopy: bookWatchCopy),
+        watchCopy: bookWatchCopy,
+        hasListeningProgress: mediumProgress?.listening,
+        hasReadingProgress: mediumProgress?.reading),
       surface: bookSurface)
   }
 
@@ -61,6 +63,7 @@ extension ItemContextMenuContent {
       creatorLabel: bookCreatorLabel,
       narratorLabel: bookNarratorLabel,
       usesEbookProgress: usesEbookProgress,
+      splitsProgressReset: capability == .audioAndEbook,
       bookWatchOversizedMessage: bookWatchOversizedMessage)
   }
 
@@ -80,11 +83,15 @@ extension ItemContextMenuContent {
         isPlaybackIntended: playback.isPlaybackIntended)
       switch button.action {
       case .toggle:
-        PlayerTransportIntents(playback: playback, itemID: itemID, episodeID: episodeID).toggle()
+        PlayerTransportIntents(
+          playback: playback, itemID: itemID, episodeID: episodeID, offers: listenOfferStarts
+        ).toggle()
       case .start:
         // A menu row need not be the retained item, so it cannot take the player's saved-position
         // path (`play`); `start` resolves the position through the session instead.
-        Task { await playback.start(itemID: itemID) }
+        ListenOfferStarting.start(
+          listenOfferStarts, itemID: itemID, episodeID: nil, playback: playback
+        ) { await playback.start(itemID: itemID) }
       }
     }
   }

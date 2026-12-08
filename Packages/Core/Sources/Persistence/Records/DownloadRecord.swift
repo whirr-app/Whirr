@@ -30,10 +30,16 @@ public enum DownloadHoldReason: String, Codable, Sendable, DatabaseValueConverti
 /// A privacy-safe error category only, never a raw error message or payload (mirrors
 /// `SyncRunRecord.errorCategory`). Meaningful only while `state == .failed`; `DownloadStore
 /// .transition` clears it on every other transition.
-public enum DownloadErrorCategory: String, Codable, Sendable, DatabaseValueConvertible {
+public enum DownloadErrorCategory: String, Codable, Sendable, CaseIterable, DatabaseValueConvertible {
   case transport
   case auth
   case validation
+  /// The server answered with a length that disagrees with the size its library scan recorded,
+  /// usually because the scan caught the file before it finished being written. Split from
+  /// `.validation` because the cure is on the server (re-scan the title), never a retry here.
+  /// An older build cannot decode this value, so a downgrade with such a row on disk fails to
+  /// read it until the row is removed.
+  case sizeMismatch
   case storage
   /// A disk-full failure while moving a completed transfer into place. Distinct and actionable,
   /// so not folded into `.transport` (a network condition) or `.validation` (a content-mismatch
@@ -49,6 +55,28 @@ public enum DownloadErrorCategory: String, Codable, Sendable, DatabaseValueConve
 public enum DownloadOrigin: String, Codable, Sendable, DatabaseValueConvertible {
   case manual
   case automatic
+}
+
+/// Why the app downloaded something nobody tapped, shown on the Downloads screen so the listener
+/// can tell where an unexpected download came from. The four automatic requesters stamp their own
+/// case on the row they create (`requestSource`); the first creator keeps it, since a later request
+/// for the same file changes nothing about the row. `newEpisode` is never stored: podcast
+/// auto-download already marks its rows `origin = .automatic`, which the readers translate, so
+/// rows from before the column existed are labelled too. `nil` means a download by hand.
+public enum DownloadRequestSource: String, Codable, Sendable, DatabaseValueConvertible {
+  case newEpisode
+  case upNext
+  case savedForLater
+  case pinnedList
+  case smartList
+  case nextInSeries
+
+  /// The source a reader shows: the stamped one, else `newEpisode` for an automatic-origin row.
+  public static func resolved(
+    stamped: DownloadRequestSource?, origin: DownloadOrigin
+  ) -> DownloadRequestSource? {
+    stamped ?? (origin == .automatic ? .newEpisode : nil)
+  }
 }
 
 /// The medium represented by one download row. Rows that predate ebook downloads migrate as
@@ -102,13 +130,16 @@ public struct DownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
   public var errorCategory: DownloadErrorCategory?
   public var origin: DownloadOrigin
   public var mediaKind: DownloadMediaKind
-  /// Automatic retries already spent on this row. Written only by the retry requeue (increment),
-  /// the generic `.failed -> .pending` edge that Try Again takes (reset) and `complete` (reset),
-  /// so it survives relaunch and the overnight wake.
+  /// Retries already spent on this row, of either origin. Written only by the retry requeue
+  /// (increment), the generic `.failed -> .pending` edge that Try Again takes (reset) and
+  /// `complete` (reset), so it survives relaunch and the overnight wake.
   public var autoRetryCount: Int
-  /// The earliest automatic retry of a failed automatic row; `nil` whenever the row is not waiting
+  /// The earliest retry of a failed row of either origin; `nil` whenever the row is not waiting
   /// for one. Every transition clears it; only `armAutomaticRetry` sets it.
   public var autoRetryNotBefore: Date?
+  /// Which automatic requester created this row, or `nil` for a download by hand or one created
+  /// before v108. See `DownloadRequestSource`.
+  public var requestSource: DownloadRequestSource?
 
   public init(
     id: Int64? = nil,
@@ -128,7 +159,8 @@ public struct DownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
     origin: DownloadOrigin = .manual,
     mediaKind: DownloadMediaKind = .audio,
     autoRetryCount: Int = 0,
-    autoRetryNotBefore: Date? = nil
+    autoRetryNotBefore: Date? = nil,
+    requestSource: DownloadRequestSource? = nil
   ) {
     self.id = id
     self.accountId = accountId
@@ -148,6 +180,7 @@ public struct DownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
     self.mediaKind = mediaKind
     self.autoRetryCount = autoRetryCount
     self.autoRetryNotBefore = autoRetryNotBefore
+    self.requestSource = requestSource
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

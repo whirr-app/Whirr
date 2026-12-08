@@ -20,6 +20,7 @@ struct ICloudSettingsSyncTests {
           "com.remoteconcern.whirr.playbackRate",
           "com.remoteconcern.whirr.queueAutoDownloadPolicy",
           "com.remoteconcern.whirr.savedShelfAutoDownloadPolicy",
+          "com.remoteconcern.whirr.seriesAutoDownloadPolicy",
           "com.remoteconcern.whirr.storageCeilingBytes",
           "home.hiddenSections",
           "home.sectionOrder",
@@ -34,6 +35,9 @@ struct ICloudSettingsSyncTests {
           "player.trimSilences.enabled",
           "player.trimSilences.strength",
           "player.voiceBoost.enabled",
+          "tipPrompt.finished",
+          "tipPrompt.firstAnswered",
+          "tipPrompt.secondAnswered",
         ])
   }
 
@@ -51,6 +55,22 @@ struct ICloudSettingsSyncTests {
     // Notification intent and its one-time offer belong to the device that was asked.
     #expect(synced.contains(PodcastNotificationPreference.storageKey) == false)
     #expect(synced.contains(PodcastNotificationOfferPreference.storageKey) == false)
+    // Days in use count from this device's first sight of Home.
+    #expect(synced.contains(UserDefaultsTipPromptPreference.firstSeenKey) == false)
+  }
+
+  @Test("a tip answer from another device reaches a device that never answered, and one given here stays")
+  func tipAnswersOnlyRise() {
+    let local = MemorySettingsStore([UserDefaultsTipPromptPreference.firstAnsweredKey: true])
+    let cloud = MemorySettingsStore([UserDefaultsTipPromptPreference.finishedKey: true])
+    let sync = ICloudSettingsSync(local: local, cloud: cloud)
+
+    sync.reconcileAtLaunch()
+
+    #expect(local.object(forKey: UserDefaultsTipPromptPreference.finishedKey) as? Bool == true)
+    #expect(local.object(forKey: UserDefaultsTipPromptPreference.firstAnsweredKey) as? Bool == true)
+    #expect(cloud.object(forKey: UserDefaultsTipPromptPreference.firstAnsweredKey) as? Bool == true)
+    #expect(local.object(forKey: UserDefaultsTipPromptPreference.secondAnsweredKey) == nil)
   }
 
   @Test("launch adopts existing iCloud values and seeds preferences missing from iCloud")

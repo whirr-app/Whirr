@@ -20,6 +20,8 @@ public final class RootModel {
   /// detail, and search all drive this instance, and it survives every section change since it is
   /// constructed here rather than inside `resolveLibraryIfAuthenticated()`.
   public let playback: PlaybackModel
+  /// Sleep rewind's trace and morning-after offer, fed by `playback`'s progress events.
+  public let sleepRewind: SleepRewindOfferModel
   /// The active smart list run, for the Up Next sheet and the Play Next copy. Reports no run when
   /// composition supplies none.
   public let smartListRun: SmartListRunModel
@@ -39,6 +41,10 @@ public final class RootModel {
   public let podcastEpisodeIntents: any PodcastEpisodeIntents
   public private(set) var browseModel: LibraryBrowseModel?
   public private(set) var searchModel: SearchModel?
+  /// The Library's offline offer to show downloaded items only. Built with the graph, before the
+  /// browse model exists, so the composition can bind it to connectivity at once; the browse model
+  /// is attached when it is built.
+  public let offlinePrompt = OfflineDownloadedPromptModel()
   /// True while an authenticated account has no included accessible library. This is distinct
   /// from the short interval before library resolution completes, so the shell always retains a
   /// retry and confirmed sign-out escape hatch.
@@ -104,11 +110,13 @@ public final class RootModel {
       sync: dependencies.playbackSync, player: dependencies.player, account: dependencies.account,
       appLifecycle: dependencies.appLifecycle, bookmarkStore: dependencies.playbackBookmarkStoring,
       nativePodcastSubscriptions: dependencies.nativePodcastSubscriptionsReading,
-      listeningQueue: dependencies.listeningQueueStoring, rateCoordinator: playbackRate,
+      listeningQueue: dependencies.listeningQueueStoring,
+      queueReading: dependencies.listeningQueueReading, rateCoordinator: playbackRate,
       requestReachabilityProbe: dependencies.requestReachabilityProbe,
       downloadReading: dependencies.downloadReading, skipRanges: dependencies.skipRanges,
       timeSaved: dependencies.timeSaved, trim: dependencies.trim, continuation: dependencies.playbackContinuation)
     self.playback = playback
+    sleepRewind = SleepRewindOfferModel(dependencies: dependencies.sleepRewind, playback: playback)
     smartListRun = dependencies.smartListRun ?? SmartListRunModel()
     nativePodcastUnfollowing = NativePodcastUnfollowAction(
       feedManaging: dependencies.nativeFeedManaging,
@@ -191,7 +199,8 @@ public final class RootModel {
   public func makeListeningQueueModel() -> ListeningQueueModel {
     ListeningQueueModel(
       reading: dependencies.listeningQueueReading,
-      storing: dependencies.listeningQueueStoring)
+      storing: dependencies.listeningQueueStoring,
+      seriesSuccessors: dependencies.seriesSuccessorReading)
   }
 
   /// The episode card's own model, keyed by ref rather than by show. Takes the same dependencies
@@ -331,7 +340,9 @@ public final class RootModel {
     isNoAccessibleLibrary = false
 
     if browseModel == nil || searchModel == nil {
-      browseModel = LibraryBrowseModel(library: dependencies.library, sync: dependencies.sync)
+      let browseModel = LibraryBrowseModel(library: dependencies.library, sync: dependencies.sync)
+      self.browseModel = browseModel
+      offlinePrompt.attach(browseModel)
       searchModel = SearchModel(
         library: dependencies.library, searchReading: dependencies.searchReading,
         sync: dependencies.sync, recentSearchStore: dependencies.recentSearchStore)

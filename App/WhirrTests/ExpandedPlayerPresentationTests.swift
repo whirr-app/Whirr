@@ -11,16 +11,18 @@ import Testing
 
 @testable import Whirr
 
-/// Pure logic behind `ExpandedPlayerView`'s retained-projection and chapter-affordance decisions.
-/// Exercised over `(displayedItem, activeItemID, chapterMap)` triples, with no view construction.
+/// Pure presentation decisions behind the expanded player and, where they share it, the mini
+/// player: artwork, playback status, displayed metadata and episode numbering, session identity,
+/// chapters and progress. Exercised over plain values, with no view construction. The sections
+/// follow the source's `ExpandedPlayerPresentation+Concern.swift` files.
 @Suite struct ExpandedPlayerPresentationTests {
 
-  private static let noNetwork = ServerReachability.unreachable(
+  private nonisolated static let noNetwork = ServerReachability.unreachable(
     .noNetworkPath, since: Date(timeIntervalSince1970: 123))
-  private static let serverUnreachable = ServerReachability.unreachable(
+  private nonisolated static let serverUnreachable = ServerReachability.unreachable(
     .serverUnreachable, since: Date(timeIntervalSince1970: 123))
 
-  // MARK: - Artwork playback emphasis
+  // MARK: - Artwork
 
   @Test("playing artwork grows and gains depth while paused artwork recedes")
   func artworkEmphasisCommunicatesPlaybackIntent() {
@@ -35,49 +37,78 @@ import Testing
     #expect(playing.shadowOffsetY > paused.shadowOffsetY)
   }
 
-  // MARK: - Remote playback status
+  /// The open morph measures the page's cover before the page's item has loaded. Without the
+  /// seed's revision the page keys its cover `unversioned` while the bar keys the same cover by
+  /// its real revision, so the two never match and the cover never flies.
+  @Test func artworkSeedSuppliesTheCoverRevisionUntilTheItemLoads() throws {
+    let identity = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    let source = ArtworkSource.audiobookshelf(ArtworkAccountScope("account-1"))
+    let seed = PlayerMetadataSeed(
+      identity: identity, title: "Book", author: nil, artworkSource: source,
+      artworkRevision: ArtworkRevision("1791488708042"))
 
-  @Test("a stalled stream uses the network-specific copy in both player surfaces")
-  func stalledStreamUsesNoNetworkCopy() {
-    let status = ExpandedPlayerPresentation.remotePlaybackPresentation(
-      phase: .stalled, isStreamingSource: true, reachability: Self.noNetwork)
+    let seeded = ExpandedPlayerPresentation.artworkIdentity(
+      itemID: "book-1", episodeID: nil, live: nil, metadataSeed: seed)
+    #expect(seeded == .init(source: source, revision: ArtworkRevision("1791488708042")))
 
-    #expect(status?.subtitle == PlaybackUnavailableCopy.subtitle(for: .noNetworkPath))
-    #expect(status?.banner == ConnectivityStatusCopy.status(for: .noNetworkPath))
+    // The loaded item always wins: it is the library's current answer.
+    let live = ExpandedPlayerPresentation.ArtworkIdentity(
+      source: nil, revision: ArtworkRevision("1791488709999"))
+    #expect(
+      ExpandedPlayerPresentation.artworkIdentity(
+        itemID: "book-1", episodeID: nil, live: live, metadataSeed: seed) == live)
   }
 
-  @Test("a stalled stream uses the server-specific copy when the server is unreachable")
-  func stalledStreamUsesServerCopy() {
-    let status = ExpandedPlayerPresentation.remotePlaybackPresentation(
-      phase: .stalled, isStreamingSource: true, reachability: Self.serverUnreachable)
+  @Test func artworkSeedForAnotherIdentityIsIgnored() throws {
+    let other = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
+    let seed = PlayerMetadataSeed(
+      identity: other, title: "Other", author: nil,
+      artworkRevision: ArtworkRevision("1791488708042"))
 
-    #expect(status?.subtitle == PlaybackUnavailableCopy.subtitle(for: .serverUnreachable))
-    #expect(status?.banner == ConnectivityStatusCopy.status(for: .serverUnreachable))
+    #expect(
+      ExpandedPlayerPresentation.artworkIdentity(
+        itemID: "book-1", episodeID: nil, live: nil, metadataSeed: seed)
+        == .init(source: nil, revision: .unversioned))
+    #expect(
+      ExpandedPlayerPresentation.artworkIdentity(
+        itemID: "book-1", episodeID: nil, live: nil, metadataSeed: nil)
+        == .init(source: nil, revision: .unversioned))
   }
 
-  @Test("buffering becomes an immediate offline banner once the server is known unreachable")
-  func bufferingWhileUnreachableUsesOfflineBannerBeforeTheDebounce() {
+  // MARK: - Playback status
+
+  @Test(
+    "a stalled stream explains itself by what is known to be unreachable",
+    arguments: [
+      (ExpandedPlayerPresentationTests.noNetwork, ServerUnreachableReason.noNetworkPath),
+      (ExpandedPlayerPresentationTests.serverUnreachable, .serverUnreachable),
+      // A stall is terminal evidence on its own, so it is actionable before the reachability probe
+      // it triggers has answered. Nothing observed says the device lost its own network path.
+      (ServerReachability.unknown, .serverUnreachable),
+    ])
+  func stalledStreamCopyFollowsReachability(
+    reachability: ServerReachability, reason: ServerUnreachableReason
+  ) {
+    let status = ExpandedPlayerPresentation.remotePlaybackPresentation(
+      phase: .stalled, isStreamingSource: true, reachability: reachability)
+
+    #expect(status?.subtitle == PlaybackUnavailableCopy.subtitle(for: reason))
+    #expect(status?.banner == ConnectivityStatusCopy.status(for: reason))
+  }
+
+  @Test(
+    "a proven unreachable server names itself before the buffering debounce",
+    arguments: [PlaybackModel.Phase.buffering, .stalled])
+  func unreachableServerUsesOfflineBannerBeforeTheDebounce(phase: PlaybackModel.Phase) {
     let status = ExpandedPlayerPresentation.statusBanner(
-      phase: .buffering, isStreamingSource: true, reachability: Self.serverUnreachable,
+      phase: phase, isStreamingSource: true, reachability: Self.serverUnreachable,
       isBufferingDebounced: false)
 
     guard case .some(.offline(let presentation)) = status else {
-      Issue.record("Expected buffering with proven unreachability to use the offline banner")
+      Issue.record("Expected proven unreachability to use the offline banner at once")
       return
     }
     #expect(presentation.banner == ConnectivityStatusCopy.status(for: .serverUnreachable))
-  }
-
-  @Test("a confirmed stall is not held behind the buffering debounce")
-  func stalledStreamUsesOfflineBannerImmediately() {
-    let status = ExpandedPlayerPresentation.statusBanner(
-      phase: .stalled, isStreamingSource: true, reachability: Self.serverUnreachable,
-      isBufferingDebounced: false)
-
-    guard case .some(.offline) = status else {
-      Issue.record("Expected a stalled stream to use the offline banner immediately")
-      return
-    }
   }
 
   @Test("a followed-podcast stall uses source-neutral Retry copy")
@@ -90,9 +121,7 @@ import Testing
       isBufferingDebounced: false,
       itemID: itemID)
 
-    #expect(
-      status
-        == .recoverableError(message: "Couldn't continue playing. Try again."))
+    #expect(status == .recoverableError(message: PlaybackCopy.nativeFeedStalled))
   }
 
   @Test("the followed-podcast Retry banner requires a valid streaming identity")
@@ -179,8 +208,9 @@ import Testing
       author: "Andy Weir", phase: .buffering, isStreamingSource: true,
       reachability: Self.noNetwork)
 
-    #expect(status.subtitle == "Offline")
-    #expect(status.systemImage == "wifi.slash")
+    let offline = ConnectivityStatusCopy.status(for: .noNetworkPath)
+    #expect(status.subtitle == PlaybackUnavailableCopy.subtitle(for: .noNetworkPath))
+    #expect(status.systemImage == offline.systemImage)
   }
 
   @Test("healthy playback keeps the existing author subtitle")
@@ -239,18 +269,6 @@ import Testing
     #expect(status.systemImage == nil)
   }
 
-  /// A stall is terminal evidence on its own, so it is actionable before the reachability probe it
-  /// triggers has answered. The surfaces must still say something in that window, and nothing
-  /// observed says the device lost its own network path.
-  @Test("a stall with no reachability answer yet still explains itself as a server problem")
-  func stalledStreamWithUnknownReachabilityUsesServerCopy() {
-    let status = ExpandedPlayerPresentation.remotePlaybackPresentation(
-      phase: .stalled, isStreamingSource: true, reachability: .unknown)
-
-    #expect(status?.banner == ConnectivityStatusCopy.status(for: .serverUnreachable))
-    #expect(status?.subtitle == PlaybackUnavailableCopy.subtitle(for: .serverUnreachable))
-  }
-
   @Test("RSS playback ignores ABS reachability and shows no outage banner")
   func rssPlaybackNeverUsesABSOutageCopy() throws {
     let rssItemID = try #require(PodcastSourceIdentity.rss(feedId: 42)).itemId
@@ -266,67 +284,7 @@ import Testing
     #expect(buffering == nil)
   }
 
-  // MARK: - Artwork-ambient contrast
-
-  @Test func anUnresolvedAmbientPageUsesTheSelectedAppScheme() {
-    #expect(CoverAmbientPalette.fallbackCanvas(for: .dark).mode == .dark)
-    #expect(CoverAmbientPalette.fallbackCanvas(for: .light).mode == .light)
-  }
-
-  @Test func appAppearanceOwnsTheWindowOutsideTheReader() {
-    #expect(CoverAmbientPresentation.windowColorScheme(appPreference: .light) == .light)
-    #expect(CoverAmbientPresentation.windowColorScheme(appPreference: nil) == nil)
-    #expect(CoverAmbientPresentation.windowColorScheme(appPreference: .dark) == .dark)
-  }
-
-  @Test func designSystemLightReaderThemeWinsWhileReaderIsPresented() {
-    #expect(
-      CoverAmbientPresentation.windowColorScheme(
-        appPreference: .dark,
-        presentedReaderTheme: DesignSystem.ReaderTheme.light)
-        == .light)
-  }
-
-  @Test func designSystemDarkReaderThemeWinsWhileReaderIsPresented() {
-    #expect(
-      CoverAmbientPresentation.windowColorScheme(
-        appPreference: .light,
-        presentedReaderTheme: DesignSystem.ReaderTheme.dark)
-        == .dark)
-  }
-
-  @Test func designSystemSepiaReaderThemeMapsToLightWindowSchemeWhileReaderIsPresented() {
-    #expect(
-      CoverAmbientPresentation.windowColorScheme(
-        appPreference: .dark,
-        presentedReaderTheme: DesignSystem.ReaderTheme.sepia)
-        == .light)
-  }
-
-  @Test func windowSchemeRestoresThePriorResolutionExactlyWhenReaderIsDismissed() {
-    let beforePresentation = CoverAmbientPresentation.windowColorScheme(appPreference: .light)
-    let whilePresented = CoverAmbientPresentation.windowColorScheme(
-      appPreference: .light,
-      presentedReaderTheme: DesignSystem.ReaderTheme.dark)
-    let afterDismissal = CoverAmbientPresentation.windowColorScheme(
-      appPreference: .light,
-      presentedReaderTheme: nil)
-
-    #expect(whilePresented == .dark)
-    #expect(afterDismissal == beforePresentation)
-  }
-
-  @Test func itemDetailContentSchemeDoesNotLeakIntoLightOrSepiaReaderThemes() {
-    let lightReaderScheme = CoverAmbientPresentation.windowColorScheme(
-      appPreference: .dark,
-      presentedReaderTheme: DesignSystem.ReaderTheme.light)
-    let sepiaReaderScheme = CoverAmbientPresentation.windowColorScheme(
-      appPreference: .dark,
-      presentedReaderTheme: DesignSystem.ReaderTheme.sepia)
-
-    #expect(lightReaderScheme == .light)
-    #expect(sepiaReaderScheme == .light)
-  }
+  // MARK: - Metadata and episode numbers
 
   /// Title and author are two SwiftUI elements but one spoken element. The overflow control shares
   /// the author's row, so combining the two `Text`s would swallow it.
@@ -345,73 +303,20 @@ import Testing
         == "Mercy for Hire")
   }
 
-  @Test func podcastBylineOpensItsShowWhileAudiobookBylineRequestsAnAuthor() {
-    #expect(
-      PlayerBylineNavigationPresentation.destination(
-        itemID: "show-1", episodeID: "episode-1", byline: "The Show")
-        == .podcastShow(itemID: "show-1"))
-    #expect(
-      PlayerBylineNavigationPresentation.destination(
-        itemID: "book-1", episodeID: nil, byline: "Ursula K. Le Guin")
-        == .author(named: "Ursula K. Le Guin"))
-    #expect(
-      PlayerBylineNavigationPresentation.destination(
-        itemID: "book-1", episodeID: nil, byline: "  ") == nil)
-  }
-
-  @Test func audiobookBylineResolvesTheFirstDisplayedAuthorToItsLibraryEntity() {
-    let pratchett = AuthorSeriesEntity(
-      kind: .author, entityID: "author-pratchett", name: "Terry Pratchett", libraryID: "library-1")
-    let gaiman = AuthorSeriesEntity(
-      kind: .author, entityID: "author-gaiman", name: "Neil Gaiman", libraryID: "library-1")
-
-    #expect(
-      PlayerBylineNavigationPresentation.authorEntity(
-        named: "Neil Gaiman, Terry Pratchett", among: [pratchett, gaiman]) == gaiman)
-  }
-
-  @Test func tappableBylineExplainsItsDestinationToVoiceOver() {
-    #expect(
-      PlayerBylineNavigationPresentation.accessibilityHint(for: .podcastShow(itemID: "show-1"))
-        == "Opens this show in Library")
-    #expect(
-      PlayerBylineNavigationPresentation.accessibilityHint(for: .author(named: "N. K. Jemisin"))
-        == "Opens this author in Library")
-  }
-
-  @Test func bylineDestinationsOpenInsideTheLibrarySection() {
-    let author = AuthorSeriesEntity(
-      kind: .author, entityID: "author-1", name: "N. K. Jemisin", libraryID: "library-1")
-
-    #expect(
-      PlayerBylineNavigationPresentation.libraryDestination(
-        for: .podcastShow(itemID: "show-1"))
-        == NavigationModel.Destination(
-          section: .library, path: [.podcastShow(itemID: "show-1")]))
-    #expect(
-      PlayerBylineNavigationPresentation.libraryDestination(
-        for: .author(named: author.name), authorEntity: author)
-        == NavigationModel.Destination(
-          section: .library,
-          path: [.author(id: "author-1", libraryID: "library-1")]))
-  }
-
-  // MARK: - Metadata + saved position render from the retained projection
-
   @Test func expandedPlayerRendersTitleAndAuthorFromTheRetainedProjection() {
     let bookmark = Self.bookmark(id: "abc123", title: "Retained Title", author: "Retained Author", position: 812)
 
     let metadata = ExpandedPlayerPresentation.metadata(
       itemID: "abc123", displayedItem: bookmark, liveTitle: nil, liveAuthor: nil)
     #expect(
-      metadata == ExpandedPlayerPresentation.DisplayedMetadata(title: "Retained Title", author: "Retained Author"))
+      metadata == ExpandedPlayerPresentation.DisplayedMetadata(title: "Retained Title", byline: "Retained Author"))
   }
 
   @Test func metadataFallsBackToLoadingWhenNeitherLiveNorRetainedNamesTheItem() {
     let metadata = ExpandedPlayerPresentation.metadata(
       itemID: "other", episodeID: nil, displayedItem: Self.bookmark(id: "abc123"),
       liveTitle: nil, liveAuthor: nil)
-    #expect(metadata == ExpandedPlayerPresentation.DisplayedMetadata(title: "Loading…", author: nil))
+    #expect(metadata == ExpandedPlayerPresentation.DisplayedMetadata(title: "Loading…", byline: nil))
   }
 
   @Test func podcastMetadataUsesTheMatchingEpisodeTitleAndShowTitleInsteadOfItemMetadata() {
@@ -425,7 +330,7 @@ import Testing
 
     #expect(
       metadata
-        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Episode A", author: "The Show"))
+        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Episode A", byline: "The Show"))
   }
 
   @Test func preparingSiblingEpisodeDoesNotReuseRetainedEpisodeMetadata() {
@@ -438,7 +343,7 @@ import Testing
 
     #expect(
       metadataForB
-        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Loading…", author: nil))
+        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Loading…", byline: nil))
   }
 
   @Test func queueMetadataSeedPreventsLoadingPlaceholder() throws {
@@ -452,76 +357,255 @@ import Testing
 
     #expect(
       metadata
-        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Episode B", author: "The Show"))
+        == ExpandedPlayerPresentation.DisplayedMetadata(title: "Episode B", byline: "The Show"))
   }
 
-  // MARK: - Cover identity before the item loads
+  @Test func numberedEpisodeShowsItsStrippedTitleAndANumberedShowLine() {
+    let bookmark = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: "247. Why It Will Backfire",
+      showTitle: "The Rest Is Politics: US", title: "247. Why It Will Backfire")
 
-  /// The open morph measures the page's cover before the page's item has loaded. Without the
-  /// seed's revision the page keys its cover `unversioned` while the bar keys the same cover by
-  /// its real revision, so the two never match and the cover never flies.
-  @Test func artworkSeedSuppliesTheCoverRevisionUntilTheItemLoads() throws {
-    let identity = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
-    let source = ArtworkSource.audiobookshelf(ArtworkAccountScope("account-1"))
+    let metadata = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: bookmark,
+      liveTitle: "The Rest Is Politics: US", liveAuthor: nil)
+
+    #expect(
+      metadata
+        == ExpandedPlayerPresentation.DisplayedMetadata(
+          title: "Why It Will Backfire", byline: "The Rest Is Politics: US", episodeNumber: 247))
+    #expect(metadata.author == "Ep 247 · The Rest Is Politics: US")
+  }
+
+  /// The bar scrolls its title but truncates the line beneath, so the number rides with the title
+  /// there and the show line is left the room to be read.
+  @Test func miniPlayerLeadsItsTitleWithTheNumberAndLeavesTheShowLineAlone() {
+    let numbered = ExpandedPlayerPresentation.DisplayedMetadata(
+      title: "Why It Will Backfire", byline: "The Rest Is Politics: US", episodeNumber: 247)
+    let plain = ExpandedPlayerPresentation.DisplayedMetadata(
+      title: "11. The Eleventh Hour", byline: "An Author")
+
+    #expect(numbered.barTitle == "Ep 247 · Why It Will Backfire")
+    #expect(numbered.byline == "The Rest Is Politics: US")
+    #expect(plain.barTitle == "11. The Eleventh Hour")
+    #expect(plain.author == "An Author")
+  }
+
+  @Test func unnumberedEpisodeAndBookmarkWithoutAnEpisodeTitleAreLeftAlone() {
+    let plain = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: "10 Things", showTitle: "The Show")
+    let untitled = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: nil, showTitle: "5. The Show",
+      title: "5. The Show")
+
+    #expect(
+      ExpandedPlayerPresentation.metadata(
+        itemID: "show", episodeID: "episode-a", displayedItem: plain, liveTitle: nil,
+        liveAuthor: nil)
+        == ExpandedPlayerPresentation.DisplayedMetadata(title: "10 Things", byline: "The Show"))
+    #expect(
+      ExpandedPlayerPresentation.metadata(
+        itemID: "show", episodeID: "episode-a", displayedItem: untitled, liveTitle: nil,
+        liveAuthor: nil)
+        == ExpandedPlayerPresentation.DisplayedMetadata(
+          title: "5. The Show", byline: "5. The Show"))
+  }
+
+  @Test func seedIsDisplayTextAndMatchesWhatTheLoadedPathProduces() throws {
+    let identity = try #require(
+      ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "episode-a"))
+    let seedLines = ListeningQueueRowText.playerSeedLines(
+      ListeningQueueItem(
+        id: 1, position: 0, identity: identity, primaryTitle: "247. Why It Will Backfire",
+        secondaryTitle: "The Show", category: .podcast, isTombstone: false))
     let seed = PlayerMetadataSeed(
-      identity: identity, title: "Book", author: nil, artworkSource: source,
-      artworkRevision: ArtworkRevision("1791488708042"))
+      identity: identity, title: seedLines.title, author: seedLines.author,
+      episodeNumber: seedLines.episodeNumber)
+    let loaded = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: "247. Why It Will Backfire",
+      showTitle: "The Show")
 
-    let seeded = ExpandedPlayerPresentation.artworkIdentity(
-      itemID: "book-1", episodeID: nil, live: nil, metadataSeed: seed)
-    #expect(seeded == .init(source: source, revision: ArtworkRevision("1791488708042")))
+    let fromSeed = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: nil, liveTitle: nil, liveAuthor: nil,
+      metadataSeed: seed)
+    let fromLoad = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: loaded, liveTitle: nil,
+      liveAuthor: nil, metadataSeed: seed)
 
-    // The loaded item always wins: it is the library's current answer.
-    let live = ExpandedPlayerPresentation.ArtworkIdentity(
-      source: nil, revision: ArtworkRevision("1791488709999"))
-    #expect(
-      ExpandedPlayerPresentation.artworkIdentity(
-        itemID: "book-1", episodeID: nil, live: live, metadataSeed: seed) == live)
+    #expect(fromSeed == fromLoad)
+    #expect(fromSeed.title == "Why It Will Backfire")
+    #expect(fromSeed.author == "Ep 247 · The Show")
+    #expect(fromSeed.barTitle == "Ep 247 · Why It Will Backfire")
   }
 
-  @Test func artworkSeedForAnotherIdentityIsIgnored() throws {
-    let other = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
+  @Test func audiobookTitleWithANumberPrefixIsNotStripped() {
+    let bookmark = Self.bookmark(id: "book", title: "11. The Eleventh Hour", author: "An Author")
+
+    let metadata = ExpandedPlayerPresentation.metadata(
+      itemID: "book", displayedItem: bookmark, liveTitle: "11. The Eleventh Hour",
+      liveAuthor: "An Author")
+
+    #expect(
+      metadata
+        == ExpandedPlayerPresentation.DisplayedMetadata(
+          title: "11. The Eleventh Hour", byline: "An Author"))
+  }
+
+  /// The bar leads its scrolling title with the number and keeps the line beneath for the show
+  /// alone, with or without a regular-width chapter title ahead of it. `MiniPlayerContainerView`
+  /// composes the two calls this way.
+  @Test func miniPlayerNumbersItsTitleAndLeavesTheShowSubtitleBare() {
+    let metadata = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: Self.numberedEpisode,
+      liveTitle: nil, liveAuthor: nil)
+
+    let compact = ExpandedPlayerPresentation.miniPlayerStatus(
+      author: metadata.byline, phase: .playing, isStreamingSource: false,
+      reachability: .reachable)
+    let regular = ExpandedPlayerPresentation.miniPlayerStatus(
+      author: metadata.byline, phase: .playing, isStreamingSource: false,
+      reachability: .reachable, chapterTitle: "Chapter 12")
+
+    #expect(metadata.barTitle == "Ep 247 · Why It Will Backfire")
+    #expect(compact.subtitle == "The Rest Is Politics: US")
+    #expect(regular.subtitle == "Chapter 12 · The Rest Is Politics: US")
+  }
+
+  /// The bar hands the page a seed built from its own metadata. Built from the byline, not the
+  /// numbered `author`, the page's first frame matches the bar instead of reading
+  /// "Ep 247 · Ep 247 · Show".
+  @Test func barExpandSeedReproducesTheBarsMetadataOnThePage() throws {
+    let identity = try #require(
+      ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "episode-a"))
+    let bar = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: Self.numberedEpisode,
+      liveTitle: nil, liveAuthor: nil)
     let seed = PlayerMetadataSeed(
-      identity: other, title: "Other", author: nil,
-      artworkRevision: ArtworkRevision("1791488708042"))
+      identity: identity, title: bar.title, author: bar.byline, episodeNumber: bar.episodeNumber)
+
+    let page = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: nil, liveTitle: nil,
+      liveAuthor: nil, metadataSeed: seed)
+
+    #expect(page == bar)
+    #expect(page.author == "Ep 247 · The Rest Is Politics: US")
+  }
+
+  /// A seed's title is already stripped where it was built, so a number left in it is part of the
+  /// title and stays.
+  @Test func seededTitleIsNotStrippedAgain() throws {
+    let identity = try #require(
+      ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "episode-a"))
+    let seed = PlayerMetadataSeed(identity: identity, title: "5. Five Things", author: "The Show")
+
+    let metadata = ExpandedPlayerPresentation.metadata(
+      itemID: "show", episodeID: "episode-a", displayedItem: nil, liveTitle: nil,
+      liveAuthor: nil, metadataSeed: seed)
 
     #expect(
-      ExpandedPlayerPresentation.artworkIdentity(
-        itemID: "book-1", episodeID: nil, live: nil, metadataSeed: seed)
-        == .init(source: nil, revision: .unversioned))
+      metadata
+        == ExpandedPlayerPresentation.DisplayedMetadata(title: "5. Five Things", byline: "The Show"))
+    #expect(metadata.barTitle == "5. Five Things")
+  }
+
+  @Test func episodeBylineFallsBackFromShowTitleToLiveTitleToBookmarkAuthor() {
+    let noShowTitle = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: "Episode A", showTitle: nil,
+      author: "Bookmark Author")
+
     #expect(
-      ExpandedPlayerPresentation.artworkIdentity(
-        itemID: "book-1", episodeID: nil, live: nil, metadataSeed: nil)
-        == .init(source: nil, revision: .unversioned))
+      ExpandedPlayerPresentation.metadata(
+        itemID: "show", episodeID: "episode-a", displayedItem: noShowTitle,
+        liveTitle: "Live Show", liveAuthor: nil
+      ).byline == "Live Show")
+    #expect(
+      ExpandedPlayerPresentation.metadata(
+        itemID: "show", episodeID: "episode-a", displayedItem: noShowTitle, liveTitle: nil,
+        liveAuthor: nil
+      ).byline == "Bookmark Author")
   }
 
-  // MARK: - Transport/scrubber enablement
+  /// With no show line to lead, the page shows no number while the bar keeps it. Accepted: it is
+  /// rare, and the title still reads.
+  @Test func episodeNumberWithoutABylineLeadsOnlyTheBarTitle() {
+    let metadata = ExpandedPlayerPresentation.DisplayedMetadata(
+      title: "Why It Will Backfire", byline: nil, episodeNumber: 247)
 
-  @Test func transportAndScrubberAreEnabledForARetainedInactiveItem() {
-    let enabled = ExpandedPlayerPresentation.isTransportEnabled(
-      itemID: "abc123", activeItemID: nil, loadedItemID: nil, displayedItem: Self.bookmark(id: "abc123"))
-    #expect(enabled == true)
+    #expect(metadata.author == nil)
+    #expect(metadata.barTitle == "Ep 247 · Why It Will Backfire")
   }
 
-  @Test func transportAndScrubberAreEnabledForAnActiveLiveSession() {
-    let enabled = ExpandedPlayerPresentation.isTransportEnabled(
-      itemID: "abc123", activeItemID: "abc123", loadedItemID: "abc123", displayedItem: nil)
-    #expect(enabled == true)
+  // MARK: - Session identity and transport
+
+  @Test func transportAndScrubberActOnlyForALiveOrRetainedInactiveItem() {
+    // Retained and inactive: play, skip and seek prepare a session on demand.
+    #expect(
+      ExpandedPlayerPresentation.isTransportEnabled(
+        itemID: "abc123", activeItemID: nil, loadedItemID: nil,
+        displayedItem: Self.bookmark(id: "abc123")))
+    #expect(
+      ExpandedPlayerPresentation.isTransportEnabled(
+        itemID: "abc123", activeItemID: "abc123", loadedItemID: "abc123", displayedItem: nil))
+    // Neither active nor retained.
+    #expect(
+      ExpandedPlayerPresentation.isTransportEnabled(
+        itemID: "abc123", activeItemID: "other", loadedItemID: "other",
+        displayedItem: Self.bookmark(id: "another")) == false)
   }
 
-  @Test func transportAndScrubberAreDisabledWhenTheItemIsNeitherActiveNorRetained() {
-    let enabled = ExpandedPlayerPresentation.isTransportEnabled(
-      itemID: "abc123", activeItemID: "other", loadedItemID: "other",
-      displayedItem: Self.bookmark(id: "another"))
-    #expect(enabled == false)
+  @Test func preparingBDoesNotExposeLoadedAsTimelineOrEnableBTransport() throws {
+    let itemA = PlayerItem(
+      id: "item-a",
+      timeline: try PlaybackTimeline(
+        tracks: [PlaybackTrack(index: 0, startOffset: 0, duration: 9_000)]),
+      chapters: PlaybackChapterMap(
+        chapters: [PlayerCore.PlaybackChapter(id: "a-1", title: "A chapter", start: 0, end: 9_000)])
+    )
+    let bookmarkA = Self.bookmark(id: "item-a", position: 812)
+
+    let liveItemForB = ExpandedPlayerPresentation.livePlayerItem(
+      itemID: "item-b", loadedItemID: "item-a", playerItem: itemA)
+    let transportForB = ExpandedPlayerPresentation.isTransportEnabled(
+      itemID: "item-b", activeItemID: "item-b", loadedItemID: "item-a", displayedItem: bookmarkA)
+
+    #expect(liveItemForB == nil, "A's duration and chapters must not appear in B's timeline")
+    #expect(transportForB == false, "B controls stay disabled until B is actually loaded")
   }
 
-  // MARK: - Chapter affordances use the identity-safe live-or-retained map
+  @Test func preparingSiblingEpisodeDoesNotExposeRetainedOrLiveEpisodeState() throws {
+    let loadedEpisodeA = PlayerItem(
+      id: "show",
+      episodeID: "episode-a",
+      timeline: try PlaybackTimeline(
+        tracks: [PlaybackTrack(index: 0, startOffset: 0, duration: 9_000)])
+    )
+    let bookmarkA = Self.bookmark(
+      id: "show", episodeID: "episode-a", episodeTitle: "Episode A", showTitle: "The Show",
+      position: 812)
 
-  @Test func chapterAffordancesAreDisabledUntilAChapterMapExists() {
+    let liveItemForB = ExpandedPlayerPresentation.livePlayerItem(
+      itemID: "show", episodeID: "episode-b", loadedItemID: "show",
+      loadedEpisodeID: "episode-a", playerItem: loadedEpisodeA)
+    let transportForB = ExpandedPlayerPresentation.isTransportEnabled(
+      itemID: "show", episodeID: "episode-b", activeItemID: "show",
+      activeEpisodeID: "episode-b", loadedItemID: "show", loadedEpisodeID: "episode-a",
+      displayedItem: bookmarkA)
+
+    #expect(liveItemForB == nil)
+    #expect(transportForB == false)
+  }
+
+  // MARK: - Chapters
+
+  @Test func chapterAffordancesStayDisabledForAnAbsentOrEmptyChapterMap() {
     #expect(ExpandedPlayerPresentation.isChapterAffordanceEnabled(chapterMap: nil) == false)
     #expect(
-      ExpandedPlayerPresentation.isChapterAffordanceEnabled(chapterMap: PlaybackChapterMap(chapters: [])) == false)
+      ExpandedPlayerPresentation.isChapterAffordanceEnabled(
+        chapterMap: PlaybackChapterMap(chapters: [])) == false)
+    #expect(
+      ExpandedPlayerPresentation.isChapterAffordanceEnabled(
+        chapterMap: ExpandedPlayerPresentation.resolvedChapterMap(
+          itemID: "book", loadedItemID: nil, playerItem: nil,
+          fallbackChapterMap: PlaybackChapterMap(chapters: []))) == false)
   }
 
   @Test func chapterAffordancesAreEnabledOnceANonEmptyChapterMapExists() {
@@ -557,18 +641,6 @@ import Testing
     #expect(ExpandedPlayerPresentation.isChapterAffordanceEnabled(chapterMap: resolved) == false)
   }
 
-  @Test func absentAndEmptyResolvedChapterMapsKeepNavigationDisabled() {
-    #expect(
-      ExpandedPlayerPresentation.isChapterAffordanceEnabled(
-        chapterMap: ExpandedPlayerPresentation.resolvedChapterMap(
-          itemID: "book", loadedItemID: nil, playerItem: nil, fallbackChapterMap: nil)) == false)
-    #expect(
-      ExpandedPlayerPresentation.isChapterAffordanceEnabled(
-        chapterMap: ExpandedPlayerPresentation.resolvedChapterMap(
-          itemID: "book", loadedItemID: nil, playerItem: nil,
-          fallbackChapterMap: PlaybackChapterMap(chapters: []))) == false)
-  }
-
   @Test func mismatchedLiveItemCannotLendItsChaptersToThisPlayer() throws {
     let liveItem = PlayerItem(
       id: "other",
@@ -600,46 +672,6 @@ import Testing
     #expect(ExpandedPlayerPresentation.isChapterAffordanceEnabled(chapterMap: resolved) == false)
   }
 
-  @Test func chapterTransportUsesTheMatchingQuietItemProjection() {
-    let item = PlayerQuickActionsItem(
-      id: "book", episodeID: nil, totalDuration: 3_600, hasChapters: true)
-
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "book", loadedItemID: "book", quickActionsItem: item))
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "other", loadedItemID: "book", quickActionsItem: item) == false)
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "book", loadedItemID: "other", quickActionsItem: item) == false)
-  }
-
-  @Test func chapterTransportRejectsSiblingEpisodesAndChapterlessItems() {
-    let episode = PlayerQuickActionsItem(
-      id: "show", episodeID: "episode-a", totalDuration: 1_800, hasChapters: true)
-    let chapterlessBook = PlayerQuickActionsItem(
-      id: "book", episodeID: nil, totalDuration: 3_600, hasChapters: false)
-
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "show", episodeID: "episode-b", loadedItemID: "show",
-        loadedEpisodeID: "episode-a", quickActionsItem: episode) == false)
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "book", loadedItemID: "book", quickActionsItem: chapterlessBook) == false)
-  }
-
-  @Test func chapteredEpisodeKeepsItsExistingChapterNavigationCapability() {
-    let episode = PlayerQuickActionsItem(
-      id: "rss:1", episodeID: "episode-1", totalDuration: 1_800, hasChapters: true)
-
-    #expect(
-      ExpandedPlayerPresentation.hasLiveChapters(
-        itemID: "rss:1", episodeID: "episode-1", loadedItemID: "rss:1",
-        loadedEpisodeID: "episode-1", quickActionsItem: episode))
-  }
-
   @Test func retainedItemDetailChaptersBuildAChapterMapBeforePlaybackIsLoaded() {
     let extras = ItemDetailExtras(
       seriesName: nil,
@@ -654,59 +686,6 @@ import Testing
     #expect(chapterMap?.chapters.count == 2)
     #expect(chapterMap?.currentChapter(at: 150)?.title == "Two")
   }
-
-  @Test func retainedBookmarkProvidesTimelineDurationBeforePlaybackIsLoaded() {
-    let bookmark = Self.bookmark(id: "abc123", position: 812)
-
-    #expect(
-      ExpandedPlayerPresentation.timelineDurationSeconds(
-        itemID: "abc123", displayedItem: bookmark, itemDetailDurationSeconds: nil) == 100)
-  }
-
-  @Test func podcastTimelineNeverUsesTheParentItemsDetailDuration() {
-    let bookmark = Self.bookmark(id: "show", episodeID: "episode-a", position: 812)
-
-    #expect(
-      ExpandedPlayerPresentation.timelineDurationSeconds(
-        itemID: "show", episodeID: "episode-a", displayedItem: bookmark,
-        itemDetailDurationSeconds: 250_000) == 100)
-  }
-
-  @Test func finishedRetainedEpisodeFillsTheTimeline() {
-    let bookmark = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027, isFinished: true)
-
-    #expect(
-      ExpandedPlayerPresentation.timelinePositionSeconds(
-        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: bookmark,
-        isLoaded: false, totalDuration: 2_080) == 2_080)
-  }
-
-  @Test func unfinishedOrLiveTimelineKeepsItsPosition() {
-    let unfinished = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027)
-    let finished = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027, isFinished: true)
-
-    #expect(
-      ExpandedPlayerPresentation.timelinePositionSeconds(
-        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: unfinished,
-        isLoaded: false, totalDuration: 2_080) == 2_027)
-    // A replay of a finished episode reads the live playhead, not the end.
-    #expect(
-      ExpandedPlayerPresentation.timelinePositionSeconds(
-        itemID: "rss:1", episodeID: "ep", savedPosition: 12, displayedItem: finished,
-        isLoaded: true, totalDuration: 2_080) == 12)
-    // A sibling episode's finished bookmark lends nothing.
-    #expect(
-      ExpandedPlayerPresentation.timelinePositionSeconds(
-        itemID: "rss:1", episodeID: "other", savedPosition: 300, displayedItem: finished,
-        isLoaded: false, totalDuration: 2_080) == 300)
-    // No known length leaves the saved position alone.
-    #expect(
-      ExpandedPlayerPresentation.timelinePositionSeconds(
-        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: finished,
-        isLoaded: false, totalDuration: nil) == 2_027)
-  }
-
-  // MARK: - Chapter row tri-state
 
   /// A podcast episode never grows the chapter row, in any state, not even the reserved
   /// placeholder, since an ABS episode never carries a chapter map.
@@ -783,9 +762,8 @@ import Testing
         == .current(label: "Chapters", spokenLabel: "Chapters"))
   }
 
-  /// Drawing the control and occupying the row are separate questions. Neither a podcast episode
-  /// nor a chapterless book gets a control, but both keep the height. The block above the scrubber
-  /// anchors the page's spacing, and a row that came and went put the transport in two places.
+  /// Neither a podcast episode nor a chapterless book gets a control or holds the row's height
+  /// open; the cover above the band absorbs the difference, so the transport stays put.
   @Test func onlyResolvedChapterStatesDrawAControlInTheReservedRow() {
     #expect(ExpandedPlayerPresentation.chapterRowDrawsControl(for: .hidden) == false)
     #expect(ExpandedPlayerPresentation.chapterRowDrawsControl(for: .chapterless) == false)
@@ -793,61 +771,58 @@ import Testing
     #expect(ExpandedPlayerPresentation.chapterRowDrawsControl(for: .current(label: "One", spokenLabel: "One")))
   }
 
-  @Test func chapterNavigationDirectionsKeepTheirTransportSemantics() {
-    let previous = ExpandedPlayerPresentation.ChapterNavigationDirection.previous
-    let next = ExpandedPlayerPresentation.ChapterNavigationDirection.next
+  // MARK: - Progress
 
-    #expect(previous.systemImage == "backward.end.fill")
-    #expect(previous.accessibilityLabel == "Previous chapter")
-    #expect(previous.accessibilityHint == "Restarts this chapter, or goes to the previous one.")
-    #expect(next.systemImage == "forward.end.fill")
-    #expect(next.accessibilityLabel == "Next chapter")
-    #expect(next.accessibilityHint == "Goes to the start of the next chapter.")
+  @Test func retainedBookmarkProvidesTimelineDurationBeforePlaybackIsLoaded() {
+    let bookmark = Self.bookmark(id: "abc123", position: 812)
+
+    #expect(
+      ExpandedPlayerPresentation.timelineDurationSeconds(
+        itemID: "abc123", displayedItem: bookmark, itemDetailDurationSeconds: nil) == 100)
   }
 
-  @Test func preparingBDoesNotExposeLoadedAsTimelineOrEnableBTransport() {
-    let itemA = PlayerItem(
-      id: "item-a",
-      timeline: try! PlaybackTimeline(
-        tracks: [PlaybackTrack(index: 0, startOffset: 0, duration: 9_000)]),
-      chapters: PlaybackChapterMap(
-        chapters: [PlayerCore.PlaybackChapter(id: "a-1", title: "A chapter", start: 0, end: 9_000)])
-    )
-    let bookmarkA = Self.bookmark(id: "item-a", position: 812)
+  @Test func podcastTimelineNeverUsesTheParentItemsDetailDuration() {
+    let bookmark = Self.bookmark(id: "show", episodeID: "episode-a", position: 812)
 
-    let liveItemForB = ExpandedPlayerPresentation.livePlayerItem(
-      itemID: "item-b", loadedItemID: "item-a", playerItem: itemA)
-    let transportForB = ExpandedPlayerPresentation.isTransportEnabled(
-      itemID: "item-b", activeItemID: "item-b", loadedItemID: "item-a", displayedItem: bookmarkA)
-
-    #expect(liveItemForB == nil, "A's duration and chapters must not appear in B's timeline")
-    #expect(transportForB == false, "B controls stay disabled until B is actually loaded")
+    #expect(
+      ExpandedPlayerPresentation.timelineDurationSeconds(
+        itemID: "show", episodeID: "episode-a", displayedItem: bookmark,
+        itemDetailDurationSeconds: 250_000) == 100)
   }
 
-  @Test func preparingSiblingEpisodeDoesNotExposeRetainedOrLiveEpisodeState() {
-    let loadedEpisodeA = PlayerItem(
-      id: "show",
-      episodeID: "episode-a",
-      timeline: try! PlaybackTimeline(
-        tracks: [PlaybackTrack(index: 0, startOffset: 0, duration: 9_000)])
-    )
-    let bookmarkA = Self.bookmark(
-      id: "show", episodeID: "episode-a", episodeTitle: "Episode A", showTitle: "The Show",
-      position: 812)
+  @Test func finishedRetainedEpisodeFillsTheTimeline() {
+    let bookmark = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027, isFinished: true)
 
-    let liveItemForB = ExpandedPlayerPresentation.livePlayerItem(
-      itemID: "show", episodeID: "episode-b", loadedItemID: "show",
-      loadedEpisodeID: "episode-a", playerItem: loadedEpisodeA)
-    let transportForB = ExpandedPlayerPresentation.isTransportEnabled(
-      itemID: "show", episodeID: "episode-b", activeItemID: "show",
-      activeEpisodeID: "episode-b", loadedItemID: "show", loadedEpisodeID: "episode-a",
-      displayedItem: bookmarkA)
-
-    #expect(liveItemForB == nil)
-    #expect(transportForB == false)
+    #expect(
+      ExpandedPlayerPresentation.timelinePositionSeconds(
+        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: bookmark,
+        isLoaded: false, totalDuration: 2_080) == 2_080)
   }
 
-  // MARK: - Finish duration
+  @Test func unfinishedOrLiveTimelineKeepsItsPosition() {
+    let unfinished = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027)
+    let finished = Self.bookmark(id: "rss:1", episodeID: "ep", position: 2_027, isFinished: true)
+
+    #expect(
+      ExpandedPlayerPresentation.timelinePositionSeconds(
+        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: unfinished,
+        isLoaded: false, totalDuration: 2_080) == 2_027)
+    // A replay of a finished episode reads the live playhead, not the end.
+    #expect(
+      ExpandedPlayerPresentation.timelinePositionSeconds(
+        itemID: "rss:1", episodeID: "ep", savedPosition: 12, displayedItem: finished,
+        isLoaded: true, totalDuration: 2_080) == 12)
+    // A sibling episode's finished bookmark lends nothing.
+    #expect(
+      ExpandedPlayerPresentation.timelinePositionSeconds(
+        itemID: "rss:1", episodeID: "other", savedPosition: 300, displayedItem: finished,
+        isLoaded: false, totalDuration: 2_080) == 300)
+    // No known length leaves the saved position alone.
+    #expect(
+      ExpandedPlayerPresentation.timelinePositionSeconds(
+        itemID: "rss:1", episodeID: "ep", savedPosition: 2_027, displayedItem: finished,
+        isLoaded: false, totalDuration: nil) == 2_027)
+  }
 
   /// The item-detail fetch behind an episode's player describes the show, so its duration would
   /// stamp a whole podcast's length onto one episode's progress row.
@@ -917,6 +892,13 @@ import Testing
         displayedItem: Self.bookmark(id: "show", episodeID: "episode-b"),
         retainedPositionSeconds: 42) == nil)
   }
+
+  // MARK: - Fixtures
+
+  /// "247. Why It Will Backfire" from "The Rest Is Politics: US", retained for `show`/`episode-a`.
+  private static let numberedEpisode = bookmark(
+    id: "show", episodeID: "episode-a", episodeTitle: "247. Why It Will Backfire",
+    showTitle: "The Rest Is Politics: US", title: "247. Why It Will Backfire")
 
   private static func bookmark(
     id: String = "abc123",

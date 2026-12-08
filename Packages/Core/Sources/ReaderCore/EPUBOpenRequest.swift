@@ -4,6 +4,8 @@ import Foundation
 public enum EPUBInitialLocation: Sendable, Equatable {
   case position(ReadingPosition)
   case totalProgression(Double)
+  /// A server `ebookLocation` CFI and the row's fraction.
+  case serverLocation(cfi: String, totalProgression: Double?)
 }
 
 /// Everything the renderer needs to construct an EPUB navigator for an open.

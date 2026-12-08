@@ -683,6 +683,30 @@ import Testing
     #expect(harness.transcriber.calls.withLock { $0 }.isEmpty)
   }
 
+  /// Overnight transcription starts only after ad skip has nothing queued and is not deferred.
+  @Test func aDrainedBacklogLeavesRoomForOvernightTranscription() async throws {
+    let harness = try Harness()
+    await harness.run([harness.episode("a", transcript: Self.withAd("a"))])
+    await harness.coordinator.drainBacklog()
+    #expect(await harness.coordinator.hasDrainedForFiller)
+  }
+
+  @Test func aDeferredBacklogLeavesNoRoomForOvernightTranscription() async throws {
+    let harness = try Harness(wholeFiles: true)
+    let a = harness.episode("a")
+    harness.transcriber.set(a.fileURL, .failure(AdSkipAnalysisDeferred()))
+    await harness.run([a])
+    await harness.coordinator.drainBacklog()
+    #expect(await harness.coordinator.hasDrainedForFiller == false)
+  }
+
+  @Test func aBacklogHeldBackLeavesNoRoomForOvernightTranscription() async throws {
+    let harness = try Harness()
+    await harness.run([harness.episode("a", transcript: Self.withAd("a"))], allowed: false)
+    await harness.coordinator.drainBacklog()
+    #expect(await harness.coordinator.hasDrainedForFiller == false)
+  }
+
   // MARK: - Language
 
   @Test func aShowTaggedAnotherLanguageIsNeverAnalysed() async throws {

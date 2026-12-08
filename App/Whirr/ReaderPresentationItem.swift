@@ -9,8 +9,29 @@ struct ReaderPresentationItem: Identifiable, Equatable {
   /// Where to land, when the reader was raised from a contents entry rather than from a Read
   /// action. `nil` opens at the saved reading position, which is every other entry point.
   var initialTarget: ReaderRestoreTarget?
+  /// Read from here's request, when the player raised the reader to find the audio's place.
+  var pickUp: ReaderPickUpRequest?
+  /// Whether opening may offer to read on from the audio: only the plain Read path,
+  /// never a contents entry or Read from here.
+  var mayOfferPickUp = false
+  /// Whether opening runs Go There at once: item detail's read offer was taken.
+  var goesToAudio = false
+  /// The player's Read Along raised the reader: it follows the playing audio from the playhead,
+  /// with no return point.
+  var followsAudio = false
 
   var id: String { itemID }
+}
+
+/// How a plain Read opens the reader.
+enum ReaderOpening: Equatable {
+  /// The reader decides, and may offer Go There in its banner. Every entry point but item
+  /// detail's Read button.
+  case offeringPickUp
+  /// Item detail already asked, and the answer was the saved page.
+  case atSavedPage
+  /// Item detail already asked, and the answer was Jump.
+  case goingToAudio
 }
 
 /// Holds a reader request that cannot be raised yet.

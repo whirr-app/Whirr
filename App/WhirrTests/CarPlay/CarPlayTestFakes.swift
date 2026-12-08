@@ -37,8 +37,23 @@ final class FakeCarPlayInterface: CarPlayInterface {
     }
   }
 
-  func presentAlert(_ template: CPAlertTemplate) { alerts.append(template) }
-  func dismissAlert() { dismissCount += 1 }
+  /// The alert on screen. Like the car, a present while one is shown is dropped.
+  private(set) var presented: CPAlertTemplate?
+  private(set) var droppedAlertCount = 0
+
+  func presentAlert(_ template: CPAlertTemplate) {
+    guard presented == nil else {
+      droppedAlertCount += 1
+      return
+    }
+    presented = template
+    alerts.append(template)
+  }
+
+  func dismissAlert() {
+    dismissCount += 1
+    presented = nil
+  }
 }
 
 @MainActor
@@ -67,6 +82,9 @@ final class CarPlayTestWorld {
   var pages: [CarPlayBrowseRoute: [CarPlayBrowseRow]] = [:]
   var player = PlayerState.idle
   var rate = 1.0
+  var smartListRows: [CarPlayBrowseRow] = []
+  var smartListStates: [Int64: CarPlaySmartListState] = [:]
+  var run: SmartListRunModel.ActiveRun?
 
   @ObservationIgnored private(set) var startCount = 0
   @ObservationIgnored private(set) var performed: [CarPlaySelection] = []
@@ -81,6 +99,15 @@ final class CarPlayTestWorld {
   /// A read of one of these routes waits until `releasePages` is called.
   @ObservationIgnored var heldRoutes: Set<CarPlayBrowseRoute> = []
   @ObservationIgnored private var waitingPages: [CheckedContinuation<Void, Never>] = []
+  /// Each book's listen offer; a book with none never asks.
+  @ObservationIgnored var offers: [String: FakeCarPlayListenOffer] = [:]
+  @ObservationIgnored var resumeBookID: String?
+  @ObservationIgnored var intendedItemIDs: Set<String> = []
+  /// Observed, as the real predicate's reachability and download presence are.
+  var unplayableOfflineItemIDs: Set<String> = []
+  @ObservationIgnored private(set) var openedSmartLists: [Int64] = []
+  @ObservationIgnored private(set) var closedSmartLists: [Int64] = []
+  @ObservationIgnored private(set) var stopCount = 0
 
   var hasWaitingPage: Bool { waitingPages.isEmpty == false }
 
@@ -140,6 +167,20 @@ final class CarPlayTestWorld {
       loadArtwork: { [weak self] key in
         await self?.recordArtwork(key)
         return UIImage()
+      },
+      listenOffer: { [self] in offers[$0] },
+      resumeBookID: { [self] in resumeBookID },
+      isPlaybackIntended: { [self] in intendedItemIDs.contains($0) },
+      isUnplayableOffline: { [self] in unplayableOfflineItemIDs.contains($0.itemID) },
+      smartListRows: { [self] in smartListRows },
+      smartListState: { [self] in smartListStates[$0] ?? .gone },
+      openSmartList: { [self] in openedSmartLists.append($0) },
+      smartListSettled: { _ in },
+      closeSmartList: { [self] in closedSmartLists.append($0) },
+      smartListRun: { [self] in run },
+      stopSmartListRun: { [self] in
+        stopCount += 1
+        run = nil
       })
   }
 
@@ -159,6 +200,18 @@ final class CarPlayTestWorld {
     CarPlayBrowseRow(
       id: "latest|\(id)", identity: ListeningIdentity.podcastEpisode(itemID: "show", episodeID: id),
       title: "Episode \(id)", subtitle: "Show · Today · 30 min", artwork: .none, progress: progress)
+  }
+
+  static func smartList(_ id: Int64, isPlaying: Bool = false) -> CarPlayBrowseRow {
+    CarPlayBrowseRow(
+      id: "smartlist|\(id)", identity: nil, title: "List \(id)", subtitle: "3 episodes", artwork: .none,
+      child: .smartList(id: id), isPlaying: isPlaying)
+  }
+
+  static func listEpisode(_ id: String, listID: Int64) -> CarPlayBrowseRow {
+    CarPlayBrowseRow(
+      id: "smartlist|\(listID)|\(id)", identity: ListeningIdentity.podcastEpisode(itemID: "show", episodeID: id),
+      title: "Episode \(id)", subtitle: "Show · Today · 30 min", artwork: .none, listID: listID)
   }
 
   static func show(_ id: String) -> CarPlayBrowseRow {

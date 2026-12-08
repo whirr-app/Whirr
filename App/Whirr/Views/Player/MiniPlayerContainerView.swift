@@ -36,10 +36,15 @@ struct MiniPlayerContainerView: View {
   /// The one owner of playback speed, for the regular-width speed control. Optional for the same
   /// standalone compositions as above; without it the bar shows no speed control.
   var playbackRate: PlaybackRateCoordinator? = nil
+  /// Sleep rewind's offer, named in the subtitle while it shows. Passed explicitly: the
+  /// accessory does not inherit the shell's environment. Nil in compositions without one.
+  var sleepRewind: SleepRewindOfferModel? = nil
 
   @Environment(\.tabViewBottomAccessoryPlacement) private var accessoryPlacement
   @Environment(\.displayScale) private var displayScale
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  /// Play's listen offer, set by the shell on this accessory.
+  @Environment(\.listenOfferStarts) private var listenOfferStarts
   /// Not `@AppStorage`: that invalidates on any `UserDefaults` write, and this view is hosted as
   /// persistent chrome on every screen. See `SkipIntervalStore`.
   private let skipIntervals = SkipIntervalStore.shared
@@ -48,6 +53,9 @@ struct MiniPlayerContainerView: View {
   @State private var chapterTitle: String?
   /// An ad-skip receipt, shown in place of the subtitle while it lasts.
   @State private var adSkipReceipt: PlaybackSkipReceipt?
+  /// Tap counters, so only the listener's own taps are felt: see `ControlHaptics`.
+  @State private var playPauseTaps = 0
+  @State private var skipTaps = 0
   /// The width the accessory gives the bar. The system owns it and it does not depend on what the
   /// bar shows, so measuring it cannot feed back into itself.
   @State private var barWidth: CGFloat?
@@ -98,7 +106,7 @@ struct MiniPlayerContainerView: View {
         itemID: itemID, isTitleMarqueeActive: MiniPlayerAccessoryPresentation.isTitleMarqueeEnabled
       ) {
         CoverImageView(
-          itemID: itemID, title: title, displaySize: PlayerMetric.miniPlayerCoverSize,
+          itemID: itemID, title: title, displaySize: PlayerMetric.miniPlayerCoverRequestSize,
           client: coverClient, source: artworkSource,
           fallbackSource: resolution.fallbackSource, revision: artworkRevision,
           drawnArtwork: drawnBarCover
@@ -108,7 +116,7 @@ struct MiniPlayerContainerView: View {
         ) {
           CoverImageView.artworkKey(
             itemID: itemID, client: coverClient, source: artworkSource,
-            displaySize: PlayerMetric.miniPlayerCoverSize, displayScale: displayScale,
+            displaySize: PlayerMetric.miniPlayerCoverRequestSize, displayScale: displayScale,
             role: .libraryThumbnail, revision: artworkRevision)
         }
         .playerMorphHidesDuringCoverFlight()
@@ -154,7 +162,7 @@ struct MiniPlayerContainerView: View {
         let key = CoverPaletteService.artworkKey(
           itemID: itemID, coverClient: coverClient,
           source: artworkSource,
-          displaySize: PlayerMetric.miniPlayerCoverSize, displayScale: displayScale,
+          displaySize: PlayerMetric.miniPlayerCoverRequestSize, displayScale: displayScale,
           role: .libraryThumbnail, revision: artworkRevision)
         let identity = resolution.paletteIdentity(for: key, isProvisional: loadedItem == nil)
         await paletteService.show(
@@ -214,15 +222,19 @@ struct MiniPlayerContainerView: View {
     let onWatch = CompanionDeviceIndicatorPresentation.shows(
       watchPlaying: playback.isPlayingOnCompanion(itemID: itemID, episodeID: displayedEpisodeID),
       playingHere: playingHere)
+    let (subtitle, showsSleepRewindOffer) = barSubtitle(
+      itemID: itemID, status: status, onWatch: onWatch)
     return MiniPlayerView(
       title: title,
-      subtitle: adSkipReceipt.map(AdSkipReceiptPresentation.text(for:))
-        ?? (onWatch ? CompanionDeviceIndicatorPresentation.text : status.subtitle),
-      subtitleSystemImage: adSkipReceipt != nil
-        ? "forward.end" : onWatch ? CompanionDeviceIndicatorPresentation.systemImage : status.systemImage,
+      subtitle: subtitle.text,
+      subtitleSystemImage: subtitle.systemImage,
       isPlaying: playingHere,
       playPauseAccessibilityLabel: playingHere
-        ? "Pause" : onWatch ? CompanionDeviceIndicatorPresentation.takeOverLabel : "Play",
+        ? "Pause"
+        : onWatch
+          ? CompanionDeviceIndicatorPresentation.takeOverLabel
+          : ListenOfferFindingPresentation.isFinding(listenOfferStarts, itemID: itemID)
+            ? ReaderCopy.listenOfferFinding : "Play",
       skipBackAccessibilityLabel: SkipIntervalConfiguration.accessibilityLabel(
         seconds: backwardSkipSeconds, forward: false),
       skipBackAccessibilityHint: SkipIntervalConfiguration.accessibilityHint(
@@ -241,7 +253,8 @@ struct MiniPlayerContainerView: View {
         return PlayerTimeFormatting.elapsedOfTotal(
           currentTime: displayedPosition, duration: liveDuration)
       },
-      expandAccessibilityHint: "Opens the full player.",
+      expandAccessibilityHint: SleepRewindMiniPlayerPresentation.expandHint(
+        showsOffer: showsSleepRewindOffer),
       coverAccessibilityLabel: nil,
       layout: MiniPlayerAccessoryPresentation.layout(for: accessoryPlacement),
       contentMaxWidth: MiniPlayerAccessoryPresentation.contentMaxWidth(
@@ -258,33 +271,64 @@ struct MiniPlayerContainerView: View {
         }
       },
       onPlayPauseTap: {
+        playPauseTaps &+= 1
+        // Taking over from the Watch continues a listen, so it never asks.
         PlayerTransportIntents(
-          playback: playback, itemID: itemID, episodeID: displayedEpisodeID
+          playback: playback, itemID: itemID, episodeID: displayedEpisodeID,
+          offers: onWatch ? nil : listenOfferStarts
         ).toggle()
       },
       onSkipBackTap: {
+        skipTaps &+= 1
         PlayerTransportIntents(
           playback: playback, itemID: itemID, episodeID: displayedEpisodeID
         ).skip(by: -Double(backwardSkipSeconds))
       },
       onSkipForwardTap: {
+        skipTaps &+= 1
         PlayerTransportIntents(
           playback: playback, itemID: itemID, episodeID: displayedEpisodeID
         ).skip(by: Double(forwardSkipSeconds))
       },
       onExpandTap: { onExpand(expandSeed) }
     )
+    .sensoryFeedback(ControlHaptics.transport, trigger: playPauseTaps)
+    .sensoryFeedback(ControlHaptics.skip, trigger: skipTaps)
   }
 
+  /// An episode's number leads the scrolling title here, leaving the show line beneath the room it
+  /// needs (`DisplayedMetadata`).
   private var title: String {
-    metadata.title
+    metadata.barTitle
+  }
+
+  /// The subtitle in precedence order: an ad-skip receipt, the Watch indicator, the status (offline
+  /// or a failed start carry an image), then a sleep rewind offer in place of the plain one. Also
+  /// whether the offer is what shows, for the expand hint.
+  private func barSubtitle(
+    itemID: String, status: ExpandedPlayerPresentation.MiniPlayerStatus, onWatch: Bool
+  ) -> (SleepRewindMiniPlayerPresentation.Subtitle, Bool) {
+    let isPlain = adSkipReceipt == nil && !onWatch && status.systemImage == nil
+    let current = SleepRewindMiniPlayerPresentation.Subtitle(
+      text: adSkipReceipt.map(AdSkipReceiptPresentation.text(for:))
+        ?? (onWatch ? CompanionDeviceIndicatorPresentation.text : status.subtitle),
+      systemImage: adSkipReceipt != nil
+        ? "forward.end" : onWatch ? CompanionDeviceIndicatorPresentation.systemImage : status.systemImage)
+    let offer = sleepRewind?.offer
+    return (
+      SleepRewindMiniPlayerPresentation.subtitle(
+        offer: offer, itemID: itemID, episodeID: displayedEpisodeID, current: current,
+        isPlain: isPlain),
+      SleepRewindMiniPlayerPresentation.showsOffer(
+        offer, itemID: itemID, episodeID: displayedEpisodeID, isPlain: isPlain)
+    )
   }
 
   private func miniPlayerStatus(chapterTitle: String?)
     -> ExpandedPlayerPresentation.MiniPlayerStatus
   {
     ExpandedPlayerPresentation.miniPlayerStatus(
-      author: metadata.author,
+      author: metadata.byline,
       phase: playback.phase,
       isStreamingSource: playback.isStreamingSource,
       reachability: connectivityModel?.reachability ?? .unknown,
@@ -308,7 +352,8 @@ struct MiniPlayerContainerView: View {
     guard let identity = playback.nowPlayingIdentity, let loadedItem else { return nil }
     let metadata = metadata
     return PlayerMetadataSeed(
-      identity: identity, title: metadata.title, author: metadata.author,
+      identity: identity, title: metadata.title, author: metadata.byline,
+      episodeNumber: metadata.episodeNumber,
       artworkSource: loadedItem.providerArtworkSource, artworkRevision: loadedItem.artworkRevision,
       episodeArtworkSource: artworkResolution(itemID: identity.itemID).episodeSource)
   }

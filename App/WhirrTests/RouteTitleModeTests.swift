@@ -19,7 +19,7 @@ struct RouteTitleModeTests {
     .homeMore(section: .newEpisodes, filter: .podcasts),
     .homeMore(section: .savedForLater, filter: .all), .storage, .resolutionCenter,
     .author(id: "a"), .authorName(name: "a"), .series(id: "s"), .seriesName(name: "s"),
-    .narrator(name: "n"), .podcastSettings, .podcastShowSettings(itemID: "p"),
+    .narrator(name: "n"), .podcastSettings, .playbackSettings, .podcastShowSettings(itemID: "p"),
     .libraryCollection(kind: .collection, serverID: "c", libraryID: "l"), .smartLists,
     .smartList(id: 1),
   ]
@@ -37,6 +37,7 @@ struct RouteTitleModeTests {
     case .resolutionCenter: ["ResolutionCenterView.swift"]
     case .author, .authorName, .series, .seriesName, .narrator: ["AuthorSeriesView.swift"]
     case .podcastSettings: ["PodcastSettingsView.swift"]
+    case .playbackSettings: ["PlaybackSettingsView.swift"]
     case .podcastShowSettings: ["PodcastShowSettingsView.swift"]
     case .libraryCollection: ["LibraryCollectionView.swift"]
     case .smartLists: ["EditSmartListsView.swift"]

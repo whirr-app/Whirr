@@ -67,8 +67,10 @@ enum ItemContextMenuPresentation {
   /// One format choice inside that submenu.
   ///
   /// A qualified choice takes its medium's badge symbol from `MediaKindBadge`, so the "eBook" row
-  /// shows the same glyph as the cover badge. `.both` is unqualified and keeps the plain download
-  /// glyph.
+  /// shows the same glyph as the cover badge. SF Symbols has no combined headphones-and-book glyph,
+  /// so `.both` takes the stacked download glyph: a download of more than one thing.
+  static let bothFormatsSystemImage = "square.and.arrow.down.on.square"
+
   static func downloadFormatEntry(_ format: ItemDownloadFormat) -> MenuEntry {
     switch format {
     case .audio:
@@ -81,7 +83,7 @@ enum ItemContextMenuPresentation {
         systemImage: MediaKindBadge.ebook.symbolName)
     case .both:
       MenuEntry(
-        title: ItemDownloadCopy.formatLabel(for: .both), systemImage: downloadEntry.systemImage)
+        title: ItemDownloadCopy.formatLabel(for: .both), systemImage: bothFormatsSystemImage)
     }
   }
 

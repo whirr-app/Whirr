@@ -115,6 +115,20 @@ import Testing
     #expect(list.item("Book a") === before)
   }
 
+  @Test func aTitleThatCannotPlayOfflineIsDisabledAndReenabled() async throws {
+    world.snapshots[.continueListening] = [CarPlayTestWorld.book("a"), CarPlayTestWorld.book("b")]
+    coordinator.connect()
+    let list = try tab(.continueListening)
+    #expect(list.item("Book a")?.isEnabled == true)
+
+    world.unplayableOfflineItemIDs = ["a"]
+    await waitUntil("row disabled") { list.item("Book a")?.isEnabled == false }
+    #expect(list.item("Book b")?.isEnabled == true)
+
+    world.unplayableOfflineItemIDs = []
+    await waitUntil("row enabled") { list.item("Book a")?.isEnabled == true }
+  }
+
   @Test func listLongerThanTheCarAllowsIsCutAndSaysSo() throws {
     world.limits.maximumItemCount = 4
     world.snapshots[.continueListening] = (1...9).map { CarPlayTestWorld.book("\($0)") }
@@ -434,6 +448,133 @@ import Testing
     coordinator.appeared(nowPlaying.template)
     nowPlaying.onUpNext?()
     #expect(try #require(interface.topList).texts == ["Book q"])
+  }
+
+  // MARK: - Smart lists
+
+  private func commute(_ episodes: [String] = ["a", "b"]) {
+    world.smartListRows = [CarPlayTestWorld.smartList(7, isPlaying: true)]
+    world.smartListStates[7] = .list(
+      name: "Commute",
+      snapshot: CarPlayBrowseSnapshot(
+        generation: 1, route: .smartList(id: 7),
+        content: .rows(episodes.map { CarPlayTestWorld.listEpisode($0, listID: 7) })))
+  }
+
+  /// Opens Commute from the Podcasts tab and returns its screen.
+  private func openCommute() async throws -> CPListTemplate {
+    world.pages[.podcastShows] = [CarPlayTestWorld.show("s")]
+    commute()
+    coordinator.connect()
+    let podcasts = try tab(.podcasts)
+    await waitUntil("lists listed") { podcasts.texts == ["List 7", "Show s"] }
+    let counter = CarPlayCompletionCounter()
+    counter.tap(podcasts.item("List 7"))
+    await waitUntil("list pushed") { interface.pushed.count == 1 && counter.count == 1 }
+    return try #require(interface.topList)
+  }
+
+  @Test func podcastsTabLeadsWithSmartListsAndAListOpensWithPlay() async throws {
+    let list = try await openCommute()
+
+    let podcasts = try tab(.podcasts)
+    #expect(podcasts.sections.map(\.header) == [CarPlayListContent.smartListsHeader, CarPlayListContent.showsHeader])
+    #expect(podcasts.item("List 7")?.isPlaying == true)
+    #expect(list.title == "Commute")
+    #expect(list.texts == ["Play Commute", "Episode a", "Episode b"])
+    #expect(world.openedSmartLists == [7])
+  }
+
+  @Test func aListEpisodePlaysWithinItsRunAndPlayStartsTheList() async throws {
+    let list = try await openCommute()
+    let counter = CarPlayCompletionCounter()
+
+    counter.tap(list.item("Episode b"))
+    await waitUntil("episode answered") { counter.count == 1 }
+    counter.tap(list.item("Play Commute"))
+    await waitUntil("play answered") { counter.count == 2 }
+
+    let episode = try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "b"))
+    #expect(world.performed == [.playFromList(listID: 7, episode), .playList(listID: 7)])
+  }
+
+  @Test func goingBackFromAListClosesIt() async throws {
+    _ = try await openCommute()
+
+    interface.pop(to: try #require(interface.root))
+    coordinator.appeared(try tab(.podcasts))
+
+    #expect(world.closedSmartLists == [7])
+  }
+
+  @Test func aListDeletedOnThePhoneLeavesTheCar() async throws {
+    _ = try await openCommute()
+
+    world.smartListStates[7] = .gone
+
+    await waitUntil("list popped") { interface.pushed.isEmpty }
+    try settle()
+    #expect(world.closedSmartLists == [7])
+  }
+
+  @Test func underARootListAListAndNowPlayingStillFit() async throws {
+    world.limits.maximumTabCount = 3
+    world.pages[.podcastShows] = [CarPlayTestWorld.show("s")]
+    commute()
+    coordinator.connect()
+    let root = try #require(interface.root as? CPListTemplate)
+    CarPlayCompletionCounter().tap(root.item(CarPlayTab.podcasts.title))
+    let podcasts = try #require(interface.topList)
+    await waitUntil("lists listed") { podcasts.texts.contains("List 7") }
+    try settle()
+
+    let counter = CarPlayCompletionCounter()
+    counter.tap(podcasts.item("List 7"))
+    await waitUntil("list pushed") { counter.count == 1 && interface.pushed.count == 2 }
+    try settle()
+    counter.tap(try #require(interface.topList).item("Play Commute"))
+    await waitUntil("now playing") { interface.top === nowPlaying.template }
+    #expect(interface.pushed.count == 3)
+  }
+
+  @Test func upNextLeadsWithTheRunAndStopEndsIt() async throws {
+    world.run = SmartListRunModel.ActiveRun(
+      listID: 7, listName: "Commute",
+      upcoming: [.init(itemID: "show", episodeID: "u", title: "Upcoming", showTitle: "Show")])
+    world.snapshots[.upNext] = [CarPlayTestWorld.episode("q")]
+    coordinator.connect()
+    await waitUntil("Up Next offered") { nowPlaying.buttons.showsUpNext }
+    interface.push(nowPlaying.template)
+    coordinator.appeared(nowPlaying.template)
+    nowPlaying.onUpNext?()
+    let upNext = try #require(interface.topList)
+    #expect(upNext.texts == ["Upcoming", "Stop Commute", "Episode q"])
+    #expect(upNext.sections.map(\.header) == ["Playing from Commute", CarPlayListContent.upNextHeader])
+
+    // An accepted start returns to Now Playing, so Stop is tried first, on the screen it changes.
+    let upcomingItem = upNext.item("Upcoming")
+    let queuedItem = upNext.item("Episode q")
+    let counter = CarPlayCompletionCounter()
+    counter.tap(upNext.item("Stop Commute"))
+    await waitUntil("run stopped") { upNext.texts == ["Episode q"] && counter.count == 1 }
+    #expect(world.stopCount == 1)
+
+    counter.tap(upcomingItem)
+    await waitUntil("upcoming answered") { counter.count == 2 }
+    counter.tap(queuedItem)
+    await waitUntil("queued answered") { counter.count == 3 }
+    let upcoming = try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "u"))
+    let queued = try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "q"))
+    #expect(world.performed == [.playFromList(listID: 7, upcoming), .play(queued)])
+  }
+
+  @Test func aRunAloneOffersUpNext() async throws {
+    coordinator.connect()
+    #expect(nowPlaying.buttons.showsUpNext == false)
+
+    world.run = SmartListRunModel.ActiveRun(listID: 7, listName: "Commute", upcoming: [])
+
+    await waitUntil("Up Next offered") { nowPlaying.buttons.showsUpNext }
   }
 
   // MARK: - Thumbnails and teardown

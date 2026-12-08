@@ -51,6 +51,9 @@ extension SiriSleepTimerDuration {
     case .fortyFiveMinutes: "Sleep 45 min"
     case .sixtyMinutes: "Sleep 60 min"
     case .endOfChapter: "Sleep: End of Chapter"
+    case .endOfEpisode: "Sleep: End of Episode"
+    case .afterTwoChapters: "Sleep: 2 Chapters"
+    case .afterThreeChapters: "Sleep: 3 Chapters"
     }
   }
 }

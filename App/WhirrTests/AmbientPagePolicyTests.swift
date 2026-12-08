@@ -407,6 +407,22 @@ import UIKit
     #expect(CoverAmbientPresentation.windowColorScheme(appPreference: nil) == nil)
   }
 
+  /// A presented reader's theme owns the window whatever the app preference, and sepia reads as
+  /// light, so a dark item-detail page never leaks its scheme into a light or sepia reader.
+  @Test(
+    "A presented reader's theme owns the window scheme",
+    arguments: [ColorScheme.light, .dark, nil] as [ColorScheme?])
+  func presentedReaderThemeOwnsTheWindowScheme(appPreference: ColorScheme?) {
+    let expected: [(DesignSystem.ReaderTheme, ColorScheme)] = [
+      (.light, .light), (.sepia, .light), (.dark, .dark),
+    ]
+    for (theme, scheme) in expected {
+      #expect(
+        CoverAmbientPresentation.windowColorScheme(
+          appPreference: appPreference, presentedReaderTheme: theme) == scheme)
+    }
+  }
+
   @Test("Bright and dark artwork use the requested appearance")
   func artworkUsesTheAppAppearance() {
     let brightCover = CoverPaletteSamples(

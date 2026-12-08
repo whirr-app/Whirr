@@ -35,16 +35,16 @@ import Testing
 
   // MARK: - ABS
 
-  @Test func absArmingStoresADeadlineOnlyOnAFailedAutomaticRow() async throws {
+  @Test func absArmingStoresADeadlineOnAnyFailedRowRegardlessOfOrigin() async throws {
     let fixture = try await ABSFixture.make()
     let automatic = try await fixture.failedRow(origin: .automatic, serverFileIno: "a")
     let manual = try await fixture.failedRow(origin: .manual, serverFileIno: "m")
     let deadline = failedAt.addingTimeInterval(600)
 
     #expect(try await fixture.store.armAutomaticRetryAsync(downloadId: automatic, notBefore: deadline))
-    #expect(try await fixture.store.armAutomaticRetryAsync(downloadId: manual, notBefore: deadline) == false)
+    #expect(try await fixture.store.armAutomaticRetryAsync(downloadId: manual, notBefore: deadline))
     #expect(try await fixture.store.fetchAsync(downloadId: automatic)?.autoRetryNotBefore == deadline)
-    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == nil)
+    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == deadline)
 
     // A row the user already moved on from is not re-armed.
     _ = try await fixture.store.transitionAsync(downloadId: automatic, to: .pending)
@@ -63,9 +63,10 @@ import Testing
       downloadId: notYet, notBefore: failedAt.addingTimeInterval(10_000))
 
     let now = failedAt.addingTimeInterval(1_000)
-    let due = try await fixture.store.fetchDueAutomaticRetriesAsync(now: now, limit: 5)
+    let due = try await fixture.store.fetchDueAutomaticRetriesAsync(now: now, limit: 5, eligibleOrigins: [.automatic])
     #expect(due.compactMap(\.id) == [early, late])
-    let bounded = try await fixture.store.fetchDueAutomaticRetriesAsync(now: now, limit: 1)
+    let bounded = try await fixture.store.fetchDueAutomaticRetriesAsync(
+      now: now, limit: 1, eligibleOrigins: [.automatic])
     #expect(bounded.compactMap(\.id) == [early])
     #expect(due.contains { $0.id == unarmed } == false)
   }
@@ -87,13 +88,55 @@ import Testing
     #expect(try await fixture.store.requeueAutomaticRetryAsync(downloadId: id, now: deadline) == nil)
   }
 
-  @Test func absRequeueSkipsARowPromotedToManual() async throws {
+  @Test func absRequeueSpendsAnAttemptOnAPromotedAndOnAManualRow() async throws {
     let fixture = try await ABSFixture.make()
-    let id = try await fixture.failedRow(origin: .automatic, serverFileIno: "a")
+    let promoted = try await fixture.failedRow(origin: .automatic, serverFileIno: "a")
+    let manual = try await fixture.failedRow(origin: .manual, serverFileIno: "m")
+    _ = try await fixture.store.armAutomaticRetryAsync(downloadId: promoted, notBefore: failedAt)
+    _ = try await fixture.store.armAutomaticRetryAsync(downloadId: manual, notBefore: failedAt)
+    _ = try await fixture.store.promoteToManualAsync(downloadId: promoted)
+    let due = try await fixture.store.fetchDueAutomaticRetriesAsync(
+      now: failedAt, limit: 5, eligibleOrigins: [.manual])
+    #expect(Set(due.compactMap(\.id)) == [promoted, manual])
+    for id in [promoted, manual] {
+      let requeued = try #require(try await fixture.store.requeueAutomaticRetryAsync(downloadId: id, now: failedAt))
+      #expect(requeued.state == .pending)
+      #expect(requeued.autoRetryCount == 1)
+    }
+  }
+
+  @Test func absDueFiltersByEligibleOriginBeforeTheLimit() async throws {
+    let fixture = try await ABSFixture.make()
+    let autoA = try await fixture.failedRow(origin: .automatic, serverFileIno: "autoA")
+    let autoB = try await fixture.failedRow(origin: .automatic, serverFileIno: "autoB")
+    let manual = try await fixture.failedRow(origin: .manual, serverFileIno: "manual")
+    _ = try await fixture.store.armAutomaticRetryAsync(downloadId: autoA, notBefore: failedAt.addingTimeInterval(1))
+    _ = try await fixture.store.armAutomaticRetryAsync(downloadId: autoB, notBefore: failedAt.addingTimeInterval(2))
+    _ = try await fixture.store.armAutomaticRetryAsync(downloadId: manual, notBefore: failedAt.addingTimeInterval(3))
+    let now = failedAt.addingTimeInterval(100)
+
+    let manualOnly = try await fixture.store.fetchDueAutomaticRetriesAsync(
+      now: now, limit: 1, eligibleOrigins: [.manual])
+    #expect(manualOnly.compactMap(\.id) == [manual], "earlier automatic rows must not fill the limit")
+    let automaticOnly = try await fixture.store.fetchDueAutomaticRetriesAsync(
+      now: now, limit: 5, eligibleOrigins: [.automatic])
+    #expect(automaticOnly.compactMap(\.id) == [autoA, autoB])
+    let both = try await fixture.store.fetchDueAutomaticRetriesAsync(
+      now: now, limit: 5, eligibleOrigins: [.automatic, .manual])
+    #expect(both.compactMap(\.id) == [autoA, autoB, manual])
+    #expect(try await fixture.store.fetchDueAutomaticRetriesAsync(now: now, limit: 5, eligibleOrigins: []).isEmpty)
+  }
+
+  @Test func absBulkMarkDeletingClearsTheRetryDeadline() async throws {
+    let fixture = try await ABSFixture.make()
+    let id = try await fixture.failedRow(origin: .manual, serverFileIno: "m")
     _ = try await fixture.store.armAutomaticRetryAsync(downloadId: id, notBefore: failedAt)
-    _ = try await fixture.store.promoteToManualAsync(downloadId: id)
-    #expect(try await fixture.store.requeueAutomaticRetryAsync(downloadId: id, now: failedAt) == nil)
-    #expect(try await fixture.store.fetchDueAutomaticRetriesAsync(now: failedAt, limit: 2).isEmpty)
+
+    _ = try await fixture.store.markAllDeletingAsync()
+
+    let row = try #require(try await fixture.store.fetchAsync(downloadId: id))
+    #expect(row.state == .deleting)
+    #expect(row.autoRetryNotBefore == nil)
   }
 
   @Test func absEveryTransitionClearsTheDeadlineAndTryAgainResetsTheCount() async throws {
@@ -142,7 +185,7 @@ import Testing
 
   // MARK: - RSS
 
-  @Test func rssArmDueRequeueAndResetFollowTheSameRules() async throws {
+  @Test func rssArmDueRequeueAndResetFollowTheSameRulesForBothOrigins() async throws {
     let database = try AppDatabase.inMemory()
     let store = try RSSDownloadStore(database: database)
     let automatic = try await rssFailedRow(database, store: store, suffix: "auto", origin: .automatic)
@@ -150,9 +193,15 @@ import Testing
     let deadline = failedAt.addingTimeInterval(600)
 
     #expect(try await store.armAutomaticRetryAsync(downloadId: automatic, notBefore: deadline))
-    #expect(try await store.armAutomaticRetryAsync(downloadId: manual, notBefore: deadline) == false)
-    #expect(try await store.fetchDueAutomaticRetriesAsync(now: failedAt, limit: 2).isEmpty)
-    #expect(try await store.fetchDueAutomaticRetriesAsync(now: deadline, limit: 2).compactMap(\.id) == [automatic])
+    #expect(try await store.armAutomaticRetryAsync(downloadId: manual, notBefore: deadline))
+    let bothOrigins: Set<DownloadOrigin> = [.automatic, .manual]
+    #expect(
+      try await store.fetchDueAutomaticRetriesAsync(now: failedAt, limit: 2, eligibleOrigins: bothOrigins).isEmpty)
+    let due = try await store.fetchDueAutomaticRetriesAsync(now: deadline, limit: 2, eligibleOrigins: bothOrigins)
+    #expect(due.compactMap(\.id) == [automatic, manual])
+    let manualOnly = try await store.fetchDueAutomaticRetriesAsync(now: deadline, limit: 1, eligibleOrigins: [.manual])
+    #expect(manualOnly.compactMap(\.id) == [manual], "the filter applies before the limit")
+    #expect(try await store.fetchDueAutomaticRetriesAsync(now: deadline, limit: 2, eligibleOrigins: []).isEmpty)
 
     #expect(try await store.requeueAutomaticRetryAsync(downloadId: automatic, now: failedAt) == nil)
     let requeued = try #require(try await store.requeueAutomaticRetryAsync(downloadId: automatic, now: deadline))
@@ -182,13 +231,15 @@ import Testing
     #expect(completed.autoRetryCount == 0)
   }
 
-  @Test func rssRequeueSkipsARowPromotedToManual() async throws {
+  @Test func rssRequeueSpendsAnAttemptOnAPromotedRow() async throws {
     let database = try AppDatabase.inMemory()
     let store = try RSSDownloadStore(database: database)
     let id = try await rssFailedRow(database, store: store, suffix: "auto", origin: .automatic)
     _ = try await store.armAutomaticRetryAsync(downloadId: id, notBefore: failedAt)
     _ = try await store.promoteToManualAsync(downloadId: id)
-    #expect(try await store.requeueAutomaticRetryAsync(downloadId: id, now: failedAt) == nil)
+    let requeued = try #require(try await store.requeueAutomaticRetryAsync(downloadId: id, now: failedAt))
+    #expect(requeued.state == .pending)
+    #expect(requeued.autoRetryCount == 1)
   }
 
   // MARK: - Fixtures

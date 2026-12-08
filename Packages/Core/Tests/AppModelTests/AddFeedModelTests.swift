@@ -731,6 +731,10 @@ private actor ControlledDirectory: PodcastDirectorySearching {
     await requests.waitUntil(count: count)
   }
 
+  func lookUpShow(id _: String, storefront _: String?) async throws -> PodcastDirectoryResult {
+    throw PodcastDirectorySearchError.showNotFound
+  }
+
   /// Waits for the search to park first: it records its request just before it parks.
   func complete(term: String, with results: [PodcastDirectoryResult]) async {
     let gate = gate(for: term)
@@ -758,4 +762,8 @@ private actor StubDirectory: PodcastDirectorySearching {
   }
 
   func setResults(_ results: [PodcastDirectoryResult]) { self.results = results }
+
+  func lookUpShow(id _: String, storefront _: String?) async throws -> PodcastDirectoryResult {
+    throw PodcastDirectorySearchError.showNotFound
+  }
 }

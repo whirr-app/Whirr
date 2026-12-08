@@ -27,6 +27,13 @@ public struct SleepTimerActivityAttributes: Codable, Sendable, Hashable {
     public let canExtend: Bool
     /// The last `SleepTimerFade.windowSeconds` of a countdown, while the volume fades.
     public let isFading: Bool
+    /// For an end-of-chapter timer counting more than one chapter, how many are left; otherwise
+    /// nil. Optional on the wire: an activity started by an earlier build has no such key.
+    public let chaptersLeft: Int?
+    /// The timer stopped playback, and the activity stays a while to offer it again. Frozen and
+    /// not extendable; for a countdown, `remainingSeconds` is the length a resume would run.
+    /// Optional on the wire, as `chaptersLeft` is.
+    public let hasEnded: Bool
 
     public init(
       label: SleepTimerActivityLabel,
@@ -34,7 +41,9 @@ public struct SleepTimerActivityAttributes: Codable, Sendable, Hashable {
       endsAt: Date?,
       remainingSeconds: Double,
       canExtend: Bool,
-      isFading: Bool
+      isFading: Bool,
+      chaptersLeft: Int? = nil,
+      hasEnded: Bool = false
     ) throws {
       self.label = label
       self.isRunning = isRunning
@@ -42,6 +51,8 @@ public struct SleepTimerActivityAttributes: Codable, Sendable, Hashable {
       self.remainingSeconds = remainingSeconds
       self.canExtend = canExtend
       self.isFading = isFading
+      self.chaptersLeft = chaptersLeft
+      self.hasEnded = hasEnded
       try validate()
     }
 
@@ -53,6 +64,8 @@ public struct SleepTimerActivityAttributes: Codable, Sendable, Hashable {
       self.remainingSeconds = try container.decode(Double.self, forKey: .remainingSeconds)
       self.canExtend = try container.decode(Bool.self, forKey: .canExtend)
       self.isFading = try container.decode(Bool.self, forKey: .isFading)
+      self.chaptersLeft = try container.decodeIfPresent(Int.self, forKey: .chaptersLeft)
+      self.hasEnded = try container.decodeIfPresent(Bool.self, forKey: .hasEnded) ?? false
       try validate()
     }
 
@@ -66,10 +79,16 @@ public struct SleepTimerActivityAttributes: Codable, Sendable, Hashable {
       if label != .countdown, canExtend || isFading {
         throw WidgetProtocolError.invalidValue
       }
+      if let chaptersLeft, chaptersLeft < 1 || label != .endOfChapter {
+        throw WidgetProtocolError.invalidValue
+      }
+      if hasEnded, isRunning || canExtend || isFading {
+        throw WidgetProtocolError.invalidValue
+      }
     }
 
     private enum CodingKeys: String, CodingKey {
-      case label, isRunning, endsAt, remainingSeconds, canExtend, isFading
+      case label, isRunning, endsAt, remainingSeconds, canExtend, isFading, chaptersLeft, hasEnded
     }
   }
 }

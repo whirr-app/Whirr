@@ -9,7 +9,7 @@ import Testing
     #expect(
       SelectionChromePresentation.Screen.allCases.map(\.invitation) == [
         "Select Titles", "Select Downloads", "Select Saved", "Select Episodes", "Select Items",
-        "Select Items",
+        "Select Items", "Select Episodes",
       ])
     for screen in SelectionChromePresentation.Screen.allCases {
       #expect(
@@ -78,7 +78,10 @@ import Testing
   /// root their identifiers in the same place. A screen then has one spelling of its own name.
   @Test func everyScreenRootsItsSelectionIdentifiersOnce() {
     let prefixes = SelectionChromePresentation.Screen.allCases.map(\.accessibilityIdentifierPrefix)
-    #expect(prefixes == ["library", "downloads", "saved", "podcast", "homeMore", "libraryCollection"])
+    #expect(
+      prefixes == [
+        "library", "downloads", "saved", "podcast", "homeMore", "libraryCollection", "smartList",
+      ])
     #expect(Set(prefixes).count == prefixes.count)
   }
 

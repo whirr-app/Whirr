@@ -12,7 +12,7 @@ public actor SmartListContinuation: PlaybackContinuationSource {
   private let reading: @Sendable () -> SmartListEpisodesReading
   private let hasAvailableSource: @Sendable () async -> Bool
   /// The candidate `nextEpisode` last returned, so recording its start needs no second read.
-  private var lastCandidate: SmartListCandidate?
+  private var lastCandidates: [SmartListCandidate] = []
 
   public init(
     runs: SmartListRunStore,
@@ -32,13 +32,18 @@ public actor SmartListContinuation: PlaybackContinuationSource {
   public func nextEpisode(
     after run: SmartListRunState, excluding: ListeningIdentity
   ) async throws -> SmartListCandidate? {
+    try await nextEpisodes(after: run, excluding: excluding, count: 1).first
+  }
+
+  public func nextEpisodes(
+    after run: SmartListRunState, excluding: ListeningIdentity, count: Int
+  ) async throws -> [SmartListCandidate] {
     var excluded: [(itemID: String, episodeID: String)] = []
     if let episodeID = excluding.episodeID { excluded.append((excluding.itemID, episodeID)) }
-    let candidate = try await reading().nextEpisodes(
-      listID: run.listID, after: run.anchorSortKey, excluding: excluded, count: 1
-    ).first
-    lastCandidate = candidate
-    return candidate
+    let candidates = try await reading().nextEpisodes(
+      listID: run.listID, after: run.anchorSortKey, excluding: excluded, count: count)
+    lastCandidates = candidates
+    return candidates
   }
 
   public func endRun(reason: SmartListRunEndReason) async {
@@ -68,7 +73,7 @@ public actor SmartListContinuation: PlaybackContinuationSource {
   /// (or is no longer listed) the stored key is empty, which `nextEpisodes` treats as "from the
   /// top": the run still drains the list, it just does not resume mid-list.
   private func sortKey(itemID: String, episodeID: String, listID: Int64) async -> String {
-    if let cached = lastCandidate, cached.itemID == itemID, cached.episodeID == episodeID {
+    if let cached = lastCandidates.first(where: { $0.itemID == itemID && $0.episodeID == episodeID }) {
       return cached.sortKey.encoded
     }
     let snapshot = try? await reading().fetchSnapshot(

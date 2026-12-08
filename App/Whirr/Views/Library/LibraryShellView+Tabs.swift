@@ -147,12 +147,12 @@ extension LibraryShellView {
         onSelect: { item in
           select(
             item, artworkRole: .libraryThumbnail,
-            displaySize: WhirrMetric.minimumTouchTarget)
+            displaySize: WhirrMetric.thumbnailCoverSize)
         },
         onSelectWithSource: { item, source in
           select(
             item, artworkRole: .libraryThumbnail,
-            displaySize: WhirrMetric.minimumTouchTarget,
+            displaySize: WhirrMetric.thumbnailCoverSize,
             transitionSource: source)
         },
         onSelectRoute: { navigation.navigate(to: $0) },
@@ -192,6 +192,7 @@ extension LibraryShellView {
       actions: actions,
       playback: playback,
       relay: refreshedLibraryTabRelay,
+      offlinePrompt: root.offlinePrompt,
       scrollToTopRequest: libraryReselectRequests.count
     )
     .equatable()
@@ -205,7 +206,7 @@ extension LibraryShellView {
     libraryTabRelay.onSelectTitle = { [self] item in
       select(
         item, artworkRole: .libraryThumbnail,
-        displaySize: WhirrMetric.minimumTouchTarget,
+        displaySize: WhirrMetric.thumbnailCoverSize,
         podcastFilter: browseModel.filters.downloadedOnly ? .downloaded : nil)
     }
     libraryTabRelay.onSelectEntity = { [self] group in
@@ -253,7 +254,7 @@ extension LibraryShellView {
         onSelectTitle: { item in
           select(
             item, artworkRole: .libraryThumbnail,
-            displaySize: WhirrMetric.minimumTouchTarget,
+            displaySize: WhirrMetric.thumbnailCoverSize,
             podcastFilter: browseModel.filters.downloadedOnly ? .downloaded : nil)
         },
         onSelectEntity: { group in
@@ -278,7 +279,8 @@ extension LibraryShellView {
             to: .libraryCollection(
               kind: key.kind, serverID: key.serverID, libraryID: key.serverLibraryID))
         },
-        scrollToTopRequest: libraryReselectRequests.count
+        scrollToTopRequest: libraryReselectRequests.count,
+        offlinePrompt: root.offlinePrompt
       )
     }
   #endif

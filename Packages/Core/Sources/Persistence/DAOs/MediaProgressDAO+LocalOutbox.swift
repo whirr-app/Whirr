@@ -33,7 +33,9 @@ extension MediaProgressDAO {
         record.hideFromContinueListening = false
       case .ebook(let readingPositionJSON, let ebookProgress):
         try Self.validateEbookPositionJSON(readingPositionJSON)
-        record.ebookProgress = try Self.validatedEbookProgress(ebookProgress)
+        let validatedProgress = try Self.validatedEbookProgress(ebookProgress)
+        if validatedProgress != record.ebookProgress { record.lastReadAt = now }
+        record.ebookProgress = validatedProgress
         record.readingPositionJSON = readingPositionJSON
       // `ebookLocation` is server-pulled state. Local Locator JSON is not a CFI rewrite.
       }
@@ -87,6 +89,8 @@ extension MediaProgressDAO {
           localSequence: 0,
           origin: .local,
           originKey: originKey)
+      // Opening the book re-writes the restored place; only a moved fraction is reading.
+      if validatedProgress != record.ebookProgress { record.lastReadAt = now }
       record.readingPositionJSON = readingPositionJSON
       record.ebookProgress = validatedProgress
       record.localSequence += 1
@@ -233,6 +237,7 @@ extension MediaProgressDAO {
           record.ebookProgress = 0
           record.ebookLocation = nil
           record.readingPositionJSON = nil
+          record.readingAnchorJSON = nil
           record.isFinished = false
         } else {
           // The dedicated finish kind has no payload flag to decode: its wire contract is always

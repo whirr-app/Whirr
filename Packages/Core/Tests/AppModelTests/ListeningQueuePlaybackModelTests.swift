@@ -927,6 +927,12 @@ actor RecordingListeningQueue: ListeningQueueStoring {
     return rows.first { $0.isTombstone == false }
   }
 
+  /// Recorded as a peek, which is what an advance does with it.
+  func peekLiveRows(limit: Int) async -> [ListeningQueueItem] {
+    guard let first = await peekNextLive() else { return [] }
+    return [first] + rows.filter { $0.isTombstone == false && $0.id != first.id }.prefix(limit - 1)
+  }
+
   /// The store's narrowed consumption: the title's whole-book or episode row, and the chapter row
   /// `rowID` names. The book's other chapter rows stay.
   func acknowledgeStarted(identity: ListeningIdentity, rowID: Int64?) async throws {

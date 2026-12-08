@@ -166,6 +166,19 @@ import Testing
     #expect(try #require(await iterator.next()) == .downloadRejected)
   }
 
+  /// A size mismatch is a validation rejection with a named cause, so the reader treats it the
+  /// same way and does not advise a retry.
+  @Test("a download rejected for a size mismatch reads as rejected")
+  func sizeMismatchIsARejection() async throws {
+    let fixture = try await Self.makeFixture(
+      ebookFormat: "epub", ino: "ino-1", ext: "epub", expanded: Date())
+    try await fixture.insertDownload(
+      state: .failed, receivedBytes: 0, errorCategory: .sizeMismatch)
+
+    var iterator = fixture.reading.observeReaderState(itemId: fixture.serverItemId).makeAsyncIterator()
+    #expect(try #require(await iterator.next()) == .downloadRejected)
+  }
+
   /// A finished book must not project a terminal `finished` state that hides its download state,
   /// or nothing could re-read it and the Contents tab would call it "Not Downloaded". Finished
   /// belongs to the progress projection (`observeItemPlaybackStatuses`); this one answers only

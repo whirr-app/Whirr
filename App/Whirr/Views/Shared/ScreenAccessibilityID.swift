@@ -58,6 +58,7 @@ enum ScreenAccessibilityID {
   static let settingsDeleteWhenFinishedToggle = "settings.deleteWhenFinishedToggle"
   static let settingsQueueAutoDownloadPicker = "settings.queueAutoDownloadPicker"
   static let settingsSavedShelfAutoDownloadPicker = "settings.savedShelfAutoDownloadPicker"
+  static let settingsSeriesAutoDownloadPicker = "settings.seriesAutoDownloadPicker"
   static let settingsStorageLimitLink = "settings.storageLimitLink"
   static let settingsStorageLimitScreen = "settings.storageLimit.screen"
   static let settingsStorageLimitSummary = "settings.storageLimit.summary"
@@ -97,6 +98,7 @@ enum ScreenAccessibilityID {
     settingsCellularToggle,
     settingsQueueAutoDownloadPicker,
     settingsSavedShelfAutoDownloadPicker,
+    settingsSeriesAutoDownloadPicker,
     settingsDeleteWhenFinishedToggle,
     settingsStorageLimitLink,
     settingsStorageLink,

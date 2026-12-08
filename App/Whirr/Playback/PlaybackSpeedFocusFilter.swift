@@ -108,8 +108,8 @@ enum FocusTrimOption: String, AppEnum, CaseIterable {
   }
 }
 
-/// The sleep timers a Focus may start. Timed only: an end-of-chapter timer needs chapters the
-/// Focus cannot know about when it is set up.
+/// The sleep timers a Focus may start. End of Chapter is resolved when it starts
+/// (`FocusSleepTimer.duration(for:)`), since the Focus cannot know what will be playing.
 enum FocusSleepTimerOption: String, AppEnum, CaseIterable {
   case m5 = "5"
   case m10 = "10"
@@ -121,6 +121,7 @@ enum FocusSleepTimerOption: String, AppEnum, CaseIterable {
   case m60 = "60"
   case m90 = "90"
   case m120 = "120"
+  case endOfChapter = "end-of-chapter"
 
   static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Sleep Timer")
   // A literal: the App Intents metadata processor reads this table at build time.
@@ -135,11 +136,16 @@ enum FocusSleepTimerOption: String, AppEnum, CaseIterable {
     .m60: "1 hour",
     .m90: "1.5 hours",
     .m120: "2 hours",
+    .endOfChapter: "End of chapter",
   ]
 
-  /// Raw values are whole minutes, so this never fails for a declared case.
-  var minutes: Int { Int(rawValue) ?? 0 }
-  var seconds: Double { Double(minutes * 60) }
+  /// Raw values of the timed cases are whole minutes; nil for End of Chapter.
+  var minutes: Int? { Int(rawValue) }
+
+  var timer: FocusSleepTimer {
+    guard let minutes else { return .endOfChapter }
+    return .countdown(seconds: Double(minutes * 60))
+  }
 }
 
 /// Keeps its speed-only name because renaming a `SetFocusFilterIntent` type risks breaking Focus
@@ -165,7 +171,8 @@ struct PlaybackSpeedFocusFilter: SetFocusFilterIntent {
   var keepsCustomTrim: Bool?
   @Parameter(
     title: "Sleep Timer",
-    description: "Starts a sleep timer each time you play, unless one is already running.")
+    description:
+      "Starts a sleep timer each time you play, unless one is already running or you turned it off.")
   var sleepTimer: FocusSleepTimerOption?
 
   var displayRepresentation: DisplayRepresentation {
@@ -186,7 +193,7 @@ struct PlaybackSpeedFocusFilter: SetFocusFilterIntent {
   }
 
   var focusValue: FocusFilterValue {
-    FocusFilterValue(speed: focusSpeed, trim: focusTrim, sleepTimerSeconds: sleepTimer?.seconds)
+    FocusFilterValue(speed: focusSpeed, trim: focusTrim, sleepTimer: sleepTimer?.timer)
   }
 
   /// Nonisolated in this MainActor-default target, so the hop is explicit. Composes nothing: iOS
@@ -219,7 +226,9 @@ nonisolated enum PlaybackSpeedFocusFilterCopy {
       parts.append("Trim \(trimLabel(trim))")
       if keepsCustomTrim == true { parts.append("Keeps custom trim") }
     }
-    if let sleepTimer { parts.append("Sleep timer \(sleepTimer.minutes) min") }
+    if let sleepTimer {
+      parts.append(sleepTimer.minutes.map { "Sleep timer \($0) min" } ?? "Sleep timer end of chapter")
+    }
     return parts.isEmpty ? "No changes" : parts.joined(separator: " · ")
   }
 

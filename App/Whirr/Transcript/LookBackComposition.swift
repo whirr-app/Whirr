@@ -8,6 +8,9 @@ import Foundation
 @MainActor
 enum LookBackComposition {
   static func dependencies() -> LookBackModel.Dependencies {
+    #if DEBUG || PERF_INVESTIGATION
+      if UIHarness.isActive { return HarnessSleptThrough.lookBackDependencies }
+    #endif
     let transcripts = TranscriptComposition.coordinator
     let installer = SpeechAssetInstaller()
     return LookBackModel.Dependencies(

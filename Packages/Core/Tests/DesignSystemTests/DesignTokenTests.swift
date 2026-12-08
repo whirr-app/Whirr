@@ -45,7 +45,7 @@ struct DesignTokenTests {
     #expect(
       WhirrColorToken.allCases.map(\.rawValue) == [
         "textPrimary", "textSecondary", "surfacePrimary", "surfaceSecondary", "groupedSurface", "accent",
-        "editorialBackground", "brandInk",
+        "editorialBackground", "brandInk", "errorText",
       ])
   }
 
@@ -66,6 +66,7 @@ struct DesignTokenTests {
     #expect(WhirrColorToken.accent.color == .accentColor)
     #expect(WhirrColorToken.editorialBackground.color == .absEditorialBackground)
     #expect(WhirrColorToken.brandInk.color == .absBrandInk)
+    #expect(WhirrColorToken.errorText.color == .absErrorText)
   }
 
   @Test("editorial colors use the specified light and dark RGB values")
@@ -171,7 +172,7 @@ struct WhirrContrastPolicyTests {
   @Test(
     "system-backed tokens carry no separate high-contrast literal",
     arguments: WhirrColorToken.allCases.filter {
-      $0 != .editorialBackground && $0 != .brandInk && $0 != .textSecondary
+      $0 != .editorialBackground && $0 != .brandInk && $0 != .textSecondary && $0 != .errorText
     })
   func systemBackedTokensAreUnchanged(token: WhirrColorToken) {
     // Their values come from the platform, which already strengthens them. A literal here would
@@ -180,15 +181,69 @@ struct WhirrContrastPolicyTests {
     #expect(token.darkHighContrastRGB == token.darkRGB)
   }
 
-  /// Only three tokens need their own literals: the editorial pair is the app's own paper and
-  /// ink, and the platform's `textSecondary` cannot reach AA. Pinning the list keeps a fourth
-  /// from joining them unnoticed.
-  @Test("exactly three tokens carry their own literals")
+  /// Only four tokens need their own literals: the editorial pair is the app's own paper and
+  /// ink, and the platform's `textSecondary` and `systemRed` cannot reach AA as body text on
+  /// grouped grey. Pinning the list keeps a fifth from joining them unnoticed.
+  @Test("exactly four tokens carry their own literals")
   func onlyTheIntendedTokensCarryLiterals() {
     let withLiterals = WhirrColorToken.allCases.filter {
       $0.lightHighContrastRGB != $0.lightRGB || $0.darkHighContrastRGB != $0.darkRGB
     }
-    #expect(Set(withLiterals) == [.editorialBackground, .brandInk, .textSecondary])
+    #expect(Set(withLiterals) == [.editorialBackground, .brandInk, .textSecondary, .errorText])
+  }
+}
+
+/// Error copy is body-size text on a grouped screen, so it needs AA for normal text against every
+/// ground a grouped form draws: the page, its cells and the raised fill. System red is about
+/// 3.6:1 on the light grouped grey, which is why the token carries its own literals.
+@Suite("Error text contrast")
+struct ErrorTextContrastTests {
+  /// The platform's grouped-form grounds (`systemGroupedBackground`,
+  /// `secondarySystemGroupedBackground`, `tertiarySystemGroupedBackground` / `systemGray5`).
+  private static let lightGrounds = [
+    WhirrRGBColor(242.0 / 255.0, 242.0 / 255.0, 247.0 / 255.0),
+    WhirrRGBColor(1, 1, 1),
+    WhirrRGBColor(229.0 / 255.0, 229.0 / 255.0, 234.0 / 255.0),
+  ]
+  private static let darkGrounds = [
+    WhirrRGBColor(0, 0, 0),
+    WhirrRGBColor(28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0),
+    WhirrRGBColor(44.0 / 255.0, 44.0 / 255.0, 46.0 / 255.0),
+  ]
+
+  @Test("error text clears AA on every grouped ground in both appearances")
+  func errorTextClearsAA() {
+    let token = WhirrColorToken.errorText
+    for ground in Self.lightGrounds {
+      #expect(contrastRatio(token.lightRGB, ground) >= 4.5)
+      #expect(contrastRatio(token.lightHighContrastRGB, ground) >= 4.5)
+    }
+    for ground in Self.darkGrounds {
+      #expect(contrastRatio(token.darkRGB, ground) >= 4.5)
+      #expect(contrastRatio(token.darkHighContrastRGB, ground) >= 4.5)
+    }
+  }
+
+  @Test("Increase Contrast strengthens error text against its dimmest ground")
+  func increasedContrastRaisesTheRatio() {
+    let token = WhirrColorToken.errorText
+    let lightGround = Self.lightGrounds[2]
+    let darkGround = Self.darkGrounds[2]
+    #expect(
+      contrastRatio(token.lightHighContrastRGB, lightGround)
+        > contrastRatio(token.lightRGB, lightGround))
+    #expect(
+      contrastRatio(token.darkHighContrastRGB, darkGround)
+        > contrastRatio(token.darkRGB, darkGround))
+  }
+
+  @Test("error text still reads as red, not as a near-black ink")
+  func errorTextKeepsItsHue() {
+    let token = WhirrColorToken.errorText
+    for rgb in [token.lightRGB, token.darkRGB, token.lightHighContrastRGB, token.darkHighContrastRGB] {
+      #expect(rgb.red > rgb.green * 1.5)
+      #expect(rgb.red > rgb.blue * 1.5)
+    }
   }
 }
 

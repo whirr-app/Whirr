@@ -55,6 +55,10 @@ public protocol LibraryReading: Sendable {
   /// inclusion.
   func currentAudioProgress(itemId: String, episodeId: String?) -> StoredAudioProgress?
 
+  /// Which of a book's formats this device used last, with both positions and the audio's
+  /// length, for the pick-up offer. Nil without a progress row.
+  func currentFormatRecency(itemId: String) -> StoredFormatRecency?
+
   /// Resolves ordered server item ids (as `SyncCoordinating.search` returns them) to live
   /// projections, preserving order and dropping ids with no non-soft-deleted row. Re-emitted as
   /// rows change, so a sync run's deletion inference reaches rendered search results.
@@ -90,6 +94,7 @@ public protocol LibraryReading: Sendable {
 extension LibraryReading {
   public func currentItemDetail(itemId: String) -> ItemSummary? { nil }
   public func currentAudioProgress(itemId: String, episodeId: String?) -> StoredAudioProgress? { nil }
+  public func currentFormatRecency(itemId: String) -> StoredFormatRecency? { nil }
 
   public func observeContinueListeningHidden() -> AsyncStream<Set<ListeningIdentity>> {
     AsyncStream { continuation in
@@ -130,6 +135,37 @@ public struct StoredAudioProgress: Sendable, Equatable {
     self.position = position
     self.isFinished = isFinished
     self.changedAt = changedAt
+  }
+}
+
+/// A book's two positions and when this device last moved each (v111), for the pick-up offer.
+public struct StoredFormatRecency: Sendable, Equatable {
+  public let lastListenedAt: Date?
+  public let lastReadAt: Date?
+  public let audioPosition: Double
+  public let durationSeconds: Double?
+  public let ebookProgress: Double?
+  /// The row's finished flag, so a Play with no finished state of its own can refuse.
+  public let isFinished: Bool
+  /// The audio's chapters in order, and the EPUB's stored contents in order, so the offers can
+  /// compare the two places chapter by chapter. Empty when
+  /// either was never stored.
+  public let audioChapters: [StoredItemChapter]
+  public let ebookContents: [StoredEbookTOCEntry]
+
+  public init(
+    lastListenedAt: Date?, lastReadAt: Date?, audioPosition: Double, durationSeconds: Double?,
+    ebookProgress: Double?, isFinished: Bool = false, audioChapters: [StoredItemChapter] = [],
+    ebookContents: [StoredEbookTOCEntry] = []
+  ) {
+    self.lastListenedAt = lastListenedAt
+    self.lastReadAt = lastReadAt
+    self.audioPosition = audioPosition
+    self.durationSeconds = durationSeconds
+    self.ebookProgress = ebookProgress
+    self.isFinished = isFinished
+    self.audioChapters = audioChapters
+    self.ebookContents = ebookContents
   }
 }
 

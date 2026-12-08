@@ -109,13 +109,9 @@ extension ReaderAppearanceControls {
       readingModeRow(palette: palette)
         .accessibilityIdentifier(identifier(Self.readingModeIdentifierSuffix) ?? "")
     case .customise:
-      NavigationLink(value: ReaderAppearanceLevel.customise) {
-        Text(customiseLabel)
-          .font(Self.bodyTextToken.font)
-          .foregroundStyle(palette.foregroundColor)
-      }
-      .frame(minHeight: WhirrMetric.minimumTouchTarget)
-      .accessibilityIdentifier(identifier(Self.customiseIdentifierSuffix) ?? "")
+      customiseRow(palette: palette)
+        .frame(minHeight: WhirrMetric.minimumTouchTarget)
+        .accessibilityIdentifier(identifier(Self.customiseIdentifierSuffix) ?? "")
     case .reset:
       if let onReset {
         Button(resetLabel, action: onReset)
@@ -123,6 +119,30 @@ extension ReaderAppearanceControls {
           .disabled(reflowControlsAreDisabled)
           .accessibilityIdentifier(identifier(Self.resetIdentifierSuffix) ?? "")
       }
+    }
+  }
+
+  @ViewBuilder
+  private func customiseRow(palette: ReaderThemePalette) -> some View {
+    let label = Text(customiseLabel)
+      .font(Self.bodyTextToken.font)
+      .foregroundStyle(palette.foregroundColor)
+    if let onCustomise {
+      // A link pushes the moment it is tapped. The caller's push may wait, so the row is a button
+      // drawn with the link's disclosure chevron.
+      Button(action: onCustomise) {
+        HStack {
+          label
+          Spacer(minLength: WhirrSpacing.small)
+          Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+      }
+    } else {
+      NavigationLink(value: ReaderAppearanceLevel.customise) { label }
     }
   }
 

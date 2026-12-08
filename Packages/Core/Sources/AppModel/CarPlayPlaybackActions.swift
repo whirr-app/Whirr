@@ -15,12 +15,20 @@ public enum CarPlayPlaybackRejection: Sendable, Equatable {
   case noActivePlayback
   case invalidChapter
   case invalidRate
+  /// A smart list with nothing left to play.
+  case nothingToPlay
 }
 
 /// `.accepted` means the exact selection was prepared and handed to the player, as it does for
 /// `CompanionPlaybackActionResult`; it does not claim that audio started.
 public enum CarPlayPlaybackResult: Sendable, Equatable {
   case accepted
+  /// `.accepted` for a selection that did not name its title: a list's Play, which started this
+  /// episode.
+  case acceptedEpisode(ListeningIdentity)
+  /// Nothing was started: the listen offer asked first. The car's
+  /// completion may run now; the answer starts the selection again.
+  case asked
   case rejected(CarPlayPlaybackRejection)
 }
 
@@ -42,16 +50,23 @@ public final class CarPlayPlaybackActions {
   private let account: any AccountLifecycle
   private let selections: CompanionPlaybackActions
   private let voice: VoicePlaybackActions
+  private let smartLists: SmartListServices?
+  private let listStarter: (any SmartListPlaybackStarting)?
 
+  /// Without `smartLists` and `listStarter` every list selection is `.invalidSelection`.
   public init(
     generation: Int,
     currentGeneration: @escaping @MainActor () -> Int,
     playback: PlaybackModel,
     player: any PlaybackControlling,
     account: any AccountLifecycle,
-    bookmarkStore: any PlaybackBookmarkStoring
+    bookmarkStore: any PlaybackBookmarkStoring,
+    smartLists: SmartListServices? = nil,
+    listStarter: (any SmartListPlaybackStarting)? = nil
   ) {
     self.generation = generation
+    self.smartLists = smartLists
+    self.listStarter = listStarter
     self.currentGeneration = currentGeneration
     self.playback = playback
     self.player = player
@@ -72,15 +87,62 @@ public final class CarPlayPlaybackActions {
     }
     let result = await selections.start(source: source, episodeID: identity.episodeID, chapter: chapter)
     guard leaseHolds else { return .rejected(.staleGeneration) }
+    return Self.startResult(result)
+  }
+
+  /// A list's Play: the episode the phone's Play starts (unfinished, priority first), beginning
+  /// the list's run.
+  public func playList(listID: Int64, generation row: Int) async -> CarPlayPlaybackResult {
+    if let rejection = admission(row: row) { return .rejected(rejection) }
+    guard let smartLists, listStarter != nil else { return .rejected(.invalidSelection) }
+    guard let reading = await smartLists.currentReading(),
+      (try? await smartLists.store.list(id: listID)) != nil
+    else {
+      return leaseHolds ? .rejected(.invalidSelection) : .rejected(.staleGeneration)
+    }
+    let candidate = try? await reading.topEpisodes(listID: listID, count: 1).first
+    guard leaseHolds else { return .rejected(.staleGeneration) }
+    guard let candidate else { return .rejected(.nothingToPlay) }
+    guard
+      let identity = ListeningIdentity.resolving(itemID: candidate.itemID, episodeID: candidate.episodeID)
+    else { return .rejected(.invalidSelection) }
+    let result = await startFromList(listID: listID, identity: identity)
+    return result == .accepted ? .acceptedEpisode(identity) : result
+  }
+
+  /// A list's episode row: begins the list's run from that episode, or restarts it from there
+  /// during the list's own run. A list deleted since its row was built is refused.
+  public func playFromList(
+    listID: Int64, identity: ListeningIdentity, generation row: Int
+  ) async -> CarPlayPlaybackResult {
+    if let rejection = admission(row: row) { return .rejected(rejection) }
+    guard let smartLists, listStarter != nil else { return .rejected(.invalidSelection) }
+    let exists = (try? await smartLists.store.list(id: listID)) != nil
+    guard leaseHolds else { return .rejected(.staleGeneration) }
+    guard exists else { return .rejected(.invalidSelection) }
+    return await startFromList(listID: listID, identity: identity)
+  }
+
+  private func startFromList(listID: Int64, identity: ListeningIdentity) async -> CarPlayPlaybackResult {
+    guard let listStarter, let episodeID = identity.episodeID,
+      let source = PodcastSourceIdentity(itemId: identity.itemID)
+    else { return .rejected(.invalidSelection) }
+    let result = await selections.startFromList(
+      listID: listID, source: source, episodeID: episodeID, starter: listStarter)
+    guard leaseHolds else { return .rejected(.staleGeneration) }
+    return Self.startResult(result)
+  }
+
+  private static func startResult(_ result: CompanionPlaybackActionResult) -> CarPlayPlaybackResult {
     switch result {
-    case .accepted: return .accepted
-    case .rejected(.accountUnavailable): return .rejected(.accountUnavailable)
-    case .rejected(.invalidSelection): return .rejected(.invalidSelection)
-    case .rejected(.cancelled): return .rejected(.cancelled)
+    case .accepted: .accepted
+    case .rejected(.accountUnavailable): .rejected(.accountUnavailable)
+    case .rejected(.invalidSelection): .rejected(.invalidSelection)
+    case .rejected(.cancelled): .rejected(.cancelled)
     case .rejected(.preparationFailed), .rejected(.staleRequest), .rejected(.noActivePlayback),
       .rejected(.invalidPosition), .rejected(.invalidRate):
       // Only the first two can come from a start; neither means the row is wrong.
-      return .rejected(.preparationFailed)
+      .rejected(.preparationFailed)
     }
   }
 
@@ -95,9 +157,26 @@ public final class CarPlayPlaybackActions {
     case .unavailable(.noBookmark): return .rejected(.nothingToResume)
     case .unavailable(.noActivePlayback): return .rejected(.noActivePlayback)
     case .unavailable(.startFailed), .unavailable(.itemUnavailable), .unavailable(.noChapters),
-      .unavailable(.noSleepTimer):
+      .unavailable(.noSleepTimer), .unavailable(.noNextChapter), .unavailable(.notBookmarkable),
+      .unavailable(.alreadyBookmarked), .unavailable(.bookmarkFailed):
+      // Resume reports none of the chapter or bookmark reasons.
       return .rejected(.preparationFailed)
     }
+  }
+
+  /// The book Resume would start, read without starting anything: the loaded item, else the
+  /// stored bookmark. Nil for a podcast, with nothing to resume, or when the lease has gone.
+  public func resumeBookID() async -> String? {
+    guard admission(row: generation) == nil else { return nil }
+    let target = await voice.resumeTarget()
+    guard leaseHolds, let target, target.episodeID == nil else { return nil }
+    return target.itemID
+  }
+
+  /// `inner`, refusing to load or play once this facade's generation has been replaced, so the
+  /// car's listen offer cannot reach the next account's player.
+  public func leased(_ inner: any ReaderPickUpAudio) -> any ReaderPickUpAudio {
+    CarPlayLeasedPickUpAudio(inner: inner) { [weak self] in self?.leaseHolds == true }
   }
 
   /// Seeks to a chapter of the loaded item, as the phone's chapter sheet does. The row names the

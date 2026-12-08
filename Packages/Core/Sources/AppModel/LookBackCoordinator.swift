@@ -59,7 +59,43 @@ public struct LookBackCoordinator: Sendable {
     _ chunks: [LookBackSegment], before words: [TranscriptWord],
     events: @Sendable (LookBackEvent) async -> Void
   ) async throws -> [TranscriptWord] {
+    try await run(chunks, from: words, events: events) { Self.join($0, before: $1) }
+  }
+
+  /// Transcribes `chunks` (oldest first) and joins each, as it lands, after `words`. A repeat at
+  /// the join is dropped from the new chunk, never from words already reported.
+  public func run(
+    _ chunks: [LookBackSegment], after words: [TranscriptWord],
+    events: @Sendable (LookBackEvent) async -> Void
+  ) async throws -> [TranscriptWord] {
+    try await run(chunks, from: words, events: events) { Self.join($0, after: $1) }
+  }
+
+  private func run(
+    _ chunks: [LookBackSegment], from words: [TranscriptWord],
+    events: @Sendable (LookBackEvent) async -> Void,
+    join: ([TranscriptWord], [TranscriptWord]) -> [TranscriptWord]
+  ) async throws -> [TranscriptWord] {
     guard chunks.isEmpty == false else { return words }
+    return try await session(events: events) { transcription in
+      var joined = words
+      for chunk in chunks {
+        joined = join(try await transcription.transcribe(chunk), joined)
+        await events(.chunk(chunk, words: joined))
+      }
+      return joined
+    }
+  }
+
+  /// Holds the recogniser for the whole of `body`, which may transcribe as many segments as it
+  /// likes: Listen from here's probes, each placed after the last is matched, with no ad-skip call
+  /// or transcript session let in between. Yields and resumes the transcript session, and acquires
+  /// and releases the gate, once. Throws `CancellationError` when cancelled, after the gate is
+  /// released.
+  public func session<Result: Sendable>(
+    events: @Sendable (LookBackEvent) async -> Void,
+    body: (LookBackTranscription) async throws -> Result
+  ) async throws -> Result {
     await dependencies.yieldTranscripts()
     do {
       await events(.waiting)
@@ -70,22 +106,11 @@ public struct LookBackCoordinator: Sendable {
     }
     do {
       await events(.started)
-      var joined = words
-      for chunk in chunks {
-        try Task.checkCancellation()
-        if dependencies.isTooHot() { throw LookBackTooHot() }
-        let transcript = try await dependencies.transcriber.transcript(
-          ofFileAt: chunk.fileURL, windows: [chunk.localWindow])
-        try Task.checkCancellation()
-        let shifted = transcript.words.map {
-          TranscriptWord(
-            text: $0.text, start: $0.start + chunk.startOffset, end: $0.end + chunk.startOffset)
-        }
-        joined = Self.join(shifted, before: joined)
-        await events(.chunk(chunk, words: joined))
-      }
+      let result = try await body(
+        LookBackTranscription(
+          transcriber: dependencies.transcriber, isTooHot: dependencies.isTooHot))
       await finish()
-      return joined
+      return result
     } catch {
       await finish()
       throw error
@@ -105,5 +130,46 @@ public struct LookBackCoordinator: Sendable {
       earlier.removeLast()
     }
     return earlier + later
+  }
+
+  /// Puts a later chunk's words after the earlier ones, dropping the later chunk's first word when
+  /// it is a second recognition of the earlier words' last.
+  static func join(_ later: [TranscriptWord], after earlier: [TranscriptWord]) -> [TranscriptWord] {
+    var later = later
+    if let first = later.first, let last = earlier.last, TranscriptJoin.repeats(first, last) {
+      later.removeFirst()
+    }
+    return earlier + later
+  }
+}
+
+/// One segment at a time on a recogniser the caller already holds: only inside
+/// `LookBackCoordinator.session`.
+public struct LookBackTranscription: Sendable {
+  let transcriber: any EpisodeTranscribing
+  let isTooHot: @Sendable () -> Bool
+  /// What a hot device throws: Look Back's error, or read-along's for its stricter threshold.
+  var tooHot: any Error = LookBackTooHot()
+
+  /// The segment's words on the book's clock. Checks cancellation and thermal state first.
+  public func transcribe(_ segment: LookBackSegment) async throws -> [TranscriptWord] {
+    try Task.checkCancellation()
+    if isTooHot() { throw tooHot }
+    let transcript = try await transcriber.transcript(
+      ofFileAt: segment.fileURL, windows: [segment.localWindow])
+    try Task.checkCancellation()
+    return transcript.words.map {
+      TranscriptWord(
+        text: $0.text, start: $0.start + segment.startOffset, end: $0.end + segment.startOffset)
+    }
+  }
+
+  /// The words of a stretch of book time that may cross files, joined, earliest first.
+  public func transcribe(_ segments: [LookBackSegment]) async throws -> [TranscriptWord] {
+    var words: [TranscriptWord] = []
+    for segment in segments {
+      words = LookBackCoordinator.join(try await transcribe(segment), after: words)
+    }
+    return words
   }
 }

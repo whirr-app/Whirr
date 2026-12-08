@@ -122,12 +122,14 @@ extension MediaProgressDAO {
       entityKey: entityKey,
       podcastEpisodeId: conflict.podcastEpisodeId,
       operationKind: OutboxOperationKind.progress.rawValue,
-      coalescingKey: "resolution:progressConflict:\(conflictId)",
+      coalescingKey: "\(OutboxStore.resolutionCoalescingKeyPrefix)\(conflictId)",
       payloadVersion: 1,
       localSequence: local.localSequence + 1,
       payloadCurrentTime: local.currentTime,
-      payloadIsFinished: local.isFinished,
-      payloadAccumulatedDeltaSeconds: 0)
+      // An unfinished row omits the flag: `isFinished: false` zeroes the server position (PSW.7).
+      payloadIsFinished: local.isFinished ? true : nil,
+      payloadAccumulatedDeltaSeconds: 0,
+      reachedAt: Date())
     try OutboxStore.insertRespectingItemQuarantine(db, record: &operation)
   }
 

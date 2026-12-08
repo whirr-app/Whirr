@@ -31,9 +31,10 @@ extension PlaybackModel {
   ) async -> ListAdvanceOutcome {
     guard let run = await continuation.currentRun() else { return .noRun }
     guard model()?.ownsGeneration(generation) == true else { return .stopped }
-    let candidate: SmartListCandidate?
+    let candidates: [SmartListCandidate]
     do {
-      candidate = try await continuation.nextEpisode(after: run, excluding: identity)
+      candidates = try await continuation.nextEpisodes(
+        after: run, excluding: identity, count: PlaybackModel.offlineAdvanceLookahead)
     } catch {
       guard model()?.ownsGeneration(generation) == true else { return .stopped }
       if reportsFailure {
@@ -46,6 +47,8 @@ extension PlaybackModel {
       return .stopped
     }
     guard model()?.ownsGeneration(generation) == true else { return .stopped }
+    guard let owner = model() else { return .stopped }
+    let candidate = owner.firstPlayableOffline(candidates) { ($0.itemID, $0.episodeID) }
     guard let candidate else {
       await continuation.endRun(reason: .listExhausted)
       return model()?.ownsGeneration(generation) == true ? .drained : .stopped

@@ -32,7 +32,8 @@ extension ReaderComponentTests {
     isReflowable: Bool = true,
     level: ReaderAppearanceLevel = .essentials,
     sample: AnyView? = nil,
-    onReset: (() -> Void)? = nil
+    onReset: (() -> Void)? = nil,
+    onCustomise: (() -> Void)? = nil
   ) -> ReaderAppearanceControls {
     ReaderAppearanceControls(
       theme: theme,
@@ -133,6 +134,7 @@ extension ReaderComponentTests {
       brightnessAccessibilityLabel: "Screen brightness",
       brightnessValue: brightnessValue,
       customiseLabel: "Customise",
+      onCustomise: onCustomise,
       level: level,
       sample: sample,
       resetLabel: "Reset to defaults",

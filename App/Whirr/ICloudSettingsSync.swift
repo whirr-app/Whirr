@@ -33,6 +33,7 @@ final class ICloudSettingsSync {
     UserDefaultsDownloadPreferences.deleteWhenFinishedKey,
     UserDefaultsDownloadPreferences.queueAutoDownloadPolicyKey,
     UserDefaultsDownloadPreferences.savedShelfAutoDownloadPolicyKey,
+    UserDefaultsDownloadPreferences.seriesAutoDownloadPolicyKey,
     UserDefaultsDownloadPreferences.storageCeilingBytesKey,
     // Retired: automatic artwork top-up is always on and has no setting. Both keys stay in the
     // sync list so old synced values are harmless and no migration is needed.
@@ -52,6 +53,10 @@ final class ICloudSettingsSync {
     SkipIntervalConfiguration.backwardStorageKey,
     SkipIntervalConfiguration.forwardStorageKey,
     sleepTimerPresetsKey,
+    // Write-once answers to the Home tip card; `firstSeenKey` stays on the device.
+    UserDefaultsTipPromptPreference.firstAnsweredKey,
+    UserDefaultsTipPromptPreference.secondAnsweredKey,
+    UserDefaultsTipPromptPreference.finishedKey,
   ]
 
   private static let syncedKeySet = Set(syncedKeys)

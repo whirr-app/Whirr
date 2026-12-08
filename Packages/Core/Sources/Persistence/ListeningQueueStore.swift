@@ -115,6 +115,12 @@ public struct ListeningQueueStore: ListeningQueueReading, ListeningQueuePrefixRe
     }) ?? nil
   }
 
+  public func peekLiveRows(limit: Int) async -> [ListeningQueueItem] {
+    (try? await database.readAsync { db in
+      Array(try Self.fetchItems(db, accountId: accountId).lazy.filter { !$0.isTombstone }.prefix(limit))
+    }) ?? []
+  }
+
   /// The title's whole-book (or episode) row, and the started chapter row when `rowID` names
   /// one, in one transaction. Another chapter row of the book stays.
   public func acknowledgeStarted(identity: ListeningIdentity, rowID: Int64?) async throws {

@@ -222,7 +222,7 @@ import Testing
     }
     #expect(try blocked.endpointDAO.fetchAll(accountId: blocked.accountID).count == 1)
 
-    let target = try #require(URL(string: "https://elsewhere.example.test/status"))
+    let target = try #require(URL(string: "https://candidate.example.test:8443/status"))
     let redirectTransport = ScriptedAccountTransport()
     await redirectTransport.stub(path: "/status", error: RefusedRedirectError(target: target))
     let redirected = try makeFixture(transport: redirectTransport)
@@ -230,6 +230,29 @@ import Testing
       try await redirected.service.add(url: candidateURL, customHeaders: [:])
     }
     #expect(try redirected.endpointDAO.fetchAll(accountId: redirected.accountID).count == 1)
+  }
+
+  /// Settings › Add address shares setup's `/status` classification, so a gateway, a
+  /// wrong path and a proxy whose upstream is down read the same in both places.
+  @Test("a gateway redirect, a 404 and a proxy 5xx on status are named in Settings too")
+  func proxyMistakesAreNamed() async throws {
+    let gateway = try #require(URL(string: "https://login.gateway.example.test/auth"))
+    let cases: [(Error?, HTTPResponse?, AccountLifecycleError)] = [
+      (RefusedRedirectError(target: gateway), nil, .redirectedToSignIn(target: gateway)),
+      (nil, HTTPResponse(statusCode: 404, headers: [:], body: Data()), .notFoundAtPath),
+      (nil, HTTPResponse(statusCode: 502, headers: [:], body: Data()), .upstreamUnavailable),
+      (URLError(.secureConnectionFailed), nil, .httpsNotSupported),
+    ]
+    for (error, response, expected) in cases {
+      let transport = ScriptedAccountTransport()
+      if let error { await transport.stub(path: "/status", error: error) }
+      if let response { await transport.stub(path: "/status", response: response) }
+      let fixture = try makeFixture(transport: transport)
+      await #expect(throws: expected) {
+        try await fixture.service.add(url: candidateURL, customHeaders: [:])
+      }
+      #expect(try fixture.endpointDAO.fetchAll(accountId: fixture.accountID).count == 1)
+    }
   }
 
   @Test("remove maps endpoint guards and clears only a successful endpoint")

@@ -76,6 +76,11 @@ public enum MediaActionCopy {
   /// "Delete" would overstate what happens.
   public static let removeDownload = MediaActionLabel(title: "Remove Download", systemImage: "trash")
   public static let removeDownloads = MediaActionLabel(title: "Remove Downloads", systemImage: "trash")
+  /// A title with audio and an ebook, one format local: its menu sits beside the missing format's
+  /// "Download …" entry, so the removal names the format it takes away.
+  public static let removeAudiobookDownload = MediaActionLabel(
+    title: "Remove Audiobook", systemImage: "trash")
+  public static let removeEbookDownload = MediaActionLabel(title: "Remove eBook", systemImage: "trash")
   /// The inert row shown while a removal is in flight.
   public static let removingDownload = MediaActionLabel(
     title: "Removing Download…", systemImage: "trash")
@@ -93,6 +98,12 @@ public enum MediaActionCopy {
     title: "Mark as Finished", systemImage: "checkmark.circle")
   public static let resetProgress = MediaActionLabel(
     title: "Reset Progress", systemImage: "arrow.counterclockwise")
+  /// A title with audio and an ebook resets each medium on its own. Both sit in the Progress
+  /// submenu, which supplies the noun the full form would spend the line budget on.
+  public static let resetListeningProgress = MediaActionLabel(
+    title: "Reset Listening", systemImage: "arrow.counterclockwise")
+  public static let resetReadingProgress = MediaActionLabel(
+    title: "Reset Reading", systemImage: "arrow.counterclockwise")
   public static let removeFromContinueListening = MediaActionLabel(
     title: ContinueListeningCopy.action, systemImage: "eye.slash")
   /// The submenu that holds the progress entries when two or more apply (`MediaItemMenuLayout`).
@@ -112,8 +123,10 @@ public enum MediaActionCopy {
     play, pause, playNow, playNext, addToUpNext,
     saveForLater, removeFromSaved, removeSelectionFromSaved,
     viewDetails, viewEpisodes, moreFrom, transcript, listeningHistory, addBookmark,
-    download, removeDownload, removeDownloads, removingDownload, sendToWatch, removeFromWatch,
-    markAsFinished, resetProgress, removeFromContinueListening, progress,
+    download, removeDownload, removeDownloads, removeAudiobookDownload, removeEbookDownload,
+    removingDownload, sendToWatch, removeFromWatch,
+    markAsFinished, resetProgress, resetListeningProgress, resetReadingProgress,
+    removeFromContinueListening, progress,
     saveToServer, removeFromServer,
   ]
 }

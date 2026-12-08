@@ -1,8 +1,18 @@
 /// One stretch of the loaded item to stop at the end of, in global item time: a chapter queued in
-/// Up Next. PlayerCore knows nothing of the queue; AppModel sends the stretch after each load.
+/// Up Next, or the chapter playing while a chapter of the book waits first in Up Next. PlayerCore
+/// knows nothing of the queue; AppModel sends the stretch, or asks for the chapter stop, after
+/// each load.
 struct PlayerSegment: Sendable, Equatable {
+  enum Origin: Sendable, Equatable {
+    /// `.setSegment`: the queue row's chapter, which a chapter stop never replaces.
+    case queueRow
+    /// `.setChapterStop(true)`: derived from the playhead, and moved or dropped with it.
+    case playingChapter
+  }
+
   let start: Double
   let end: Double
+  var origin: Origin = .queueRow
 }
 
 extension PlayerReducer {
@@ -25,9 +35,35 @@ extension PlayerReducer {
     segment = nil
     guard let item = state.item, isLegalForPlayheadMovement else { return }
     guard start.isFinite, end.isFinite, start >= 0, end > start else { return }
-    let itemEnd = min(item.timeline.totalDuration, item.chapters.chapters.last?.end ?? .infinity)
-    guard end < itemEnd - Self.itemEndBoundaryTolerance else { return }
+    guard Self.endsBeforeItemEnd(end, in: item) else { return }
     segment = PlayerSegment(start: start, end: end)
+  }
+
+  private static func endsBeforeItemEnd(_ end: Double, in item: PlayerItem) -> Bool {
+    let itemEnd = min(item.timeline.totalDuration, item.chapters.chapters.last?.end ?? .infinity)
+    return end < itemEnd - itemEndBoundaryTolerance
+  }
+
+  // MARK: - The playing chapter's stop
+
+  /// Keeps a chapter stop on the chapter the playhead is in, after every step and before the
+  /// engine boundary is chosen, so a seek, chapter jump or skip back moves it and the reach,
+  /// track-boundary and engine-boundary rules serve it as they serve a queue row's. A queue row's
+  /// segment is left alone; turning the stop off drops only a derived one.
+  mutating func refreshPlayingChapterStop() {
+    if segment?.origin == .queueRow { return }
+    segment = stopsAtPlayingChapterEnd ? playingChapterSegment : nil
+  }
+
+  /// Nil for an episode, a gap between chapters, the last chapter (its end is the item's)
+  /// and a position already at the chapter's end, so a stop just reached is not armed again for a
+  /// landing that reads as the chapter before.
+  private var playingChapterSegment: PlayerSegment? {
+    guard let item = state.item, isLegalForPlayheadMovement, let chapter = state.chapterWindow,
+      chapter.end > chapter.start, Self.endsBeforeItemEnd(chapter.end, in: item),
+      state.globalPosition < chapter.end - Self.segmentEndEpsilon
+    else { return nil }
+    return PlayerSegment(start: chapter.start, end: chapter.end, origin: .playingChapter)
   }
 
   /// The segment a load keeps: the same item loaded again at a position inside it. A stream

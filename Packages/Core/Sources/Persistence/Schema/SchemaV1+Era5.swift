@@ -147,5 +147,33 @@ extension SchemaV1 {
     migrator.registerMigration("v107") { db in
       try MultiChapterQueueMigration.migrate(db)
     }
+    // Which automatic requester created each download row, for the Downloads screen's tag.
+    migrator.registerMigration("v108") { db in
+      try DownloadRequestSourceMigration.migrate(db)
+    }
+    // Sleep rewind's clock-time listening trace, recorded only while the setting is on.
+    migrator.registerMigration("v109") { db in
+      try ListeningTraceMigration.migrate(db)
+    }
+    // Seconds heard per device day per followed show, keyed by feed fingerprint; device-owned.
+    migrator.registerMigration("v110") { db in
+      try NativeListeningLedgerMigration.migrate(db)
+    }
+    // Which format this device last used for a book: the pick-up offer's recency.
+    migrator.registerMigration("v111") { db in
+      try FormatRecencyMigration.migrate(db)
+    }
+    // The first block on screen with each saved reading position: the listen offer's target.
+    migrator.registerMigration("v112") { db in
+      try ReadingAnchorMigration.migrate(db)
+    }
+    // When a queued progress write was reached, and a session's last activity (PSW.1).
+    migrator.registerMigration("v113") { db in
+      try ProgressStaleWriteMigration.migrate(db)
+    }
+    // The successors the next-in-series download has requested, so each is requested once.
+    migrator.registerMigration("v114") { db in
+      try SeriesSuccessorDownloadClaimMigration.migrate(db)
+    }
   }
 }

@@ -15,6 +15,7 @@ struct HomeSavedShelfCard: View {
   let context: HomeShelfCardContext
   let layout: HomeViewPresentation.ShelfLayout
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   @ViewBuilder
   var body: some View {
@@ -77,6 +78,8 @@ struct HomeSavedShelfCard: View {
       progressSeconds: progressSeconds,
       surfaceMixesSources: surfaceMixesSources)
     let itemID = entry.identity.itemID
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      itemID: itemID, episodeID: entry.identity.episodeID, category: entry.itemSummary?.category)
     HomeCardView(
       title: presentation.title,
       subtitle: presentation.subtitle,
@@ -100,7 +103,8 @@ struct HomeSavedShelfCard: View {
           client: context.coverClient,
           source: entry.episode?.providerArtworkSource ?? entry.itemSummary?.providerArtworkSource,
           revision: entry.artworkRevision,
-          layout: layout
+          layout: layout,
+          isDimmed: isUnplayableOffline
         )
         .bookZoomTransitionSource(
           entry.itemSummary.flatMap {
@@ -116,6 +120,7 @@ struct HomeSavedShelfCard: View {
         }
       }
     )
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .frame(width: layout.cardWidth)
     #if PERF_INVESTIGATION
       .modifier(MicrostutterCardLayoutAblation())
@@ -137,7 +142,7 @@ struct HomeSavedShelfCard: View {
     presentation: HomeViewPresentation.Card
   ) -> some View {
     let menuCard = Group {
-      if entry.isUnavailable == false, presentation.usesItemContextMenu {
+      if entry.isUnavailable == false {
         if let episode = entry.episode {
           homePodcastEpisodeContextMenu(card, episode: episode, context: context)
         } else if let summary = entry.itemSummary {

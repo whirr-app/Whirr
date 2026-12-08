@@ -20,7 +20,8 @@ public enum ListeningStatsCopy {
 
   public static let lastThirtyDaysTitle = "Last 30 Days"
   public static let weekdaysTitle = "By Weekday"
-  /// The weekday totals are the server's all-time figures, unlike the 30-day chart above them.
+  /// The weekday totals cover all the listening recorded (the server's all-time figures and every
+  /// day of native listening on this device), unlike the 30-day chart above them.
   public static let weekdaysPeriod = "All time"
   public static let topTitlesTitle = "Most Listened"
   public static let untitledItem = "Untitled"
@@ -45,10 +46,10 @@ public enum ListeningStatsCopy {
 
   /// The server dates each session by its start, in the server's time zone.
   public static let dayBoundaryFootnote =
-    "Figures come from your Audiobookshelf server. Each session counts toward the day it started."
-  /// Shown only while native podcast subscriptions are on.
-  public static let nativePodcastsFootnote =
-    "Podcasts you follow in Whirr rather than in Audiobookshelf are not included."
+    "Audiobookshelf figures come from your server and count each session toward the day it started."
+  /// Shown only while the figures include native listening.
+  public static let nativeListeningFootnote =
+    "Podcasts you follow in Whirr are counted on this device only."
 
   public static func streak(days: Int) -> String {
     switch days {

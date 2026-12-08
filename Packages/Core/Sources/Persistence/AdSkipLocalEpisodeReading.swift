@@ -35,7 +35,7 @@ public struct AdSkipLocalEpisode: Sendable, Equatable {
 /// Reads the set of fully downloaded, single-file podcast episodes, applying the same presence
 /// rule as `DownloadStore.episodePresence` and `RSSDownloadStore.episodePresence`.
 public struct AdSkipLocalEpisodeReader: Sendable {
-  private let database: AppDatabase
+  let database: AppDatabase
   /// The downloads root this reader resolves rows against.
   public let downloadsRootURL: URL
 

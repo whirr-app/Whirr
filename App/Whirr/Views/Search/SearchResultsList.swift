@@ -46,7 +46,9 @@ struct SearchResultsList: View {
   static var chromeContentPadding: CGFloat { 0 }
 
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
+  @Environment(\.offlineAvailability) private var offlineAvailability
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @State private var artworkPrefetcher = DirectionalArtworkPrefetcher()
   @State private var availableWidth: CGFloat = 0
@@ -77,7 +79,10 @@ struct SearchResultsList: View {
       }
       List {
         ForEach(orderedSections) { section in
+          // The title is the section's first row, not its header: a plain list pins headers, and
+          // a pinned title has no background to hide the cards scrolling under it.
           Section {
+            sectionTitleRow(for: section.kind)
             ForEach(section.rows) { row in
               rowView(
                 row, coverIDs: coverIDs, coverIndexByRowID: coverIndexByRowID,
@@ -86,12 +91,6 @@ struct SearchResultsList: View {
             if SearchViewPresentation.showsLoadMore(for: section) {
               loadMoreRow(for: section.kind)
             }
-          } header: {
-            BrowseSectionHeaderView(title: SearchCopy.sectionTitle(for: section.kind))
-              .padding(.horizontal, pageInset)
-              .padding(.top, WhirrSpacing.medium)
-              .padding(.bottom, WhirrSpacing.xSmall)
-              .textCase(nil)
           }
         }
       }
@@ -130,12 +129,13 @@ struct SearchResultsList: View {
     _ row: SearchResultRow, coverIDs: [String], coverIndexByRowID: [String: Int],
     coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?
   ) -> some View {
-    let subtitleText =
-      row.kind == .episode
-      ? SearchViewPresentation.episodeShowName(for: row, showTitles: showTitles)
-      : SearchViewPresentation.itemSubtitle(for: row)
+    let lines = SearchViewPresentation.cardLines(for: row, showTitles: showTitles)
+    let spokenText = SearchViewPresentation.displayAccessibilityLabel(
+      for: row, showTitles: showTitles)
     let coverID = SearchViewPresentation.coverItemID(for: row)
     let menu = SearchViewPresentation.contextMenu(for: row)
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      SearchViewPresentation.offlineTitle(for: row))
     let bookSource: BookZoomTransitionSource? =
       if row.kind == .book, let summary = SearchViewPresentation.itemSummary(for: row) {
         bookZoomTransition?.source(item: summary, occurrence: "search/\(row.id)")
@@ -146,29 +146,20 @@ struct SearchResultsList: View {
     return Button {
       selectItem(row)
     } label: {
-      ItemListRow(
-        title: row.title, author: subtitleText
-      ) {
-        ZStack(alignment: .topTrailing) {
-          if let coverID {
-            CoverImageView(
-              itemID: coverID, title: row.title, displaySize: WhirrMetric.minimumTouchTarget,
-              client: coverClient, source: nil, revision: row.artworkRevision
-            )
-            .bookZoomTransitionSource(bookSource)
-          }
-          if let badge = SearchViewPresentation.mediaBadge(for: row) {
-            MediaKindBadgeView(kind: badge.kind, label: badge.label)
-              .padding(WhirrSpacing.xxSmall)
-          } else {
-            Image(systemName: SearchViewPresentation.symbolName(for: row))
-              .font(WhirrTypeToken.caption.font)
-              .padding(WhirrSpacing.xxSmall)
-              .badgeBackground(in: Circle())
-              .padding(WhirrSpacing.xxSmall)
-          }
+      SearchResultCard(lines: lines) {
+        // Library's cover: fitted so a portrait ebook keeps its shape, with the kind as an
+        // artwork mark on the cover rather than a glyph over it. The row's label speaks the kind.
+        if let coverID {
+          CoverImageView(
+            itemID: coverID, title: lines.title, displaySize: SearchViewPresentation.cardCoverSize,
+            client: coverClient, source: nil, presentation: .fitTransparent,
+            artworkMarks: SearchViewPresentation.artworkMarks(for: row),
+            isDimmed: isUnplayableOffline,
+            revision: row.artworkRevision
+          )
+          .bookZoomTransitionSource(bookSource)
         }
-      } progress: {
+      } accessory: {
         // Item-level rows only. Episode-scoped rows are excluded, matching
         // `DefaultSearchReading`'s downloadedOnly predicate.
         if row.kind == .episode {
@@ -212,13 +203,23 @@ struct SearchResultsList: View {
     .listRowSeparator(.hidden)
     // VoiceOver reads the title and match reason/author as one utterance, not two separate rows.
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(Text("\(row.title), \(subtitleText)"))
+    .accessibilityLabel(Text(spokenText))
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .onAppear {
       guard coverID != nil, let index = coverIndexByRowID[row.id] else { return }
       artworkPrefetcher.observe(
-        visibleIndex: index, orderedIDs: coverIDs, displaySize: WhirrMetric.minimumTouchTarget,
+        visibleIndex: index, orderedIDs: coverIDs, displaySize: SearchViewPresentation.cardCoverSize,
         displayScale: displayScale, client: coverClient, revisionsByID: coverRevisionsByID)
     }
+  }
+
+  private func sectionTitleRow(for kind: SearchResultKind) -> some View {
+    BrowseSectionHeaderView(title: SearchCopy.sectionTitle(for: kind))
+      .padding(.top, WhirrSpacing.medium)
+      .padding(.bottom, WhirrSpacing.xSmall)
+      .listRowInsets(EdgeInsets(top: 0, leading: pageInset, bottom: 0, trailing: pageInset))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
   }
 
   private func entityRow(_ row: SearchResultRow) -> some View {
@@ -226,12 +227,12 @@ struct SearchResultsList: View {
       guard let route = SearchViewPresentation.route(for: row) else { return }
       onSelectRoute(route)
     } label: {
-      ItemListRow(title: row.title, author: SearchViewPresentation.entitySubtitle(for: row)) {
+      SearchResultCard(lines: SearchViewPresentation.cardLines(for: row, showTitles: showTitles)) {
         Image(systemName: SearchViewPresentation.symbolName(for: row))
           .font(WhirrTypeToken.title.font)
-          .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
+          .frame(width: SearchViewPresentation.cardCoverSize, height: SearchViewPresentation.cardCoverSize)
           .badgeBackground(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-      } progress: {
+      } accessory: {
         EmptyView()
       }
       .padding(Self.cardContentPadding)
@@ -244,7 +245,7 @@ struct SearchResultsList: View {
     .listRowSeparator(.hidden)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(
-      Text("\(row.title), \(SearchViewPresentation.entitySubtitle(for: row))"))
+      Text(SearchViewPresentation.displayAccessibilityLabel(for: row, showTitles: showTitles)))
   }
 
   private func selectItem(_ row: SearchResultRow) {
@@ -266,18 +267,21 @@ struct SearchResultsList: View {
     Button {
       Task { await onLoadMore(kind) }
     } label: {
-      HStack {
-        Spacer()
-        if isLoading {
+      // The title keeps its place under the spinner, so the row never changes size and the
+      // swap is a fade rather than a reflow.
+      Text(SearchCopy.loadMoreButtonTitle)
+        .font(WhirrTypeToken.subheadline.font)
+        .opacity(isLoading ? 0 : 1)
+        .accessibilityHidden(isLoading)
+        .overlay {
           ProgressView()
-        } else {
-          Text(SearchCopy.loadMoreButtonTitle)
-            .font(WhirrTypeToken.subheadline.font)
+            .opacity(isLoading ? 1 : 0)
+            .accessibilityHidden(isLoading == false)
+            .accessibilityLabel(SearchViewPresentation.loadingMoreLabel)
         }
-        Spacer()
-      }
-      .frame(minHeight: WhirrMetric.minimumTouchTarget)
-      .contentShape(.rect)
+        .animation(StateMotion.crossfade(reduceMotion: reduceMotion), value: isLoading)
+        .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
+        .contentShape(.rect)
     }
     .buttonStyle(.plain)
     .foregroundStyle(.secondary)

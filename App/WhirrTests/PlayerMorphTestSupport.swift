@@ -30,7 +30,7 @@ enum PlayerMorphFixture {
       revision: ArtworkRevision(revision))
   }
 
-  nonisolated static let barKey = key(variant: .libraryThumbnail(displaySize: 44, displayScale: 3))
+  nonisolated static let barKey = key(variant: .libraryThumbnail(displaySize: 56, displayScale: 3))
   nonisolated static let pageKey = key(variant: .highFidelity(displaySize: 380, displayScale: 3))
 
   static func snapshot(

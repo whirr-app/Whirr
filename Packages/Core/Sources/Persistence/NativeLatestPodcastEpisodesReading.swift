@@ -49,6 +49,7 @@ public struct RSSLatestPodcastEpisodesReading: NativeLatestPodcastEpisodesReadin
               feed.author AS showAuthor,
               feed.feedURL AS feedURL,
               feed.artworkURL AS artworkURL,
+              episode.artworkURL AS episodeArtworkURL,
               episode.identityKey AS episodeID,
               episode.title AS episodeTitle,
               episode.publishedAt AS publishedAt,
@@ -90,7 +91,8 @@ public struct RSSLatestPodcastEpisodesReading: NativeLatestPodcastEpisodesReadin
               (row["progressCurrentTime"] as Double?) ?? 0),
             isFinished: (row["progressIsFinished"] as Bool?) ?? false,
             artworkURL: (row["artworkURL"] as String?).flatMap(URL.init(string:)),
-            artworkFeedURL: (row["feedURL"] as String?).flatMap(URL.init(string:)))
+            artworkFeedURL: (row["feedURL"] as String?).flatMap(URL.init(string:)),
+            episodeArtworkURL: (row["episodeArtworkURL"] as String?).flatMap(URL.init(string:)))
         }
       }.removeDuplicates())
   }

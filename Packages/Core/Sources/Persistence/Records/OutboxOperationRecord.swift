@@ -63,6 +63,11 @@ public struct OutboxOperationRecord: Codable, Equatable, Sendable, FetchableReco
   // `time` is the exact double the server matches on; see `AudioBookmarkMigration`.
   public var payloadBookmarkTime: Double?
   public var payloadBookmarkTitle: String?
+  /// v113: the device time this row's position was reached. Progress-kind rows and
+  /// `sessionTailUpload` set it. `nil` on rows queued before the column existed.
+  public var reachedAt: Date?
+  /// v113: a `sessionTailUpload` operation's persisted send phase (`SessionTailPhase`).
+  public var payloadTailPhase: String?
 
   public init(
     id: Int64? = nil,
@@ -90,7 +95,9 @@ public struct OutboxOperationRecord: Codable, Equatable, Sendable, FetchableReco
     payloadResetPhase: String? = nil,
     payloadRestoreProgress: Double? = nil,
     payloadBookmarkTime: Double? = nil,
-    payloadBookmarkTitle: String? = nil
+    payloadBookmarkTitle: String? = nil,
+    reachedAt: Date? = nil,
+    payloadTailPhase: String? = nil
   ) {
     self.id = id
     self.accountId = accountId
@@ -118,6 +125,8 @@ public struct OutboxOperationRecord: Codable, Equatable, Sendable, FetchableReco
     self.payloadRestoreProgress = payloadRestoreProgress
     self.payloadBookmarkTime = payloadBookmarkTime
     self.payloadBookmarkTitle = payloadBookmarkTitle
+    self.reachedAt = reachedAt
+    self.payloadTailPhase = payloadTailPhase
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

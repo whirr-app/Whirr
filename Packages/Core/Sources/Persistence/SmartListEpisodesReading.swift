@@ -29,40 +29,50 @@ public struct SmartListEpisodesReading: Sendable {
 
   // MARK: - Observation
 
-  /// The list's first `limit` rows (at most 1,000), re-emitted whenever they change.
+  /// The list's first `limit` rows (at most 1,000), re-emitted whenever they change. A `query`
+  /// narrows them, and `matchCount`, to episodes whose title or show title holds every one of its
+  /// canonical fragments (the Library's in-list vocabulary); it reaches past the loaded rows.
   public func observeEpisodes(
-    listID: Int64, limit: Int = SmartListEpisodesReading.defaultLimit
+    listID: Int64, limit: Int = SmartListEpisodesReading.defaultLimit, query: String = ""
   ) -> AsyncStream<SmartListSnapshot> {
     let limit = min(max(limit, 1), Self.maximumLimit)
+    let fragments = SearchLikePattern.fragments(query)
     let nativeEnabled = nativeEnabled
     let now = now
     return ObservationBridge.stream(
       in: database.dbWriter,
       observation: ValueObservation.tracking { db -> SmartListSnapshot in
-        try Self.snapshot(db, listID: listID, limit: limit, nativeEnabled: nativeEnabled, now: now())
+        try Self.snapshot(
+          db, listID: listID, limit: limit, searchFragments: fragments,
+          nativeEnabled: nativeEnabled, now: now())
       }.removeDuplicates())
   }
 
   /// The same read `observeEpisodes` performs, once. Observation retries a failing query forever
   /// without emitting, so this is where a SQL error surfaces as a thrown error.
   public func fetchSnapshot(
-    listID: Int64, limit: Int = SmartListEpisodesReading.defaultLimit
+    listID: Int64, limit: Int = SmartListEpisodesReading.defaultLimit, query: String = ""
   ) async throws -> SmartListSnapshot {
     let limit = min(max(limit, 1), Self.maximumLimit)
+    let fragments = SearchLikePattern.fragments(query)
     let nativeEnabled = nativeEnabled
     let now = now()
     return try await database.dbWriter.read { db in
-      try Self.snapshot(db, listID: listID, limit: limit, nativeEnabled: nativeEnabled, now: now)
+      try Self.snapshot(
+        db, listID: listID, limit: limit, searchFragments: fragments,
+        nativeEnabled: nativeEnabled, now: now)
     }
   }
 
   private static func snapshot(
-    _ db: Database, listID: Int64, limit: Int, nativeEnabled: Bool, now: Date
+    _ db: Database, listID: Int64, limit: Int, searchFragments: [String], nativeEnabled: Bool,
+    now: Date
   ) throws -> SmartListSnapshot {
     guard
-      let query = try Self.query(
+      var query = try Self.query(
         db, listID: listID, nativeEnabled: nativeEnabled, now: now, unfinishedOnly: false)
     else { return .empty }
+    query.searchFragments = searchFragments
     let statement = query.listStatement(limit: limit + 1, withCount: true)
     let rows = try Row.fetchAll(db, sql: statement.sql, arguments: statement.arguments)
     let order = query.rules.sortOrder

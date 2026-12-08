@@ -17,7 +17,8 @@ public final class SetupFlowModel {
     case choosingLibraries(libraries: [SelectableLibrary], selectedIDs: Set<String>)
     case savingLibrarySelection
     case authenticated
-    case serverValidationFailed(url: URL, customHeaders: [String: String], message: RecoveryMessage)
+    /// `url` is nil when the typed text was not an address at all, so nothing was sent.
+    case serverValidationFailed(url: URL?, customHeaders: [String: String], message: RecoveryMessage)
     case loginFailed(server: ValidatedServer, message: RecoveryMessage)
     case libraryDiscoveryFailed(message: RecoveryMessage)
   }
@@ -78,6 +79,18 @@ public final class SetupFlowModel {
       state = .serverValidationFailed(
         url: url, customHeaders: customHeaders, message: SetupFlowCopy.genericRecoveryMessage)
     }
+  }
+
+  /// (idle | serverValidationFailed) → serverValidationFailed, for text `ServerAddressInput` could
+  /// not read. Continue then says what is wrong instead of doing nothing.
+  public func rejectServerAddress(customHeaders: [String: String] = [:]) {
+    switch state {
+    case .idle, .serverValidationFailed: break
+    default: return
+    }
+    state = .serverValidationFailed(
+      url: nil, customHeaders: customHeaders,
+      message: SetupFlowCopy.recoveryMessage(for: .malformedURL))
   }
 
   /// needsCredentials → loggingIn → (authenticated | loginFailed). A no-op from any other
@@ -237,6 +250,7 @@ public final class SetupFlowModel {
     switch state {
     case .serverValidationFailed(let url, let customHeaders, _):
       state = .idle
+      guard let url else { return }
       await submitServerURL(url, customHeaders: customHeaders)
     case .loginFailed(let server, _):
       state = .needsCredentials(server: server)
@@ -335,7 +349,7 @@ extension SetupFlowModel.State {
   public var copyText: String {
     switch self {
     case .idle:
-      return "Enter your Audiobookshelf server address to get started."
+      return "Enter the address you use to open Audiobookshelf in a browser."
     case .validatingServer:
       return "Checking server…"
     case .needsCredentials:
@@ -350,8 +364,9 @@ extension SetupFlowModel.State {
       return "Saving your library choices…"
     case .authenticated:
       return "You're signed in."
-    case .serverValidationFailed(_, _, let message):
-      return message.text
+    case .serverValidationFailed(let url, _, let message):
+      guard let url else { return message.text }
+      return SetupFlowCopy.serverValidationFailureText(for: url, message: message)
     case .loginFailed(_, let message):
       return message.text
     case .libraryDiscoveryFailed(let message):

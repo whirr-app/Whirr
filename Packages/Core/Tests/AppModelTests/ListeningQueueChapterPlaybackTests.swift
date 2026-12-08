@@ -307,7 +307,70 @@ struct ListeningQueueChapterPlaybackTests {
     #expect(await queue.rowIDs == [2])
   }
 
+  // MARK: - A chapter of the playing book first in Up Next
+
+  @MainActor
+  @Test("a chapter of the book playing whole, first in Up Next, stops the playing chapter")
+  func chapterOfThePlayingBookFirstAsksForTheChapterStop() async throws {
+    let (model, player, sync, reading) = Self.makeModelReadingTheQueue()
+    let book = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-1")))
+    await model.start(itemID: "book-1")
+    #expect(Self.chapterStops(player.intents).isEmpty, "a load of another title turns it off")
+
+    reading.push([Self.row(1, book, chapter: Self.chapterThree)])
+    await waitUntil("the stop is asked for") { Self.chapterStops(player.intents) == [true] }
+
+    reading.push([])
+    await waitUntil("the stop is withdrawn") { Self.chapterStops(player.intents) == [true, false] }
+  }
+
+  @MainActor
+  @Test("any other first row leaves the book playing on")
+  func anotherFirstRowAsksForNoChapterStop() async throws {
+    let (model, player, sync, reading) = Self.makeModelReadingTheQueue()
+    let otherBook = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-1")))
+    await model.start(itemID: "book-1")
+
+    reading.push([Self.row(1, otherBook, chapter: Self.chapterThree)])
+    await waitUntil("the first row is read") { model.upNextFront != nil }
+    reading.push([Self.row(1, otherBook)])
+    await waitUntil("the second first row is read") { model.upNextFront?.chapter == nil }
+
+    #expect(Self.chapterStops(player.intents).allSatisfy { $0 == false })
+  }
+
+  @MainActor
+  @Test("a book started while a chapter of it is first asks for the stop before it plays")
+  func startingTheBookAsksForTheStopBeforePlay() async throws {
+    let (model, player, sync, reading) = Self.makeModelReadingTheQueue()
+    let book = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    reading.push([Self.row(1, book, chapter: Self.chapterThree)])
+    await waitUntil("the first row is read") { model.upNextFront != nil }
+
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-1")))
+    await model.start(itemID: "book-1")
+
+    #expect(player.intents.suffix(2) == [.setChapterStop(true), .play])
+  }
+
   // MARK: - Fixtures
+
+  @MainActor
+  private static func makeModelReadingTheQueue() -> (
+    PlaybackModel, FakePlaybackControlling, FakePlaybackSyncing, RootListeningQueueReading
+  ) {
+    let reading = RootListeningQueueReading()
+    let playback = PlaybackModelHarness(listeningQueue: RecordingListeningQueue(), queueReading: reading)
+    return (playback.model, playback.player, playback.sync, reading)
+  }
+
+  private static func chapterStops(_ intents: [PlayerIntent]) -> [Bool] {
+    intents.compactMap {
+      if case .setChapterStop(let isOn) = $0 { isOn } else { nil }
+    }
+  }
 
   @MainActor
   private static func makeModel() -> (

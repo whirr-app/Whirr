@@ -244,7 +244,7 @@ public actor AccountEndpointService {
       } catch APIError.decoding {
         throw AccountLifecycleError.notAudiobookshelfServer
       } catch {
-        throw AccountLifecycleService.classifyStatusFailure(error)
+        throw AccountLifecycleService.classifyStatusFailure(error, requestedURL: config.baseURL)
       }
 
       guard status.app?.caseInsensitiveCompare("audiobookshelf") == .orderedSame else {
@@ -385,15 +385,8 @@ public actor AccountEndpointService {
 
   private func classifyCandidateFailure(_ error: Error) -> Error {
     if let lifecycleError = error as? AccountLifecycleError { return lifecycleError }
-    if let urlError = error as? URLError {
-      switch urlError.code {
-      case .serverCertificateUntrusted, .serverCertificateHasBadDate,
-        .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot,
-        .clientCertificateRejected, .clientCertificateRequired:
-        return AccountLifecycleError.tlsUntrusted
-      default:
-        return AccountLifecycleError.unreachable
-      }
+    if let urlError = error as? URLError, AccountLifecycleService.isTLSFailure(urlError) {
+      return AccountLifecycleError.tlsUntrusted
     }
     return AccountLifecycleError.unreachable
   }

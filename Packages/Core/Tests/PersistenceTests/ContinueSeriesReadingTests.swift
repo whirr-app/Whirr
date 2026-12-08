@@ -145,9 +145,16 @@ import Testing
     }
     _ = try Self.insertBook(
       itemDAO, accountId: accountId, libraryId: libraryId, serverItemId: "s-3",
-      seriesName: "S #3")
+      seriesName: "S #3", title: "Third Book")
+    _ = try Self.insertBook(
+      itemDAO, accountId: accountId, libraryId: libraryId, serverItemId: "s-9",
+      seriesName: "S #9")
 
-    #expect(try await Self.ids(from: reading, limit: 10) == ["s-3"])
+    var iterator = reading.observeContinueSeries(category: nil, limit: 10).makeAsyncIterator()
+    let result = try #require(await iterator.next())
+    #expect(result.map(\.serverItemId) == ["s-3"])
+    #expect(result.first?.title == "Third Book")
+    #expect(result.first?.seriesName == "S #3")
   }
 
   @Test("non-numeric sequence orders like CAST AS FLOAT and therefore sorts before #4")

@@ -1,3 +1,4 @@
+import AppModel
 import Foundation
 import Observation
 
@@ -15,6 +16,20 @@ enum SetupServerScheme: String, CaseIterable, Identifiable {
   var id: Self { self }
   var displayName: String { "\(rawValue)://" }
   var securitySymbol: String { self == .https ? "lock.fill" : "network" }
+
+  init(_ scheme: ServerAddressScheme) {
+    switch scheme {
+    case .http: self = .http
+    case .https: self = .https
+    }
+  }
+
+  var addressScheme: ServerAddressScheme {
+    switch self {
+    case .http: .http
+    case .https: .https
+    }
+  }
 }
 
 enum SetupCredentialMode: String, CaseIterable, Identifiable {

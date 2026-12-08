@@ -13,6 +13,13 @@ struct PodcastEpisodeCardRowTests {
     #expect(row.metadataText == "12 July 2026 · 42 minutes")
   }
 
+  @Test("an episode number trails the time, after the duration")
+  func episodeNumberTrailsTheTime() {
+    #expect(makeRow(episodeNumberText: "Ep 247").metadataText == "12 July 2026 · 42 minutes · Ep 247")
+    #expect(makeRow(dateText: nil, episodeNumberText: "Ep 247").metadataText == "42 minutes · Ep 247")
+    #expect(makeRow(dateText: nil, episodeNumberText: "Ep 247").showTitle == "Decoder Ring")
+  }
+
   @Test("visible text follows the row's reading order")
   func visibleTextFollowsReadingOrder() {
     let row = makeRow()
@@ -213,6 +220,7 @@ struct PodcastEpisodeCardRowTests {
     title: String = "The Mystery of the Missing Hit",
     showTitle: String = "Decoder Ring",
     dateText: String? = "12 July 2026",
+    episodeNumberText: String? = nil,
     wash: CoverWash? = nil,
     isPlaying: Bool = false,
     isSelecting: Bool = false,
@@ -226,6 +234,7 @@ struct PodcastEpisodeCardRowTests {
       showTitle: showTitle,
       dateText: dateText,
       durationText: "42 minutes",
+      episodeNumberText: episodeNumberText,
       accessibilityLabel:
         "The Mystery of the Missing Hit, Decoder Ring, 12 July 2026, 42 minutes",
       coverSize: 72,

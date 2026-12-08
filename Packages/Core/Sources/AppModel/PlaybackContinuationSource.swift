@@ -48,6 +48,11 @@ public protocol PlaybackContinuationSource: Sendable {
   func nextEpisode(
     after run: SmartListRunState, excluding: ListeningIdentity
   ) async throws -> SmartListCandidate?
+  /// Up to `count` of the run's next unfinished episodes in order, so an advance can pass over one
+  /// that can't play right now. The same exclusion and errors as `nextEpisode`.
+  func nextEpisodes(
+    after run: SmartListRunState, excluding: ListeningIdentity, count: Int
+  ) async throws -> [SmartListCandidate]
   func endRun(reason: SmartListRunEndReason) async
   /// Ends the run unless the started identity is the run's stored anchor. Judged against the
   /// anchor row, never the asynchronously written bookmark.
@@ -56,6 +61,15 @@ public protocol PlaybackContinuationSource: Sendable {
   /// episode as its anchor; nil moves the active run's anchor. False when nothing was written.
   @discardableResult
   func recordListStart(itemID: String, episodeID: String, listID: Int64?) async -> Bool
+}
+
+extension PlaybackContinuationSource {
+  /// A source that can only read one candidate offers it.
+  public func nextEpisodes(
+    after run: SmartListRunState, excluding: ListeningIdentity, count: Int
+  ) async throws -> [SmartListCandidate] {
+    try await nextEpisode(after: run, excluding: excluding).map { [$0] } ?? []
+  }
 }
 
 /// Composition without Smart Lists: no run, nothing to end or record.

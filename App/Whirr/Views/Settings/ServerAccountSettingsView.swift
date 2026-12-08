@@ -17,11 +17,13 @@ struct ServerAccountSettingsView: View {
   @State private var isConfirmingLogout = false
   @State private var isShowingLogoutFailure = false
   @State private var isLoggingOut = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Form {
       content
     }
+    .animation(SettingsMotion.contentSwapAnimation(reduceMotion: reduceMotion), value: model.loadState)
     .alert(SettingsCopy.logoutTitle, isPresented: $isConfirmingLogout) {
       Button(SettingsCopy.cancel, role: .cancel) {}
       Button(SettingsCopy.confirmLogout, role: .destructive) {
@@ -85,10 +87,21 @@ struct ServerAccountSettingsView: View {
   private var logoutSection: some View {
     if onLogout != nil {
       Section {
-        Button(SettingsCopy.confirmLogout, role: .destructive) { isConfirmingLogout = true }
-          .disabled(isLoggingOut)
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsLogoutButton)
-          .accessibilityHint("Removes this account and its library data from this device.")
+        Button(role: .destructive) {
+          isConfirmingLogout = true
+        } label: {
+          HStack(spacing: WhirrSpacing.small) {
+            Text(SettingsCopy.confirmLogout)
+            Spacer(minLength: 0)
+            if isLoggingOut {
+              ProgressView()
+                .accessibilityLabel("Logging out")
+            }
+          }
+        }
+        .disabled(isLoggingOut)
+        .accessibilityIdentifier(ScreenAccessibilityID.settingsLogoutButton)
+        .accessibilityHint("Removes this account and its library data from this device.")
       }
     }
   }

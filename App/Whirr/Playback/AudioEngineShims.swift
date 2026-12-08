@@ -14,6 +14,9 @@ protocol AudioQueuePlayerControlling: AnyObject {
   /// `.waitingToPlayAtSpecifiedRate`. The adapter's sole source for `AudioEngineEvent.buffering`
   /// and the `.ready` that follows a rebuffer recovery. Set once, at construction.
   var onBufferingStateChanged: (@MainActor @Sendable (Bool) -> Void)? { get set }
+  /// Fires when iOS resets its media services, after which the player and every item on it are
+  /// dead. Set once, at construction.
+  var onMediaServicesReset: (@MainActor @Sendable () -> Void)? { get set }
 
   /// The queue's remaining items, current item first (matches `AVQueuePlayer.items()`).
   func items() -> [AudioPlayerItemHandle]
@@ -31,6 +34,8 @@ protocol AudioQueuePlayerControlling: AnyObject {
     forTimes times: [CMTime], using block: @escaping @MainActor @Sendable (CMTime) -> Void
   ) -> Any
   func removeTimeObserver(_ observer: Any)
+  /// Swaps the dead player for a fresh, empty one. Observers must already be removed.
+  func replacePlayerAfterMediaServicesReset()
 }
 
 /// The slice of `AVPlayerItem` behavior the adapter needs. The real conformance performs KVO/
@@ -393,11 +398,13 @@ final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
 /// `AVQueuePlayer.items()` only ever returns bare `AVPlayerItem`s.
 @MainActor
 final class RealAudioQueuePlayer: NSObject, AudioQueuePlayerControlling {
-  private let player: AVQueuePlayer
+  private var player: AVQueuePlayer
   private var handlesByItem: [ObjectIdentifier: RealAudioPlayerItemHandle] = [:]
   private var timeControlObservation: NSKeyValueObservation?
+  private var mediaServicesResetObserver: (any NSObjectProtocol)?
 
   var onBufferingStateChanged: (@MainActor @Sendable (Bool) -> Void)?
+  var onMediaServicesReset: (@MainActor @Sendable () -> Void)?
 
   var rate: Float {
     get { player.rate }
@@ -412,12 +419,30 @@ final class RealAudioQueuePlayer: NSObject, AudioQueuePlayerControlling {
   init(player: AVQueuePlayer = AVQueuePlayer()) {
     self.player = player
     super.init()
+    observeTimeControlStatus()
+    mediaServicesResetObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.mediaServicesWereResetNotification, object: AVAudioSession.sharedInstance(),
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.onMediaServicesReset?() }
+    }
+  }
+
+  private func observeTimeControlStatus() {
     timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] observedPlayer, _ in
       let isWaiting = observedPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
       Task { @MainActor [weak self] in
         self?.onBufferingStateChanged?(isWaiting)
       }
     }
+  }
+
+  func replacePlayerAfterMediaServicesReset() {
+    timeControlObservation?.invalidate()
+    player.removeAllItems()
+    handlesByItem.removeAll()
+    player = AVQueuePlayer()
+    observeTimeControlStatus()
   }
 
   func items() -> [AudioPlayerItemHandle] {
@@ -481,5 +506,8 @@ final class RealAudioQueuePlayer: NSObject, AudioQueuePlayerControlling {
 
   deinit {
     timeControlObservation?.invalidate()
+    if let mediaServicesResetObserver {
+      NotificationCenter.default.removeObserver(mediaServicesResetObserver)
+    }
   }
 }

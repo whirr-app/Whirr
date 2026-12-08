@@ -40,6 +40,7 @@ struct UnifiedNowPlayingView: View {
   @Environment(\.isLuminanceReduced) private var isLuminanceReduced
   @State private var showsAudioOptions = false
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Group {
@@ -141,13 +142,20 @@ struct UnifiedNowPlayingView: View {
       Button {
         togglePlayback()
       } label: {
-        Group {
+        ZStack {
           if projection.loading {
             ProgressView()
+              .transition(.opacity)
           } else {
             Image(systemName: projection.playing ? "pause.fill" : "play.fill")
+              .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+              .transition(.opacity)
           }
         }
+        // Scoped to the glyph: the skip buttons and the rest of the page are not in this
+        // transaction. Reduce Motion swaps at once.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: projection.playing)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: projection.loading)
         .font(.title2).frame(width: 52, height: 52)
         .glassEffect(.regular.interactive(), in: .circle)
       }

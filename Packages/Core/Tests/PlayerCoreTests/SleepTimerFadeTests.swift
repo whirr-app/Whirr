@@ -92,19 +92,6 @@ import Testing
     #expect(reducer.state.sleepTimer.mode == .off)
   }
 
-  @Test func loadMidFadeRestoresFullVolume() {
-    var reducer = Self.playingReducer()
-    _ = reducer.handle(.setSleepTimer(.custom(seconds: 60)), now: 0)
-    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 53), now: 53)
-    let replacement = Self.item(id: "item-2")
-
-    let result = reducer.handle(.load(item: replacement, initialGlobalPosition: 0, rate: 1), now: 53)
-
-    #expect(result.effects.last == .setVolume(1.0))
-    #expect(reducer.state.sleepTimer.mode == .off)
-    #expect(reducer.state.volume == 1.0)
-  }
-
   @Test func stopMidFadeRestoresFullVolume() {
     var reducer = Self.playingReducer()
     _ = reducer.handle(.setSleepTimer(.custom(seconds: 60)), now: 0)

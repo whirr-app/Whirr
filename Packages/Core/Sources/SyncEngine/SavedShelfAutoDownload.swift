@@ -12,8 +12,6 @@ public protocol SavedShelfAutoDownloadRequesting: Sendable {
   func requestEpisodeDownload(itemID: String, episodeID: String) async throws
 }
 
-extension DownloadCoordinator: SavedShelfAutoDownloadRequesting {}
-
 /// Default request boundary for compositions that have not wired a download coordinator yet.
 public struct NoOpSavedShelfAutoDownloadRequesting: SavedShelfAutoDownloadRequesting, Sendable {
   public init() {}

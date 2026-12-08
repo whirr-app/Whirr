@@ -1,4 +1,5 @@
 import ABSApi
+import AppModel
 import Foundation
 import Persistence
 import WatchProtocol
@@ -29,10 +30,11 @@ extension WatchEpisodeSendPublisher {
         // holds the chapters of a previous parse, so an episode never played sends none.
         let chapters = (try? await chapterCache.cache(episodeId: episodeId))?.chapters ?? []
         let download = try? await downloads?.fetchAsync(episodeId: episodeId)
+        let titles = offerTitles(
+          episodeTitle: episode.title, storedNumber: episode.episodeNumber, feedTitle: feed?.title)
         return WatchEpisodeOfferFacts(
           feedId: episode.feedId, identityKey: episode.identityKey,
-          title: episode.title ?? feed?.title ?? "Episode",
-          showTitle: feed?.title ?? episode.title ?? "Podcast",
+          title: titles.title, showTitle: titles.showTitle,
           duration: episode.durationSeconds ?? episode.measuredDurationSeconds,
           enclosureURL: URL(string: episode.enclosureURL),
           declaredBytes: episode.declaredBytes,
@@ -49,6 +51,19 @@ extension WatchEpisodeSendPublisher {
     return WatchEpisodeSendPublisher(
       copies: RSSWatchCopyStore(database: database), reader: reader, sender: sender,
       removesPlayedEpisodes: { WatchEpisodeSendPreferences.removesPlayedEpisodes() })
+  }
+
+  /// The offer's two lines: the episode's title without its leading number, and the show's title
+  /// led by it ("Ep 247 · Show"), as the phone's Watch copies list draws them. Display only; the
+  /// Watch keys a copy by its selection, and a repeat offer at the same revision only refreshes
+  /// these.
+  static func offerTitles(
+    episodeTitle: String?, storedNumber: Int?, feedTitle: String?
+  ) -> (title: String, showTitle: String) {
+    let numbered = episodeTitle.map { NumberedEpisodeTitle($0, storedNumber: storedNumber) }
+    let title = numbered?.title ?? feedTitle ?? "Episode"
+    let show = feedTitle ?? numbered?.title ?? "Podcast"
+    return (title, PodcastCopy.numbered(show, episodeNumber: numbered?.number))
   }
 
   /// The MIME the Watch is told to expect. The feed's declared type wins only when it is an audio

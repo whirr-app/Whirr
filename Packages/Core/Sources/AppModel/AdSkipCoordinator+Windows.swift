@@ -31,9 +31,11 @@ extension AdSkipCoordinator {
   /// Runs one unit. Returns true when something was stored.
   func perform(_ work: Work) async throws -> Bool {
     switch work {
-    case .decode(let episode, let row): try await decode(episode, row: row)
+    case .decode(let episode, let row):
+      await seedStoredPlansBeforeArrival()
+      return try await decode(episode, row: row)
     case .transcribe(let episode, let row, let windows):
-      try await transcribe(episode, row: row, windows: windows)
+      return try await transcribe(episode, row: row, windows: windows)
     }
   }
 

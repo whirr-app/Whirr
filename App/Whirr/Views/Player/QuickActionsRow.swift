@@ -8,6 +8,9 @@ import SwiftUI
 /// behaviour.
 struct QuickActionsRow: View {
   let player: any PlaybackControlling
+  let playback: PlaybackModel
+  /// The stored chapter map, which stands in for a cold launch's restored book until it loads.
+  let fallbackChapterMap: PlaybackChapterMap?
   let itemID: String
   let episodeID: String?
   let loadedItemID: String?
@@ -30,9 +33,16 @@ struct QuickActionsRow: View {
       && loadedEpisodeID == episodeID
       && liveItem?.id == itemID
       && liveItem?.episodeID == episodeID
+    // Read only while nothing is loaded (`isRestoredAudiobook` checks that first), so the
+    // restored bookmark's position never becomes a per-tick dependency of this row.
+    let restoredBook =
+      isLiveItem == false && episodeID == nil
+      && playback.isRestoredAudiobook(itemID: itemID)
+    let restoredChapters = restoredBook ? fallbackChapterMap : nil
     let sleepTimerCompletion = SleepTimerMenuPresentation.completion(
       isLiveItem: isLiveItem, episodeID: episodeID,
-      liveItemHasChapters: liveItem?.hasChapters == true)
+      liveItemHasChapters: liveItem?.hasChapters == true,
+      restoredBookHasChapters: restoredChapters?.chapters.isEmpty == false)
 
     return QuickActionsControls(
       player: player,
@@ -47,6 +57,13 @@ struct QuickActionsRow: View {
       sleepTimerCompletion: sleepTimerCompletion,
       encodedRatePresets: encodedRatePresets,
       encodedTimerPresets: encodedTimerPresets,
+      restoredChapters: restoredChapters,
+      loadRestoredBook: { [playback, itemID] in
+        await playback.loadRestoredAudiobook(itemID: itemID)
+      },
+      restoredPosition: { [playback, itemID] in
+        playback.displayedPositionSeconds(itemID: itemID, episodeID: nil, persisted: 0)
+      },
       isShowingSleepTimer: $isShowingSleepTimer,
       isShowingUpNext: $isShowingUpNext,
       onSelectRate: { playbackRate.adjustRate($0, itemID: itemID) },

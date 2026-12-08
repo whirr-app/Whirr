@@ -22,11 +22,13 @@ struct LibraryTabContentTests {
   private nonisolated static let actions = Stub()
   private nonisolated static let playback = Stub()
   private nonisolated static let relay = Stub()
+  private nonisolated static let offlinePrompt = Stub()
 
   private func identity(
     mode: LibraryBrowsePresentation.Mode = .titles,
     scrollToTopRequest: Int = 0,
-    browseModel: Stub = LibraryTabContentTests.browseModel
+    browseModel: Stub = LibraryTabContentTests.browseModel,
+    offlinePrompt: Stub = LibraryTabContentTests.offlinePrompt
   ) -> LibraryTabContent.Identity {
     LibraryTabContent.Identity(
       mode: mode,
@@ -37,7 +39,8 @@ struct LibraryTabContentTests {
       finishedStatus: ObjectIdentifier(Self.finishedStatus),
       actions: ObjectIdentifier(Self.actions),
       playback: ObjectIdentifier(Self.playback),
-      relay: ObjectIdentifier(Self.relay))
+      relay: ObjectIdentifier(Self.relay),
+      offlinePrompt: ObjectIdentifier(offlinePrompt))
   }
 
   @Test("the same models and mode compare equal, so a shell body evaluation stops here")
@@ -58,5 +61,10 @@ struct LibraryTabContentTests {
   @Test("a replaced browse model crosses the boundary, which is how an account change arrives")
   func replacedBrowseModelComparesUnequal() {
     #expect(identity() != identity(browseModel: Stub()))
+  }
+
+  @Test("a replaced offline prompt model crosses the boundary, as a rebuilt graph's does")
+  func replacedOfflinePromptComparesUnequal() {
+    #expect(identity() != identity(offlinePrompt: Stub()))
   }
 }

@@ -59,7 +59,7 @@ public enum MediaItemMenuLayout {
     switch action {
     case .playPause, .playNext, .addToUpNext:
       .controlGroup
-    case .markAsFinished, .resetProgress, .removeFromContinueListening:
+    case .markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening:
       .submenu(.progress)
     case .read, .saveForLater, .removeFromSaved, .openShow, .moreFromCreator, .moreFrom,
       .viewDetails, .transcript, .download, .pauseDownload, .resumeDownload, .sendToWatch,

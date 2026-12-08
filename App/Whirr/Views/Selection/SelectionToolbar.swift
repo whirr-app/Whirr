@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 /// Replaces the trailing Done control when selection was opened to do one thing: the tick performs
@@ -19,6 +20,8 @@ struct SelectionToolbar<Download: View, MarkFinished: View, More: View, Destruct
   let isEverythingSelected: Bool
   let isWorking: Bool
   let isSelectAllEnabled: Bool
+  /// A screen whose Select All covers only the rows loaded so far says so. Nil is the shared title.
+  let selectAllTitle: String?
   let onToggleSelectAll: () -> Void
   let confirmation: SelectionConfirmation?
   @ViewBuilder let download: () -> Download
@@ -32,6 +35,7 @@ struct SelectionToolbar<Download: View, MarkFinished: View, More: View, Destruct
     isEverythingSelected: Bool,
     isWorking: Bool,
     isSelectAllEnabled: Bool,
+    selectAllTitle: String? = nil,
     onToggleSelectAll: @escaping () -> Void,
     confirmation: SelectionConfirmation? = nil,
     @ViewBuilder download: @escaping () -> Download,
@@ -44,6 +48,7 @@ struct SelectionToolbar<Download: View, MarkFinished: View, More: View, Destruct
     self.isEverythingSelected = isEverythingSelected
     self.isWorking = isWorking
     self.isSelectAllEnabled = isSelectAllEnabled
+    self.selectAllTitle = selectAllTitle
     self.onToggleSelectAll = onToggleSelectAll
     self.confirmation = confirmation
     self.download = download
@@ -55,7 +60,10 @@ struct SelectionToolbar<Download: View, MarkFinished: View, More: View, Destruct
   @ToolbarContentBuilder
   var body: some ToolbarContent {
     ToolbarItem(placement: .topBarLeading) {
-      Button(SelectionChromePresentation.selectAllTitle(isEverythingSelected: isEverythingSelected)) {
+      Button(
+        selectAllTitle
+          ?? SelectionChromePresentation.selectAllTitle(isEverythingSelected: isEverythingSelected)
+      ) {
         onToggleSelectAll()
       }
       .disabled(isWorking || !isSelectAllEnabled)
@@ -109,10 +117,11 @@ struct SelectionEntryButton: View {
   /// everything beside it.
   let isEnabled: Bool
   let beginSelecting: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Button(SelectionChromePresentation.entryTitle, systemImage: "checkmark.circle") {
-      withAnimation { beginSelecting() }
+      withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { beginSelecting() }
     }
     .disabled(!isEnabled)
     .accessibilityLabel(screen.invitation)

@@ -29,8 +29,6 @@ private func requestQueueDownload(
   return true
 }
 
-extension DownloadCoordinator: QueueAutoDownloadRequesting {}
-
 /// Default request boundary for compositions that have not wired a download coordinator yet.
 public struct NoOpQueueAutoDownloadRequesting: QueueAutoDownloadRequesting, Sendable {
   public init() {}
@@ -149,7 +147,7 @@ public struct QueueAutoDownload: ListeningQueueStoring, Sendable {
   private func requestIfAllowed(identity: ListeningIdentity) async {
     guard
       queueAutoDownloadAdmissionAllowed(
-        preferences: preferences, networkConditions: networkConditions)
+        policy: preferences.queueAutoDownloadPolicy, networkConditions: networkConditions)
     else { return }
     guard await isDeclined(identity, by: declines) == false else { return }
     let startedAt = now()
@@ -222,7 +220,7 @@ public actor QueueAutoDownloadReconciler: CoalescedPassHost {
     let startedAt = now()
     guard
       queueAutoDownloadAdmissionAllowed(
-        preferences: preferences, networkConditions: networkConditions)
+        policy: preferences.queueAutoDownloadPolicy, networkConditions: networkConditions)
     else { return }
 
     let candidates: [ListeningIdentity]
@@ -270,11 +268,14 @@ private func isDeclined(
   return (try? await declines.isDownloadDeclined(identity)) == true
 }
 
-private func queueAutoDownloadAdmissionAllowed(
-  preferences: any QueueAutoDownloadPolicyProviding,
+/// The Wi-Fi rule shared by every policy-gated automatic download: never refuses, Wi-Fi Only
+/// refuses on a constrained or cellular link, always admits. The other policy types map onto
+/// `QueueAutoDownloadPolicy`, which has the same three cases.
+func queueAutoDownloadAdmissionAllowed(
+  policy: QueueAutoDownloadPolicy,
   networkConditions: any NetworkConditions
 ) -> Bool {
-  switch preferences.queueAutoDownloadPolicy {
+  switch policy {
   case .never: false
   case .wifiOnly: networkConditions.isConstrainedOrCellular == false
   case .always: true

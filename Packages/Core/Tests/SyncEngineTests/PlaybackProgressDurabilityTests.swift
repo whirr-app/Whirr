@@ -247,7 +247,7 @@ private final class ProgressDurabilityHarness: @unchecked Sendable {
 
     let coordinator = PlaybackSessionCoordinator(
       client: client, database: database, outbox: outbox, clock: clock, scheduler: scheduler,
-      requestDrain: { await drainer.drainOutbox() })
+      requestDrain: { await drainer.drainOutbox(now: clock.now()) })
 
     self.http = http
     self.database = database

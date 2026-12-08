@@ -51,11 +51,19 @@ public enum BrowseFilterStorage {
   private static let categoriesField = "categories"
   private static let downloadedField = "downloaded"
   private static let playbackField = "playback"
+  private static let downloadedByReader = "1"
+  /// An older build reads any value but `1` as off, which shows the library unfiltered: the safe
+  /// direction for a filter it cannot undo.
+  private static let downloadedByOfflinePrompt = "offline"
 
   /// Emits only the engaged dimensions, in a fixed field order, with categories in
   /// `ItemMediaCategory.allCases` order, so the stored value depends on the filter alone and never
   /// on the order the reader flipped the controls in.
   public static func stored(filters: BrowseFilters) -> String {
+    stored(filters: filters, origin: nil)
+  }
+
+  private static func stored(filters: BrowseFilters, origin: DownloadedOnlyOrigin?) -> String {
     var fields: [String] = []
     if let categories = filters.categories {
       let names = ItemMediaCategory.allCases.filter(categories.contains).map(\.rawValue)
@@ -64,7 +72,8 @@ public enum BrowseFilterStorage {
       }
     }
     if filters.downloadedOnly {
-      fields.append("\(downloadedField)=1")
+      let value = origin == .offlinePrompt ? downloadedByOfflinePrompt : downloadedByReader
+      fields.append("\(downloadedField)=\(value)")
     }
     if filters.playback != .any {
       fields.append("\(playbackField)=\(filters.playback.rawValue)")
@@ -73,8 +82,12 @@ public enum BrowseFilterStorage {
   }
 
   public static func filters(in stored: String) -> BrowseFilters {
+    decode(stored).filters
+  }
+
+  private static func decode(_ stored: String) -> (filters: BrowseFilters, origin: DownloadedOnlyOrigin?) {
     var categories: Set<ItemMediaCategory> = []
-    var downloadedOnly = false
+    var origin: DownloadedOnlyOrigin?
     var playback = PlaybackFilter.any
 
     for field in stored.split(separator: fieldSeparator) {
@@ -91,7 +104,11 @@ public enum BrowseFilterStorage {
             .split(separator: listSeparator)
             .compactMap { ItemMediaCategory(rawValue: $0.trimmingCharacters(in: .whitespaces)) })
       case downloadedField:
-        downloadedOnly = parts[1] == "1"
+        switch parts[1] {
+        case downloadedByReader: origin = .reader
+        case downloadedByOfflinePrompt: origin = .offlinePrompt
+        default: origin = nil
+        }
       case playbackField:
         playback = PlaybackFilter(rawValue: parts[1]) ?? .any
       default:
@@ -99,8 +116,9 @@ public enum BrowseFilterStorage {
       }
     }
 
-    return BrowseFilters(
-      categories: categories, downloadedOnly: downloadedOnly, playback: playback)
+    let filters = BrowseFilters(
+      categories: categories, downloadedOnly: origin != nil, playback: playback)
+    return (filters, origin)
   }
 
   public static func load(
@@ -116,5 +134,23 @@ public enum BrowseFilterStorage {
   ) {
     let encoded = stored(filters: filters)
     defaults.setFilterString(encoded.isEmpty ? nil : encoded, forKey: screen.storageKey)
+  }
+
+  // MARK: - The Library's Downloaded origin
+
+  /// The Library's filter with who turned Downloaded on. Search has no offline prompt and keeps
+  /// `load`/`save`, which read the same string.
+  public static func loadLibrary(
+    from defaults: any BrowseFilterDefaults
+  ) -> (filters: BrowseFilters, origin: DownloadedOnlyOrigin?) {
+    decode(defaults.filterString(forKey: Screen.library.storageKey) ?? "")
+  }
+
+  /// An origin is stored only while Downloaded is on.
+  public static func saveLibrary(
+    _ filters: BrowseFilters, origin: DownloadedOnlyOrigin?, to defaults: any BrowseFilterDefaults
+  ) {
+    let encoded = stored(filters: filters, origin: filters.downloadedOnly ? origin : nil)
+    defaults.setFilterString(encoded.isEmpty ? nil : encoded, forKey: Screen.library.storageKey)
   }
 }

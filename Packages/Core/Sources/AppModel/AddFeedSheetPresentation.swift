@@ -22,6 +22,8 @@ public enum AddFeedSheetPresentation {
       return "Couldn't reach that link. Check your connection and try again."
     case .notAFeed:
       return "There's no podcast to follow at that link."
+    case .noPublicFeed:
+      return "Apple doesn't publish a feed for this show, so it can't be followed here."
     case .alreadyFollowing:
       return "You're already following this podcast."
     case .couldNotFollow:
@@ -35,7 +37,7 @@ public enum AddFeedSheetPresentation {
     switch error {
     case .unreachable:
       return "Couldn't reach this podcast. Check your connection and try again."
-    case .invalidAddress, .notAFeed:
+    case .invalidAddress, .notAFeed, .noPublicFeed:
       return "Couldn't load this podcast's feed. Try again."
     case .alreadyFollowing, .couldNotFollow:
       return "Couldn't follow this podcast. Try again."
@@ -61,5 +63,11 @@ public enum AddFeedSheetPresentation {
 
   public static func episodeCountText(_ count: Int) -> String {
     count == 1 ? "1 episode" : "\(count) episodes"
+  }
+
+  /// A directory result's secondary line: its genre and episode count, whichever are known.
+  public static func directoryMetadataText(genre: String?, episodeCount: Int?) -> String? {
+    let parts = [genre, episodeCount.map(episodeCountText)].compactMap(\.self)
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 }

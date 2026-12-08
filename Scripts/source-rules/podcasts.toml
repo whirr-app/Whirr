@@ -132,6 +132,68 @@ forbid = '\.disabled\(selection\.isPerforming\s*\|\|'
 example = '.disabled(selection.isPerforming || isBatchServerSaveWorking)'
 ok = ['.disabled(selection.isPerforming)']
 
+[[rule]]
+id = "show-page-scroll-state-is-reference-held"
+why = """\
+The wash offset and the header title's visibility change mid-scroll, so they live in reference types \
+(`PodcastShowWashOffset`, `PodcastShowBarTitleState`) that only the wash background and the bar title \
+read. A value-type `@State` of either on the screen rebuilds the whole `List` on every scroll frame \
+or at each crossing, which showed as a jolt as the title arrived."""
+files = [
+  "App/Whirr/**/PodcastShowView.swift",
+  "App/Whirr/**/PodcastShowView+*.swift",
+]
+forbid = '@State\s+(?:private\s+)?var\s+(?:washOffset\s*(?::\s*(?:CGFloat|Double|Float)\b|=\s*-?[0-9])|isHeaderTitleVisible\b)'
+example = [
+  '@State private var washOffset: CGFloat = 0',
+  '@State private var isHeaderTitleVisible = true',
+]
+ok = ['@State private var washOffset = PodcastShowWashOffset()']
+
+[[rule]]
+id = "show-page-body-never-reads-header-title-visibility"
+why = """\
+The screen only writes the header title's visibility (`setHeaderTitleVisible`). Reading \
+`barTitleState.isHeaderTitleVisible` in the screen's own body subscribes the whole `List` to it; the \
+read belongs to `PodcastShowBarTitle`."""
+files = [
+  "App/Whirr/**/PodcastShowView.swift",
+  "App/Whirr/**/PodcastShowView+*.swift",
+]
+forbid = 'barTitleState\.isHeaderTitleVisible'
+example = 'if barTitleState.isHeaderTitleVisible { header }'
+ok = ['{ barTitleState.setHeaderTitleVisible($0) }']
+
+[[rule]]
+id = "show-page-measures-scroll-without-geometry-reader"
+why = """\
+The wash follows the scroll through `onScrollGeometryChange` and a clamped offset. `GeometryReader` \
+and preference keys cannot express that, and both cost a layout pass on a long episode list."""
+files = [
+  "App/Whirr/**/PodcastShowView.swift",
+  "App/Whirr/**/PodcastShowView+*.swift",
+]
+forbid = '\b(?:GeometryReader|PreferenceKey)\b'
+example = 'GeometryReader { proxy in header }'
+ok = ['.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in }']
+
+[[rule]]
+id = "show-page-bar-title-is-never-inserted"
+why = """\
+The bar's title is one principal item, always present, that fades by opacity. Inserting it \
+conditionally lays it out against the toolbar group mid-push, clipped, then reflowed: the arrival \
+flash this shape removed."""
+files = [
+  "App/Whirr/**/PodcastShowView.swift",
+  "App/Whirr/**/PodcastShowView+*.swift",
+]
+forbid = '\bif\s+(?:isShown|state\.isHeaderTitleVisible)\b'
+example = [
+  'if isShown { Text(title) }',
+  'if state.isHeaderTitleVisible { Text(title) }',
+]
+ok = ['.opacity(isShown ? 1 : 0)']
+
 # MARK: - Episode card
 
 [[rule]]

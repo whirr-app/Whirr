@@ -114,9 +114,15 @@ extension LibraryCollectionView {
           .imageScale(.medium)
           .fixedSize()
       } else {
+        // The book page's bubble motion, so a glyph change reads the same on both surfaces.
         Image(systemName: systemImage)
+          .contentTransition(
+            ItemDetailDownloadBubblePresentation.symbolMotion(reduceMotion: reduceMotion)
+              .transition)
       }
     }
     .foregroundStyle(DownloadControlRole.tint(for: PinnedListDownloadPresentation.kind(for: state)))
+    // Ring and glyph are different views, so they dissolve into each other rather than cutting.
+    .stateCrossfade(on: PinnedListDownloadPresentation.progressFraction(for: state) != nil)
   }
 }

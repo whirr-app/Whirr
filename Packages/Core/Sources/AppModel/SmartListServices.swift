@@ -97,6 +97,14 @@ public struct SmartListServices: Sendable {
     }
   }
 
+  /// The episodes reading for the sources in force now; nil when neither is available.
+  func currentReading() async -> SmartListEpisodesReading? {
+    for await sources in observeSources() {
+      return sources.isAvailable ? makeReading(sources.nativeEnabled) : nil
+    }
+    return nil
+  }
+
   /// Runs save-time expansion without holding the caller: it is a user-initiated network pass.
   @discardableResult
   func startExpansion(listID: Int64) -> Task<Void, Never> {

@@ -1,6 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Add a bookmark in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Add a bookmark in ${applicationName}",
+              "Bookmark this in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "Cancel the ${applicationName} timer" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Cancel the ${applicationName} timer",
+              "Turn off the ${applicationName} timer",
+              "Cancel the sleep timer in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
     "Continue listening in ${applicationName}" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -15,6 +44,20 @@
         }
       }
     },
+    "Next chapter in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Next chapter in ${applicationName}",
+              "Skip to the next chapter in ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
     "Pause playback in ${applicationName}" : {
       "extractionState" : "extracted_with_value",
       "localizations" : {
@@ -24,6 +67,20 @@
             "values" : [
               "Pause playback in ${applicationName}",
               "Pause ${applicationName}"
+            ]
+          }
+        }
+      }
+    },
+    "Previous chapter in ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "new",
+            "values" : [
+              "Previous chapter in ${applicationName}",
+              "Go back a chapter in ${applicationName}"
             ]
           }
         }

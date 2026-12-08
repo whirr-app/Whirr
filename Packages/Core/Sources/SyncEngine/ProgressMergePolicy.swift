@@ -70,6 +70,13 @@ public struct ProgressMergePolicy: Sendable {
     public var hasUnacknowledgedEbookOperation: Bool
     /// True while a shared-finish operation is still unacknowledged by the server.
     public var hasUnacknowledgedFinishOperation: Bool
+    /// When this device reached the newest unacknowledged write `hasUnacknowledgedLocalOperation`
+    /// counts: listened or moved to it, never when it was queued or sent (PSW.6). `nil` when any
+    /// of them has no known time (a row from before v113, an explicit user operation), which keeps
+    /// the local write winning as before.
+    public var pendingAudioReachedAt: Date?
+    /// As `pendingAudioReachedAt`, for the unacknowledged shared-finish write.
+    public var pendingFinishReachedAt: Date?
 
     /// `hasUnacknowledgedLocalOperation` is a row-level pending bit that protects audio and the
     /// shared finish flag. Prefer the three field-scoped bits.
@@ -85,7 +92,9 @@ public struct ProgressMergePolicy: Sendable {
       ebookLocation: String? = nil,
       hasUnacknowledgedAudioOperation: Bool? = nil,
       hasUnacknowledgedEbookOperation: Bool = false,
-      hasUnacknowledgedFinishOperation: Bool? = nil
+      hasUnacknowledgedFinishOperation: Bool? = nil,
+      pendingAudioReachedAt: Date? = nil,
+      pendingFinishReachedAt: Date? = nil
     ) {
       self.currentTime = currentTime
       self.ebookProgress = ebookProgress
@@ -100,6 +109,8 @@ public struct ProgressMergePolicy: Sendable {
       self.hasUnacknowledgedEbookOperation = hasUnacknowledgedEbookOperation
       self.hasUnacknowledgedFinishOperation =
         hasUnacknowledgedFinishOperation ?? hasUnacknowledgedLocalOperation
+      self.pendingAudioReachedAt = pendingAudioReachedAt
+      self.pendingFinishReachedAt = pendingFinishReachedAt
     }
 
     /// Row-level spelling for audio callers. Excludes ebook pending work, since the two media
@@ -194,6 +205,7 @@ public struct ProgressMergePolicy: Sendable {
       currentLocalSequence: current.localSequence,
       incomingLocalSequence: incoming.localSequence,
       hasUnacknowledgedLocalOperation: current.hasUnacknowledgedLocalOperation,
+      pendingReachedAt: current.pendingAudioReachedAt,
       hasResetEvidence: hasResetEvidence(current: current, incoming: incoming),
       guardFired: audioZeroPositionGuardFires(
         current: current, incoming: incoming, duration: duration))
@@ -226,6 +238,7 @@ public struct ProgressMergePolicy: Sendable {
       currentLocalSequence: current.localSequence,
       incomingLocalSequence: incoming.localSequence,
       hasUnacknowledgedLocalOperation: current.hasUnacknowledgedEbookOperation,
+      pendingReachedAt: nil,
       hasResetEvidence: hasResetEvidence(current: current, incoming: incoming),
       guardFired: ebookZeroPositionGuardFires(current: current, incoming: incoming))
   }
@@ -269,6 +282,7 @@ public struct ProgressMergePolicy: Sendable {
       currentLocalSequence: current.localSequence,
       incomingLocalSequence: incoming.localSequence,
       hasUnacknowledgedLocalOperation: current.hasUnacknowledgedFinishOperation,
+      pendingReachedAt: current.pendingFinishReachedAt,
       hasResetEvidence: hasResetEvidence(current: current, incoming: incoming),
       guardFired: false)
   }
@@ -279,6 +293,7 @@ public struct ProgressMergePolicy: Sendable {
     currentLocalSequence: Int64,
     incomingLocalSequence: Int64?,
     hasUnacknowledgedLocalOperation: Bool,
+    pendingReachedAt: Date?,
     hasResetEvidence: Bool,
     guardFired: Bool
   ) -> Decision {
@@ -290,8 +305,14 @@ public struct ProgressMergePolicy: Sendable {
     }
 
     // From here `incoming` is server-origin. An unacknowledged local write outranks any pull
-    // until the server has actually seen it. The caller supplies this bit per field.
-    if hasUnacknowledgedLocalOperation {
+    // until the server has actually seen it, unless it was reached before the server row was
+    // written (PSW.6, last-writer-wins by time reached). The caller supplies both per field, and
+    // deletes the superseded automatic writes when the server then wins. A reached-at is not
+    // clamped here: the clamp only lowers a time to server-now plus tolerance, which is never
+    // below a server stamp, so it cannot change this comparison.
+    if hasUnacknowledgedLocalOperation,
+      !Self.reached(pendingReachedAt, before: incoming.serverUpdatedAt)
+    {
       return .keepLocal
     }
 
@@ -309,6 +330,12 @@ public struct ProgressMergePolicy: Sendable {
     }
 
     return candidateWins(incoming, over: current) ? .applyServer : .keepLocal
+  }
+
+  /// True only when both times are known and the local write was reached strictly earlier.
+  private static func reached(_ reachedAt: Date?, before serverUpdatedAt: Date?) -> Bool {
+    guard let reachedAt, let serverUpdatedAt else { return false }
+    return reachedAt < serverUpdatedAt
   }
 
   private func candidateWins(

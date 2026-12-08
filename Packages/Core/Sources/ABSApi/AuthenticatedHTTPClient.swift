@@ -208,7 +208,7 @@ actor AuthenticatedHTTPClient: HTTPClienting {
     guard let refreshToken = currentTokens.refreshToken else { throw APIError.unauthorized }
 
     if let existing = refreshTask {
-      return try await existing.value
+      return try await Self.value(of: existing, unwrappingUnsavedRotation: isRecoveryAttempt == false)
     }
 
     if isRecoveryAttempt == false, let backoffCategory = refreshBackoffCategoryIfClosed() {
@@ -274,6 +274,14 @@ actor AuthenticatedHTTPClient: HTTPClienting {
       refreshTask = nil
       cancelUnknownOutcomeRecovery()
       return tokens
+    } catch let unsaved as UnsavedRotation {
+      refreshTask = nil
+      // The server rotated, but only the old refresh token survives, and the server honours it for
+      // its grace period alone: the same position as a refresh whose response was lost (rule 3c).
+      // A store failure is not a rejection, so it never latches. The recovery loop sees the
+      // wrapper so it keeps to its schedule; every other caller sees the store's own error.
+      if isRecoveryAttempt == false { startUnknownOutcomeRecovery() }
+      throw isRecoveryAttempt ? unsaved : unsaved.underlying
     } catch {
       refreshTask = nil
       armRefreshBackoff(for: error)
@@ -320,7 +328,7 @@ actor AuthenticatedHTTPClient: HTTPClienting {
         _ = try await refreshTokens(isRecoveryAttempt: true)
         return
       } catch {
-        guard BackoffPolicy.isRetryable(error) else { break }
+        guard BackoffPolicy.isRetryable(error) || error is UnsavedRotation else { break }
       }
     }
     // A cancelled schedule was already detached by whoever cancelled it, and a newer one may hold
@@ -343,8 +351,14 @@ actor AuthenticatedHTTPClient: HTTPClienting {
   /// the store, so removal's post-read verification remains the final check.
   private func persistAndApply(_ tokens: TokenPair, epoch: UInt64) throws -> TokenPair {
     guard credentialEpoch == epoch else { throw APIError.cancelled }
-    guard try tokenStore.load(for: account) != nil else { throw APIError.cancelled }
-    try tokenStore.save(tokens, for: account)
+    do {
+      guard try tokenStore.load(for: account) != nil else { throw APIError.cancelled }
+      try tokenStore.save(tokens, for: account)
+    } catch let error as APIError {
+      throw error
+    } catch {
+      throw UnsavedRotation(underlying: error)
+    }
     guard credentialEpoch == epoch else { throw APIError.cancelled }
     currentTokens = tokens
     return tokens
@@ -371,6 +385,18 @@ actor AuthenticatedHTTPClient: HTTPClienting {
     refreshBackoff = nil
   }
 
+  /// A waiter's view of the shared refresh. Only the recovery loop keeps the `UnsavedRotation`
+  /// wrapper, which is how it knows to continue its schedule.
+  private static func value(
+    of task: Task<TokenPair, Error>, unwrappingUnsavedRotation: Bool
+  ) async throws -> TokenPair {
+    do {
+      return try await task.value
+    } catch let unsaved as UnsavedRotation where unwrappingUnsavedRotation {
+      throw unsaved.underlying
+    }
+  }
+
   /// Follows the same thrown-error classification convention used elsewhere in this package
   /// (e.g. `PodcastRefreshCoordinator.statusClass`): `CancellationError` maps to `.cancelled`, an
   /// already-typed `APIError` passes through unchanged, and any other raw transport error (a
@@ -380,6 +406,12 @@ actor AuthenticatedHTTPClient: HTTPClienting {
     if let apiError = error as? APIError { return apiError }
     return .transport
   }
+}
+
+/// A refresh the server completed whose rotated pair the token store refused. Internal to the
+/// client: callers outside the recovery loop receive `underlying`.
+private struct UnsavedRotation: Error {
+  let underlying: any Error
 }
 
 /// The gate only arms on a retryable `APIError`, so the category is the raw thrown value. Nothing

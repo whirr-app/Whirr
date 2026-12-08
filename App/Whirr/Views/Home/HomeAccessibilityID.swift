@@ -5,6 +5,8 @@ import AppModel
 enum HomeAccessibilityID {
   /// `MediaFilterPicker` (All/Audiobooks/Podcasts/eBooks).
   static let filterPicker = "home.filterPicker"
+  /// The tip card, shown at most twice (`TipPromptCard`).
+  static let tipPrompt = "home.tipPrompt"
 
   static let sectionContinueListening = "home.section.continueListening"
   static let sectionContinueReading = "home.section.continueReading"

@@ -298,4 +298,27 @@ struct SmartListsPresentationTests {
       SmartListsPresentation.rulesAccessibilityLabel(for: .default)
         == "Rules: All shows, newest first")
   }
+
+  // MARK: - List menu
+
+  @Test("the sort confirmation names how many downloads the list keeps")
+  func sortConfirmationNamesKeptCount() {
+    #expect(
+      SmartListsPresentation.sortChangeConfirmationMessage(keptCount: 10)
+        == "This list keeps its first 10 episodes downloaded, so some downloads will be replaced.")
+    #expect(SmartListsPresentation.sortMenuTitle == "Sort by")
+  }
+
+  @Test("a search counts matches and names its query when nothing matches")
+  func searchCopy() {
+    #expect(SmartListsPresentation.matchCountText(3) == "3 episodes")
+    #expect(SmartListsPresentation.matchCountText(3, isSearching: true) == "3 matches")
+    #expect(SmartListsPresentation.matchCountText(1, isSearching: true) == "1 match")
+    #expect(
+      SmartListsPresentation.emptyListText(query: " cafe ", isSearching: true)
+        == "No episodes match \u{201C}cafe\u{201D}")
+    #expect(
+      SmartListsPresentation.emptyListText(query: "%", isSearching: false)
+        == SmartListsPresentation.emptyList)
+  }
 }

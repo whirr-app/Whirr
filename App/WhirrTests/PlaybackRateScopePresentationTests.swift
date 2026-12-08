@@ -31,14 +31,6 @@ struct PlaybackRateScopePresentationTests {
       PlaybackRateScopePresentation.menuHeader(kind: .show, focusRate: nil) == "Speed for This Show")
   }
 
-  @Test("Settings › Playback mentions Focus filters in its existing footer")
-  func defaultSpeedFooterMentionsFocus() {
-    #expect(
-      PlaybackRateScopePresentation.defaultSpeedFooter
-        == "Used by titles without their own speed. A Focus filter can change the speed while that Focus is on."
-    )
-  }
-
   @Test("the filter's summary in Settings › Focus")
   func focusFilterSummary() {
     #expect(PlaybackSpeedFocusFilterCopy.summary(rate: 0.9, skipsTitlesWithOwnSpeed: nil) == "0.9×")
@@ -67,26 +59,9 @@ struct PlaybackRateScopePresentationTests {
     #expect(
       PlaybackSpeedFocusFilterCopy.summary(rate: nil, skipsTitlesWithOwnSpeed: nil, sleepTimer: .m5)
         == "Sleep timer 5 min")
-  }
-
-  // MARK: - Settings → Playback's default row
-
-  @Test("the default-speed choices are the listener's shortcuts, with no inherit entry")
-  func defaultSpeedChoicesAreTheShortcuts() {
-    let presets = PlaybackRatePresetConfiguration(rates: [1, 1.25, 1.5]).encoded
-
     #expect(
-      PlaybackRateScopePresentation.defaultSpeedChoices(
-        encodedPresets: presets, currentRate: 1.25) == [1, 1.25, 1.5])
-  }
-
-  @Test("a default fine-tuned outside the shortcuts still has a row to select")
-  func defaultSpeedChoicesCarryAnOffPresetDefault() {
-    let presets = PlaybackRatePresetConfiguration(rates: [1, 1.25, 1.5]).encoded
-
-    #expect(
-      PlaybackRateScopePresentation.defaultSpeedChoices(
-        encodedPresets: presets, currentRate: 1.35) == [1, 1.25, 1.5, 1.35])
+      PlaybackSpeedFocusFilterCopy.summary(rate: nil, skipsTitlesWithOwnSpeed: nil, sleepTimer: .endOfChapter)
+        == "Sleep timer end of chapter")
   }
 
   // MARK: - Show Settings

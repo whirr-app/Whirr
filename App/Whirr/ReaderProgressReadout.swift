@@ -48,6 +48,7 @@ struct ReaderProgressReadout: Equatable {
 struct ReaderProgressReadoutView: View {
   let readout: ReaderProgressReadout
   let palette: ReaderThemePalette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ViewThatFits(in: .horizontal) {
@@ -66,9 +67,12 @@ struct ReaderProgressReadoutView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .font(WhirrTypeToken.caption2.font)
     .monospacedDigit()
+    .contentTransition(ReaderChromeMotion.readoutTransition(reduceMotion: reduceMotion))
     .foregroundStyle(
       readout.isScrubbing ? palette.foregroundColor : palette.secondaryForegroundColor
     )
+    // Scoped to the readout: the rail's thumb follows the finger outside this transaction.
+    .animation(ReaderChromeMotion.readoutAnimation(reduceMotion: reduceMotion), value: readout)
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     // The rail's own accessibility value already speaks the position.
     .accessibilityHidden(true)

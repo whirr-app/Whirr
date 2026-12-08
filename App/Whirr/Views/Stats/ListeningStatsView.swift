@@ -18,6 +18,8 @@ struct ListeningStatsView: View {
   let nativePodcastsEnabled: Bool
   let coverClient: any ArtworkServing
   let catalogued: (String) -> ItemSummary?
+  /// Followed native shows, which resolve native titles by feed fingerprint.
+  let nativeShows: any NativePodcastShowsReading
   let onSelectItem: (ItemSummary) -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -25,11 +27,13 @@ struct ListeningStatsView: View {
   @Environment(\.calendar) private var calendar
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.timeSaved) private var timeSaved
+  @Environment(\.tipJar) private var tipJar
   @State private var listWidth: CGFloat = 0
   @State private var hasRefreshed = false
   /// Nil until the reader picks a tab, so the screen opens on whichever side has more listening.
   @State private var selectedKind: ListeningStatsChartsPresentation.MediaKind?
   @State private var catalogue = CatalogueLookup()
+  @State private var followedShows: [String: ItemSummary] = [:]
 
   /// The catalogue rows for one set of title ids; `ids` says which set the rows answer for.
   private struct CatalogueLookup {
@@ -40,7 +44,7 @@ struct ListeningStatsView: View {
   private typealias MediaKind = ListeningStatsChartsPresentation.MediaKind
   private typealias MediaShare = ListeningStatsChartsPresentation.MediaShare
 
-  static let coverSize: CGFloat = 56
+  static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   private var pageInset: CGFloat {
     ListeningStatsScreenPresentation.pageHorizontalInset(
@@ -53,12 +57,14 @@ struct ListeningStatsView: View {
     nativePodcastsEnabled: Bool,
     coverClient: any ArtworkServing,
     catalogued: @escaping (String) -> ItemSummary?,
+    nativeShows: any NativePodcastShowsReading = NoOpNativePodcastShowsReading(),
     onSelectItem: @escaping (ItemSummary) -> Void
   ) {
     self.model = model
     self.nativePodcastsEnabled = nativePodcastsEnabled
     self.coverClient = coverClient
     self.catalogued = catalogued
+    self.nativeShows = nativeShows
     self.onSelectItem = onSelectItem
   }
 
@@ -71,35 +77,48 @@ struct ListeningStatsView: View {
         hasRefreshed = true
         await model.refresh(trigger: .explicit)
       }
+      .task { await model.observeNativeChanges() }
       .refreshable { await model.refresh(trigger: .explicit) }
   }
 
-  @ViewBuilder
+  private var contentPhase: ListeningStatsScreenPresentation.ContentPhase {
+    ListeningStatsScreenPresentation.contentPhase(
+      hasSummary: model.summary != nil, isRefreshing: model.isRefreshing,
+      hasRefreshed: hasRefreshed, isStale: model.isStale)
+  }
+
   private var content: some View {
+    phaseContent.stateCrossfade(on: contentPhase)
+  }
+
+  @ViewBuilder
+  private var phaseContent: some View {
     if let summary = model.summary {
       statsList(summary)
-    } else if model.isRefreshing || hasRefreshed == false {
-      LoadingStateView(message: "Loading…")
+    } else if let empty = ListeningStatsScreenPresentation.emptyState(for: contentPhase) {
+      ErrorStateView(
+        title: empty.title, message: empty.message, systemImage: empty.systemImage,
+        retryTitle: ListeningStatsScreenPresentation.retryLabel,
+        retryAction: { Task { await model.refresh(trigger: .explicit) } })
     } else {
-      EmptyStateView(
-        title: ListeningStatsCopy.title,
-        message: model.isStale ? ListeningStatsCopy.unavailableMessage : ListeningStatsCopy.emptyMessage,
-        systemImage: "chart.bar")
+      LoadingStateView(message: "Loading…")
     }
   }
 
   private func statsList(_ summary: ListeningStatsSummary) -> some View {
-    let ids = summary.titles.map(\.serverItemId)
+    let ids = summary.titles.compactMap(\.serverItemId)
     let resolved = catalogue.ids == ids
     let items = catalogue.items
     let lookup: (String) -> ItemSummary? = { items[$0] }
+    let followed = followedShows
+    let followedShow: (String) -> ItemSummary? = { followed[$0] }
     let split =
       resolved ? ListeningStatsChartsPresentation.mediaSplit(summary.titles, catalogued: lookup) : []
     let kind = selectedKind ?? Self.defaultKind(in: split)
     let rows =
       resolved
       ? ListeningStatsScreenPresentation.titleRows(
-        summary.titles, catalogued: lookup, kind: kind, limit: 5) : []
+        summary.titles, catalogued: lookup, followedShow: followedShow, kind: kind, limit: 5) : []
 
     return List {
       ListeningStatsHeroCard(
@@ -144,6 +163,9 @@ struct ListeningStatsView: View {
         )
         .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
         .listRowSeparator(.hidden)
+        if let tipJar {
+          tipJarLink(tipJar)
+        }
       }
 
       if resolved {
@@ -170,7 +192,7 @@ struct ListeningStatsView: View {
         }
       }
 
-      footnotes(otherShare: split.contains { $0.kind == .other })
+      footnotes(summary, otherShare: split.contains { $0.kind == .other })
         .listRowInsets(
           EdgeInsets(
             top: WhirrSpacing.small, leading: pageInset, bottom: WhirrSpacing.large, trailing: pageInset)
@@ -187,13 +209,25 @@ struct ListeningStatsView: View {
       listWidth = width
     }
     // Each lookup is a synchronous catalogue read, so they run once per set of titles rather than
-    // on every body evaluation.
-    .task(id: ids) {
+    // on every body evaluation. `onChange(initial:)` rather than `.task`: it lands before the list's
+    // first frame, so the media split and "Most listened" are there from the start instead of
+    // arriving a frame later and pushing the page down.
+    .onChange(of: ids, initial: true) { _, ids in
       var resolvedItems: [String: ItemSummary] = [:]
       for id in ids {
         if let item = catalogued(id) { resolvedItems[id] = item }
       }
       catalogue = CatalogueLookup(ids: ids, items: resolvedItems)
+    }
+    .task(id: nativePodcastsEnabled) {
+      guard nativePodcastsEnabled else {
+        followedShows = [:]
+        return
+      }
+      for await snapshot in nativeShows.observeShows() {
+        followedShows = ListeningStatsScreenPresentation.followedShowsByFingerprint(
+          snapshot.shows, nativePodcastsEnabled: true)
+      }
     }
     .accessibilityIdentifier(ListeningStatsAccessibilityID.screen)
   }
@@ -220,6 +254,20 @@ struct ListeningStatsView: View {
     }
   }
 
+  /// A quiet way to the Tip Jar beside the time saved. Never counted as one of Home's two cards.
+  private func tipJarLink(_ store: TipJarStore) -> some View {
+    NavigationLink {
+      TipJarView(store: store)
+    } label: {
+      Text(TipJarCopy.statsLink)
+        .font(WhirrTypeToken.subheadline.font)
+        .foregroundStyle(AppChrome.brandTint)
+    }
+    .listRowInsets(EdgeInsets(top: 0, leading: pageInset, bottom: 0, trailing: pageInset))
+    .listRowSeparator(.hidden)
+    .listRowBackground(Color.clear)
+  }
+
   // MARK: - Most listened
 
   private var mostListenedHeader: some View {
@@ -236,9 +284,9 @@ struct ListeningStatsView: View {
   private func mostListenedPicker(kind: MediaKind) -> some View {
     Picker(
       ListeningStatsCopy.topTitlesTitle,
-      selection: Binding(
-        get: { kind },
-        set: { selectedKind = $0 })
+      // A plain binding: the segmented control animates its own thumb, and an explicit animation
+      // here fights it (ghosted label text) and cross-fades the swapped rows over each other.
+      selection: Binding(get: { kind }, set: { selectedKind = $0 })
     ) {
       ForEach([MediaKind.books, .podcasts], id: \.self) { option in
         Text(ListeningStatsChartsPresentation.label(for: option)).tag(option)
@@ -388,6 +436,20 @@ struct ListeningStatsView: View {
     }
   }
 
+  /// A show no longer followed keeps its generated cover: fetching its artwork would turn
+  /// device-only listening into a request.
+  @ViewBuilder
+  private func titleCover(_ row: ListeningStatsScreenPresentation.TitleRow) -> some View {
+    if let subject = row.washSubject {
+      CoverImageView(
+        itemID: subject.itemID, title: row.name, displaySize: Self.coverSize,
+        client: coverClient, source: subject.artworkSource, revision: subject.artworkRevision)
+    } else {
+      CoverPlaceholder(title: row.name, author: row.author, state: .missing)
+        .clipShape(RoundedRectangle(cornerRadius: WhirrSpacing.xxSmall))
+    }
+  }
+
   private func titleRowLabel(
     _ row: ListeningStatsScreenPresentation.TitleRow, rank: Int, mark: Color
   ) -> some View {
@@ -397,13 +459,9 @@ struct ListeningStatsView: View {
         .foregroundStyle(WashInk.secondary)
         .monospacedDigit()
         .frame(minWidth: WhirrSpacing.large)
-      CoverImageView(
-        itemID: row.washSubject.itemID, title: row.name, displaySize: Self.coverSize,
-        client: coverClient, source: row.washSubject.artworkSource,
-        revision: row.washSubject.artworkRevision
-      )
-      // The view takes whatever frame it is given; unframed, it fills the row.
-      .frame(width: Self.coverSize, height: Self.coverSize)
+      titleCover(row)
+        // The view takes whatever frame it is given; unframed, it fills the row.
+        .frame(width: Self.coverSize, height: Self.coverSize)
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
         Text(row.name)
           .font(WhirrTypeToken.headline.font)
@@ -430,9 +488,9 @@ struct ListeningStatsView: View {
     .contentShape(Rectangle())
   }
 
-  private func footnotes(otherShare: Bool) -> some View {
+  private func footnotes(_ summary: ListeningStatsSummary, otherShare: Bool) -> some View {
     var notes = ListeningStatsScreenPresentation.footnotes(
-      nativePodcastsEnabled: nativePodcastsEnabled)
+      includesNativeListening: summary.includesNativeListening)
     if otherShare { notes.append(ListeningStatsCopy.otherFootnote) }
     return VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
       ForEach(notes, id: \.self) { note in

@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Persistence
 import SwiftUI
 
@@ -162,7 +163,11 @@ extension HomeMoreView {
       },
       dismissError: actions.dismissActionError,
       batch: { await actions.performBatch(action.batchAction, on: $0, playback: playback).succeeded },
-      exitEditMode: { withAnimation { selectionEditMode = .inactive } })
+      exitEditMode: {
+        withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) {
+          selectionEditMode = .inactive
+        }
+      })
   }
 
   private func requestDownload(_ format: ItemDownloadFormat?) {

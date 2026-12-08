@@ -502,7 +502,7 @@ struct SyncEngineOutboxDrainTests {
 
     _ = try harness.store.enqueueProgress(
       accountId: harness.accountId, entityKey: DrainHarness.itemServerID, podcastEpisodeId: harness.episodeRowId,
-      coalescingKey: OutboxStore.localSessionProgressCoalescingKey, localSequence: 1,
+      coalescingKey: "position-only", localSequence: 1,
       payload: OutboxProgressPayload(currentTime: 640.25, isFinished: nil, accumulatedDeltaSeconds: 0))
 
     await harness.engine.drainOutbox(now: Date())
@@ -513,7 +513,7 @@ struct SyncEngineOutboxDrainTests {
     #expect(body["progress"] as? Double == 640.25 / 800)
     #expect(
       body["isFinished"] == nil,
-      "rule 11a: a position mirror restates position only - an explicit false would reopen a finished episode")
+      "rule 11a: a position-only row omits isFinished - an explicit false would reopen a finished episode")
     #expect(body["id"] == nil, "rule 11: never an `id` field in a progress payload")
   }
 

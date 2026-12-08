@@ -188,6 +188,7 @@ final class AppRuntime {
     let fresh = compose(.runtime)
     if keepingNavigation {
       fresh.root.navigation.adoptLocation(from: outgoing.root.navigation)
+      fresh.root.offlinePrompt.adoptDismissal(from: outgoing.root.offlinePrompt)
     }
     install(fresh)
     fresh.root.resolveLibraryIfAuthenticated()
@@ -242,7 +243,9 @@ final class AppRuntime {
       playback: stored.root.playback,
       player: dependencies.player,
       account: dependencies.account,
-      bookmarkStore: dependencies.playbackBookmarkStoring)
+      bookmarkStore: dependencies.playbackBookmarkStoring,
+      smartLists: stored.environment.smartListServices,
+      listStarter: stored.smartListPlayback)
     carPlayActionsCache = actions
     return actions
   }
@@ -261,7 +264,9 @@ final class AppRuntime {
       nativeContinueListening: dependencies.nativeContinueListeningReading,
       nativeLatestEpisodes: dependencies.nativeLatestPodcastEpisodesReading,
       nativeSubscriptions: dependencies.nativePodcastSubscriptionsReading,
-      sources: dependencies.carPlayBrowseSources)
+      sources: dependencies.carPlayBrowseSources,
+      // Without a starter a list's Play could not be honoured, so the section is not offered.
+      smartLists: stored.smartListPlayback == nil ? nil : stored.environment.smartListServices)
     carPlayBrowseCache = model
     return model
   }

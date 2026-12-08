@@ -1,4 +1,4 @@
-▿ 88 key/value pairs
+▿ 89 key/value pairs
   ▿ (2 elements)
     - key: "alignment"
     - value: ReaderTextAlignment.left
@@ -212,6 +212,9 @@
   ▿ (2 elements)
     - key: "marginsStep"
     - value: 0.25
+  ▿ (2 elements)
+    - key: "onCustomise"
+    - value: Optional<() -> ()>.none
   ▿ (2 elements)
     - key: "onReset"
     - value: Optional<() -> ()>.none

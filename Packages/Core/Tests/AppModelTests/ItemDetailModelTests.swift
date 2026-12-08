@@ -395,6 +395,44 @@ import Testing
     #expect(model.readAffordanceCopy == ReaderDetailCopy.downloading(progress: 0.37))
   }
 
+  /// The Read pill's fill: the stored percent, whether or not the EPUB is on this phone, since a
+  /// book read on another device and not downloaded here is still part-read.
+  @MainActor
+  @Test(
+    "reading progress is published whatever the EPUB's download state",
+    arguments: [
+      ReaderState.downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/book.epub")),
+      .availableNotDownloaded,
+      .downloading(progress: 0.5),
+    ])
+  func readingProgressIgnoresDownloadState(state: ReaderState) async {
+    let reader = FakeReaderStateReading(state: state, progress: 0.42)
+    let summary = Self.summary(category: .audiobook)
+    let model = ItemDetailModel(
+      itemId: summary.serverItemId, seed: summary, library: FakeLibraryReading(),
+      nativePodcastShowsReading: NoOpNativePodcastShowsReading(), readerReading: reader)
+
+    await waitUntil { model.readingProgressFraction != nil }
+
+    #expect(model.readingProgressFraction == 0.42)
+  }
+
+  /// The same part-read gate as the hero bar: none before a whole percent or at the end.
+  @MainActor
+  @Test("reading progress is nil when unstarted or complete", arguments: [0.0, 0.004, 0.996, 1.0])
+  func readingProgressIsNilOutsidePartRead(progress: Double) async {
+    let reader = FakeReaderStateReading(
+      state: .downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/book.epub")), progress: progress)
+    let summary = Self.summary(category: .audiobook)
+    let model = ItemDetailModel(
+      itemId: summary.serverItemId, seed: summary, library: FakeLibraryReading(),
+      nativePodcastShowsReading: NoOpNativePodcastShowsReading(), readerReading: reader)
+
+    await waitUntil { model.readAffordance != .none }
+
+    #expect(model.readingProgressFraction == nil)
+  }
+
   /// Finishing is not a property of where the file is, so a finished downloaded book keeps a read
   /// action; the screen's own finished projection is what turns its title into "Read Again".
   @MainActor

@@ -8,19 +8,23 @@ struct DownloadStatusProjection: Sendable {
   let state: DownloadState
   let holdReason: DownloadHoldReason?
   let errorCategory: DownloadErrorCategory?
+  /// True when this row is failed with a scheduled automatic retry (`autoRetryNotBefore` set).
+  let retryScheduled: Bool
 
   init(
     expectedBytes: Int64,
     receivedBytes: Int64,
     state: DownloadState,
     holdReason: DownloadHoldReason?,
-    errorCategory: DownloadErrorCategory?
+    errorCategory: DownloadErrorCategory?,
+    retryScheduled: Bool = false
   ) {
     self.expectedBytes = expectedBytes
     self.receivedBytes = receivedBytes
     self.state = state
     self.holdReason = holdReason
     self.errorCategory = errorCategory
+    self.retryScheduled = retryScheduled
   }
 
   init(record: DownloadRecord) {
@@ -29,7 +33,8 @@ struct DownloadStatusProjection: Sendable {
       receivedBytes: record.receivedBytes,
       state: record.state,
       holdReason: record.holdReason,
-      errorCategory: record.errorCategory)
+      errorCategory: record.errorCategory,
+      retryScheduled: record.autoRetryNotBefore != nil)
   }
 }
 
@@ -42,8 +47,12 @@ enum DownloadStatusReducer {
     guard liveRows.isEmpty == false else { return .deleting }
 
     if liveRows.contains(where: { $0.state == .pausedAuth }) { return .pausedAuth }
-    if let failedRow = liveRows.first(where: { $0.state == .failed }) {
-      return .failed(category: failedRow.errorCategory ?? .unknown)
+    let failedRows = liveRows.filter { $0.state == .failed }
+    if let failedRow = failedRows.first {
+      // The copy promises a retry, so it needs every failed row to be armed.
+      return .failed(
+        category: failedRow.errorCategory ?? .unknown,
+        retryScheduled: failedRows.allSatisfy(\.retryScheduled))
     }
     if liveRows.contains(where: { $0.state == .paused }) { return .paused }
     if liveRows.contains(where: { $0.state == .downloading }) {

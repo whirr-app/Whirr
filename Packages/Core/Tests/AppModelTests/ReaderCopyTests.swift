@@ -157,4 +157,25 @@ struct ReaderCopyTests {
         == "Show reader controls"
     )
   }
+
+  @Test("the offers name the gap when there is one, and read as before without")
+  func offerTitlesNameTheGap() {
+    #expect(ReaderCopy.readOfferTitle(gap: 18 * 60) == "Your audio is about 20 min ahead.")
+    #expect(ReaderCopy.readOfferTitle(gap: nil) == "Your audio is ahead.")
+    #expect(ReaderCopy.listenOfferTitle(gap: 80 * 60) == "Your book is about 1 hr 15 min ahead.")
+    #expect(ReaderCopy.listenOfferTitle(gap: nil) == "Your book is ahead.")
+    #expect(
+      ReaderCopy.pickUpMessage(.offered, gap: 20 * 60)
+        == "Your audio is about 20 min past this page.")
+    #expect(ReaderCopy.pickUpMessage(.offered) == "Your audio is past this page.")
+    #expect(
+      ReaderCopy.pickUpMessage(.notFound, gap: 20 * 60)
+        == "Couldn’t find your place in this edition.")
+  }
+
+  /// The two offers' jump buttons read as a pair.
+  @Test func theJumpButtonsArePaired() {
+    #expect(ReaderCopy.listenOfferFromPage == "Jump to Your Page")
+    #expect(ReaderCopy.readOfferFromAudio == "Jump to Your Place")
+  }
 }

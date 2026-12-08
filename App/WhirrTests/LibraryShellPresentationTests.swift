@@ -333,6 +333,15 @@ struct LibraryShellPresentationTests {
     #expect(LibraryShellPresentation.hidesRootTitle(in: .settings) == false)
   }
 
+  @Test("Settings carries no shell status glyphs, so its close button keeps the leading edge")
+  func settingsHasNoShellStatus() {
+    #expect(LibraryShellPresentation.showsShellStatus(in: .settings) == false)
+    #expect(LibraryShellPresentation.showsShellStatus(in: .home))
+    #expect(LibraryShellPresentation.showsShellStatus(in: .library))
+    #expect(LibraryShellPresentation.showsShellStatus(in: .podcasts))
+    #expect(LibraryShellPresentation.showsShellStatus(in: .search))
+  }
+
   @Test("the Library toolbar keeps Settings on the outside trailing edge")
   func libraryToolbarOrder() {
     #expect(

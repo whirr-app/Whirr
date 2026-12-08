@@ -129,17 +129,131 @@ struct FollowedShowArtworkWarmPassTests {
     #expect(await provider.fetchCount == 2)
   }
 
+  // MARK: - Latest episodes' own artwork
+
+  @Test("episode candidates keep Latest's newest-first order, skip episodes without own art, dedupe")
+  func episodeCandidates() throws {
+    var policy = FollowedShowArtworkWarmPass.Policy()
+    let first = Self.episode(id: "a", art: "a.jpg")
+    let plain = Self.episode(id: "b", art: nil)
+    let second = Self.episode(id: "c", art: "c.jpg")
+
+    let candidates = policy.episodeCandidates(from: [first, plain, second])
+
+    #expect(candidates.map(\.kind) == [.episode, .episode])
+    #expect(
+      candidates.map(\.source) == [
+        try #require(Self.episodeSource("a.jpg")), try #require(Self.episodeSource("c.jpg")),
+      ])
+    #expect(candidates.allSatisfy { $0.revision == .unversioned })
+    #expect(policy.episodeCandidates(from: [first, plain, second]).isEmpty)
+  }
+
+  @Test("the warm is capped at 30 episodes")
+  func episodeLimit() {
+    #expect(FollowedShowArtworkWarmPass.Policy.episodeLimit == 30)
+  }
+
+  @Test("a show is queued ahead of every episode; an episode joins the back")
+  func queueInsertion() throws {
+    let show = FollowedShowArtworkWarmPass.Candidate(
+      itemID: "rss:9", source: try #require(Self.episodeSource("show.jpg")), revision: .unversioned)
+    let episode = FollowedShowArtworkWarmPass.Candidate(
+      itemID: "rss:1", source: try #require(Self.episodeSource("e.jpg")), revision: .unversioned,
+      kind: .episode)
+    let pending = [show, episode, episode]
+    typealias Policy = FollowedShowArtworkWarmPass.Policy
+
+    #expect(Policy.insertionIndex(for: .show, requeue: false, in: pending) == 1)
+    #expect(Policy.insertionIndex(for: .episode, requeue: false, in: pending) == 3)
+    #expect(Policy.insertionIndex(for: .show, requeue: true, in: pending) == 0)
+    // A cancelled episode resumes first among episodes, never ahead of a queued show.
+    #expect(Policy.insertionIndex(for: .episode, requeue: true, in: pending) == 1)
+    #expect(Policy.insertionIndex(for: .episode, requeue: true, in: []) == 0)
+  }
+
+  @Test("a show that arrives while an episode transfers is warmed before the next episode")
+  func showOvertakesQueuedEpisodes() async throws {
+    let provider = WarmArtworkProvider(blockFetch: true)
+    let pass = Self.makePass(provider: provider)
+    let show = try #require(Self.show(id: "rss:2", artwork: "two.jpg"))
+    let showSource = try #require(show.providerArtworkSource)
+
+    pass.receiveLatest([Self.episode(id: "a", art: "a.jpg"), Self.episode(id: "b", art: "b.jpg")])
+    _ = await awaitCondition("first episode fetch", until: { await provider.fetchCount == 1 })
+    pass.receive(.init(mode: .alphabetical, shows: [show]))
+    await provider.releaseFetch()
+    _ = await awaitCondition("three fetches", until: { await provider.fetchCount == 3 })
+
+    #expect(await provider.fetchedKeys.map(\.source)[1] == showSource)
+  }
+
+  @Test("an episode whose bytes are held is skipped, and episodes never touch the palette")
+  func heldEpisodeBytesSkip() async throws {
+    let provider = WarmArtworkProvider()
+    let records = FakeCoverPaletteRecordStoring()
+    var policy = FollowedShowArtworkWarmPass.Policy()
+    let held = Self.episode(id: "a", art: "a.jpg")
+    let cold = Self.episode(id: "b", art: "b.jpg")
+    let heldKey = FollowedShowArtworkWarmPass.key(
+      for: try #require(policy.episodeCandidates(from: [held]).first))
+    await provider.seed(Data([1]), for: heldKey)
+    let pass = Self.makePass(provider: provider, records: records)
+
+    pass.receiveLatest([held, cold])
+    _ = await awaitCondition("cold episode fetch", until: { await provider.fetchCount == 1 })
+    await Task.yield()
+
+    #expect(await provider.fetchedKeys.map(\.source) == [try #require(Self.episodeSource("b.jpg"))])
+    #expect(await records.batchFetchCount == 0)
+  }
+
+  @Test("nothing warms while native subscriptions are off, and turning them on resumes")
+  func subscriptionsToggleGates() async throws {
+    let provider = WarmArtworkProvider()
+    let subscriptions = FakeNativePodcastSubscriptionsReading(enabled: false)
+    let pass = Self.makePass(provider: provider, subscriptions: subscriptions)
+    let show = try #require(Self.show(id: "rss:1", artwork: "one.jpg"))
+
+    _ = await awaitCondition(
+      "the pass observes the toggle", until: { subscriptions.observeEnabledCallCount > 0 })
+    pass.receive(.init(mode: .alphabetical, shows: [show]))
+    pass.receiveLatest([Self.episode(id: "a", art: "a.jpg")])
+    await Task.yield()
+    #expect(await provider.fetchCount == 0)
+
+    subscriptions.stubEnabled(true)
+    _ = await awaitCondition("show and episode fetched", until: { await provider.fetchCount == 2 })
+    #expect(await provider.fetchCount == 2)
+  }
+
+  private static func episode(id: String, art: String?) -> HomePodcastEpisode {
+    HomePodcastEpisode(
+      itemID: "rss:1", showTitle: "Show", showAuthor: nil, episodeID: id, title: id, subtitle: nil,
+      publishedAt: Date(timeIntervalSince1970: 1_000), durationSeconds: nil,
+      artworkURL: URL(string: "https://cdn.example.com/show.jpg"),
+      artworkFeedURL: URL(string: "https://feed.example.com/feed.xml"),
+      episodeArtworkURL: art.flatMap { URL(string: "https://cdn.example.com/\($0)") })
+  }
+
+  private static func episodeSource(_ art: String) -> ArtworkSource? {
+    makeEpisodeArtworkSource(
+      itemID: "rss:1", episodeArtworkURL: URL(string: "https://cdn.example.com/\(art)"),
+      artworkFeedURL: URL(string: "https://feed.example.com/feed.xml"))
+  }
+
   private static func makePass(
     provider: WarmArtworkProvider,
     records: FakeCoverPaletteRecordStoring = FakeCoverPaletteRecordStoring(),
     network: FakeNetworkConditions = FakeNetworkConditions(),
-    lifecycle: FakeAppLifecycle = FakeAppLifecycle()
+    lifecycle: FakeAppLifecycle = FakeAppLifecycle(),
+    subscriptions: FakeNativePodcastSubscriptionsReading? = nil
   ) -> FollowedShowArtworkWarmPass {
     let artwork = ProviderArtworkClient(abs: provider, rss: provider)
     return FollowedShowArtworkWarmPass(
       reading: FakeNativePodcastShowsReading(), artworkClient: artwork,
       service: CoverPaletteService(recordStore: records, coverClient: artwork),
-      networkConditions: network, lifecycle: lifecycle)
+      networkConditions: network, lifecycle: lifecycle, subscriptions: subscriptions)
   }
 
   private static func key(for show: ItemSummary, source: ArtworkSource) -> ArtworkKey {
@@ -159,6 +273,7 @@ private actor WarmArtworkProvider: ArtworkServing {
   nonisolated let defaultSource: ArtworkSource? = nil
   private var bytes: [ArtworkKey: Data] = [:]
   private(set) var fetchCount = 0
+  private(set) var fetchedKeys: [ArtworkKey] = []
   private var blockFetches: Bool
   private var fetchContinuation: CheckedContinuation<Void, Never>?
 
@@ -172,6 +287,7 @@ private actor WarmArtworkProvider: ArtworkServing {
 
   func fetch(_ key: ArtworkKey) async throws -> CoverImageResult {
     fetchCount += 1
+    fetchedKeys.append(key)
     if blockFetches {
       await withCheckedContinuation { fetchContinuation = $0 }
     }

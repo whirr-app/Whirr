@@ -57,6 +57,15 @@ struct ListeningQueueRowViewTests {
     #expect(row.accessibilityValue.contains("No longer available") == false)
   }
 
+  @Test func statusLabelIsReadBeforeThePositionAndKeepsTheRowSelectable() {
+    let row = makeRow(statusLabel: "Not downloaded, unavailable offline")
+    #expect(row.isSelectable)
+    #expect(
+      row.accessibilityValue
+        == "J.R.R. Tolkien. Audiobook. Not downloaded, unavailable offline. Position 2 of 4")
+    #expect(makeRow().accessibilityValue.contains("offline") == false)
+  }
+
   @Test func tombstoneRowRemainsReorderableAndRemovable() {
     var movedEarlier = 0
     var movedLater = 0
@@ -277,6 +286,7 @@ struct ListeningQueueRowViewTests {
     nextLabel: String = "Next",
     isTombstone: Bool = false,
     unavailableLabel: String = "No longer available",
+    statusLabel: String? = nil,
     positionText: String = "Position 2 of 4",
     moveEarlierLabel: String = "Move earlier",
     canMoveEarlier: Bool = true,
@@ -301,6 +311,7 @@ struct ListeningQueueRowViewTests {
       nextLabel: nextLabel,
       isTombstone: isTombstone,
       unavailableLabel: unavailableLabel,
+      statusLabel: statusLabel,
       positionText: positionText,
       moveEarlierLabel: moveEarlierLabel,
       canMoveEarlier: canMoveEarlier,

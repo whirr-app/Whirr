@@ -21,36 +21,40 @@ struct PodcastShowViewPresentationTests {
   }
 
   @Test func navigationTitleFallsBackWithoutAShowTitle() {
-    #expect(PodcastShowViewPresentation.navigationTitle(showTitle: nil) == "Podcast")
-    #expect(PodcastShowViewPresentation.navigationTitle(showTitle: "  ") == "Podcast")
+    #expect(
+      PodcastShowViewPresentation.navigationTitle(showTitle: nil)
+        == PodcastShowViewPresentation.navigationTitle)
+    #expect(
+      PodcastShowViewPresentation.navigationTitle(showTitle: "  ")
+        == PodcastShowViewPresentation.navigationTitle)
+  }
+
+  nonisolated struct BarTitleCase: Sendable {
+    let screenPlaceholder: PodcastShowViewPresentation.ScreenPlaceholder?
+    let isHeaderTitleVisible: Bool
+    let expected: Bool
   }
 
   /// The header already names the show, so the bar stays empty on arrival. A title drawn there
   /// during the push lays out against the toolbar group mid-morph and is clipped, then reflows.
-  @Test func theBarShowsNoTitleWhileTheHeaderNamesTheShow() {
-    #expect(
-      PodcastShowViewPresentation.showsBarTitle(screenPlaceholder: nil, isHeaderTitleVisible: true)
-        == false)
-  }
-
-  @Test func theBarNamesTheShowOnceTheHeaderTitleHasScrolledAway() {
-    #expect(
-      PodcastShowViewPresentation.showsBarTitle(screenPlaceholder: nil, isHeaderTitleVisible: false))
-  }
-
+  /// Once the header title has scrolled away the bar names the show.
+  ///
   /// A show still loading is about to draw its header; naming it in the bar first would fade the
-  /// title out again a frame later, which is the flicker this rule exists to remove.
-  @Test func theBarStaysEmptyWhileTheHeaderIsStillToCome() {
+  /// title out again a frame later, which is the flicker this rule exists to remove. No header
+  /// will be drawn for a show that is not found, so the bar is the only name it gets.
+  @Test(
+    "the bar names the show only when no header title is on screen to do it",
+    arguments: [
+      BarTitleCase(screenPlaceholder: nil, isHeaderTitleVisible: true, expected: false),
+      BarTitleCase(screenPlaceholder: nil, isHeaderTitleVisible: false, expected: true),
+      BarTitleCase(screenPlaceholder: .loading, isHeaderTitleVisible: true, expected: false),
+      BarTitleCase(screenPlaceholder: .notFound, isHeaderTitleVisible: true, expected: true),
+    ])
+  func barTitleVisibility(_ testCase: BarTitleCase) {
     #expect(
       PodcastShowViewPresentation.showsBarTitle(
-        screenPlaceholder: .loading, isHeaderTitleVisible: true) == false)
-  }
-
-  /// No header will be drawn for a show that is not found, so the bar is the only name it gets.
-  @Test func theBarNamesTheScreenWhenNoHeaderWillBeDrawn() {
-    #expect(
-      PodcastShowViewPresentation.showsBarTitle(
-        screenPlaceholder: .notFound, isHeaderTitleVisible: true))
+        screenPlaceholder: testCase.screenPlaceholder,
+        isHeaderTitleVisible: testCase.isHeaderTitleVisible) == testCase.expected)
   }
 
   @Test func downloadingDeviceStatusKeepsKnownZeroDeterminateAndUnknownIndeterminate() {
@@ -120,11 +124,28 @@ struct PodcastShowViewPresentationTests {
         seed: nil, resolverSource: nil, loadedItem: nil) == nil)
   }
 
+  nonisolated struct WashColour: Sendable {
+    let hue: Double
+    let saturation: Double
+    let brightness: Double
+  }
+
   /// Restraint: two full-width fills, the header card and every episode row, would put the cover's
   /// colour under most of the screen. The palette spends it on marks instead. No surface takes a
   /// fill, and the accent goes to the row's glyph and bar and to the selected filter chip.
-  @Test func theShowPageSpendsItsWashOnMarksAndNotOnSurfaces() {
-    let wash = CoverWash.from(hue: 0.97, saturation: 0.6, brightness: 0.5)
+  ///
+  /// The page's one surface use of the wash is a region painted behind the top of the page, not a
+  /// fill handed to a card. That is why the two fills stay nil whilst `headerWash` is the cover's
+  /// own wash: if a change hands `headerWash`'s value to a card, this fails.
+  @Test(
+    "a tinted show spends its wash on marks and the top region, never on a card fill",
+    arguments: [
+      WashColour(hue: 0.97, saturation: 0.6, brightness: 0.5),
+      WashColour(hue: 0.55, saturation: 0.8, brightness: 0.7),
+    ])
+  func theShowPageSpendsItsWashOnMarksAndNotOnSurfaces(_ colour: WashColour) {
+    let wash = CoverWash.from(
+      hue: colour.hue, saturation: colour.saturation, brightness: colour.brightness)
     let palette = PodcastShowViewPresentation.palette(for: wash)
 
     #expect(palette.headerFill == nil)
@@ -132,45 +153,20 @@ struct PodcastShowViewPresentationTests {
     #expect(palette.separatesEpisodeRows)
     #expect(palette.usesWashAccent)
     #expect(palette.accent != nil)
+    #expect(palette.headerWash == wash)
   }
 
   /// A cover too grey to yield an accent leaves the marks on the shared tint, as
-  /// `PodcastEpisodeCardRow` does.
-  @Test func aNeutralWashLeavesTheMarksOnTheirDefaultInk() {
+  /// `PodcastEpisodeCardRow` does. A gradient between two near-identical greys is a smudge, so no
+  /// wash region is rendered either.
+  @Test func aNeutralWashLeavesTheMarksOnTheirDefaultInkAndPaintsNoRegion() {
     let palette = PodcastShowViewPresentation.palette(for: .neutral)
 
     #expect(palette.headerFill == nil)
     #expect(palette.episodeRowFill == nil)
     #expect(palette.usesWashAccent == false)
     #expect(palette.accent == nil)
-  }
-
-  /// The page's one surface use of the wash: a region painted behind the top of the page, not a
-  /// fill handed to a card. That is why the two fills above stay nil.
-  @Test func aTintedShowPaintsItsTopRegionWithTheCoversOwnWash() {
-    let wash = CoverWash.from(hue: 0.97, saturation: 0.6, brightness: 0.5)
-    let palette = PodcastShowViewPresentation.palette(for: wash)
-
-    #expect(palette.headerWash == wash)
-  }
-
-  /// A grey cover has no colour worth spending. A gradient between two near-identical greys is a
-  /// smudge, so no wash is rendered.
-  @Test func aNeutralWashPaintsNoRegionAtAll() {
-    #expect(PodcastShowViewPresentation.palette(for: .neutral).headerWash == nil)
-  }
-
-  /// The pin that stops the top-region wash undoing that restraint. The wash may reach this page as
-  /// a region, but never as the header or episode-row fills, which would put a cover's hue under
-  /// most of the screen. If a change hands `headerWash`'s value to a card, this fails.
-  @Test func theTopRegionsWashNeverBecomesACardFill() {
-    let wash = CoverWash.from(hue: 0.55, saturation: 0.8, brightness: 0.7)
-    let palette = PodcastShowViewPresentation.palette(for: wash)
-
-    #expect(palette.headerWash != nil)
-    #expect(palette.headerFill == nil)
-    #expect(palette.episodeRowFill == nil)
-    #expect(palette.separatesEpisodeRows)
+    #expect(palette.headerWash == nil)
   }
 
   /// The fade must finish inside its region, or the first episode row sits on colour.
@@ -180,34 +176,40 @@ struct PodcastShowViewPresentationTests {
     #expect(PodcastShowViewPresentation.headerWashSolidFraction < 1)
   }
 
+  nonisolated struct WashOffsetCase: Sendable {
+    let contentOffsetY: CGFloat
+    let topInset: CGFloat
+    let expected: CGFloat
+  }
+
   /// At rest the wash sits against the physical top edge, behind the navigation bar.
   /// `contentInsets.top` is what the bar costs the content, so a resting list reports a content
-  /// offset of exactly its negation.
-  @Test func aRestingListLeavesTheWashAgainstTheTopEdge() {
-    #expect(PodcastShowViewPresentation.washOffset(contentOffsetY: -96, topInset: 96) == 0)
-  }
-
-  /// Scrolled, the wash moves exactly as far as the content does, so it belongs to the header
-  /// rather than the screen.
-  @Test func theWashTravelsWithTheContent() {
-    #expect(PodcastShowViewPresentation.washOffset(contentOffsetY: 4, topInset: 96) == 100)
-  }
-
-  /// Rubber-banding at the top must not peel the wash off the top edge. Following a negative offset
-  /// would expose plain page above it, and fire on every frame of a pull-to-refresh.
-  @Test func overscrollingAtTheTopDoesNotDetachTheWash() {
-    #expect(PodcastShowViewPresentation.washOffset(contentOffsetY: -260, topInset: 96) == 0)
-  }
-
-  /// The bound that keeps observation cheap. Once the region has left the screen, every larger
-  /// offset draws the same frame, so the value stops changing and the action stops firing. A long
-  /// episode list then scrolls at no cost for the rest of its travel.
-  @Test func theWashStopsProducingValuesOnceItHasLeftTheScreen() {
-    let height = PodcastShowViewPresentation.headerWashHeight
-
-    #expect(PodcastShowViewPresentation.washOffset(contentOffsetY: height, topInset: 0) == height)
+  /// offset of exactly its negation. Scrolled, the wash moves exactly as far as the content does,
+  /// so it belongs to the header rather than the screen.
+  ///
+  /// Rubber-banding at the top must not peel the wash off the top edge: following a negative
+  /// offset would expose plain page above it, and fire on every frame of a pull-to-refresh. Once
+  /// the region has left the screen, every larger offset draws the same frame, so the value stops
+  /// changing and the action stops firing; a long episode list then scrolls at no cost for the rest
+  /// of its travel.
+  @Test(
+    "the wash offset follows the content, clamped to the region it paints",
+    arguments: [
+      WashOffsetCase(contentOffsetY: -96, topInset: 96, expected: 0),
+      WashOffsetCase(contentOffsetY: 4, topInset: 96, expected: 100),
+      WashOffsetCase(contentOffsetY: -260, topInset: 96, expected: 0),
+      WashOffsetCase(
+        contentOffsetY: PodcastShowViewPresentation.headerWashHeight, topInset: 0,
+        expected: PodcastShowViewPresentation.headerWashHeight),
+      WashOffsetCase(
+        contentOffsetY: PodcastShowViewPresentation.headerWashHeight * 40, topInset: 0,
+        expected: PodcastShowViewPresentation.headerWashHeight),
+    ])
+  func washOffsetIsClampedToItsRegion(_ testCase: WashOffsetCase) {
     #expect(
-      PodcastShowViewPresentation.washOffset(contentOffsetY: height * 40, topInset: 0) == height)
+      PodcastShowViewPresentation.washOffset(
+        contentOffsetY: testCase.contentOffsetY, topInset: testCase.topInset)
+        == testCase.expected)
   }
 
   /// `scrollContentBackground(.hidden)` leaves each cell on `systemBackground` (see
@@ -246,14 +248,17 @@ struct PodcastShowViewPresentationTests {
       "an episode row's fill is `editorialCardListRow`'s to declare; a second one is discarded")
   }
 
-  /// Performance guardrail: the offset is clamped by `washOffset(contentOffsetY:topInset:)` and
-  /// held in a reference type this screen's `body` never reads. A `@State private var washOffset:
-  /// CGFloat` would rebuild the whole `List` on every scroll frame.
-  @Test("the wash's scroll offset never invalidates the show list")
-  func theWashOffsetIsHeldOutsideTheScreensOwnState() throws {
+  /// Performance guardrails, whose bans live in `Scripts/source-rules/podcasts.toml`
+  /// (`show-page-scroll-state-is-reference-held` and its neighbours). What a regex cannot say is
+  /// how many of each there are: the wash is the one scroll observer, with one write to its
+  /// offset; the header-title callback has one write; and the bar title is one principal item that
+  /// is always present and fades by opacity. A second observer or writer is a second way to
+  /// invalidate the list; a second principal item lays out against the toolbar group mid-push,
+  /// clipped, then reflowed.
+  @Test("the show screen has one scroll observer, one wash writer and one bar-title writer")
+  func theShowScreenHasOneObserverAndOneWriterForEachPiece() throws {
     let text = try Self.showViewSource()
 
-    #expect(text.contains("@State private var washOffset = PodcastShowWashOffset()"))
     #expect(
       ViewSourceScan.occurrences(of: ["onScrollGeometryChange"], in: text) == 1,
       "the wash is the one scroll observer; the bar title stays fixed for the whole visit")
@@ -261,47 +266,9 @@ struct PodcastShowViewPresentationTests {
       ViewSourceScan.occurrences(of: ["washOffset.value"], in: text) == 1,
       "the only write is the scroll action; the read belongs to PodcastShowWashBackground")
     #expect(
-      text.contains("PodcastShowViewPresentation.washOffset("),
-      "the scroll transform has to clamp, or scrolling past the wash keeps firing")
-
-    // The cheaper mechanisms stay banned: neither can express this, and both cost a layout pass.
-    for forbidden in ["GeometryReader", "PreferenceKey"] {
-      #expect(text.contains(forbidden) == false, "PodcastShowView must not use \(forbidden)")
-    }
-  }
-
-  /// Performance guardrail, as for the wash: whether the header's title is on screen flips mid
-  /// scroll, so it lives in a reference type only the bar title view reads. A `@State Bool` on the
-  /// screen rebuilt the whole `List` at each crossing, which showed as a jolt as the title arrived.
-  @Test("the header title's visibility never invalidates the show list")
-  func theHeaderTitleVisibilityIsHeldOutsideTheScreensOwnState() throws {
-    let text = try Self.showViewSource()
-
-    #expect(text.contains("@State private var barTitleState = PodcastShowBarTitleState()"))
-    #expect(text.contains("@State private var isHeaderTitleVisible") == false)
-    #expect(
-      ViewSourceScan.occurrences(of: ["barTitleState.isHeaderTitleVisible"], in: text) == 0,
-      "the read belongs to PodcastShowBarTitle, never the screen's body")
-    #expect(
       ViewSourceScan.occurrences(of: ["barTitleState.setHeaderTitleVisible("], in: text) == 1,
       "the only write is the header's visibility callback")
-  }
-
-  /// The arrival flash came back once already. The bar's title must be one principal item, always
-  /// present outside selection, that fades by opacity: inserting it, or putting the show in
-  /// `navigationTitle` alone, lays it out against the toolbar group mid-push, clipped, then
-  /// reflowed.
-  @Test("the bar title is a principal item that only fades")
-  func theBarTitleIsAnAlwaysPresentPrincipalItemThatFades() throws {
-    let text = try Self.showViewSource()
-
-    #expect(ViewSourceScan.occurrences(of: [".toolbar { barTitle }"], in: text) == 1)
     #expect(ViewSourceScan.occurrences(of: ["ToolbarItem(placement: .principal)"], in: text) == 1)
-    #expect(text.contains(".opacity(isShown ? 1 : 0)"))
-    #expect(
-      ViewSourceScan.occurrences(of: ["if isShown", "if state.isHeaderTitleVisible"], in: text)
-        == 0,
-      "the title view stays in the bar; only its opacity follows the header")
   }
 
   /// Visibility is reported again as rows are reused; an unchanged value must not notify.
@@ -318,17 +285,6 @@ struct PodcastShowViewPresentationTests {
     #expect(didNotify.value == false)
     state.setHeaderTitleVisible(false)
     #expect(didNotify.value)
-  }
-
-  // Keep the screen and its extracted content separate, so source-level checks follow the code that
-  // owns the policy they describe.
-  private static func showViewSource() throws -> String {
-    try ViewSourceScan.executableText(ofViewNamed: "PodcastShowView")
-  }
-
-  private static func showContentSource() throws -> String {
-    let source = try ViewSourceScan.source(declaring: "PodcastShowContentView")
-    return try ViewSourceScan.executableText(of: source)
   }
 
   @Test("the outer screen keeps a scroll host for item loading and not-found states")
@@ -441,15 +397,6 @@ struct PodcastShowViewPresentationTests {
     #expect(ref == NavigationModel.PodcastEpisodeRef(itemID: "show-1", episodeID: "episode"))
   }
 
-  /// The row's primary tap opens the card, but quick play stays two cheap paths away: long-press
-  /// to Play, or the card's own button. `.playPause` staying first in the canonical `.show` list
-  /// keeps it in the row's long-press menu and ellipsis.
-  @Test func episodeRowMenuStillOffersPlayPause() {
-    let row = PodcastShowViewPresentation.episode(Self.episode(), queueAvailability: .both)
-
-    #expect(row.actions.map(\.id).contains(PodcastEpisodeViewAction.playPause.rawValue))
-  }
-
   @Test func resolvedSavedMembershipAddsExactlyOneStatefulRowAction() {
     let unsaved = PodcastShowViewPresentation.episode(
       Self.episode(), isSaved: false, queueAvailability: .both)
@@ -461,13 +408,13 @@ struct PodcastShowViewPresentationTests {
         == 1)
     #expect(
       unsaved.actions.first { $0.id == PodcastEpisodeViewAction.saveForLater.rawValue }?.label
-        == "Save for Later")
+        == MediaActionCopy.saveForLater.title)
     #expect(
       saved.actions.filter { $0.id == PodcastEpisodeViewAction.removeFromSaved.rawValue }.count
         == 1)
     #expect(
       saved.actions.first { $0.id == PodcastEpisodeViewAction.removeFromSaved.rawValue }?.label
-        == "Remove from Saved")
+        == MediaActionCopy.removeFromSaved.title)
     #expect(
       unsaved.actions.first?.id == PodcastEpisodeViewAction.playPause.rawValue)
     let saveAction = unsaved.actions.first {
@@ -476,10 +423,8 @@ struct PodcastShowViewPresentationTests {
     let removeAction = saved.actions.first {
       $0.id == PodcastEpisodeViewAction.removeFromSaved.rawValue
     }
-    #expect(
-      saveAction?.systemImage == "bookmark")
-    #expect(
-      removeAction?.systemImage == "bookmark.fill")
+    #expect(saveAction?.systemImage == MediaActionCopy.saveForLater.systemImage)
+    #expect(removeAction?.systemImage == MediaActionCopy.removeFromSaved.systemImage)
   }
 
   /// A failed download's trailing control explains rather than retries. It is
@@ -563,9 +508,6 @@ struct PodcastShowViewPresentationTests {
           title: PodcastShowListCopy.noEpisodesTitle,
           message: PodcastShowModel.State.empty.copyText,
           systemImage: PodcastShowListCopy.noEpisodesSystemImage))
-    #expect(
-      PodcastShowViewPresentation.placeholder(
-        state: .loaded, episodeCount: 2, filteredEpisodeCount: 2, filter: .all) == nil)
   }
 
   /// Until the cache has answered, an empty episode array means "not read yet", not "nothing
@@ -637,7 +579,8 @@ struct PodcastShowViewPresentationTests {
     let queueRows = row.actions.filter { ["play-next", "add-up-next"].contains($0.id) }
 
     #expect(queueRows.map(\.id) == ["play-next", "add-up-next"])
-    #expect(queueRows.map(\.label) == ["Play Next", "Add to Up Next"])
+    #expect(
+      queueRows.map(\.label) == [MediaActionCopy.playNext.title, MediaActionCopy.addToUpNext.title])
     #expect(Set(queueRows.map(\.systemImage)).count == 2, "two ends of the queue, two symbols")
     #expect(queueRows.allSatisfy { $0.role == .standard })
     #expect(row.actions.prefix(3).map(\.id) == ["play-pause", "play-next", "add-up-next"])
@@ -877,23 +820,6 @@ struct PodcastShowViewPresentationTests {
     #expect(item?.isEnabled == true)
   }
 
-  /// This re-checks the closed set against the navigation case, so a later edit cannot quietly turn
-  /// "Show Settings" into an admin route by widening its hint or label. Save Show to
-  /// Audiobookshelf… is offered only through its own parameter, so this default menu stays free of
-  /// server-facing rows.
-  @Test func showMenuStillRejectsAdminActions() {
-    let ids = Set(Self.showMenu().map(\.id))
-
-    #expect(ids.isSubset(of: Set(PodcastShowMenuAction.allCases.map(\.rawValue))))
-    #expect(ids.contains(PodcastShowMenuAction.openSettings.rawValue))
-    for forbidden in [
-      "manage-auto-downloads", "manage-notifications", "remove-from-library", "share-podcast",
-      "follow", "unfollow", "delete-podcast", "edit-podcast",
-    ] {
-      #expect(ids.contains(forbidden) == false)
-    }
-  }
-
   /// The overflow's "Show Settings" installs `[.podcastSettings, .podcastShowSettings(itemID:)]` on
   /// the `.settings` stack via `NavigationModel.navigate(to:)`. That raises the settings sheet over
   /// whatever section or route the user is on, rather than moving them off it. Done therefore
@@ -1051,6 +977,19 @@ struct PodcastShowViewPresentationTests {
   func swipeButtonsFailClosedWithTheMenu() {
     #expect(PodcastShowViewPresentation.swipeButton(for: .openShow) == nil)
     #expect(PodcastShowViewPresentation.swipeButton(for: .moreFromCreator) == nil)
+  }
+
+  // MARK: - Fixtures
+
+  // Keep the screen and its extracted content separate, so source-level checks follow the code that
+  // owns the policy they describe.
+  private static func showViewSource() throws -> String {
+    try ViewSourceScan.executableText(ofViewNamed: "PodcastShowView")
+  }
+
+  private static func showContentSource() throws -> String {
+    let source = try ViewSourceScan.source(declaring: "PodcastShowContentView")
+    return try ViewSourceScan.executableText(of: source)
   }
 
   private static func showMenu(

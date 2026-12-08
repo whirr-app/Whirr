@@ -4,15 +4,6 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// Which item surfaces are offered the shared long-press menu.
-nonisolated enum ItemContextMenuAvailability {
-  static func offersMenu(for category: ItemMediaCategory) -> Bool {
-    switch category {
-    case .audiobook, .podcast, .ebook: true
-    }
-  }
-}
-
 /// The shared native long-press menu for every item surface. SwiftUI owns the presentation,
 /// preview lift, Liquid Glass material, separators, and destructive styling.
 ///
@@ -86,7 +77,6 @@ extension View {
   ///
   /// `placement` is required and names the UI raising the menu; its suppression context derives
   /// from the inventory (`PodcastMenuBearingSurface.menuSurface`), never from the caller.
-  @ViewBuilder
   func itemContextMenu(
     _ subject: ItemMenuSubject,
     placement: PodcastMenuBearingSurface,
@@ -96,19 +86,15 @@ extension View {
     onRead: (() -> Void)? = nil,
     onSearch: @escaping (String) -> Void
   ) -> some View {
-    if subject.offersMenu {
-      modifier(
-        ItemContextMenuModifier(
-          subject: subject,
-          placement: placement,
-          bookSurface: bookSurface,
-          closingAction: closingAction,
-          onOpen: onOpen,
-          onRead: onRead,
-          onSearch: onSearch))
-    } else {
-      self
-    }
+    modifier(
+      ItemContextMenuModifier(
+        subject: subject,
+        placement: placement,
+        bookSurface: bookSurface,
+        closingAction: closingAction,
+        onOpen: onOpen,
+        onRead: onRead,
+        onSearch: onSearch))
   }
 }
 

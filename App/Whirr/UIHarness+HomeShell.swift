@@ -1,4 +1,5 @@
 #if DEBUG || PERF_INVESTIGATION
+  import AppModel
   import DesignSystem
   import SwiftUI
 
@@ -20,6 +21,8 @@
   struct HarnessHomeShellScreen: View {
     let session: UIHarnessSession
     @State private var models = HarnessHomeModels()
+    @State private var isDownloadsPushed = false
+    @State private var showsDownloadActivity = false
 
     var body: some View {
       TabView {
@@ -38,6 +41,10 @@
               onOpenSection: { _ in },
               onSearch: { _ in }
             )
+            .toolbar { shellToolbar }
+            .navigationDestination(isPresented: $isDownloadsPushed) {
+              HarnessDownloadsScreen(session: session)
+            }
           }
         }
         Tab("Library", systemImage: "books.vertical") {
@@ -50,11 +57,28 @@
       .tabViewStyle(.sidebarAdaptable)
       .tabBarMinimizeBehavior(.never)
       .tabViewBottomAccessory { harnessShellAccessory }
+      .modifier(
+        DownloadActivityPresenceHost(model: session.downloadActivity, isShown: $showsDownloadActivity)
+      )
       .preferredColorScheme(UIHarness.harnessColorScheme)
       .overlay {
         if UIHarness.runsScrollScript {
           UIHarnessScrollDriver()
         }
+      }
+    }
+
+    /// The shipping shell's bar: the download indicator leading while a book or episode is moving (with
+    /// `WHIRR_UI_HARNESS_STORAGE=downloading`), Settings trailing.
+    @ToolbarContentBuilder
+    private var shellToolbar: some ToolbarContent {
+      if showsDownloadActivity {
+        ToolbarItem(placement: .topBarLeading) {
+          DownloadActivityIndicator(model: session.downloadActivity) { isDownloadsPushed = true }
+        }
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Settings", systemImage: LibraryShellPresentation.settingsSystemImage) {}
       }
     }
 

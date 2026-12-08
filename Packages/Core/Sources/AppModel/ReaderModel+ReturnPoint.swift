@@ -46,6 +46,8 @@ extension ReaderModel {
     to target: ReadingPosition?,
     navigate: (any EPUBRendering) async throws -> Void
   ) async -> Bool {
+    withdrawPickUpOffer()
+    readAlong?.userMoved()
     let previous = returnPoint
     if let origin = returnPoint?.position ?? currentPosition,
       target.map({ isSamePage(origin, $0) }) != true
@@ -66,6 +68,7 @@ extension ReaderModel {
   public func goBack() async {
     guard let returnPoint else { return }
     self.returnPoint = nil
+    readAlong?.userMoved()
     try? await renderer.go(to: returnPoint.position)
   }
 

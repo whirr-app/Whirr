@@ -63,6 +63,10 @@ import Testing
     "smartListDownloadDecline",
     // The Audiobookshelf books and episodes this account sent to the Watch (ADR 0021).
     "absWatchCopy",
+    // Sleep rewind's clock-time listening trace (v109).
+    "listeningTrace",
+    // Successors the next-in-series download has requested (v114).
+    "seriesSuccessorDownloadClaim",
   ]
 
   private struct InjectedCrash: Error {}
@@ -390,6 +394,13 @@ import Testing
         sql: "INSERT INTO hiddenContinueSeries (accountId, serverSeriesId) VALUES (?, ?)",
         arguments: [accountId, "series-1"])
 
+      try db.execute(
+        sql: """
+          INSERT INTO seriesSuccessorDownloadClaim
+            (accountId, serverItemId, baseServerItemId, claimedAt) VALUES (?, ?, ?, ?)
+          """,
+        arguments: [accountId, "item-2", "item-1", Date(timeIntervalSince1970: 1)])
+
       try AudioBookmarkRecord(
         accountId: accountId, serverItemId: "item-1", time: 12.5, title: "Bookmark",
         createdAt: nil
@@ -587,6 +598,12 @@ import Testing
         accountId: accountId, key: ABSWatchCopyKey(itemId: "item-1", episodeId: nil), title: "Book",
         state: .wanted, requestedAt: pinnedAt, updatedAt: pinnedAt
       ).insert(db)
+      try db.execute(
+        sql: """
+          INSERT INTO listeningTrace (accountId, itemId, recordedAt, position, runId)
+          VALUES (?, ?, ?, 12.5, 1)
+          """,
+        arguments: [accountId, itemId, pinnedAt])
 
       return accountId
     }

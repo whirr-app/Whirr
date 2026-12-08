@@ -23,7 +23,7 @@ struct PlayerMorphGeometryTests {
   }
 
   nonisolated private static let barKey = key(
-    variant: .libraryThumbnail(displaySize: 44, displayScale: 3))
+    variant: .libraryThumbnail(displaySize: 56, displayScale: 3))
   nonisolated private static let pageKey = key(
     variant: .highFidelity(displaySize: 380, displayScale: 3))
 
@@ -354,7 +354,7 @@ struct PlayerMorphGeometryTests {
         bar: Self.bar, barCover: Self.barCover, barCoverKey: bar,
         pageCover: Self.pageCover, pageCoverKey: page)
     }
-    let barKey = key(bar, .libraryThumbnail(displaySize: 44, displayScale: 3))
+    let barKey = key(bar, .libraryThumbnail(displaySize: 56, displayScale: 3))
     let pageKey = key(page, .highFidelity(displaySize: 380, displayScale: 3))
 
     #expect(snapshot(bar: barKey, page: pageKey).coversMatch)

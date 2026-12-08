@@ -411,6 +411,28 @@ struct SessionTests {
     #expect(wireSessions[1]["startTime"] == nil)
   }
 
+  @Test("reports an acknowledged session whose progress write the server skipped")
+  func reportsProgressNotSynced() async throws {
+    let envelope: [String: Any] = [
+      "results": [
+        ["id": "skipped", "success": true, "progressSynced": false],
+        ["id": "synced", "success": true, "progressSynced": true],
+        ["id": "absent", "success": true],
+        ["id": "malformed", "success": true, "progressSynced": "no"],
+        ["id": "failed", "success": false, "progressSynced": false],
+      ]
+    ]
+    let (client, _, account) = try makeClient(responses: [jsonResponse(object: envelope)])
+
+    let outcome = try await client.syncLocalSessions(
+      account: account,
+      sessions: ["skipped", "synced", "absent", "malformed", "failed"].map { makeLocalSession(id: $0) })
+
+    #expect(outcome.acknowledged == ["skipped", "synced", "absent", "malformed"])
+    // Only an explicit false on an acknowledged row: absent and malformed behave as today.
+    #expect(outcome.progressNotSynced == ["skipped"])
+  }
+
   @Test("rejects a local-all batch over the bound without a network call")
   func rejectsLocalAllBatchOverTheBound() async throws {
     let (client, http, account) = try makeClient(responses: [])

@@ -28,6 +28,7 @@ struct PodcastSettingsView: View {
   @Bindable private var notificationModel: PodcastNotificationSettingsModel
   @Bindable private var subscriptionOPMLModel: PodcastSubscriptionOPMLModel
   private let cloudSyncConsent: PodcastCloudSyncConsentStore
+  private let listeningStatsModel: ListeningStatsModel?
   @State private var nativeSubscriptionsEnabled = true
   @State private var isConfirmingNativeSubscriptionsDisable = false
   @State private var isImporterPresented = false
@@ -57,6 +58,7 @@ struct PodcastSettingsView: View {
     nativeFeedManaging: any NativeFeedManaging = NoOpNativeFeedManaging(),
     nativeShowsReading: any NativePodcastShowsReading = NoOpNativePodcastShowsReading(),
     subscriptionOPMLModel: PodcastSubscriptionOPMLModel,
+    listeningStatsModel: ListeningStatsModel? = nil,
     serverMutationCapability: any ServerPodcastMutationCapabilityReading =
       NoOpServerPodcastMutationCapabilityReading(),
     automationSettingsWriting: any ServerPodcastAutomationSettingsWriting =
@@ -78,6 +80,7 @@ struct PodcastSettingsView: View {
     self.nativeShowsReading = nativeShowsReading
     self.notificationModel = notificationModel
     self.subscriptionOPMLModel = subscriptionOPMLModel
+    self.listeningStatsModel = listeningStatsModel
     self.cloudSyncConsent = cloudSyncConsent
   }
 
@@ -95,7 +98,7 @@ struct PodcastSettingsView: View {
       PodcastDataSettingsSection(
         consentModel: deferredCloudSyncConsent.resolve {
           PodcastCloudSyncConsentModel(store: cloudSyncConsent)
-        }, podcastRefreshing: podcastRefreshing)
+        }, podcastRefreshing: podcastRefreshing, listeningStatsModel: listeningStatsModel)
       // Two buttons: a row's worth of content, so it stays on this screen rather
       // than behind a disclosure leading to a form holding only itself.
       if nativeSubscriptionsEnabled { subscriptionTransferSection }
@@ -248,7 +251,7 @@ struct PodcastSettingsView: View {
         }
       } else if subscriptionOPMLModel.exportError {
         Text(PodcastSubscriptionOPMLPresentation.exportFailureMessage)
-          .foregroundStyle(.red)
+          .foregroundStyle(WhirrColorToken.errorText.color)
       } else {
         HStack {
           ProgressView()
@@ -301,7 +304,7 @@ struct PodcastSettingsView: View {
         .tint(AppChrome.brandTint)
       }
       if let message = model.actionErrorMessage {
-        Text(message).foregroundStyle(.red)
+        Text(message).foregroundStyle(WhirrColorToken.errorText.color)
       }
     } header: {
       Text(header)

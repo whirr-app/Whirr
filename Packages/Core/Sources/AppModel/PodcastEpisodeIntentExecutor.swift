@@ -33,7 +33,8 @@ public final class PodcastEpisodeIntentExecutor {
   ) async {
     switch action {
     case .openShow, .moreFromCreator, .saveToServer, .removeFromServer, .transcript,
-      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails:
+      .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails,
+      .resetReadingProgress:
       return
     default:
       break
@@ -80,7 +81,8 @@ public final class PodcastEpisodeIntentExecutor {
         try await intents.removeFromContinueListening(itemID: itemID, episodeID: episodeID)
         outcome = .completed
       case .openShow, .moreFromCreator, .saveToServer, .removeFromServer, .transcript,
-        .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails:
+        .sendToWatch, .removeFromWatch, .read, .moreFrom, .sendToEreader, .viewDetails,
+        .resetReadingProgress:
         return
       }
       guard currentItemID() == itemID else { return }
@@ -127,6 +129,7 @@ extension MediaItemAction {
     case "more-from": self = .moreFrom
     case "send-to-ereader": self = .sendToEreader
     case "view-details": self = .viewDetails
+    case "reset-reading-progress": self = .resetReadingProgress
     default: return nil
     }
   }
@@ -157,6 +160,7 @@ extension MediaItemAction {
     case .moreFrom: "more-from"
     case .sendToEreader: "send-to-ereader"
     case .viewDetails: "view-details"
+    case .resetReadingProgress: "reset-reading-progress"
     }
   }
 }

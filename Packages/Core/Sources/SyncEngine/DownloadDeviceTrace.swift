@@ -139,9 +139,8 @@ public enum DownloadDeviceTrace {
     case stored
     /// A real disk-full write failure. Pauses the whole queue.
     case lowDisk
-    /// Completed, then rejected by `DownloadFileStore.completeTransfer`. `.validation` covers four
-    /// unrelated guards, so the one that fired rides along. Without it a stale server-recorded
-    /// file size is indistinguishable from a server serving the wrong route.
+    /// Completed, then rejected by `DownloadFileStore.completeTransfer`. `.validation` and
+    /// `.sizeMismatch` each cover more than one guard, so the one that fired rides along.
     case rejected(DownloadErrorCategory, DownloadValidationReason? = nil)
     /// Completed, then rejected by `RSSFileStore.completeTransfer`. The RSS store has its own
     /// reason set because its guards differ (an absolute cap and the response's own length, not a
@@ -164,7 +163,7 @@ public enum DownloadDeviceTrace {
     /// from the outside.
     case release
     case finish(Outcome)
-    /// A failed automatic row was given an automatic retry this many seconds from now.
+    /// A failed row, manual or automatic, was given a retry this many seconds from now.
     case retryScheduled(afterSeconds: Int)
     /// That retry came due and requeued the row; `attempt` counts retries, not transfers.
     case retry(attempt: Int)

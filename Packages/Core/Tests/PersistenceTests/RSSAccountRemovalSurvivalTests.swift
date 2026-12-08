@@ -15,6 +15,7 @@ import Testing
     "rssListeningQueueEntry",
     "rssWatchCopy",
     "rssWatchCopySet",
+    "nativeListeningDay",
   ]
 
   @Test func removingAnAccountLeavesRSSRowsIntact() async throws {
@@ -127,6 +128,12 @@ import Testing
           VALUES (?, 1, 'wanted', ?, ?)
           """,
         arguments: [episodeId, timestamp, timestamp])
+      try db.execute(
+        sql: """
+          INSERT INTO nativeListeningDay (dayKey, feedFingerprint, seconds, lastCreditedAt)
+          VALUES ('2023-11-14', ?, 30, ?)
+          """,
+        arguments: [PodcastFeedIdentity.fingerprint("https://example.com/feed.xml"), timestamp])
 
       return accountId
     }

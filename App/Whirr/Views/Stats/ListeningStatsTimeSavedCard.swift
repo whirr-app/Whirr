@@ -9,6 +9,7 @@ struct ListeningStatsTimeSavedCard: View {
   let totals: TimeSavedTotals
   let color: (TimeSavedSource) -> Color
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ScaledMetric(relativeTo: .caption) private var barHeight: CGFloat = 10
   @ScaledMetric(relativeTo: .caption) private var swatch: CGFloat = 9
 
@@ -43,6 +44,8 @@ struct ListeningStatsTimeSavedCard: View {
       legend
     }
     .padding(WhirrSpacing.xxSmall)
+    // Drives the figures' numeric transitions and the bar's segments together.
+    .animation(StateMotion.valueChange(reduceMotion: reduceMotion), value: totals)
   }
 
   private var bar: some View {

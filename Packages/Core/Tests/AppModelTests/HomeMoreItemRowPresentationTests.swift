@@ -75,10 +75,22 @@ private func makeItem(
         progressSeconds: 9 * 60, episodeID: "ep-1", episodeTitle: "376. Algerian Revolution"),
       section: .continueListening)
 
-    #expect(row.title == "376. Algerian Revolution")
+    #expect(row.title == "Algerian Revolution")
     #expect(row.subtitle == "Empire")
     #expect(row.metadataText == "Podcast")
-    #expect(row.progressText == "20% · 36m left")
+    #expect(row.progressText == "20% · 36m left · Ep 376")
+    #expect(row.accessibilityLabel.hasSuffix("20% · 36m left, Episode 376"))
+  }
+
+  @Test func finishedNumberedEpisodeRowEndsItsStatusWithTheNumber() {
+    let row = HomeMoreItemRowPresentation(
+      item: makeItem(
+        title: "Empire", category: .podcast, durationSeconds: 45 * 60,
+        progressSeconds: 45 * 60, isFinished: true, episodeID: "ep-1",
+        episodeTitle: "376. Algerian Revolution"),
+      section: .continueListening)
+
+    #expect(row.progressText == "Finished · Ep 376")
   }
 
   @Test("Continue Reading uses the ebook badge and ebook progress for bundled audiobooks")
@@ -220,8 +232,10 @@ private func makeItem(
     let item = makeItem(
       hasReadableEbook: true, durationSeconds: nil, audioDownloaded: true, ebookDownloaded: true)
 
+    // Recently Added names both media, as its badge does, but never the per-download wording.
     #expect(
-      HomeMoreItemRowPresentation(item: item, section: .recentlyAdded).metadataText == "Audiobook")
+      HomeMoreItemRowPresentation(item: item, section: .recentlyAdded).metadataText
+        == "Audiobook and eBook")
   }
 
   @Test func missingAuthorLeavesNoEmptySubtitleLine() {

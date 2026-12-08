@@ -14,7 +14,7 @@ extension ExpandedPlayerView {
   var keyboardShortcuts: some View {
     let intents = PlayerTransportIntents(
       playback: playback, itemID: itemID, episodeID: displayedEpisodeID,
-      seekFeedback: seekFeedback)
+      seekFeedback: seekFeedback, offers: listenOfferStarts)
     return Group {
       Button(
         "Play/Pause",

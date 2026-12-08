@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Persistence
 import SwiftUI
 import SyncEngine
@@ -67,7 +68,7 @@ extension PodcastShowView {
       label: NativeEpisodeServerSaveCopy.saveAction,
       isEnabled: !selectionActionIsDisabled(.saveToServer),
       confirm: { model.serverSave.beginBatchServerSave(episodeIDs: selection.selected) },
-      cancel: { withAnimation { editMode = .inactive } })
+      cancel: { withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive } })
   }
 
   var selectionTitle: String {
@@ -198,6 +199,6 @@ extension PodcastShowView {
         if model.actionErrorMessage != nil { isShowingSelectionFailure = true }
         return succeeded
       },
-      exitEditMode: { withAnimation { editMode = .inactive } })
+      exitEditMode: { withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive } })
   }
 }

@@ -148,7 +148,9 @@ extension AppEnvironment {
       downloadPreferences: downloadPreferences,
       requestFinishedDownloadDeletion: requestFinishedDownloadDeletion,
       requestPodcastAutoDownloadReap: { await podcastServices.rssPodcastAutoDownloadReaper?.reap() },
-      settleObserver: PodcastCloudSyncComposition.runtime)
+      settleObserver: PodcastCloudSyncComposition.runtime,
+      // Device-owned and unsynced: native listening never reaches the server (SECURITY.md rule 23).
+      listeningLedger: NativeListeningLedgerStore(database: database))
     let routedPlaybackSyncing = RoutingPlaybackSyncing(
       abs: playbackCoordinator, rss: rssPlaybackCoordinator)
 

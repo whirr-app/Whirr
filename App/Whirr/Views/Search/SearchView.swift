@@ -47,12 +47,19 @@ struct SearchView: View {
   /// Per-section in-flight tracking for the load-more control, since `SearchModel.loadMore`
   /// exposes no loading flag (see `SearchViewPresentation.isLoadingMore`).
   @State private var loadingSections: Set<SearchResultKind> = []
+  /// The last result set, kept so a search that briefly has nothing local to show dims it rather
+  /// than replacing it with a spinner. See `SearchViewPresentation.keepsHeldResults(in:)`.
+  @State private var heldResults: SearchViewPresentation.ResultSet?
 
   var body: some View {
     content
       .navigationTitle("Search")
       .searchable(text: $queryText, prompt: Text(SearchViewPresentation.idlePrompt))
       .searchFocused($searchIsFocused)
+      // Selecting the tab activates search, and by default an active search hides the bar, so
+      // the shell's funnel and gear drew for a few frames and then faded on every visit. Keeping
+      // the bar also leaves the funnel reachable while searching, which is what it filters.
+      .searchPresentationToolbarBehavior(.avoidHidingContent)
       .onSubmit(of: .search) { model.submitSearch() }
       .onChange(of: queryText) { _, newValue in
         guard
@@ -74,8 +81,47 @@ struct SearchView: View {
     // item declared here beside the shell's `.topBarTrailing` gear reverses the control order.
   }
 
-  @ViewBuilder
+  /// Crossfaded on the phase, not the state, so rows arriving inside one result set (local first,
+  /// then the server's) update in place instead of dissolving.
   private var content: some View {
+    phaseContent
+      .stateCrossfade(on: contentPhase)
+      .onChange(of: model.state, initial: true) { _, state in
+        holdResults(from: state)
+      }
+  }
+
+  private var contentPhase: SearchViewPresentation.ContentPhase {
+    SearchViewPresentation.contentPhase(for: model.state, hasHeldResults: heldResults != nil)
+  }
+
+  /// The result list is one branch whatever state feeds it (exact, close or held), so its identity,
+  /// scroll position and artwork prefetcher survive a new query, and only its content and dimming
+  /// change.
+  @ViewBuilder
+  private var phaseContent: some View {
+    if let shown = SearchViewPresentation.shownResults(
+      for: model.state, query: model.query, held: heldResults)
+    {
+      resultsList(sections: shown.results.sections, banner: shown.results.banner)
+        .opacity(shown.isHeld ? SearchViewPresentation.heldResultsOpacity : 1)
+        .allowsHitTesting(shown.isHeld == false)
+        .accessibilityHidden(shown.isHeld)
+        .overlay(alignment: .top) {
+          if shown.isHeld {
+            ProgressView()
+              .padding(.top, WhirrSpacing.large)
+              .accessibilityLabel(SearchViewPresentation.searchingMessage)
+          }
+        }
+    } else {
+      statusContent
+    }
+  }
+
+  /// Every state that is not a result list.
+  @ViewBuilder
+  private var statusContent: some View {
     switch model.state {
     case .idle:
       SearchIdleView(
@@ -84,24 +130,27 @@ struct SearchView: View {
         onClearRecent: { model.clearRecent($0) },
         onClearRecents: { model.clearRecents() })
     case .queryTooShort:
-      LoadingStateView(message: SearchCopy.queryTooShortMessage)
-    case .searching:
+      HintStateView(message: SearchCopy.queryTooShortMessage)
+    case .searching, .results, .closeMatches:
+      // `.searching` with nothing held; result states never reach here (`shownResults`).
       LoadingStateView(message: SearchViewPresentation.searchingMessage)
-    case .results(let sections, let completeness):
-      resultsList(
-        sections: sections, banner: SearchViewPresentation.resultsBanner(for: completeness))
-    case .closeMatches(let sections, let completeness):
-      resultsList(
-        sections: sections,
-        banner: SearchViewPresentation.closeMatchesBanner(
-          query: model.query, completeness: completeness))
     case .empty:
       emptyState
     case .emptyUnreachable:
-      EmptyStateView(
+      ErrorStateView(
         title: SearchViewPresentation.serverUnreachableTitle,
         message: SearchViewPresentation.serverUnreachableMessage,
-        systemImage: "magnifyingglass")
+        systemImage: SearchViewPresentation.serverUnreachableSystemImage,
+        retryTitle: SearchViewPresentation.retryLabel,
+        retryAction: { model.updateQuery(model.query) })
+    }
+  }
+
+  private func holdResults(from state: SearchModel.State) {
+    if let fresh = SearchViewPresentation.resultSet(for: state, query: model.query) {
+      heldResults = fresh
+    } else if SearchViewPresentation.keepsHeldResults(in: state) == false {
+      heldResults = nil
     }
   }
 

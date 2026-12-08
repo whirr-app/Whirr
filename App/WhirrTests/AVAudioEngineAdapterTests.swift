@@ -26,14 +26,6 @@ struct AVAudioEngineAdapterTests {
     return (engine, queue, factory, session)
   }
 
-  @Test("the player item factory gives AVFoundation the catalog MIME type")
-  func playerItemFactoryOverridesAmbiguousLocalExtensionWithMIMEType() {
-    let options = AVFoundationPlayerItemFactory.assetOptions(
-      headers: [:], mimeType: "audio/mpeg")
-
-    #expect(options[AVURLAssetOverrideMIMETypeKey] as? String == "audio/mpeg")
-  }
-
   // MARK: - load / replace-or-enqueue
 
   @Test("load without a configured URL emits an unrecoverable failure")
@@ -155,26 +147,28 @@ struct AVAudioEngineAdapterTests {
     #expect(factory.madeHeaders.last == secondResource.headers)
   }
 
-  @Test("load replaces an item that failed through its status observer")
-  func loadReplacesStatusFailedItem() {
-    let (engine, queue, factory, _) = makeSUT()
-    let resource = PlaybackTrackResource(
-      trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)
-    engine.configure(tracks: [resource])
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 1)
-    let failedItem = factory.madeItems[0]
-    let removeAllAfterFirstLoad = queue.removeAllCallCount
+  /// How a loaded item can fail while it is still the queue's front item.
+  enum ItemFailureTrigger: CaseIterable, Sendable, CustomTestStringConvertible {
+    case statusFailed
+    case failedToPlayToEnd
 
-    failedItem.simulateFailed(StreamError())
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 2)
+    var testDescription: String {
+      switch self {
+      case .statusFailed: "through its status observer"
+      case .failedToPlayToEnd: "to play to its end"
+      }
+    }
 
-    #expect(queue.removeAllCallCount == removeAllAfterFirstLoad + 1)
-    #expect(factory.madeItems.count == 2)
-    #expect(factory.madeItems[1] !== failedItem)
+    @MainActor func simulate(on item: FakePlayerItemHandle, error: Error) {
+      switch self {
+      case .statusFailed: item.simulateFailed(error)
+      case .failedToPlayToEnd: item.simulateFailedToPlayToEnd(error)
+      }
+    }
   }
 
-  @Test("load replaces an item that failed to play to its end")
-  func loadReplacesFailedToPlayToEndItem() {
+  @Test("load replaces an item that failed", arguments: ItemFailureTrigger.allCases)
+  func loadReplacesFailedItem(trigger: ItemFailureTrigger) {
     let (engine, queue, factory, _) = makeSUT()
     let resource = PlaybackTrackResource(
       trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)
@@ -183,7 +177,7 @@ struct AVAudioEngineAdapterTests {
     let failedItem = factory.madeItems[0]
     let removeAllAfterFirstLoad = queue.removeAllCallCount
 
-    failedItem.simulateFailedToPlayToEnd(StreamError())
+    trigger.simulate(on: failedItem, error: StreamError())
     engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 2)
 
     #expect(queue.removeAllCallCount == removeAllAfterFirstLoad + 1)
@@ -332,6 +326,8 @@ struct AVAudioEngineAdapterTests {
 
     // The extent is emitted before readiness. `PlayerReducer` seeks to the load position on
     // `.ready`, clamped to the timeline it holds then, so the corrected extent must arrive first.
+    // KVO delivers changes, not current values: without reading the duration at `ready`, an item
+    // that resolved it before the observer attached would never report it.
     #expect(await iterator.next() == .durationObserved(generation: 1, localDuration: 42))
     #expect(await iterator.next() == .ready(generation: 1))
   }
@@ -352,20 +348,6 @@ struct AVAudioEngineAdapterTests {
     factory.madeItems[0].simulateDurationChanged(130)
 
     #expect(await iterator.next() == .durationObserved(generation: 4, localDuration: 130))
-  }
-
-  @Test("an item whose duration was already resolved when it became ready still reports it")
-  func alreadyResolvedDurationIsReportedAtReady() async {
-    let (engine, _, factory, _) = makeSUT()
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
-    var iterator = engine.events.makeAsyncIterator()
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 1)
-
-    // KVO delivers changes, not current values. Without reading at `ready`, an item that resolved
-    // its duration before the observer attached would never report it.
-    factory.madeItems[0].simulateReady(duration: 55)
-
-    #expect(await iterator.next() == .durationObserved(generation: 1, localDuration: 55))
   }
 
   /// `nil` is not yet resolved, `indefinite` is a live stream, and `zero` is an item whose asset
@@ -405,24 +387,6 @@ struct AVAudioEngineAdapterTests {
     factory.madeItems.last?.simulateDurationChanged(90)
 
     #expect(await iterator.next() == .durationObserved(generation: 2, localDuration: 90))
-  }
-
-  @Test("player buffering toggles emit buffering, then ready again on recovery")
-  func bufferingTogglesEmitEvents() async {
-    let (engine, queue, factory, _) = makeSUT()
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
-    var iterator = engine.events.makeAsyncIterator()
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 1)
-    factory.madeItems[0].simulateReady()
-    _ = await iterator.next()  // the initial ready
-
-    queue.simulateBuffering(true)
-    let bufferingEvent = await iterator.next()
-    #expect(bufferingEvent == .buffering(generation: 1))
-
-    queue.simulateBuffering(false)
-    let readyAgainEvent = await iterator.next()
-    #expect(readyAgainEvent == .ready(generation: 1))
   }
 
   @Test("repeated identical buffering signals collapse to a single event (paused-flood fix)")
@@ -700,22 +664,6 @@ struct AVAudioEngineAdapterTests {
     #expect(event == .trackFinished(generation: 1))
   }
 
-  @Test("an item failing to play to its end emits a recoverable failure")
-  func itemFailedToPlayToEndEmitsRecoverableFailure() async {
-    let (engine, _, factory, _) = makeSUT()
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
-    var iterator = engine.events.makeAsyncIterator()
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 1)
-
-    factory.madeItems[0].simulateFailedToPlayToEnd(StreamError())
-
-    guard case .failed(_, let failure) = await iterator.next() else {
-      Issue.record("expected a failure event")
-      return
-    }
-    #expect(failure.isRecoverable)
-  }
-
   @Test("failed-to-play-to-end preserves its error and error-log authentication status")
   func itemFailedToPlayToEndPreservesErrorAndAuthenticationStatus() async {
     let (engine, _, factory, _) = makeSUT()
@@ -734,22 +682,6 @@ struct AVAudioEngineAdapterTests {
     }
     #expect(failure.message == "mid-play failure")
     #expect(failure.isAuthenticationFailure)
-    #expect(failure.isRecoverable)
-  }
-
-  @Test("failed-to-play-to-end without an error still emits a failure")
-  func itemFailedToPlayToEndWithoutErrorEmitsFailure() async {
-    let (engine, _, factory, _) = makeSUT()
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
-    var iterator = engine.events.makeAsyncIterator()
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.0, generation: 1)
-
-    factory.madeItems[0].simulateFailedToPlayToEnd()
-
-    guard case .failed(_, let failure) = await iterator.next() else {
-      Issue.record("expected a failure event")
-      return
-    }
     #expect(failure.isRecoverable)
   }
 
@@ -875,8 +807,6 @@ struct AVAudioEngineAdapterTests {
   func playConfiguresAndActivatesSession() {
     let (engine, queue, _, session) = makeSUT()
     engine.play()
-    #expect(session.setCategoryCalls.last?.category == .playback)
-    #expect(session.setCategoryCalls.last?.mode == .spokenAudio)
     #expect(session.setActiveCalls.last?.active == true)
     #expect(queue.playCallCount == 1)
     #expect(engine.lastSessionActivation?.configurationSucceeded == true)
@@ -925,22 +855,6 @@ struct AVAudioEngineAdapterTests {
   }
 
   // MARK: - Deferred session handshake
-
-  /// An engine whose session handshake waits for `work.runNext()`, as on a real device.
-  private func makeDeferredSUT() -> (
-    engine: AVQueuePlayerAudioEngine, queue: FakeQueuePlayer, session: FakeAudioSessionControlling,
-    work: ManualAudioSessionWork
-  ) {
-    let queue = FakeQueuePlayer()
-    let session = FakeAudioSessionControlling()
-    let work = ManualAudioSessionWork()
-    let engine = AVQueuePlayerAudioEngine(
-      queuePlayer: queue, itemFactory: FakeItemFactory(),
-      session: AudioSessionConfigurator(session: session, work: work))
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
-    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.5, generation: 1)
-    return (engine, queue, session, work)
-  }
 
   @Test("play returns before the session handshake runs and starts the queue once it has")
   func playStartsQueueAfterHandshake() {
@@ -1094,23 +1008,6 @@ struct AVAudioEngineAdapterTests {
     engine.play()
 
     #expect(queue.rate == 1.25, "the reloaded track plays at the rate the load requested")
-  }
-
-  private static let trimURL = URL(string: "https://example.com/0.mp3")!
-  private static let trimMap = PlayerTrimMap(cuts: [PlayerTrimMap.Cut(start: 10, end: 12)])
-
-  /// A trimmed engine with a composition prepared for `trimMap` and the item already loaded.
-  private func makeTrimmedSUT(offset: Double = 0) -> (
-    engine: AVQueuePlayerAudioEngine, queue: FakeQueuePlayer, factory: FakeItemFactory, asset: AVAsset
-  ) {
-    let (engine, queue, factory, _) = makeSUT()
-    let asset = AVMutableComposition()
-    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: Self.trimURL)])
-    engine.configureTrimmed(fileURL: Self.trimURL, map: Self.trimMap, asset: asset)
-    engine.load(
-      track: PlaybackTrack(index: 0, duration: 100), localOffset: offset, rate: 1.0, generation: 1,
-      trim: Self.trimMap)
-    return (engine, queue, factory, asset)
   }
 
   @Test("a load given a prepared map plays the prepared asset and does not decline it")
@@ -1299,49 +1196,38 @@ struct AVAudioEngineAdapterTests {
     #expect(queue.rate == 0)
   }
 
-  @Test("failure trace carries fixed fields only, never an error description or comment text")
-  func failureTraceMessageIsBoundedToValidatedFields() {
-    let canary = "canary-secret-comment"
-    let underlying = NSError(
-      domain: "CoreMediaErrorDomain", code: -12_660,
-      userInfo: [NSLocalizedDescriptionKey: canary])
-    let error = NSError(
-      domain: "AVFoundationErrorDomain", code: -11_828,
-      userInfo: [NSLocalizedDescriptionKey: canary, NSUnderlyingErrorKey: underlying])
+  // MARK: - Fixtures
 
-    let message = RealAudioPlayerItemHandle.failureTraceMessage(
-      isLocal: false,
-      isCredentialled: true,
-      path: "/hls/session/output.m3u8",
-      statusCode: 404,
-      error: error,
-      hasErrorComment: true)
-
-    #expect(message.contains(canary) == false, "no free-form error text may enter the trace")
-    #expect(message.contains("source=stream"))
-    #expect(message.contains("credentialled=1"))
-    #expect(message.contains("path=/hls/session/output.m3u8"))
-    #expect(message.contains("status=404"))
-    #expect(message.contains("domain=AVFoundationErrorDomain"))
-    #expect(message.contains("code=-11828"))
-    #expect(message.contains("underlyingDomain=CoreMediaErrorDomain"))
-    #expect(message.contains("underlyingCode=-12660"))
-    #expect(message.contains("commentPresent=1"))
+  /// An engine whose session handshake waits for `work.runNext()`, as on a real device.
+  private func makeDeferredSUT() -> (
+    engine: AVQueuePlayerAudioEngine, queue: FakeQueuePlayer, session: FakeAudioSessionControlling,
+    work: ManualAudioSessionWork
+  ) {
+    let queue = FakeQueuePlayer()
+    let session = FakeAudioSessionControlling()
+    let work = ManualAudioSessionWork()
+    let engine = AVQueuePlayerAudioEngine(
+      queuePlayer: queue, itemFactory: FakeItemFactory(),
+      session: AudioSessionConfigurator(session: session, work: work))
+    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
+    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1.5, generation: 1)
+    return (engine, queue, session, work)
   }
 
-  @Test("failure trace renders absent path and comment as placeholders")
-  func failureTraceMessageHandlesAbsentEventFields() {
-    let message = RealAudioPlayerItemHandle.failureTraceMessage(
-      isLocal: true,
-      isCredentialled: false,
-      path: nil,
-      statusCode: 0,
-      error: StreamError(),
-      hasErrorComment: false)
+  private static let trimURL = URL(string: "https://example.com/0.mp3")!
+  private static let trimMap = PlayerTrimMap(cuts: [PlayerTrimMap.Cut(start: 10, end: 12)])
 
-    #expect(message.contains("source=local"))
-    #expect(message.contains("path=- "))
-    #expect(message.contains("underlyingDomain=- "))
-    #expect(message.contains("commentPresent=0"))
+  /// A trimmed engine with a composition prepared for `trimMap` and the item already loaded.
+  private func makeTrimmedSUT(offset: Double = 0) -> (
+    engine: AVQueuePlayerAudioEngine, queue: FakeQueuePlayer, factory: FakeItemFactory, asset: AVAsset
+  ) {
+    let (engine, queue, factory, _) = makeSUT()
+    let asset = AVMutableComposition()
+    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: Self.trimURL)])
+    engine.configureTrimmed(fileURL: Self.trimURL, map: Self.trimMap, asset: asset)
+    engine.load(
+      track: PlaybackTrack(index: 0, duration: 100), localOffset: offset, rate: 1.0, generation: 1,
+      trim: Self.trimMap)
+    return (engine, queue, factory, asset)
   }
 }

@@ -107,6 +107,20 @@ import Testing
     #expect(result.progressEvents.map(\.listenedDelta) == [0])
   }
 
+  /// Sleep rewind's Play from There, like Look Back's, seeks and then plays. The seek leaves the
+  /// reducer `.seeking`, so the play clears the pause stamp without rewinding and lands exactly on
+  /// the target however long the book was paused.
+  @Test func seekThenPlayAfterALongPauseLandsExactlyOnTheSeekTarget() {
+    var reducer = Self.pausedReducer(position: 3_000)
+
+    _ = reducer.handle(.seek(toGlobalOffset: 1_000), now: 8 * 60 * 60)
+    let result = reducer.handle(.play, now: 8 * 60 * 60)
+
+    #expect(reducer.state.pausedAt == nil)
+    #expect(reducer.state.globalPosition == 1_000)
+    #expect(result.effects.contains { if case .seekEngine = $0 { true } else { false } } == false)
+  }
+
   @Test func resumeClearsThePauseTimestampAndASecondPlayCannotSeekAgain() {
     var reducer = Self.pausedReducer(position: 100)
     let first = reducer.handle(.play, now: 10 * 60)

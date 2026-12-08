@@ -27,7 +27,7 @@ footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--rule);color
 <body>
 <main>
 <h1>Whirr — Privacy Policy</h1>
-<p class="updated">Last updated: 21 November 2026</p>
+<p class="updated">Last updated: 1 December 2026</p>
 
 <p class="lede">Whirr is an iOS client for <a href="https://www.audiobookshelf.org">Audiobookshelf</a>,
 a self-hosted media server. This policy describes what Whirr does with your information.</p>
@@ -37,7 +37,8 @@ a self-hosted media server. This policy describes what Whirr does with your info
 developer, no analytics, no telemetry, and no third-party crash reporting or advertising code in the
 app. Nothing you do in Whirr is transmitted to the developer. Optional RSS subscriptions, where
 enabled, contact the feed and media/artwork hosts selected by that subscription; those services
-receive ordinary network metadata and are governed by their own policies.</p>
+receive ordinary network metadata and are governed by their own policies. Optional tips are
+processed by Apple through the App Store; Whirr receives no payment or personal information.</p>
 <p>If you turn on iCloud Sync for podcasts, Whirr keeps your podcast subscriptions and listening state in your own private iCloud database, which Apple runs. The developer cannot read it. See iCloud Sync for podcasts below.</p>
 <p>You do not have to take that on trust. The source code of every released version is published at
 <a href="https://github.com/whirr-app/Whirr">github.com/whirr-app/Whirr</a>, so the absence of
@@ -86,6 +87,9 @@ case is you.</p>
 <tr><td>Episodes and audiobooks sent to Apple Watch</td><td>Whirr's container on the Watch</td><td>Removed when you remove the title or sign out on the Watch; your iPhone forgets the audiobooks and Audiobookshelf episodes it sent when you sign out on the iPhone</td></tr>
 <tr><td>Cover artwork cache</td><td>App container</td><td>Account-owned server artwork clears on sign-out; device-owned RSS cache follows its subscription</td></tr>
 <tr><td>App-wide display preferences</td><td>iCloud key-value storage</td><td>A fixed allowlist of non-sensitive settings only — never server addresses, account identity, credentials, tokens, library contents, or media</td></tr>
+<tr><td>When you fell asleep, read from the Health app, when Rewind to When I Fell Asleep is on</td><td><strong>Not stored</strong></td><td>Read on this iPhone to offer to play from that point, then discarded; never sent anywhere</td></tr>
+<tr><td>Which part of a book played when, when Rewind to When I Fell Asleep is on</td><td>Local database in the app container</td><td>Kept for 72 hours and deleted when you turn the setting off; never sent anywhere</td></tr>
+<tr><td>Text of an audiobook transcribed for Look Back, or to find where you fell asleep</td><td><strong>Not stored</strong></td><td>Transcribed on this iPhone from your downloaded copy and kept in memory only, then discarded; never written to storage or sent anywhere</td></tr>
 <tr><td>Podcast subscriptions and listening state, when iCloud Sync is on</td><td>Your private iCloud database</td><td>Encrypted CloudKit fields; see iCloud Sync for podcasts</td></tr>
 </table>
 

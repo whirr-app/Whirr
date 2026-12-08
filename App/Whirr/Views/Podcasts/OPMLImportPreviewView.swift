@@ -49,6 +49,7 @@ struct OPMLImportPreviewView: View {
         ) {
           rowLabel(row)
         }
+        .tint(AppChrome.brandTint)
         .disabled(model.isFollowing)
       } else {
         HStack(spacing: WhirrSpacing.small) {
@@ -107,13 +108,12 @@ struct OPMLImportPreviewView: View {
         }
       } label: {
         HStack(spacing: WhirrSpacing.small) {
-          if case .following = state { ProgressView() }
+          if case .following = state { ProgressView().tint(AppChrome.onTint) }
           Text(PodcastSubscriptionOPMLPresentation.commitLabel(state))
         }
         .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
       }
-      .buttonStyle(.glassProminent)
-      .buttonBorderShape(.capsule)
+      .appPrimaryCapsule()
       // Not disabled while following: `.glassProminent` drops its fill when disabled, which
       // would empty the capsule the running batch reports into. The model already refuses a
       // second concurrent commit.

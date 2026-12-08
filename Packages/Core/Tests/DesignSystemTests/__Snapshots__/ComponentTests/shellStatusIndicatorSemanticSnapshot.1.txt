@@ -1,4 +1,4 @@
-▿ 6 key/value pairs
+▿ 7 key/value pairs
   ▿ (2 elements)
     - key: "actionAccessibilityHint"
     ▿ value: Optional<String>
@@ -15,6 +15,11 @@
   ▿ (2 elements)
     - key: "systemImage"
     - value: "person.crop.circle.badge.exclamationmark"
+  ▿ (2 elements)
+    - key: "tint"
+    ▿ value: orange
+      ▿ provider: ColorBox<SystemColorType>
+        - base: SystemColorType.orange
   ▿ (2 elements)
     - key: "title"
     - value: "Reconnect to Audiobookshelf"

@@ -24,6 +24,7 @@ extension AppEnvironment {
     artworkClient: ProviderArtworkClient,
     preparedArtworkScope: ArtworkAccountScope,
     rssPodcastReading: RSSPodcastReading,
+    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
     client: ABSClient,
     networkConditions: NetworkConditionsReducer,
     lifecycle: ScenePhaseAppLifecycle
@@ -37,13 +38,10 @@ extension AppEnvironment {
     let traitScale = Double(UITraitCollection.current.displayScale)
     let scale = traitScale > 0 ? traitScale : 3
     let libraryThumbnailPixelWidth = ArtworkVariant.libraryThumbnail(
-      displaySize: Double(WhirrMetric.minimumTouchTarget), displayScale: scale
+      displaySize: Double(WhirrMetric.thumbnailCoverSize), displayScale: scale
     ).pixelWidth
     let highFidelityPixelWidth = ArtworkVariant.highFidelity(
       displaySize: Double(ItemDetailView.coverDisplaySize), displayScale: scale
-    ).pixelWidth
-    let podcastEpisodeThumbnailPixelWidth = ArtworkVariant.libraryThumbnail(
-      displaySize: Double(PodcastEpisodeCardRowMetrics.coverSize), displayScale: scale
     ).pixelWidth
     // Shared with every palette surface, which extracts from these bytes (`CoverPaletteSource`).
     let homeCardPixelWidth = CoverPaletteSource.cardPixelWidth
@@ -52,7 +50,6 @@ extension AppEnvironment {
       covers: coverImageClient,
       libraryThumbnailPixelWidth: libraryThumbnailPixelWidth,
       highFidelityPixelWidth: highFidelityPixelWidth,
-      podcastEpisodeThumbnailPixelWidth: podcastEpisodeThumbnailPixelWidth,
       homeCardPixelWidth: homeCardPixelWidth,
       artworkScope: preparedArtworkScope,
       shapes: CoverShapeMeasurement(
@@ -80,7 +77,9 @@ extension AppEnvironment {
       artworkClient: artworkClient,
       service: paletteService,
       networkConditions: networkConditions,
-      lifecycle: lifecycle)
+      lifecycle: lifecycle,
+      latestEpisodes: RSSLatestPodcastEpisodesReading(database: database),
+      subscriptions: nativePodcastSubscriptions)
     let coverPaletteBackfill = Self.makeCoverPaletteBackfill(
       database: database,
       service: paletteService,

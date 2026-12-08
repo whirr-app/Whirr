@@ -202,23 +202,7 @@ extension DefaultHomeReading {
       in: database.dbWriter,
       observation: ValueObservation.tracking { db -> [HomeItem] in
         guard let accountId = try AccountRecord.fetchOne(db)?.id else { return [] }
-        // AuthorSeriesEntityStore writes SearchResultKind.series.rawValue, whose persisted
-        // spelling is "series". Resolve hidden ids opportunistically through that already-cached
-        // index; do not eagerly fetch filter data just to make this per-refresh lookup complete.
-        let hiddenSeriesNames = Set(
-          try String.fetchAll(
-            db,
-            sql: """
-              SELECT DISTINCT entity.normalizedName
-              FROM hiddenContinueSeries AS hidden
-              JOIN library ON library.accountId = hidden.accountId
-              JOIN libraryEntityIndex AS entity
-                ON entity.libraryId = library.id
-                AND entity.kind = ?
-                AND entity.serverEntityId = hidden.serverSeriesId
-              WHERE hidden.accountId = ?
-              """,
-            arguments: [SearchResultKind.series.rawValue, accountId]))
+        let hiddenSeriesNames = try Self.hiddenSeriesNames(db, accountId: accountId)
         let rows = try Row.fetchAll(
           db,
           sql: """
@@ -341,4 +325,26 @@ extension DefaultHomeReading {
       }.removeDuplicates())
   }
 
+  /// Normalised names of the series the reader hid from Continue Series on the server.
+  ///
+  /// AuthorSeriesEntityStore writes SearchResultKind.series.rawValue, whose persisted spelling is
+  /// "series". Resolve hidden ids opportunistically through that already-cached index; do not
+  /// eagerly fetch filter data just to make this per-refresh lookup complete. A hidden id the index
+  /// does not hold yet is therefore not recognised as hidden.
+  static func hiddenSeriesNames(_ db: Database, accountId: Int64) throws -> Set<String> {
+    Set(
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT DISTINCT entity.normalizedName
+          FROM hiddenContinueSeries AS hidden
+          JOIN library ON library.accountId = hidden.accountId
+          JOIN libraryEntityIndex AS entity
+            ON entity.libraryId = library.id
+            AND entity.kind = ?
+            AND entity.serverEntityId = hidden.serverSeriesId
+          WHERE hidden.accountId = ?
+          """,
+        arguments: [SearchResultKind.series.rawValue, accountId]))
+  }
 }

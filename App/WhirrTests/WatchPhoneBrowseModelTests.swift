@@ -322,6 +322,35 @@ struct WatchPhoneBrowseModelTests {
     #expect(library.observedBrowseCategories.count == 1)
   }
 
+  @Test("a numbered episode row drops its number prefix while an un-numbered one is untouched")
+  func numberedEpisodeRowsAreStripped() async throws {
+    let absID = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let abs = makeLibrary(items: [item(absID.itemId, title: "The Rest Is Politics: US", category: .podcast)])
+    let podcast = makePodcasts(episodes: [
+      absID.itemId: [
+        episode("numbered", title: "247. Why It Will Backfire", date: Date(), episodeNumber: "247"),
+        episode("plain", title: "Why It Will Backfire Too", date: Date().addingTimeInterval(-60)),
+        // A stored number that disagrees with the prefix means the prefix is part of the title.
+        episode("other", title: "12. Dozen", date: Date().addingTimeInterval(-120), episodeNumber: "13"),
+      ]
+    ])
+    let model = WatchPhoneBrowseModel(
+      library: abs, nativeShows: makeShows(items: []), podcasts: podcast,
+      readTimeoutNanoseconds: 1_000_000_000)
+    model.bind(accountStamp: stamp)
+    let request = try WatchBrowseRequest(accountStamp: stamp, scope: .latestEpisodes, pageSize: 10)
+
+    let result = await model.reply(for: request)
+
+    guard case .accepted = result.status, let rows = result.page?.rows else {
+      Issue.record("browse failed")
+      return
+    }
+    var titles: [String] = []
+    for case .episode(let row) in rows { titles.append(row.title) }
+    #expect(titles == ["Why It Will Backfire", "Why It Will Backfire Too", "12. Dozen"])
+  }
+
   private func makeLibrary(items: [ItemSummary]) -> FakeLibraryReading {
     let library = FakeLibraryReading()
     library.stubBrowseList(items)
@@ -343,12 +372,14 @@ struct WatchPhoneBrowseModelTests {
       serverItemId: id, mediaKind: "podcast", title: title, author: nil, durationSeconds: nil, category: category)
   }
 
-  private func episode(_ id: String, title: String, date: Date?, played: Bool = false, finished: Bool = false)
-    -> PodcastEpisodeSummary
-  {
+  private func episode(
+    _ id: String, title: String, date: Date?, played: Bool = false, finished: Bool = false,
+    episodeNumber: String? = nil
+  ) -> PodcastEpisodeSummary {
     PodcastEpisodeSummary(
-      id: id, title: title, subtitle: nil, episodeDescription: nil, seasonNumber: nil, episodeNumber: nil,
-      episodeType: nil, durationSeconds: 120, sizeBytes: nil, publishedAt: date, progressSeconds: played ? 10 : 0,
+      id: id, title: title, subtitle: nil, episodeDescription: nil, seasonNumber: nil,
+      episodeNumber: episodeNumber, episodeType: nil, durationSeconds: 120, sizeBytes: nil,
+      publishedAt: date, progressSeconds: played ? 10 : 0,
       isPlayed: played || finished, isFinished: finished, downloadStatus: .notDownloaded, isAvailableOnServer: true)
   }
 }

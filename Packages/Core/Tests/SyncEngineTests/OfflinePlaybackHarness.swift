@@ -98,7 +98,7 @@ final class OfflinePlaybackHarness: @unchecked Sendable {
     return PlaybackSessionCoordinator(
       client: client, database: database, outbox: outbox, clock: clock,
       clientSessionIDGenerator: clientSessionIDGenerator,
-      requestDrain: { await drainer.drainOutbox() }, downloadStore: downloadStore,
+      requestDrain: { [clock] in await drainer.drainOutbox(now: clock.now()) }, downloadStore: downloadStore,
       downloadFileStore: downloadFileStore,
       requestLocalSessionUploadDrain: requestLocalSessionUploadDrain)
   }

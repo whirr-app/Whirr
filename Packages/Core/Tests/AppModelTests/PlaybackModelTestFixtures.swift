@@ -10,6 +10,8 @@ import Testing
 extension PlaybackModelTests {
   // MARK: - Fixtures
 
+  static let skipInterval: Double = 30
+
   static func makeModel() -> (
     model: PlaybackModel, player: FakePlaybackControlling, sync: FakePlaybackSyncing,
     account: FakeAccountLifecycle, appLifecycle: FakeAppLifecycle
@@ -166,6 +168,10 @@ extension PlaybackModelTests {
     }
   }
 
+  static func loadCount(_ intents: [PlayerIntent]) -> Int {
+    intents.filter { if case .load = $0 { return true } else { return false } }.count
+  }
+
   static func setRateCalls(_ intents: [PlayerIntent]) -> [Double] {
     intents.compactMap { intent in
       if case .setRate(let rate) = intent { return rate }
@@ -185,6 +191,10 @@ extension PlaybackModelTests {
       }
       return nil
     }
+  }
+
+  nonisolated static func startSessionCount(_ calls: [FakePlaybackSyncing.RecordedCall]) -> Int {
+    calls.filter { if case .startSession = $0 { return true } else { return false } }.count
   }
 
   nonisolated static func cadencePhaseCalls(

@@ -41,3 +41,52 @@ allow = [
   "App/Whirr/UIHarness+Search.swift",
 ]
 example = 'content.windowHorizontalSizeClass(sizeClass)'
+
+[[rule]]
+id = "prominent-buttons-use-primary-capsule"
+why = """\
+A prominent button style paints its label white whatever the tint, and `AppChrome.tint` is \
+near-white in dark appearance, so a bare `.glassProminent` or `.borderedProminent` that inherits \
+the app tint draws a white label on a white capsule. Use `.appPrimaryCapsule()`, which states the \
+tint and the label ink together. The allowed files each state their own tint and ink pair: an \
+artwork accent, Settings navy with white, or the page's own polarity."""
+files = ["App/Whirr/**/*.swift"]
+forbid = '\.buttonStyle\(\.(glass|bordered)Prominent\)'
+allow = [
+  "App/Whirr/AppChrome.swift",
+  "App/Whirr/UIHarness+Queue.swift",
+  "App/Whirr/Transcript/TranscriptAccent.swift",
+  "App/Whirr/Transcript/TranscriptAdMarkingBar.swift",
+  "App/Whirr/Views/ItemDetail/ItemDetailActionRow.swift",
+  "App/Whirr/Views/Library/LibraryCollectionView.swift",
+  "App/Whirr/Views/Player/SleepTimerSheet.swift",
+  "App/Whirr/Views/Podcasts/DirectoryPodcastDetailView.swift",
+  "App/Whirr/Views/Podcasts/NativeEpisodeServerSaveSheets.swift",
+  "App/Whirr/Views/Podcasts/PodcastEpisodeCardView.swift",
+  "App/Whirr/Views/Podcasts/PodcastIntroductionSheet.swift",
+  "App/Whirr/Views/Podcasts/PodcastNotificationOfferCard.swift",
+  "App/Whirr/Views/Settings/PodcastDataSettingsSection.swift",
+  "App/Whirr/Views/Setup/SetupFlowSharedFields.swift",
+  "App/Whirr/Views/Setup/SetupFlowSupportingViews.swift",
+  "App/Whirr/Views/Setup/SetupFlowView.swift",
+  "App/Whirr/Views/SmartLists/SmartListPlayButton.swift",
+  "App/Whirr/Views/Watch/WatchSetupView.swift",
+]
+example = ['.buttonStyle(.glassProminent)', '.buttonStyle(.borderedProminent)']
+ok = ['.appPrimaryCapsule()', '.buttonStyle(.glass)']
+
+[[rule]]
+id = "switches-name-the-brand-tint"
+why = """\
+The app tint is near-white in dark appearance, so a switch that inherits it draws a white thumb on \
+a white track. Every switch states `.tint(AppChrome.brandTint)` (or another tint) before the next \
+`Toggle`. The setup flow tints its whole root with the brand navy, and a `Toggle` inside a menu \
+draws a checkmark, not a switch."""
+files = ["App/Whirr/**/*.swift"]
+forbid = '\bToggle\((?!(?:(?!\bToggle\()[\s\S]){0,600}?\.tint\()'
+allow = [
+  "App/Whirr/Views/Setup/SetupFlowSupportingViews.swift",
+  "App/Whirr/Views/Library/BrowseFilterMenu.swift",
+]
+example = 'Toggle("Sleep Rewind", isOn: $isOn)'
+ok = ['Toggle("Sleep Rewind", isOn: $isOn)\n  .tint(AppChrome.brandTint)']

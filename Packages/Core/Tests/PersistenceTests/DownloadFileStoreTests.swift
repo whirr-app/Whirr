@@ -202,7 +202,7 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: destinationURL.path))
   }
 
-  @Test func a206ResponseWithAMismatchedContentRangeTotalIsQuarantined() async throws {
+  @Test func a206ResponseWithAMismatchedContentRangeTotalFailsAsASizeMismatch() async throws {
     let (root, cleanup) = try makeTempRoot()
     defer { cleanup() }
     let (database, downloadStore) = try makeStore()
@@ -218,7 +218,7 @@ import Testing
       at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(repeating: 0x42, count: 1_000).write(to: destinationURL)
 
-    #expect(throws: DownloadCompletionFailure(category: .validation, validationReason: .contentRangeTotal)) {
+    #expect(throws: DownloadCompletionFailure(category: .sizeMismatch, validationReason: .contentRangeTotal)) {
       try fileStore.completeTransfer(
         downloadId: downloadId, temporaryFileURL: destinationURL,
         response: DownloadTransferResponse(
@@ -229,7 +229,7 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: destinationURL.path) == false)
     let failed = try #require(try downloadStore.fetch(downloadId: downloadId))
     #expect(failed.state == .failed)
-    #expect(failed.errorCategory == .validation)
+    #expect(failed.errorCategory == .sizeMismatch)
   }
 
   @Test func a206ResponseWithoutAContentRangeFallsThroughToTheOnDiskGuard() async throws {
@@ -307,7 +307,7 @@ import Testing
     #expect(failed.errorCategory == .validation)
   }
 
-  @Test func a200ResponseWithAShortContentLengthIsStillQuarantined() async throws {
+  @Test func a200ResponseWhoseLengthDisagreesWithTheServerRecordedSizeFailsAsASizeMismatch() async throws {
     let (root, cleanup) = try makeTempRoot()
     defer { cleanup() }
     let (database, downloadStore) = try makeStore()
@@ -319,7 +319,7 @@ import Testing
     _ = try downloadStore.transition(downloadId: downloadId, to: .downloading)
     let temp = try makeTempFile(bytes: 10)
 
-    #expect(throws: DownloadCompletionFailure(category: .validation, validationReason: .contentLength)) {
+    #expect(throws: DownloadCompletionFailure(category: .sizeMismatch, validationReason: .contentLength)) {
       try fileStore.completeTransfer(
         downloadId: downloadId, temporaryFileURL: temp,
         response: DownloadTransferResponse(httpStatusCode: 200, mimeType: "audio/mp4", contentLength: 10))
@@ -328,7 +328,7 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: temp.path) == false)
     let failed = try #require(try downloadStore.fetch(downloadId: downloadId))
     #expect(failed.state == .failed)
-    #expect(failed.errorCategory == .validation)
+    #expect(failed.errorCategory == .sizeMismatch)
   }
 
   @Test func aProtectionFailureQuarantinesTheDestinationAndFailsTheRowAsStorage() async throws {

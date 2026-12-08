@@ -8,6 +8,9 @@ import SyncEngine
 public enum ReaderRestoreTarget: Sendable, Equatable {
   case position(ReadingPosition)
   case totalProgression(Double)
+  /// Another client's `ebookLocation` CFI, with the row's fraction to fall back to and to check
+  /// the CFI's freshness against.
+  case serverLocation(cfi: String, totalProgression: Double?)
 }
 
 @MainActor
@@ -83,6 +86,35 @@ public final class ReaderModel {
   /// out. See `ReaderModel+ReturnPoint.swift`.
   public internal(set) var returnPoint: ReaderReturnPoint?
   var jumpCount = 0
+  /// Pick-up's progress over the page; nil when no pick-up action is running or reporting. See
+  /// `ReaderModel+PickUp.swift`.
+  public internal(set) var pickUp: ReaderPickUpStatus?
+  /// How far the audio is past the page, named on `.offered`; nil when too small to name.
+  /// Kept apart from the status so `.offered` stays payload-free.
+  public internal(set) var pickUpOfferGap: Double?
+  /// Whether the menu offers Listen from here: the book's audio is on the phone.
+  public internal(set) var canListenFromHere = false
+  /// Set once Listen from here has started the audio, so the reader can close.
+  public internal(set) var didStartListening = false
+  let pickUpDependencies: ReaderPickUpDependencies?
+  @ObservationIgnored var pickUpTask: Task<Void, Never>?
+  @ObservationIgnored var pickUpHighlightTask: Task<Void, Never>?
+  /// The action an asset install interrupted, rerun when the install finishes.
+  @ObservationIgnored var pendingPickUp: ReaderPickUpAction?
+  /// The publication's text, read once per open for pick-up and dropped on close (rule 20).
+  @ObservationIgnored var pickUpBookText: BookText?
+  /// Whether this open may offer to read on from the audio: only the plain Read path, never a
+  /// contents entry or Read from here.
+  @ObservationIgnored var mayOfferPickUp = false
+  /// The offer `openingInputs` decided on, shown once the page is reading.
+  @ObservationIgnored var opensWithPickUpOffer = false
+  /// Whether this open runs Go There once reading: item detail's read offer was taken.
+  @ObservationIgnored var goesToAudioOnOpen = false
+  /// Following the audio over the page; nil until Read Along first starts. See
+  /// `ReaderModel+ReadAlong.swift`.
+  public internal(set) var readAlong: ReadAlongModel?
+  /// Whether this open starts Read Along once reading: the player's Read Along raised it.
+  @ObservationIgnored var followsAudioOnOpen = false
   public private(set) var preferences = ReaderPreferences()
   public private(set) var reflowControlsEnabled = true
   public private(set) var progressDisplay = ReaderProgressDisplay(
@@ -127,7 +159,7 @@ public final class ReaderModel {
     }
   }
 
-  private let itemID: String
+  public let itemID: String
   private let restoreBudget: Duration
   private let openingIndicatorThreshold: Duration
   private let category: ItemMediaCategory
@@ -149,7 +181,7 @@ public final class ReaderModel {
   @ObservationIgnored private var openingIndicatorTask: Task<Void, Never>?
   private var lastUnavailableReason: UnavailableReason = .noEpubAdvertised
   private var lastRecoverableErrorReason: RecoverableErrorReason = .downloadFailed
-  private var didClose = false
+  var didClose = false
   /// The tracker has a session to flush. SwiftUI builds and discards extra `ReaderModel`s that
   /// never open; they must not begin a background task or request a drain on every background.
   private var didOpenTracker = false
@@ -166,6 +198,7 @@ public final class ReaderModel {
     renderer: any EPUBRendering,
     appLifecycle: any AppLifecycle,
     playbackInterlock: any ReaderPlaybackInterlock = NoOpReaderPlaybackInterlock(),
+    pickUp: ReaderPickUpDependencies? = nil,
     clock: any ReadingSessionClock = SystemReadingSessionClock(),
     restoreBudget: Duration = .seconds(5),
     openingIndicatorThreshold: Duration = .milliseconds(500)
@@ -182,11 +215,12 @@ public final class ReaderModel {
     self.renderer = renderer
     self.appLifecycle = appLifecycle
     self.playbackInterlock = playbackInterlock
+    pickUpDependencies = pickUp
     restoreBox = ReaderRestoreBox()
     finishOfferer = ReaderFinishOfferer()
     tracker = ReadingSessionTracker(
       restoreTargetProvider: ReaderRestoreProvider(box: restoreBox),
-      intentEmitter: ReaderIntentEmitter(itemID: itemID, progress: progress),
+      intentEmitter: ReaderIntentEmitter(itemID: itemID, progress: progress, renderer: renderer),
       finishOfferer: finishOfferer,
       clock: clock)
     closeCoordinator = ReaderCloseCoordinator(tracker: tracker, renderer: renderer)
@@ -194,6 +228,7 @@ public final class ReaderModel {
     lifecycleTask = Task { [weak self] in
       for await transition in appLifecycle.transitions {
         guard let self, Task.isCancelled == false else { return }
+        self.readAlong?.setForeground(transition == .foreground)
         if transition == .background {
           await self.background()
         }
@@ -213,6 +248,8 @@ public final class ReaderModel {
     lifecycleTask?.cancel()
     positionRelayTask?.cancel()
     openingIndicatorTask?.cancel()
+    pickUpTask?.cancel()
+    pickUpHighlightTask?.cancel()
     let closeCoordinator = closeCoordinator
     Task { await closeCoordinator.closeSession() }
   }
@@ -242,7 +279,14 @@ public final class ReaderModel {
     isChromeVisible.toggle()
   }
 
+  /// Read Along's fade: the chrome goes after a pause while following plays.
+  public func hideChrome() {
+    isChromeVisible = false
+  }
+
   public func turnPage(_ direction: ReaderPageDirection) async {
+    withdrawPickUpOffer()
+    readAlong?.userMoved()
     _ = await renderer.turnPage(direction)
   }
 
@@ -250,6 +294,8 @@ public final class ReaderModel {
   /// gets the chrome out of the way.
   public func pageSwiped() {
     isChromeVisible = false
+    withdrawPickUpOffer()
+    readAlong?.userMoved()
   }
 
   /// A page turn asked for by tapping the page itself. While the chrome is up the tap only
@@ -265,13 +311,19 @@ public final class ReaderModel {
   /// `initialTarget` is where the caller wants the reader to land, such as a tapped contents
   /// entry. It outranks the saved reading position but does not replace it in the tracker's seed:
   /// arriving elsewhere is a real move, and seeding the tracker with the destination would
-  /// suppress the write that records it.
-  /// `initialTarget` is where the caller wants the reader to land, such as a tapped contents
-  /// entry. It outranks the saved reading position but does not replace it in the tracker's seed:
-  /// arriving elsewhere is a real move, and seeding the tracker with the destination would
-  /// suppress the write that records it.
-  public func open(initialTarget: ReaderRestoreTarget? = nil) async {
+  /// suppress the write that records it. `mayOfferPickUp` allows the pick-up offer; `goesToAudio`
+  /// takes it without asking, as item detail already asked. `followsAudio` starts Read Along from
+  /// the playhead once reading.
+  public func open(
+    initialTarget: ReaderRestoreTarget? = nil, mayOfferPickUp: Bool = false,
+    goesToAudio: Bool = false, followsAudio: Bool = false
+  ) async {
     guard state == .idle else { return }
+    goesToAudioOnOpen = goesToAudio && initialTarget == nil
+    followsAudioOnOpen = followsAudio && initialTarget == nil && goesToAudioOnOpen == false
+    self.mayOfferPickUp =
+      mayOfferPickUp && initialTarget == nil && goesToAudioOnOpen == false
+      && followsAudioOnOpen == false
     ReaderTrace.emit("open", ["item": itemID])
     guard await startRenderer() else { return }
 
@@ -407,8 +459,13 @@ public final class ReaderModel {
   )? {
     async let loadedPreferences = loadPreferences()
     async let fetchedRestoreTarget = try? await progress.fetchRestoreTarget(itemID: itemID)
+    // Read before the open can write a position, which would make reading look the latest.
+    async let offersPickUp = shouldOfferPickUpOnOpen()
     let resolvedPreferences = try await loadedPreferences
     let restoreTarget = await fetchedRestoreTarget
+    let offer = await offersPickUp
+    opensWithPickUpOffer = offer != nil
+    pickUpOfferGap = offer?.gap
     guard didClose == false else { return nil }
 
     preferences = resolvedPreferences
@@ -451,6 +508,13 @@ public final class ReaderModel {
     guard didClose == false else { return }
     startPositionRelay(source: renderer.positionUpdates)
     state = .reading
+    if goesToAudioOnOpen {
+      goToAudioOnOpen()
+    } else if opensWithPickUpOffer, pickUp == nil {
+      pickUp = .offered
+    }
+    await refreshListenFromHere()
+    if followsAudioOnOpen { startReadAlong(fromPage: false) }
   }
 
   /// Discards the failed row before asking for the file again, then re-enters `open()`.
@@ -544,6 +608,7 @@ public final class ReaderModel {
     // The ebook finish sets the same item-wide `isFinished` the audio bookmark joins, and a live
     // session's own tick writes that flag unconditionally. So the book's audio stops first, and
     // the continuation waits until the write has landed, exactly as the podcast interlocks do.
+    readAlong?.end()
     let generation = await playbackInterlock.stopIfActive(itemID: itemID)
     do {
       try await progress.markEbookAsFinished(itemID: itemID)
@@ -578,6 +643,8 @@ public final class ReaderModel {
     positionRelayTask = nil
     positionContinuation?.finish()
     positionContinuation = nil
+    endPickUp()
+    endReadAlong()
     await closeCoordinator.close()
   }
 
@@ -601,6 +668,8 @@ public final class ReaderModel {
             try await renderer.go(to: position)
           case .totalProgression(let totalProgression):
             try await renderer.go(toTotalProgression: totalProgression)
+          case .serverLocation(let cfi, let totalProgression):
+            try await renderer.go(toServerLocation: cfi, totalProgression: totalProgression)
           }
           report.yield(true)
           return
@@ -632,6 +701,8 @@ public final class ReaderModel {
     switch target {
     case .position(let position): "position:\(position.href)@\(position.totalProgression)"
     case .totalProgression(let progression): "progression:\(progression)"
+    // A fixed word: the CFI is book structure and is never traced.
+    case .serverLocation: "server-location"
     case nil: "none"
     }
   }
@@ -640,6 +711,8 @@ public final class ReaderModel {
     switch target {
     case .position(let position): .position(position)
     case .totalProgression(let progression): .totalProgression(progression)
+    case .serverLocation(let cfi, let progression):
+      .serverLocation(cfi: cfi, totalProgression: progression)
     case nil: nil
     }
   }

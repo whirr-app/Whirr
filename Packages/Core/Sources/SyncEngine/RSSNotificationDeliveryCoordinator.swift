@@ -17,16 +17,20 @@ public struct RSSNotificationRequest: Sendable, Equatable {
   public let route: RSSNotificationRoute
   /// One background pass can deliver several requests at once; only the first is audible.
   public let playsSound: Bool
+  /// The number stripped from a single episode's title, for the app layer to word as the
+  /// notification's subtitle ("Ep 247"). `nil` for a summary or an un-numbered title.
+  public let episodeNumber: Int?
 
   public init(
     identifier: String, title: String, body: String, route: RSSNotificationRoute,
-    playsSound: Bool = true
+    playsSound: Bool = true, episodeNumber: Int? = nil
   ) {
     self.identifier = identifier
     self.title = Self.normalizedCopy(title)
     self.body = Self.normalizedCopy(body)
     self.route = route
     self.playsSound = playsSound
+    self.episodeNumber = episodeNumber
   }
 
   /// ZWJ composes emoji sequences and ZWNJ controls Persian, Arabic and Indic shaping. Dropping
@@ -241,9 +245,13 @@ public actor RSSNotificationDeliveryCoordinator: RSSBackgroundRefreshCompleting 
     }
     let route: RSSNotificationRoute
     let body: String
+    var episodeNumber: Int?
     if ordered.count == 1 {
       route = .episode(feedID: ordered[0].feedID, identityKey: ordered[0].identityKey)
-      body = ordered[0].episodeTitle
+      // Display only: the ledger and the identity hash below keep the raw title and identityKey.
+      let numbered = NumberedEpisodeTitle(ordered[0].episodeTitle)
+      body = numbered.title
+      episodeNumber = numbered.number
     } else {
       route = .show(feedID: ordered[0].feedID)
       body = "\(ordered.count) new episodes"
@@ -251,7 +259,7 @@ public actor RSSNotificationDeliveryCoordinator: RSSBackgroundRefreshCompleting 
     let material = ordered.map { "\($0.feedID):\($0.identityKey)" }.joined(separator: "|")
     return RSSNotificationRequest(
       identifier: "rss.new-episodes.\(stableHash(material))", title: ordered[0].showTitle,
-      body: body, route: route, playsSound: playsSound)
+      body: body, route: route, playsSound: playsSound, episodeNumber: episodeNumber)
   }
 
   /// Deterministic FNV-1a is sufficient here: this is an idempotency key, not a security digest.

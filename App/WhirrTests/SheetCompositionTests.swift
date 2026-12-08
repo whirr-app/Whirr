@@ -97,9 +97,10 @@ struct SheetCompositionTests {
   /// content's scroll view, so a multi-detent sheet loses the swipe that reaches `.large` and keeps
   /// only its grabber. The transcript takes that trade: it is read by scrolling for minutes at a
   /// time, and under `.automatic` a downward scroll kept collapsing it to `.medium`. Look Back's
-  /// text is read the same way and takes the same trade. Only the shared modifier applies the
-  /// interaction, and only those two sheets ask for `.scrolls`.
-  @Test("only the transcript and Look Back sheets prioritise content scrolling over detent resizing")
+  /// text, and the sleep rewind sheet's (the same reader), are read the same way and take the same
+  /// trade. Only the shared modifier applies the interaction, and only those sheets ask for
+  /// `.scrolls`.
+  @Test("only the transcript, Look Back and sleep rewind sheets prioritise content scrolling over detent resizing")
   func onlyTheTranscriptPrioritisesContentScrollingOverResizing() throws {
     var applying: Set<String> = []
     var requestingScrolls: Set<String> = []
@@ -115,7 +116,8 @@ struct SheetCompositionTests {
     }
 
     #expect(applying == ["SheetViewPresentationModifiers.swift"])
-    #expect(requestingScrolls == ["PlayerTranscriptSheet.swift", "PlayerLookBackSheet.swift"])
+    #expect(
+      requestingScrolls == ["PlayerTranscriptSheet.swift", "PlayerLookBackSheet.swift", "SleptThroughSheet.swift"])
   }
 
   private static func sheetHostWindows(in text: String) -> [Substring] {

@@ -82,7 +82,8 @@ public enum ReaderPageDirection: Sendable, Equatable {
 /// `unopenable` with no automatic redownload. `OpenedEPUBPublication.reflowable` exposes fixed
 /// layout before rendering. `start`/`stop` plus `open`/`close` model the Readium 3.11 navigator,
 /// which needs no external HTTP server. Locator text context is absent, so book text cannot be
-/// persisted or transmitted.
+/// persisted or transmitted; `textElements()` reads it into memory for pick-up only, and
+/// `EPUBTextReading` for one listen-offer run only (SECURITY.md rule 20).
 @MainActor
 public protocol EPUBRendering: AnyObject, Sendable {
   var lifecycleState: EPUBRenderingLifecycleState { get }
@@ -112,6 +113,28 @@ public protocol EPUBRendering: AnyObject, Sendable {
   /// highlights.
   func highlightSearchHit(id: String?) async
 
+  /// The open publication's text in reading order, one element per paragraph, for pick-up's
+  /// matcher. Empty when nothing is open or the publication has no readable text. The ids are
+  /// valid until the publication closes.
+  func textElements() async -> [BookTextElement]
+
+  /// The first text element on screen, or nil when the renderer cannot tell (the caller then
+  /// falls back to the current position).
+  func firstVisibleTextElement() async -> BookTextLocation?
+
+  /// Navigates to an element from the most recent `textElements()`. Throws when the id is not
+  /// one of them.
+  func go(toTextElement id: String) async throws
+
+  /// Highlights a run of elements from the most recent `textElements()`, or clears the highlight
+  /// when `ids` is empty. Independent of the search highlight.
+  func highlightTextElements(ids: [String]) async
+
+  /// The first block on screen when `position` was reported, taken as it was reported, so a
+  /// later page never answers for an earlier position. Nil when it was not taken or the renderer
+  /// cannot tell.
+  func readingAnchor(for position: ReadingPosition) async -> ReadingAnchor?
+
   /// Turns the active publication toward a screen side. Returns `false` when the publication edge
   /// was reached: nothing navigated, no position will be emitted, and callers must not wait for
   /// one.
@@ -138,6 +161,16 @@ public protocol EPUBRendering: AnyObject, Sendable {
   /// inverse direction of `ebookProgress(for:)`; callers provide a finite value in `0...1`.
   func go(toTotalProgression: Double) async throws
 
+  /// Restores from another client's `ebookLocation` CFI: the element it names when that resolves
+  /// and passes the freshness check against `totalProgression`, else `totalProgression` as
+  /// `go(toTotalProgression:)` does. Throws only when neither can be placed.
+  func go(toServerLocation cfi: String, totalProgression: Double?) async throws
+
   /// Submits the current reader preferences to the active publication.
   func submit(preferences: ReaderPreferences) async throws
+}
+
+extension EPUBRendering {
+  /// Renderers that cannot tell what is on screen keep no anchor.
+  public func readingAnchor(for position: ReadingPosition) async -> ReadingAnchor? { nil }
 }

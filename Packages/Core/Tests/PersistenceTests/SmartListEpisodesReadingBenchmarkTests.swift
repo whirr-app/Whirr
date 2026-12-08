@@ -103,13 +103,28 @@ struct SmartListEpisodesReadingBenchmarkTests {
         })
     }
     let next = samples.min() ?? .zero
+
+    // A search, which runs `searchCanonical` over every candidate's two titles: "episode 12"
+    // matches over a thousand native episodes.
+    var searchIterator = reading.observeEpisodes(listID: list, limit: 200, query: "episode 12")
+      .makeAsyncIterator()
+    var searched: SmartListSnapshot?
+    let search = await clock.measure { searched = await searchIterator.next() }
+    let searchedPage = try #require(searched)
+    let matches = try #require(searchedPage.matchCount)
+    #expect(matches > 1_000)
     let count = try await clock.measure {
       _ = try await reading.matchCount(rules: .default, shows: [])
     }
-    print("smart-list benchmark: observe(200)=\(observe) next=\(next) matchCount=\(count)")
+    print(
+      "smart-list benchmark: observe(200)=\(observe) next=\(next) matchCount=\(count)"
+        + " search(\(matches) matches)=\(search)")
 
     #expect(observe < .seconds(1), "observe took \(observe)")
     #expect(next < .seconds(1), "next took \(next)")
+    // A guard against regression, not the list's one-second budget: the first measurement
+    // (2026-12-03) was 1.1 s, which the smart list screen actions plan records for a decision.
+    #expect(search < .seconds(2), "search took \(search)")
 
     // Report the plan for the record.
     let statement = SmartListQuery(

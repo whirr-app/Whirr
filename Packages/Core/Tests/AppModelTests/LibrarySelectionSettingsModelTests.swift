@@ -102,6 +102,40 @@ import Testing
     #expect(SettingsCopy.librarySelectionCountPlaceholder == "0 of 0")
   }
 
+  @Test func aFailedReadCanBeRetriedAndLoadsTheRows() async {
+    let access = FakeLibrarySelectionAccess(snapshot: Self.snapshot())
+    access.readError = LibrarySelectionReadFailure()
+    let sync = FakeSyncCoordinating(libraryDiscoveryResult: .reconciled)
+    let model = LibrarySelectionSettingsModel(reading: access, writing: access, sync: sync)
+
+    await model.load()
+    #expect(model.loadState == .failed)
+
+    access.readError = nil
+    await model.retryLoad()
+
+    #expect(model.loadState == .loaded)
+    #expect(model.libraries == Self.snapshot().libraries)
+    #expect(sync.discoveryRefreshCount == 1)
+  }
+
+  @Test func retryIsANoOpOnceLoaded() async {
+    let access = FakeLibrarySelectionAccess(snapshot: Self.snapshot())
+    let sync = FakeSyncCoordinating(libraryDiscoveryResult: .reconciled)
+    let model = LibrarySelectionSettingsModel(reading: access, writing: access, sync: sync)
+    await model.load()
+
+    await model.retryLoad()
+
+    #expect(model.loadState == .loaded)
+    #expect(sync.discoveryRefreshCount == 1)
+  }
+
+  @Test func failedCopyDiffersFromTheEmptyCopy() {
+    #expect(SettingsCopy.librarySelectionFailed != SettingsCopy.librarySelectionEmpty)
+    #expect(SettingsCopy.librarySelectionFailed.isEmpty == false)
+  }
+
   private static func snapshot() -> LibrarySelectionSnapshot {
     LibrarySelectionSnapshot(
       mode: .selected,
@@ -120,13 +154,17 @@ private final class FakeLibrarySelectionAccess:
   private var continuation: AsyncStream<LibrarySelectionSnapshot>.Continuation?
   var snapshot: LibrarySelectionSnapshot
   var setResult: Result<Void, Error> = .success(())
+  var readError: Error?
   private(set) var setCalls: [LibrarySelectionSetCall] = []
 
   init(snapshot: LibrarySelectionSnapshot) {
     self.snapshot = snapshot
   }
 
-  func currentSelection() async throws -> LibrarySelectionSnapshot { snapshot }
+  func currentSelection() async throws -> LibrarySelectionSnapshot {
+    if let readError { throw readError }
+    return snapshot
+  }
 
   func observeSelection() -> AsyncStream<LibrarySelectionSnapshot> {
     AsyncStream { continuation in
@@ -152,3 +190,5 @@ private struct LibrarySelectionSetCall: Equatable {
   let included: Bool
   let libraryID: String
 }
+
+private struct LibrarySelectionReadFailure: Error {}

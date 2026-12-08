@@ -119,3 +119,27 @@ entry by entry (`addToUpNext(itemID:` per row) posts one banner per entry."""
 files = ["App/Whirr/**/LibraryCollectionView.swift", "App/Whirr/**/LibraryCollectionView+*.swift"]
 forbid = 'addToUpNext\(itemID:'
 example = 'await actions.addToUpNext(itemID: id, episodeID: nil)'
+
+[[rule]]
+id = "library-offline-downloaded-filter-has-one-caller"
+why = """\
+A Downloaded filter turned on through `applyOfflineDownloadedOnly` is recorded as the offline \
+prompt's and is undone when the device is back online. Any caller other than the prompt model \
+would have the reader's own choice silently reverted; the reader's toggle is \
+`updateDownloadedOnly`."""
+files = ["App/Whirr/**/*.swift", "Packages/Core/Sources/**/*.swift"]
+forbid = '(?<!func )\bapplyOfflineDownloadedOnly\('
+allow = ["Packages/Core/Sources/AppModel/OfflineDownloadedPromptModel.swift"]
+example = 'browseModel.applyOfflineDownloadedOnly()'
+ok = ['public func applyOfflineDownloadedOnly() {']
+
+[[rule]]
+id = "library-offline-prompt-action-stays-in-the-prompt"
+why = """\
+Only the offline prompt's own button turns on the prompt's Downloaded filter. Another view \
+calling `showDownloaded()` would set a filter the reader did not choose from the prompt, and \
+that the device coming back online then removes."""
+files = ["App/Whirr/**/*.swift"]
+forbid = '\.showDownloaded\(\)'
+allow = ["App/Whirr/Views/Library/LibraryOfflinePrompt.swift"]
+example = 'root.offlinePrompt.showDownloaded()'

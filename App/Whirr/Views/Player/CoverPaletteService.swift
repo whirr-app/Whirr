@@ -124,6 +124,11 @@ final class CoverPaletteService {
     memory.palette(for: identity)
   }
 
+  /// As `palette(for:)`, without observing memory: see `CoverPaletteMemory.untrackedPalette(for:)`.
+  func untrackedPalette(for identity: CoverPaletteIdentity) -> CoverPalette? {
+    memory.untrackedPalette(for: identity)
+  }
+
   /// The palette for the identity `itemID`'s player or detail surfaces last asked for. One
   /// surface reads another's answer while its own identity is still provisional: the expanded
   /// player opens on the mini-player's colour while its item loads, rather than on neutral.
@@ -145,10 +150,20 @@ final class CoverPaletteService {
         missing.append(identity)
       }
     }
-    guard missing.isEmpty == false, let recordStore, Task.isCancelled == false else { return result }
+    guard missing.isEmpty == false, let recordStore, Task.isCancelled == false else {
+      WashTimingLog.note(
+        "cachedPalettes", ("inMemory", result.count), ("missing", missing.count), ("store", self.recordStore != nil))
+      return result
+    }
     let generation = generation
     let rowIDs = Array(Set(missing.map(\.rowID)))
+    let started = ContinuousClock.now
     let records = (try? await recordStore.fetch(itemIds: rowIDs)) ?? []
+    defer {
+      WashTimingLog.note(
+        "cachedPalettes", ("inMemory", identities.count - missing.count), ("missing", missing.count),
+        ("rows", records.count), ("answered", result.count), ("readMs", WashTimingLog.milliseconds(since: started)))
+    }
     // Rows read before a clear describe artwork the clear discarded.
     guard generation == self.generation, Task.isCancelled == false else { return [:] }
     let byRowID = Dictionary(records.map { ($0.itemId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -486,10 +501,17 @@ final class CoverPaletteService {
   }
 
   private func attempt(_ identity: CoverPaletteIdentity, token: UUID) async -> Attempt {
-    if await park(identity, token: token) { return .parked }
+    if await park(identity, token: token) {
+      WashTimingLog.note("attempt-parked")
+      return .parked
+    }
     if let palette = memory.peek(identity) { return .answered(palette) }
 
-    if let palette = await savedPalette(for: identity) {
+    let rowStarted = ContinuousClock.now
+    let saved = await savedPalette(for: identity)
+    WashTimingLog.note(
+      "attempt-row", ("found", saved != nil), ("readMs", WashTimingLog.milliseconds(since: rowStarted)))
+    if let palette = saved {
       // Covered while reading: publish nothing until it lifts, then look again.
       if await park(identity, token: token) { return .parked }
       guard isLive(identity, token) else { return .unanswered }
@@ -513,6 +535,10 @@ final class CoverPaletteService {
     guard let data, isLive(identity, token) else { return .unanswered }
 
     let samples: CoverPaletteSamples
+    let extractStarted = ContinuousClock.now
+    defer {
+      WashTimingLog.note("attempt-extracted", ("tookMs", WashTimingLog.milliseconds(since: extractStarted)))
+    }
     switch await extract(data, identity: identity, token: token) {
     case .samples(let extracted): samples = extracted
     case .failed: return .unanswered

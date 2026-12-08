@@ -33,6 +33,7 @@ nonisolated enum ListeningQueueSheetPresentation {
     PlayerMetadataSeed(
       identity: row.identity, title: row.itemTitle,
       author: row.itemAuthor.isEmpty ? nil : row.itemAuthor,
+      episodeNumber: row.itemEpisodeNumber,
       artworkSource: row.providerArtworkSource, artworkRevision: row.artworkRevision,
       episodeArtworkSource: row.episodeArtworkSource)
   }
@@ -203,7 +204,7 @@ nonisolated enum ListeningQueueSheetPresentation {
     row: ListeningIdentity, nowPlaying: ListeningIdentity?, displayed: PlaybackBookmark?
   ) -> String? {
     guard let nowPlaying, nowPlaying != row, let displayed else { return nil }
-    return displayed.episodeTitle ?? displayed.title
+    return displayed.episodeTitle.map { NumberedEpisodeTitle($0).title } ?? displayed.title
   }
 
   static let errorAlertTitle = "Up Next"

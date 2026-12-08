@@ -36,12 +36,15 @@ enum AdSkipBackgroundAnalysis {
   static let maximumRetriesPerNight = 4
 
   private static let retryStateKey = "com.remoteconcern.whirr.adSkipAnalysisRetry"
+  /// Whether the request last asked of the scheduler was a same-night retry, for the run record.
+  private static let pendingRetryKey = "com.remoteconcern.whirr.adSkipAnalysisPendingRetry"
 
   /// Asks for a run on the next charge while the setting is on; cancels any pending request
   /// otherwise. `retryAt` asks for a same-night run instead. Every request goes through here,
   /// because a second submit with this identifier replaces the first. Best effort: the scheduler
   /// chooses when, and may decline.
   static func schedule(retryAt: Date? = nil) {
+    UserDefaults.standard.set(retryAt != nil, forKey: pendingRetryKey)
     schedule(
       isEnabled: AdSkipPreference.isEnabled(),
       hasCoordinator: AdSkipComposition.coordinator != nil,
@@ -76,7 +79,9 @@ enum AdSkipBackgroundAnalysis {
   }
 
   private static func handle(_ task: BGTask) {
+    let trace = OvernightRunTrace(isRetry: UserDefaults.standard.bool(forKey: pendingRetryKey))
     guard AdSkipPreference.isEnabled(), let coordinator = AdSkipComposition.coordinator else {
+      trace.finish(.refused)
       if AdSkipPreference.isEnabled(), AdSkipComposition.isAwaitingDatabase {
         // Before the first unlock: ask again rather than let `schedule()` read the missing
         // coordinator as a reason to cancel.
@@ -87,38 +92,56 @@ enum AdSkipBackgroundAnalysis {
     }
     let completion = Completion(task)
     let work = Task {
+      trace.adSkipRemaining(await coordinator.progress?.remaining, atStart: true)
       await runOvernightPass(
         deliver: {
-          // Record what the background session finished while the app was gone, and start
-          // queued downloads. Awaited explicitly: composing only launches the coordinator's
-          // reconcile.
-          if let services = PodcastBackgroundRefreshHardware.backgroundServices() {
-            await services.downloadCoordinator.reconcileAfterLaunch()
+          await trace.step(\.deliverSeconds) {
+            // Record what the background session finished while the app was gone, and start
+            // queued downloads. Awaited explicitly: composing only launches the coordinator's
+            // reconcile.
+            if let services = PodcastBackgroundRefreshHardware.backgroundServices() {
+              await services.downloadCoordinator.reconcileAfterLaunch()
+            }
           }
         },
         refresh: {
-          // The app-refresh task may not have run since tonight's episodes were published.
-          await PodcastBackgroundRefreshHardware.refreshFollowedShows(
-            rssTrigger: .overnight,
-            timeLimit: PodcastBackgroundRefreshHardware.overnightPassTimeLimit)
+          await trace.step(\.refreshSeconds) {
+            // The app-refresh task may not have run since tonight's episodes were published.
+            await PodcastBackgroundRefreshHardware.refreshFollowedShows(
+              rssTrigger: .overnight,
+              timeLimit: PodcastBackgroundRefreshHardware.overnightPassTimeLimit)
+          }
         },
         analyse: {
-          await AdSkipComposition.runForLaunch()
-          // A run that expired earlier in this process left analysis paused.
-          await coordinator.setAllowed(AdSkipAnalysisConditions.isAllowed())
-          await coordinator.drainBacklog()
+          await trace.step(\.analyseSeconds) {
+            await AdSkipComposition.runForLaunch()
+            // A run that expired earlier in this process left analysis paused.
+            await coordinator.setAllowed(AdSkipAnalysisConditions.isAllowed())
+            await coordinator.drainBacklog()
+          }
+        },
+        transcribe: {
+          await trace.step(\.transcribeSeconds) {
+            trace.transcription(await OvernightTranscription.run(adSkip: coordinator))
+          }
         })
+      trace.adSkipRemaining(await coordinator.progress?.remaining, atStart: false)
       // The drain does not wait for the downloads started above; a retry picks them up the same
       // night.
       let retryAt = await retryDateAfterDrain()
       // The expiration handler has already asked for the next run.
       guard Task.isCancelled == false else { return }
+      trace.finish(.drained)
       schedule(retryAt: retryAt)
       completion.finish(success: true)
     }
     task.expirationHandler = {
       Task { @MainActor in
+        trace.finish(.expired)
         work.cancel()
+        // An overnight transcript stops at a checkpoint; its save is awaited, since the process
+        // may suspend as soon as the task completes.
+        await OvernightTranscription.stopForExpiry()
         // Pause rather than let the process suspend mid-transcription: a cancelled episode is
         // not recorded and is transcribed again later, where an interrupted one could be
         // recorded as failed. The next activation, power or thermal change lifts the pause. A
@@ -133,10 +156,12 @@ enum AdSkipBackgroundAnalysis {
   }
 
   /// Delivery first, so finished transfers are recorded before the refresh plans against what is
-  /// on the phone; analysis last, so it reads both. Each step is skipped once the task is
+  /// on the phone; analysis next, so it reads both; full transcripts last, as filler once ad skip
+  /// has drained. Each step is skipped once the task is
   /// cancelled.
   static func runOvernightPass(
-    deliver: () async -> Void, refresh: () async -> Void, analyse: () async -> Void
+    deliver: () async -> Void, refresh: () async -> Void, analyse: () async -> Void,
+    transcribe: () async -> Void = {}
   ) async {
     guard Task.isCancelled == false else { return }
     await deliver()
@@ -144,6 +169,8 @@ enum AdSkipBackgroundAnalysis {
     await refresh()
     guard Task.isCancelled == false else { return }
     await analyse()
+    guard Task.isCancelled == false else { return }
+    await transcribe()
   }
 
   // MARK: - Same-night retry

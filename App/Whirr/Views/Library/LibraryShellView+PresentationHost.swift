@@ -29,6 +29,11 @@ extension LibraryShellView {
   /// cards: the shell cannot present over those, so each keeps a transcript sheet of its own.
   private func playerAndTranscriptHost(_ content: some View) -> some View {
     content
+      // Play's listen offer from the mini player, Home, menus and Up Next; the expanded player
+      // hosts its own while presented, since this would sit behind it.
+      .listenOfferStartPrompts(
+        listenOfferStarts, isActive: navigation.playerPresentation != .expanded
+      )
       .episodeTranscriptHost(coordinator: TranscriptComposition.coordinator, playback: playback)
       .interactivePlayerPresentation(
         isPresented: playerPresentationBinding,
@@ -80,9 +85,15 @@ extension LibraryShellView {
                 makeModel: makePodcastEpisodeCardModel,
                 paletteService: dependencies.paletteService,
                 transcriptCoordinator: TranscriptComposition.coordinator),
-              onSearch: showSearch
+              onSearch: showSearch,
+              isDownloaded: { [downloadStatus] in downloadStatus.isDownloaded($0) },
+              onReadFromHere: { item in
+                navigation.collapsePlayer(style: .slide)
+                raiseReader(item)
+              }
             )
             .environment(\.playerMorphGeometry, playerMorphGeometry)
+            .environment(\.listenOfferStarts, listenOfferStarts)
           }
         })
   }
@@ -196,6 +207,7 @@ extension LibraryShellView {
               nativePodcastSubscriptionsWriting: dependencies.nativePodcastSubscriptionsWriting,
               podcastNotificationSettingsModel: podcastNotificationSettingsModel,
               subscriptionOPMLModel: subscriptionOPMLModel,
+              listeningStatsModel: listeningStatsModel,
               librarySelectionWriting: dependencies.librarySelectionWriting,
               sync: dependencies.sync,
               artworkCacheAccess: dependencies.artworkCacheAccess,
@@ -256,6 +268,8 @@ extension LibraryShellView {
         updateEditorialWashSuspension()
       }
       .onChange(of: navigation.playerPresentation) { _, newValue in
+        // The ask's host changes with the player: an unanswered ask is dropped, not handed over.
+        listenOfferStarts?.hostDismissed()
         guard newValue == .expanded else { return }
         snapshotExpandedPlayerPresentation()
         updateEditorialWashSuspension()

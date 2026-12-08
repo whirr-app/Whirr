@@ -14,11 +14,19 @@ import WebKit
 
   // Hachette's retail template (seen in The Faith of Beasts): body > div.galley-rw > section > p,
   // with the justification on the wrapper rather than on the paragraphs.
-  private static let publisherCSS = ".galley-rw { text-align: justify; } .ragged { text-align: left; }"
+  // Hachette's UK template (seen in Gilead): paragraphs are `div.tx`, justified by class and sized
+  // with an absolute keyword, which ignores the root font size Readium scales.
+  private static let publisherCSS = """
+    .galley-rw { text-align: justify; } .ragged { text-align: left; }
+    .tx { font-size: small; text-align: justify; } .centerAligned { text-align: center; }
+    """
   private static let chapterBody = """
     <div class="galley-rw"><section><h1 id="heading" style="text-align: center">One</h1>\
     <p id="justifiedWrapper">From the archive entry of the regulator-librarian.</p></section></div>\
-    <div class="ragged"><p id="raggedWrapper">A paragraph in a left-aligned wrapper.</p></div>
+    <div class="ragged"><p id="raggedWrapper">A paragraph in a left-aligned wrapper.</p></div>\
+    <div class="tx" id="divParagraph">I told you last night that I might be gone sometime.</div>\
+    <div class="centerAligned" id="centeredDiv">* * *</div>\
+    <div id="inlineSized" style="font-size: x-large">Inline</div>
     """
 
   @Test func leftAlignmentReachesParagraphsInsideAJustifiedWrapper() async throws {
@@ -27,6 +35,7 @@ import WebKit
 
     #expect(try await page.textAlign(of: "justifiedWrapper") == "start")
     #expect(try await page.textAlign(of: "raggedWrapper") == "start")
+    #expect(try await page.textAlign(of: "divParagraph") == "start")
   }
 
   @Test func justifyReachesParagraphsInsideALeftAlignedWrapper() async throws {
@@ -42,17 +51,33 @@ import WebKit
       rootStyle: "--USER__advancedSettings: readium-advanced-on; --USER__textAlign: start;")
 
     #expect(try await page.textAlign(of: "heading") == "center")
+    #expect(try await page.textAlign(of: "centeredDiv") == "center")
   }
 
   @Test func publisherAlignmentStandsWhileTheReaderHasNotChosenOne() async throws {
     // Publisher styles on: Readium never sets the advanced flag.
     let publisherStyles = try await renderedChapter(rootStyle: "--USER__textAlign: start;")
     #expect(try await publisherStyles.textAlign(of: "justifiedWrapper") == "justify")
+    #expect(try await publisherStyles.textAlign(of: "divParagraph") == "justify")
 
     // Publisher styles off, alignment left at "Publisher default": no --USER__textAlign.
     let noAlignment = try await renderedChapter(rootStyle: "--USER__advancedSettings: readium-advanced-on;")
     #expect(try await noAlignment.textAlign(of: "justifiedWrapper") == "justify")
     #expect(try await noAlignment.textAlign(of: "raggedWrapper") == "left")
+    #expect(try await noAlignment.textAlign(of: "divParagraph") == "justify")
+  }
+
+  @Test func keywordFontSizesFollowTheReadersFontSize() async throws {
+    let normal = try await renderedChapter(rootStyle: "")
+    let normalClass = try await normal.fontSize(of: "divParagraph")
+    let normalInline = try await normal.fontSize(of: "inlineSized")
+    // Unscaled, the publisher's look is unchanged: WebKit renders `small` at 13px, `x-large` at 24px.
+    #expect(normalClass == 13)
+    #expect(normalInline == 24)
+
+    let larger = try await renderedChapter(rootStyle: "--USER__fontSize: 150%;")
+    #expect(try await larger.fontSize(of: "divParagraph") == normalClass * 1.5)
+    #expect(try await larger.fontSize(of: "inlineSized") == normalInline * 1.5)
   }
 
   // MARK: - Harness
@@ -101,6 +126,12 @@ private struct RenderedPage {
     let value = try await webView.evaluateJavaScript(
       "getComputedStyle(document.getElementById('\(id)')).textAlign")
     return try #require(value as? String)
+  }
+
+  func fontSize(of id: String) async throws -> Double {
+    let value = try await webView.evaluateJavaScript(
+      "parseFloat(getComputedStyle(document.getElementById('\(id)')).fontSize)")
+    return try #require((value as? NSNumber)?.doubleValue)
   }
 }
 

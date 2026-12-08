@@ -62,6 +62,8 @@ final class AppEnvironment {
   /// Where a parsed navigation document is kept, so the Contents tab outlives the downloaded file
   /// and no viewing re-parses one it has already read.
   let readerContentsAccess: any EbookTableOfContentsAccess
+  /// The listen offer's own text extractor, for the same reason as `readerTableOfContents`.
+  let readerText: any EPUBTextReading
   let readerProgress: any ReaderProgressAccessing
   let readerPreferencesStore: any ReaderPreferencesStoring
   let requestLocalSessionUploadDrain: @concurrent @Sendable () async -> Void
@@ -80,6 +82,8 @@ final class AppEnvironment {
   /// The once-per-launch convergence pass over server-save attempts whose last network
   /// result the previous process never recorded. Nil outside the runtime composition.
   private let nativeEpisodeServerSaveRecoveryTask: Task<Void, Never>?
+  /// Drains the outbox when the server stops being unreachable. Nil outside the runtime composition.
+  private let outboxReachabilityDrainTask: Task<Void, Never>?
   private let queueAutoDownloadReconciler: QueueAutoDownloadReconciler?
   private let storageCeilingCoordinator: StorageCeilingCoordinator?
   /// The persisted projection consumed by the Downloads screen's `StorageModel`.
@@ -187,6 +191,7 @@ final class AppEnvironment {
       supplementReading = NoOpItemSupplementReading()
       readerTableOfContents = NoOpEPUBTableOfContentsReading()
       readerContentsAccess = NoOpEbookTableOfContentsAccess()
+      readerText = NoOpEPUBTextReading()
       readerProgress = NoOpReaderProgressAccess()
       readerPreferencesStore = NoOpReaderPreferencesStore()
       requestLocalSessionUploadDrain = {}
@@ -194,6 +199,7 @@ final class AppEnvironment {
       syncEngine = nil
       downloadAutomationTasks = []
       nativeEpisodeServerSaveRecoveryTask = nil
+      outboxReachabilityDrainTask = nil
       queueAutoDownloadReconciler = nil
       storageCeilingCoordinator = nil
       storageCeilingSummaryReading = NoOpStorageCeilingSummaryStore()
@@ -287,6 +293,7 @@ final class AppEnvironment {
       artworkClient: artworkClient,
       preparedArtworkScope: preparedArtworkScope,
       rssPodcastReading: rssPodcastReading,
+      nativePodcastSubscriptions: nativePodcastSubscriptions,
       client: client,
       networkConditions: networkConditions,
       lifecycle: lifecycle)
@@ -332,6 +339,7 @@ final class AppEnvironment {
     supplementReading = readerBoundaries.supplementReading
     readerTableOfContents = readerBoundaries.readerTableOfContents
     readerContentsAccess = readerBoundaries.readerContentsAccess
+    readerText = readerBoundaries.readerText
     readerProgress = readerBoundaries.readerProgress
     readerPreferencesStore = readerBoundaries.readerPreferencesStore
     let trimSilencesShowSettings = readerBoundaries.trimSilencesShowSettings
@@ -411,6 +419,10 @@ final class AppEnvironment {
     // `resolutionCenter`, which needs that `client`, is threaded back in here.
     podcastServices.authRecoveryEventBridge.resolutionCenter = resolutionCenter
     podcastServices.authRecoveryEventBridge.requestDrainAfterRecovery = playback.requestDrain
+    outboxReachabilityDrainTask = OutboxReachabilityDrainTrigger.start(
+      changes: podcastServices.serverReachabilityMonitor.changes,
+      drainOutbox: playback.requestDrain,
+      drainLocalSessionUploads: playback.requestLocalSessionUploadDrain)
 
     // MARK: - Account removal
 
@@ -565,7 +577,8 @@ final class AppEnvironment {
       libraryCollections: libraryCollections,
       serverAccountReading: serverAccountReading,
       librarySelectionStore: librarySelectionStore,
-      feedCredentialStore: feedCredentialStore)
+      feedCredentialStore: feedCredentialStore,
+      sleepRewind: SleepRewindComposition.dependencies(database: database, accountId: account?.id))
   }
 
   /// Feeds a `ScenePhase` into the lifecycle adapter (ARCHITECTURE.md). Production goes
@@ -589,6 +602,7 @@ final class AppEnvironment {
   /// awaits the same shutdown itself, so after a removal this is a no-op.
   @discardableResult
   func shutDownSync() -> Task<Void, Never>? {
+    outboxReachabilityDrainTask?.cancel()
     guard let syncEngine else { return nil }
     return Task { await syncEngine.shutdown() }
   }
@@ -597,5 +611,6 @@ final class AppEnvironment {
     libraryCacheLifecycleTask?.cancel()
     for task in downloadAutomationTasks { task.cancel() }
     nativeEpisodeServerSaveRecoveryTask?.cancel()
+    outboxReachabilityDrainTask?.cancel()
   }
 }

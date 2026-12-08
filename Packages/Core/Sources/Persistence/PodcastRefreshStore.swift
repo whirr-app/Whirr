@@ -46,6 +46,9 @@ public struct PodcastProgressMergeContext: Sendable, Equatable {
   public let incomingServerUpdatedAt: Date?
   public let durationSeconds: Double?
   public var incomingServerRow: ServerRowObservation? = nil
+  /// When the newest unacknowledged local write was reached (`MediaProgressDAO.pendingAudioReachedAt`);
+  /// `nil` when there is none or its time is unknown (PSW.6).
+  public var pendingReachedAt: Date? = nil
 }
 
 /// SyncEngine's synchronous decision for one context. The store writes it before committing the
@@ -339,7 +342,10 @@ public struct PodcastRefreshStore: Sendable {
         incomingIsFinished: observation.isFinished,
         incomingServerUpdatedAt: observation.serverUpdatedAt,
         durationSeconds: episode.durationSeconds,
-        incomingServerRow: observation.serverRow)
+        incomingServerRow: observation.serverRow,
+        pendingReachedAt: hasUnacknowledgedLocalOperation
+          ? try MediaProgressDAO.pendingAudioReachedAt(
+            db, accountId: application.accountId, identity: identity) : nil)
       switch decideProgress(context) {
       case .applyServer:
         try MediaProgressDAO.upsertServerProgress(
@@ -453,34 +459,11 @@ public struct PodcastRefreshStore: Sendable {
     itemId: Int64,
     podcastEpisodeId: Int64
   ) throws -> Bool {
-    let sessions =
-      try PlaybackSessionRecord
-      .filter(Column("accountId") == accountId)
-      .filter(Column("itemId") == itemId)
-      .filter(Column("podcastEpisodeId") == podcastEpisodeId)
-      .filter(Column("state") == PlaybackSessionState.active.rawValue)
-      .fetchAll(db)
-
-    if sessions.contains(where: \.isOffline) {
-      return true
-    }
-
-    let unacknowledgedStates = [
-      OutboxOperationState.pending.rawValue,
-      OutboxOperationState.sending.rawValue,
-      OutboxOperationState.retryWaiting.rawValue,
-      OutboxOperationState.needsResolution.rawValue,
-    ]
-    for session in sessions where session.isOffline == false {
-      guard let sessionId = session.id else { continue }
-      if try OutboxOperationRecord
-        .filter(Column("playbackSessionId") == sessionId)
-        .filter(unacknowledgedStates.contains(Column("state")))
-        .fetchCount(db) > 0
-      {
-        return true
-      }
-    }
-    return false
+    // An open local session, a closed one whose upload is still queued, or an online session
+    // with an unacknowledged row (PSW.2).
+    try !MediaProgressDAO.pendingSessionClaims(
+      db, accountId: accountId,
+      identity: .episode(itemId: itemId, podcastEpisodeId: podcastEpisodeId)
+    ).isEmpty
   }
 }

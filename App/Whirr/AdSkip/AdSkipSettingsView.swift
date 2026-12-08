@@ -51,20 +51,38 @@ struct AdSkipSettingsView: View {
             get: { model.isOnlyWhileCharging }, set: { model.setOnlyWhileCharging($0) })
         )
         .tint(AppChrome.brandTint)
+        Toggle(
+          AdSkipSettingsCopy.transcribeOvernight,
+          isOn: Binding(
+            get: { model.isTranscribingOvernight }, set: { model.setTranscribeOvernight($0) })
+        )
+        .tint(AppChrome.brandTint)
       }
       if model.isEnabled, model.asset == .installed, let progress = model.progress {
-        progressRow(AdSkipProgressCopy.status(for: progress, pauseReason: model.pauseReason))
+        progressRow(
+          AdSkipProgressCopy.status(for: progress, pauseReason: model.pauseReason),
+          transcription: model.isTranscribingOvernight
+            ? AdSkipProgressCopy.transcription(model.transcribed, isCharging: model.isCharging)
+            : nil)
       }
     }
   }
 
-  private func progressRow(_ status: AdSkipProgressCopy.Status) -> some View {
+  private func progressRow(_ status: AdSkipProgressCopy.Status, transcription: String?)
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 2) {
       Text(status.title)
         .monospacedDigit()
       if let detail = status.detail {
         Text(detail)
           .font(.footnote)
+          .foregroundStyle(.secondary)
+      }
+      if let transcription {
+        Text(transcription)
+          .font(.footnote)
+          .monospacedDigit()
           .foregroundStyle(.secondary)
       }
     }

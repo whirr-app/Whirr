@@ -28,7 +28,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let requests = await harness.http.requests(forPath: Self.syncPath)
     #expect(requests.count == 1)
@@ -50,7 +50,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 500, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let session = try harness.sessionStore.fetchSession(id: sessionId)
     #expect(session?.listenedDeltaSeconds == 5, "a failed attempt never resets delta")
@@ -71,7 +71,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     await harness.http.hang(path: Self.syncPath)
 
-    let task = Task { await harness.drainer.drainOutbox(now: Date()) }
+    let task = Task { await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow) }
     await harness.http.waitUntilRequested(path: Self.syncPath)
 
     // A second tick lands while the first `/sync` request is still in flight. It is its own
@@ -115,7 +115,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-2", now: Date(timeIntervalSince1970: 1_700_000_014)))
     await harness.http.hang(path: Self.syncPath)
 
-    let task = Task { await harness.drainer.drainOutbox(now: Date()) }
+    let task = Task { await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow) }
     await harness.http.waitUntilRequested(path: Self.syncPath)
 
     #expect(
@@ -154,7 +154,7 @@ import Testing
     await harness.http.stub(
       path: Self.closePath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let allRequests = await harness.http.requests
     #expect(allRequests.count == 2)
@@ -200,7 +200,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_001)))
     await harness.http.hang(path: Self.syncPath)
 
-    let task = Task { await harness.drainer.drainOutbox(now: Date()) }
+    let task = Task { await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow) }
     await harness.http.waitUntilRequested(path: Self.syncPath)
     task.cancel()
     await task.value
@@ -228,7 +228,7 @@ import Testing
       path: "/auth/refresh",
       responses: [makeSessionAuthRefreshResponse(accessToken: "new-access", refreshToken: "new-refresh")])
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     let rows = try harness.sessionRows(sessionId)
     #expect(rows.first?.state == .pending, "a 401 waits for re-authentication, never dead-letters")
@@ -252,7 +252,7 @@ import Testing
         globalPosition: 1, isFinished: false, deltaSecondsSinceLastTick: 1, localSequence: 1,
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_001)))
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests.isEmpty)
     let rows = try harness.sessionRows(sessionId)
@@ -294,7 +294,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     try await harness.orphanTheSessionRow(sessionId)
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests.isEmpty, "no server session id was ever resolved to address")
     let rows = try harness.sessionRows(sessionId)
@@ -312,7 +312,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     try await harness.detachTheSessionReference(sessionId)
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests.isEmpty)
     let rows = try harness.database.read { db in try OutboxOperationRecord.fetchAll(db) }
@@ -330,7 +330,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     try await harness.makeTheSessionLookupFail()
 
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requests.isEmpty)
     let rows = try harness.database.read { db in try OutboxOperationRecord.fetchAll(db) }
@@ -350,8 +350,8 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
 
-    await harness.drainer.drainOutbox(now: Date())
-    await harness.drainer.drainOutbox(now: Date())
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
 
     #expect(await harness.http.requestCount(forPath: Self.syncPath) == 1)
     let session = try harness.sessionStore.fetchSession(id: sessionId)
@@ -474,6 +474,10 @@ import Testing
 
 final class SessionDrainHarness: @unchecked Sendable {
   static let itemID = "item_fixture"
+  /// A drain moment shortly after the fixtures' ticks (1_700_000_000 to 1_700_000_020). Draining at
+  /// the real `Date()` would find every one of them hours stale and convert the session's `/sync`
+  /// rows to a `local-all` tail (PSW.11), which `SessionTailDrainTests` covers on its own.
+  static let liveNow = Date(timeIntervalSince1970: 1_700_000_060)
 
   let http: SessionScriptedHTTPClient
   let database: AppDatabase

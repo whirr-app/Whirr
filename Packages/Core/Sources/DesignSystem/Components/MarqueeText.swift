@@ -3,33 +3,32 @@ import SwiftUI
 public enum MarqueePassPhase: Sendable, Equatable {
   case atStart
   case travelling
-  case atEnd
-}
-
-public struct MarqueePassStep: Sendable, Equatable {
-  public let phase: MarqueePassPhase
-  public let offset: CGFloat
-  public let duration: Double
-  public let animated: Bool
-
-  public init(phase: MarqueePassPhase, offset: CGFloat, duration: Double, animated: Bool) {
-    self.phase = phase
-    self.offset = offset
-    self.duration = duration
-    self.animated = animated
-  }
 }
 
 /// Pure layout and timing decisions for a single-line marquee.
 public struct MarqueeTextGeometry: Sendable, Equatable {
   private static let overflowEpsilon: CGFloat = 0.5
 
-  /// Pause at either end of the line before it travels the other way. Long enough that the text is
-  /// readable at rest for most of each cycle, and that the reversal reads as a deliberate return
-  /// rather than a twitch.
-  public static let dwellSeconds: Double = 2
-  public static let defaultPointsPerSecond: CGFloat = 30
+  // The pace, curve, gap and pause are measured from screen recordings of the system Music mini
+  // player, which travels one way only and lets a copy of the line follow it round.
+
+  /// Pause at the start of the line before each pass.
+  public static let dwellSeconds: Double = 4.4
+  /// Average pace of a pass. The curve sets off faster than this and finishes slower.
+  public static let defaultPointsPerSecond: CGFloat = 35
   public static let minimumTravelSeconds: Double = 0.5
+  /// Space between the end of the line and the copy that follows it.
+  public static let loopGap: CGFloat = 32
+  /// A pass sets off at speed, peaks early, and spends most of its time slowing into the start.
+  public static let travelCurve = UnitCurve.bezier(
+    startControlPoint: travelCurveControlPoints.start,
+    endControlPoint: travelCurveControlPoints.end
+  )
+  /// `travelCurve`'s control points, which Core Animation needs as numbers.
+  public static let travelCurveControlPoints = (
+    start: UnitPoint(x: 0.28, y: 0.30),
+    end: UnitPoint(x: 0.58, y: 1.0)
+  )
   /// The default fade width before capping it for small columns.
   public static let defaultEdgeFadeWidth: CGFloat = 20
 
@@ -99,12 +98,16 @@ public struct MarqueeTextGeometry: Sendable, Equatable {
     )
   }
 
-  public static func scrollDistance(
+  /// How far one pass travels: the whole line and the gap after it, so the copy that follows lands
+  /// exactly where the line began. Zero when the line fits or a width is unresolved.
+  public static func loopDistance(
     contentWidth: CGFloat,
     availableWidth: CGFloat
   ) -> CGFloat {
-    guard contentWidth.isFinite, availableWidth.isFinite else { return 0 }
-    return max(0, contentWidth - availableWidth)
+    guard isOverflowing(contentWidth: contentWidth, availableWidth: availableWidth) else {
+      return 0
+    }
+    return contentWidth + loopGap
   }
 
   public static func travelDuration(
@@ -118,65 +121,17 @@ public struct MarqueeTextGeometry: Sendable, Equatable {
     return max(Double(max(0, distance) / pointsPerSecond), minimumTravelSeconds)
   }
 
-  /// The ordered timing and geometry steps for one marquee cycle: dwell at the start, travel to
-  /// reveal the end, dwell there, then travel back. The view repeats the cycle for as long as it is
-  /// active, so the last step returns the line to where the first step expects it. There is no
-  /// instant reset, and the return is the same linear travel as the reveal.
-  public static func cycleSchedule(
-    distance: CGFloat,
-    pointsPerSecond: CGFloat
-  ) -> [MarqueePassStep] {
-    let resolvedDistance = distance.isFinite && distance > 0 ? distance : 0
-    let travel = travelDuration(distance: distance, pointsPerSecond: pointsPerSecond)
-    return [
-      MarqueePassStep(
-        phase: .atStart,
-        offset: 0,
-        duration: dwellSeconds,
-        animated: false
-      ),
-      MarqueePassStep(
-        phase: .travelling,
-        offset: -resolvedDistance,
-        duration: travel,
-        animated: resolvedDistance > 0
-      ),
-      MarqueePassStep(
-        phase: .atEnd,
-        offset: -resolvedDistance,
-        duration: dwellSeconds,
-        animated: false
-      ),
-      MarqueePassStep(
-        phase: .travelling,
-        offset: 0,
-        duration: travel,
-        animated: resolvedDistance > 0
-      ),
-    ]
-  }
-
-  public static func cycleDuration(
-    distance: CGFloat,
-    pointsPerSecond: CGFloat
-  ) -> Double {
-    cycleSchedule(distance: distance, pointsPerSecond: pointsPerSecond)
-      .reduce(0) { $0 + $1.duration }
-  }
-
   /// The fade at each edge for a cycle phase. Only the hidden side fades: the start dwell must
-  /// leave the prefix clear, the end dwell must leave the suffix clear, and a travelling line in
-  /// either direction has overflow on both sides.
+  /// leave the prefix clear, and a travelling line has text cut off on both sides.
   public static func edgeFades(
     phase: MarqueePassPhase,
     distance: CGFloat,
     availableWidth: CGFloat
   ) -> (leading: CGFloat, trailing: CGFloat) {
     let leadingOverflow = phase == .atStart ? 0 : distance
-    let trailingOverflow = phase == .atEnd ? 0 : distance
     return (
       leading: edgeFadeWidth(overflow: leadingOverflow, availableWidth: availableWidth),
-      trailing: edgeFadeWidth(overflow: trailingOverflow, availableWidth: availableWidth)
+      trailing: edgeFadeWidth(overflow: distance, availableWidth: availableWidth)
     )
   }
 
@@ -198,35 +153,46 @@ public struct MarqueeTextGeometry: Sendable, Equatable {
 }
 
 /// A label that reveals overflowing content the way the system players do: it dwells at the
-/// start, travels to show the end, dwells there, travels back, and repeats for as long as it is
-/// active. Text that fits, Reduce Motion, and accessibility Dynamic Type sizes all stay static; the
-/// last wraps to the resolved multiline limit.
+/// start, then travels left with a copy of the line following it round, easing to a stop where it
+/// began, and repeats for as long as it is active. Text that fits, Reduce Motion, and accessibility
+/// Dynamic Type sizes all stay static; the last wraps to the resolved multiline limit.
+///
+/// Colour it with `ink`, not `.foregroundStyle`: a foreground style set around a `MarqueeText` is
+/// ignored. The looping line lives in a hosted view that cannot follow an inherited style across a
+/// light/dark switch, so the colour is named here and resolved in the caller's environment.
 public struct MarqueeText: View {
   private let text: String
   private let font: Font
   private let pointsPerSecond: CGFloat
   private let isActive: Bool
   private let alignment: Alignment
+  private let ink: Color
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.isMarqueeSuspended) private var isSuspended
+  /// Handed whole to the looping line, which SwiftUI draws in a hosted view that does not inherit
+  /// it, so the line keeps the caller's type size and other settings. It also resolves `ink`.
+  @Environment(\.self) private var environment
   @State private var contentWidth: CGFloat = 0
-  @State private var phase: MarqueePassPhase = .atStart
-  @State private var offset: CGFloat = 0
 
+  /// - Parameter ink: The text colour. Pass it here: a `.foregroundStyle` around this view is
+  ///   ignored. A plain `Color`, so not a gradient or a hierarchical style such as `.secondary`;
+  ///   a colour with opacity is fine.
   public init(
     _ text: String,
     font: Font,
     pointsPerSecond: CGFloat = MarqueeTextGeometry.defaultPointsPerSecond,
     isActive: Bool = true,
-    alignment: Alignment = .leading
+    alignment: Alignment = .leading,
+    ink: Color = .primary
   ) {
     self.text = text
     self.font = font
     self.pointsPerSecond = pointsPerSecond
     self.isActive = isActive
     self.alignment = alignment
+    self.ink = ink
   }
 
   public var body: some View {
@@ -236,7 +202,7 @@ public struct MarqueeText: View {
       .overlay {
         GeometryReader { container in
           let availableWidth = container.size.width
-          let distance = MarqueeTextGeometry.scrollDistance(
+          let distance = MarqueeTextGeometry.loopDistance(
             contentWidth: contentWidth,
             availableWidth: availableWidth
           )
@@ -257,15 +223,14 @@ public struct MarqueeText: View {
 
           let resolvedAlignment = MarqueeTextGeometry.restingAlignment(
             for: alignment, isOverflowing: isOverflowing)
-          let fades = MarqueeTextGeometry.edgeFades(
-            phase: phase,
-            distance: distance,
-            availableWidth: availableWidth
-          )
+          let loop =
+            shouldScroll && Self.playsLoops
+            ? MarqueeTextGeometry.loopTimeline(distance: distance, pointsPerSecond: pointsPerSecond)
+            : nil
 
           let clippedContent = ZStack(alignment: resolvedAlignment) {
-            if shouldScroll {
-              scrollingText(distance: distance)
+            if let loop {
+              loopingText(loop, distance: distance, availableWidth: availableWidth)
             } else if isOverflowing {
               overflowingRestingText
             } else {
@@ -283,28 +248,12 @@ public struct MarqueeText: View {
           // A mask reads the alpha of what it renders, so the opaque fill has to stop where the
           // gradient starts: a gradient layered over a full-width fill would leave every pixel
           // opaque and fade nothing. Not overflowing → no mask at all; masking forces an
-          // offscreen pass that text which fits must not pay.
-          if isOverflowing {
+          // offscreen pass that text which fits must not pay. A looping line masks itself.
+          if isOverflowing, loop == nil {
             clippedContent.mask {
-              HStack(spacing: 0) {
-                if fades.leading > 0 {
-                  LinearGradient(
-                    colors: [.clear, .white],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                  )
-                  .frame(width: fades.leading)
-                }
-                Color.white
-                if fades.trailing > 0 {
-                  LinearGradient(
-                    colors: [.white, .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                  )
-                  .frame(width: fades.trailing)
-                }
-              }
+              edgeFadeMask(
+                MarqueeTextGeometry.edgeFades(
+                  phase: .atStart, distance: distance, availableWidth: availableWidth))
             }
           } else {
             clippedContent
@@ -313,6 +262,18 @@ public struct MarqueeText: View {
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Text(text))
+  }
+
+  /// The resting fade: the hidden trailing side only, so the prefix that identifies the line stays
+  /// clear.
+  private func edgeFadeMask(_ fades: (leading: CGFloat, trailing: CGFloat)) -> some View {
+    HStack(spacing: 0) {
+      LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fades.leading)
+      Color.white
+      LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fades.trailing)
+    }
   }
 
   private var sizingText: some View {
@@ -326,6 +287,7 @@ public struct MarqueeText: View {
   private func restingText(alignment: Alignment) -> some View {
     Text(text)
       .font(font)
+      .foregroundStyle(ink)
       .lineLimit(resolvedLineLimit)
       .frame(maxWidth: .infinity, alignment: alignment)
   }
@@ -333,69 +295,52 @@ public struct MarqueeText: View {
   private var overflowingRestingText: some View {
     Text(text)
       .font(font)
+      .foregroundStyle(ink)
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
   }
 
-  private func scrollingText(distance: CGFloat) -> some View {
-    Text(text)
+  /// The loop runs in Core Animation where UIKit exists. Elsewhere an overflowing line rests.
+  private static var playsLoops: Bool {
+    #if canImport(UIKit) && !os(watchOS)
+      true
+    #else
+      false
+    #endif
+  }
+
+  @ViewBuilder
+  private func loopingText(
+    _ timeline: MarqueeLoopTimeline, distance: CGFloat, availableWidth: CGFloat
+  ) -> some View {
+    #if canImport(UIKit) && !os(watchOS)
+      let line = HStack(spacing: MarqueeTextGeometry.loopGap) {
+        Text(text)
+        // The copy that follows the line round. Spoken once, by the label on the whole marquee.
+        Text(text)
+      }
       .font(font)
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
-      .offset(x: offset)
-      // A new title or a material layout change restarts the cycle from the leading edge. Whole-
-      // point bucketing avoids restarting the animation for sub-pixel measurement jitter while
-      // layout settles.
-      .task(id: MarqueeAnimationIdentity(text: text, distance: distance)) {
-        resetAnimationState()
+      .environment(\.self, environment)
+      // Resolved here, in the caller's tree. The hosted view resolves semantic ink such as
+      // `.primary` against the scheme it started in, not the one handed down, so a switch between
+      // light and dark would leave the line in the old ink.
+      .foregroundStyle(ink.resolve(in: environment))
 
-        let schedule = MarqueeTextGeometry.cycleSchedule(
-          distance: distance,
-          pointsPerSecond: pointsPerSecond
-        )
-        // Nothing to travel means nothing to repeat; the schedule is still walked once so the
-        // phase and offset land where the geometry says they should.
-        let repeats = schedule.contains { $0.animated }
-
-        repeat {
-          for step in schedule {
-            guard Task.isCancelled == false else {
-              resetAnimationState()
-              return
-            }
-
-            if step.animated {
-              phase = step.phase
-              withAnimation(.linear(duration: step.duration)) {
-                offset = step.offset
-              }
-            } else {
-              var transaction = Transaction()
-              transaction.disablesAnimations = true
-              withTransaction(transaction) {
-                phase = step.phase
-                offset = step.offset
-              }
-            }
-
-            do {
-              try await Task.sleep(for: .seconds(step.duration))
-            } catch {
-              resetAnimationState()
-              return
-            }
-          }
-        } while repeats && Task.isCancelled == false
-      }
-  }
-
-  private func resetAnimationState() {
-    var transaction = Transaction()
-    transaction.disablesAnimations = true
-    withTransaction(transaction) {
-      phase = .atStart
-      offset = 0
-    }
+      MarqueeLoopHost(
+        content: line,
+        timeline: timeline,
+        // A new title or a material layout change restarts the cycle from the leading edge.
+        identity: MarqueeAnimationIdentity(text: text, distance: distance),
+        fadeWidths: MarqueeTextGeometry.edgeFades(
+          phase: .travelling, distance: distance, availableWidth: availableWidth)
+      )
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    #else
+      overflowingRestingText
+    #endif
   }
 
   private var contentMeasurement: some View {
@@ -426,7 +371,9 @@ public struct MarqueeText: View {
   }
 }
 
-private struct MarqueeAnimationIdentity: Hashable {
+/// Whole-point bucketing avoids restarting the loop for sub-pixel measurement jitter while layout
+/// settles.
+struct MarqueeAnimationIdentity: Hashable {
   let text: String
   let roundedDistance: CGFloat
 

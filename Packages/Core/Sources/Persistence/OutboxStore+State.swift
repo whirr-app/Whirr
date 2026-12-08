@@ -306,10 +306,17 @@ extension OutboxStore {
             WHERE outboxOperation.accountId = ?
               AND outboxOperation.entityKey = ?
               AND outboxOperation.state IN (?, ?)
+              AND outboxOperation.operationKind != ?
               AND \(Self.outboundWorkItemEligibilitySQL)
             ORDER BY outboxOperation.localSequence, outboxOperation.id
             """,
-          arguments: [accountId, entityKey, Self.queuedStateValues[0], Self.queuedStateValues[1]])
+          // `localSessionUpload` belongs to the `local-all` batch drain alone. It shares its
+          // session's `session:` key, so without this filter the ordinary drain would send it as a
+          // progress PATCH and delete it on success.
+          arguments: [
+            accountId, entityKey, Self.queuedStateValues[0], Self.queuedStateValues[1],
+            OutboxOperationKind.localSessionUpload.rawValue,
+          ])
     }
   }
 
@@ -348,6 +355,7 @@ extension OutboxStore {
       var arguments: StatementArguments = [
         accountId, OutboxOperationKind.localSessionUpload.rawValue,
         Self.queuedStateValues[0], Self.queuedStateValues[1],
+        OutboxOperationKind.localSessionProgress.rawValue, OutboxOperationState.sending.rawValue,
       ]
       var dueSQL = ""
       if let dueBy {
@@ -365,6 +373,14 @@ extension OutboxStore {
             WHERE outboxOperation.accountId = ?
               AND outboxOperation.operationKind = ?
               AND outboxOperation.state IN (?, ?)
+              AND NOT EXISTS (
+                -- Rule 10: never two uploads of one session at once. The close deleted any unsent
+                -- in-progress row; one still in flight holds the close back until it resolves.
+                SELECT 1 FROM outboxOperation AS inProgress
+                WHERE inProgress.playbackSessionId = outboxOperation.playbackSessionId
+                  AND inProgress.operationKind = ?
+                  AND inProgress.state = ?
+              )
               AND \(Self.outboundWorkItemEligibilitySQL)
               \(dueSQL)
             ORDER BY outboxOperation.localSequence, outboxOperation.id

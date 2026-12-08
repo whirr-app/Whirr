@@ -41,6 +41,8 @@ extension AppEnvironment {
     let listeningQueueReading: any ListeningQueueReading
     let listeningQueueStoring: any ListeningQueueStoring
     let queueAutoDownloadReconciler: QueueAutoDownloadReconciler?
+    // Account-scoped: `seriesSuccessorDownloadClaim` cascades with the account.
+    let seriesSuccessors: (reconciler: SeriesSuccessorDownloadReconciler, store: SeriesSuccessorDownloadStore)?
     // Account-scoped: `savedShelfEntry` cascades with the account, so neither boundary sees
     // another account's shelf.
     let savedShelfStoring: any SavedShelfStoring
@@ -57,7 +59,7 @@ extension AppEnvironment {
       listeningQueueReading = listeningQueue
       listeningQueueStoring = QueueAutoDownload(
         store: listeningQueue,
-        requesting: downloadCoordinator,
+        requesting: downloadCoordinator.requests(from: .upNext),
         preferences: downloadPreferences,
         networkConditions: networkConditions,
         diagnostics: diagnostics,
@@ -65,19 +67,32 @@ extension AppEnvironment {
         declines: listeningQueue)
       queueAutoDownloadReconciler = QueueAutoDownloadReconciler(
         candidateProvider: listeningQueue,
-        requesting: downloadCoordinator,
+        requesting: downloadCoordinator.requests(from: .upNext),
         preferences: downloadPreferences,
         networkConditions: networkConditions,
         diagnostics: diagnostics,
         accountId: accountId,
         declines: listeningQueue)
+      let seriesStore = SeriesSuccessorDownloadStore(database: database)
+      seriesSuccessors = (
+        SeriesSuccessorDownloadReconciler(
+          accountID: accountId,
+          store: seriesStore,
+          successors: DefaultSeriesSuccessorReading(database: database),
+          downloads: DefaultDownloadReading(database: database),
+          requesting: downloadCoordinator.requests(from: .nextInSeries),
+          preferences: downloadPreferences,
+          networkConditions: networkConditions,
+          diagnostics: diagnostics),
+        seriesStore
+      )
       let savedShelf = SavedShelfStore(database: database, accountId: accountId)
       // Decorates the write seam like `QueueAutoDownload`, so every save passes through it and
       // no call site changes.
       savedShelfStoring = SavedShelfAutoDownload(
         store: savedShelf,
         targets: savedShelf,
-        requesting: downloadCoordinator,
+        requesting: downloadCoordinator.requests(from: .savedForLater),
         preferences: downloadPreferences,
         networkConditions: networkConditions,
         diagnostics: diagnostics,
@@ -98,6 +113,7 @@ extension AppEnvironment {
       listeningQueueReading = NoOpListeningQueueStore()
       listeningQueueStoring = NoOpListeningQueueStore()
       queueAutoDownloadReconciler = nil
+      seriesSuccessors = nil
       savedShelfStoring = NoOpSavedShelfStore()
       savedShelfReading = nil
       recentSearchStore = NoOpRecentSearchStoring()
@@ -107,12 +123,17 @@ extension AppEnvironment {
 
     var downloadAutomationTasks: [Task<Void, Never>] = []
     let smartListReconciler = smartListDownloads?.reconciler
+    let seriesReconciler = seriesSuccessors?.reconciler
     if queueAutoDownloadReconciler != nil || storageCeilingCoordinator != nil
-      || smartListReconciler != nil
+      || smartListReconciler != nil || seriesReconciler != nil
     {
       let lifecycleTransitions = lifecycle.transitions
       downloadAutomationTasks.append(
-        Task { [weak queueAutoDownloadReconciler, weak storageCeilingCoordinator, smartListReconciler] in
+        Task {
+          [
+            weak queueAutoDownloadReconciler, weak storageCeilingCoordinator, smartListReconciler,
+            seriesReconciler
+          ] in
           for await transition in lifecycleTransitions {
             guard Task.isCancelled == false else { return }
             guard transition == .foreground else { continue }
@@ -126,6 +147,8 @@ extension AppEnvironment {
             // Claimed Smart List episodes are excluded from eviction, so requesting them first
             // is stable for the same reason.
             await smartListReconciler?.run()
+            // The newest claimed successor is excluded from eviction while unfinished.
+            await seriesReconciler?.run()
             if let storageCeilingCoordinator {
               _ = await storageCeilingCoordinator.enforce()
             }
@@ -133,11 +156,15 @@ extension AppEnvironment {
         })
     }
     if queueAutoDownloadReconciler != nil || pinnedListReconciler != nil
-      || smartListReconciler != nil
+      || smartListReconciler != nil || seriesReconciler != nil
     {
       let networkChanges = networkConditions.changes
       downloadAutomationTasks.append(
-        Task { [weak queueAutoDownloadReconciler, weak pinnedListReconciler, smartListReconciler] in
+        Task {
+          [
+            weak queueAutoDownloadReconciler, weak pinnedListReconciler, smartListReconciler,
+            seriesReconciler
+          ] in
           var previousIsConstrainedOrCellular: Bool?
           for await snapshot in networkChanges {
             guard Task.isCancelled == false else { return }
@@ -153,8 +180,16 @@ extension AppEnvironment {
             // Cellular admission is judged per request, so a pass refused on cellular is retried
             // here.
             await smartListReconciler?.run()
+            await seriesReconciler?.run()
           }
         })
+    }
+    if let seriesSuccessors {
+      // Reaching a quarter of a new book, or moving to another, re-runs the pass, debounced.
+      let reconciler = seriesSuccessors.reconciler
+      let changes = seriesSuccessors.store.observeBase()
+      downloadAutomationTasks.append(
+        Task { await reconciler.runOnChanges(changes) })
     }
     if let smartListDownloads {
       // A change to what an auto-download list wants (membership, order, a finished episode)

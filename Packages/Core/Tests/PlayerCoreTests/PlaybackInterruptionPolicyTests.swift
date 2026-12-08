@@ -99,4 +99,22 @@ import Testing
     let action = policy.handle(.ended(shouldResume: true), phase: .paused, itemId: "item-2")
     #expect(action == .none)
   }
+
+  /// Headphones or a car dropping during the interruption mean the system's `shouldResume` would
+  /// resume out of the phone speaker.
+  @Test func lostOutputRouteDuringInterruptionPreventsAutoResume() {
+    var policy = PlaybackInterruptionPolicy()
+    _ = policy.handle(.began, phase: .playing, itemId: Self.itemId)
+    policy.outputRouteWasLost()
+    let action = policy.handle(.ended(shouldResume: true), phase: .paused, itemId: Self.itemId)
+    #expect(action == .none)
+  }
+
+  @Test func lostOutputRouteBeforeAnInterruptionDoesNotBlockTheNextOne() {
+    var policy = PlaybackInterruptionPolicy()
+    policy.outputRouteWasLost()
+    _ = policy.handle(.began, phase: .playing, itemId: Self.itemId)
+    let action = policy.handle(.ended(shouldResume: true), phase: .paused, itemId: Self.itemId)
+    #expect(action == .resume)
+  }
 }

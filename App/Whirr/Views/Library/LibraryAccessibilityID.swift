@@ -20,6 +20,11 @@ enum LibraryAccessibilityID {
   /// The native quick-filter's in-list no-results state.
   static let queryEmptyState = "library.queryEmpty"
 
+  /// The offline prompt's capsule, its Show Downloaded action and its dismiss button.
+  static let offlinePrompt = "library.offlinePrompt"
+  static let offlinePromptShowDownloaded = "library.offlinePrompt.showDownloaded"
+  static let offlinePromptDismiss = "library.offlinePrompt.dismiss"
+
   /// The regular-width replacement for the compact List's native A-Z rail.
   static let indexMenu = "library.indexMenu"
 

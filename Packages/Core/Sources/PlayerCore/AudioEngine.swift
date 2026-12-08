@@ -23,6 +23,10 @@ public protocol AudioEngine: AnyObject {
   /// and reports `trimDeclined`, so the reducer's accounting follows what is heard.
   func load(track: PlaybackTrack, localOffset: Double, rate: Double, generation: Int, trim: PlayerTrimMap?)
   func play()
+  /// `play()`, but only if audio is already running. `PlayerController`'s heartbeat calls this
+  /// when the engine has gone silent while playing, to restore the engine's own play request
+  /// without ever starting sound the listener cannot account for.
+  func resumeIfRunning()
   func pause()
   /// Seeks within the loaded track without changing `generation`. A different track needs `load`.
   func seek(toLocalOffset offset: Double)
@@ -38,6 +42,11 @@ public protocol AudioEngine: AnyObject {
   func stop()
 }
 
+extension AudioEngine {
+  /// An engine that cannot tell whether audio is running does nothing.
+  public func resumeIfRunning() {}
+}
+
 /// Why an engine command could not be carried out. `isRecoverable` distinguishes a failure
 /// `PlayerReducer.handle(_:PlayerIntent)`'s `.retry` may retry (e.g. a transient stream error)
 /// from one it may not (e.g. a malformed/unusable stream resource).
@@ -48,13 +57,23 @@ public struct AudioEngineFailure: Sendable, Equatable {
   /// with can only reproduce it, so it is the one category `PlayerController` renews stream
   /// authorization for before reloading (`StreamAuthorizationRenewing`).
   public let isAuthenticationFailure: Bool
+  /// iOS reset its media services, so the engine's player is gone, not the resource. The one
+  /// failure `PlayerController` reloads on its own, resuming only if playback was intended.
+  public let isMediaServicesReset: Bool
   public let message: String
 
-  public init(isRecoverable: Bool, isAuthenticationFailure: Bool = false, message: String) {
+  public init(
+    isRecoverable: Bool, isAuthenticationFailure: Bool = false, isMediaServicesReset: Bool = false,
+    message: String
+  ) {
     self.isRecoverable = isRecoverable
     self.isAuthenticationFailure = isAuthenticationFailure
+    self.isMediaServicesReset = isMediaServicesReset
     self.message = message
   }
+
+  public static let mediaServicesReset = AudioEngineFailure(
+    isRecoverable: true, isMediaServicesReset: true, message: "Media services were reset")
 
   /// Classifies an `AVPlayerItem`'s own failure, as the App-target adapter observes it: the
   /// item's `error` plus the HTTP status its error log last recorded (`0` when it recorded none).

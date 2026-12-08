@@ -132,7 +132,10 @@ public struct PodcastProgressHydrationStore: Sendable {
           incomingIsFinished: observation.isFinished,
           incomingServerUpdatedAt: observation.serverUpdatedAt,
           durationSeconds: episode.durationSeconds,
-          incomingServerRow: observation.serverRow)
+          incomingServerRow: observation.serverRow,
+          pendingReachedAt: hasUnacknowledgedLocalOperation
+            ? try MediaProgressDAO.pendingAudioReachedAt(db, accountId: accountId, identity: identity)
+            : nil)
         switch decideProgress(context) {
         case .applyServer:
           try MediaProgressDAO.upsertServerProgress(

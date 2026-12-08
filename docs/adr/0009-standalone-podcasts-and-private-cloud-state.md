@@ -8,7 +8,9 @@
   [Personal-distribution amendment](#personal-distribution-amendment-2026-09-24));
   2026-09-25 (standalone runtime dropped; see [Scope amendment](#scope-amendment-2026-09-25));
   2026-11-08 (Release moves to Production for TestFlight; see
-  [TestFlight amendment](#testflight-amendment-2026-11-08))
+  [TestFlight amendment](#testflight-amendment-2026-11-08));
+  2026-11-26 (native listening ledger; see
+  [Native listening amendment](#native-listening-amendment-2026-11-26))
 - Authorization: Rhys requested implementation of revision 3 of the standalone podcast plan.
 
 ## Decision
@@ -172,3 +174,12 @@ podcast sync goes live in that build. This replaces the personal-distribution am
   removed from Production.
 - The IC0 physical rows (relaunch state, account switch, Data Protection, provider revocation)
   remain field evidence, now on the Production environment.
+
+## Native listening amendment (2026-11-26)
+
+The `nativeListeningDay` ledger (ARCHITECTURE.md D58, SECURITY.md rule 23) is device-owned native
+state outside the sync scope this record enumerates. It is not a CloudKit record type and has no
+dirty-log trigger. Since the plan's revision 3 (2026-11-26, NLS-OD2 revised) it is the optional
+`listeningHistory` section of `.whirrpodcasts.json`, merged by keeping the larger figure
+(NLS-OD10); iCloud sync of it is a later plan (NLS-OD11). Like the other native tables it survives logout and account removal; unlike them
+it also survives unfollowing, because it is keyed by feed fingerprint rather than by `rssFeed` row.

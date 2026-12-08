@@ -42,8 +42,7 @@ enum ShowVoiceBoostAccessibilityID {
 }
 
 enum TrimSilencesAccessibilityID {
-  static let settingsToggle = "settings.playback.trimSilences"
-  static let settingsStrength = "settings.playback.trimSilences.strength"
+  static let settingsPicker = "settings.playback.trimSilences"
   static let showPicker = "podcast.showSettings.trimSilences"
   static let rateCardRow = "player.rateCard.trimSilences"
   static let rateCardCaption = "player.rateCard.trimSilences.caption"

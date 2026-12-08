@@ -17,6 +17,7 @@ struct ReaderTypographySample: View {
   let text: String
   let preferences: ReaderPreferences
   let palette: ReaderThemePalette
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.small) {
@@ -44,7 +45,7 @@ struct ReaderTypographySample: View {
           .frame(height: Self.fadeHeight)
       }
     }
-    .animation(.smooth, value: preferences)
+    .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: preferences)
     .accessibilityElement(children: .combine)
   }
 

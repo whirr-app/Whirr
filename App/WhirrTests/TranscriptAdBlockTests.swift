@@ -91,6 +91,14 @@ struct TranscriptAdBlockTests {
     #expect(TranscriptProgressStrip.status(for: .generating(fraction: 0.4))?.labels.first == "Transcribing")
   }
 
+  /// The strip floats on its own glass over the transcript, so the text scrolling beneath shows
+  /// through. System secondary label (about 0.6) washed out there; the supporting label takes the
+  /// ladder's secondary rung, as the mini player's subtitle does.
+  @Test("the progress strip's supporting label prints at the secondary rung")
+  func progressStripSupportingLabelIsSecondaryRung() {
+    #expect(TranscriptProgressStrip.supportingLabelProminence == .secondary)
+  }
+
   /// One sentence per paragraph: each is its own paragraph by the sentence cap's gap rule.
   private func blocks(adRanges: [TranscriptAdRange]) -> [TranscriptAdBlocks.Block] {
     let words = (0..<6).map { index in

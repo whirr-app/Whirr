@@ -205,14 +205,15 @@ extension RefreshTests {
     let initialTokens = TokenPair(accessToken: "old-access", refreshToken: "old-refresh")
     let server: ABSServerConfig
     let account: TokenAccount
-    let store = InMemoryTokenStore()
+    /// A fake rather than `InMemoryTokenStore`, so a test can make persisting the rotated pair fail.
+    let store = FakeTokenStoring()
     let clock = RefreshTests.MutableClock(Date(timeIntervalSince1970: 1_700_000_000))
     let transport = RefreshTests.ScriptedHTTPClient()
 
     init() throws {
       server = try RefreshTests().makeServer()
       account = try TokenAccount(server: server, userID: "user_fixture")
-      try store.save(initialTokens, for: account)
+      store.seed(initialTokens, for: account)
     }
 
     func makeClient(

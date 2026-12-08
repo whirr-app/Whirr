@@ -56,7 +56,6 @@ import UIKit
     #expect(position.totalProgression == 0.42)
     #expect(position.position == 17)
     #expect(position.cfi == nil)
-    #expect(position.ebookLocation == nil)
   }
 
   @Test func locatorTranslationAcceptsOnlyACompleteCFIShape() throws {
@@ -70,7 +69,6 @@ import UIKit
     let position = try #require(ReadiumEPUBRenderer.readingPosition(from: locator))
 
     #expect(position.cfi == "epubcfi(/6/4!/4/2/1:0)")
-    #expect(position.ebookLocation == position.cfi)
   }
 
   @Test func readingPositionTranslationBuildsAReadiumLocatorForNavigation() throws {

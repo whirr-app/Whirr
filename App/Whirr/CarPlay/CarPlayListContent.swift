@@ -1,4 +1,5 @@
 import AppModel
+import Persistence
 
 /// What one car list shows, as a value. Templates are rebuilt only when this changes, which is
 /// what keeps a playback tick from touching them.
@@ -13,6 +14,38 @@ struct CarPlayListContent: Equatable {
     case chapter(CarPlayChapterRow)
     case previous(CarPlayBrowseRoute)
     case next(CarPlayBrowseRoute)
+    /// Starts the list's first unfinished episode and begins its run.
+    case playList(listID: Int64, name: String)
+    /// Ends the active run; Up Next plays next.
+    case stopRun(name: String)
+  }
+
+  /// The run Up Next leads with: the list's next episodes, each tap continuing the run.
+  struct RunSection: Equatable {
+    var listID: Int64
+    var name: String
+    var rows: [CarPlayBrowseRow]
+
+    /// Rows for the run's upcoming episodes. Ids are namespaced apart from Up Next's own, since
+    /// the same episode can be in both.
+    init(_ run: SmartListRunModel.ActiveRun) {
+      listID = run.listID
+      name = run.listName
+      rows = run.upcoming.prefix(RunSection.upcomingLimit).map { upcoming in
+        CarPlayBrowseRow(
+          id: "run|\(run.listID)|\(upcoming.id)",
+          identity: ListeningIdentity.resolving(itemID: upcoming.itemID, episodeID: upcoming.episodeID),
+          title: upcoming.title, subtitle: upcoming.showTitle, artwork: .none, listID: run.listID)
+      }
+    }
+
+    init(listID: Int64, name: String, rows: [CarPlayBrowseRow]) {
+      self.listID = listID
+      self.name = name
+      self.rows = rows
+    }
+
+    static let upcomingLimit = 3
   }
 
   struct Section: Equatable {
@@ -32,6 +65,8 @@ struct CarPlayListContent: Equatable {
   static let loading = CarPlayListContent(emptyTitle: "Loading")
   static let latestEpisodesHeader = "New Episodes"
   static let showsHeader = "Your Shows"
+  static let smartListsHeader = "Smart Lists"
+  static let upNextHeader = "Up Next"
 
   /// The item slots the Podcasts tab keeps for new episodes. The shows beneath are paged to fit
   /// what is left, so the page controls survive the car's limit.
@@ -81,23 +116,90 @@ struct CarPlayListContent: Equatable {
     }
   }
 
-  /// The Podcasts tab: the newest unplayed episodes, then the shows. The episodes lead only the
-  /// first page of shows, and the tab reads as empty only when both halves are.
+  /// How the Podcasts tab's leading slots are shared: lists take up to half (at least one), new
+  /// episodes the rest, and either takes what the other leaves unused.
+  static func smartListSlots(leadingSlots: Int, listCount: Int, episodeCount: Int) -> (lists: Int, episodes: Int) {
+    let budget = max(0, leadingSlots)
+    let listShare = listCount > 0 && budget > 0 ? min(listCount, max(1, budget / 2)) : 0
+    let episodes = min(max(0, episodeCount), budget - listShare)
+    return (min(max(0, listCount), budget - episodes), episodes)
+  }
+
+  /// The Podcasts tab: smart lists and the newest unplayed episodes, then the shows. Both lead
+  /// only the first page of shows, and the tab reads as empty only when everything is.
   static func podcasts(
-    latest: CarPlayBrowseSnapshot?, shows: CarPlayPagedList, maximumItemCount: Int
+    lists: [CarPlayBrowseRow] = [], latest: CarPlayBrowseSnapshot?, shows: CarPlayPagedList, maximumItemCount: Int
   ) -> CarPlayListContent {
     var episodes: [CarPlayBrowseRow] = []
-    if case .rows(let rows) = latest?.content {
-      episodes = Array(rows.prefix(latestEpisodeSlots(maximumItemCount: maximumItemCount)))
+    if case .rows(let rows) = latest?.content { episodes = rows }
+    var lists = lists
+    if case .page(_, true, _) = shows.content {
+      episodes = []
+      lists = []
     }
-    if case .page(_, true, _) = shows.content { episodes = [] }
-    var content = paged(shows, maximumItemCount: maximumItemCount - episodes.count)
-    guard episodes.isEmpty == false else { return content }
+    let slots = smartListSlots(
+      leadingSlots: latestEpisodeSlots(maximumItemCount: maximumItemCount), listCount: lists.count,
+      episodeCount: episodes.count)
+    lists = Array(lists.prefix(slots.lists))
+    episodes = Array(episodes.prefix(slots.episodes))
+    var content = paged(shows, maximumItemCount: maximumItemCount - lists.count - episodes.count)
+    guard lists.isEmpty == false || episodes.isEmpty == false else { return content }
     for index in content.sections.indices where content.sections[index].header == nil {
       content.sections[index].header = showsHeader
     }
-    content.sections.insert(Section(header: latestEpisodesHeader, entries: episodes.map(Entry.row)), at: 0)
+    if episodes.isEmpty == false {
+      content.sections.insert(Section(header: latestEpisodesHeader, entries: episodes.map(Entry.row)), at: 0)
+    }
+    if lists.isEmpty == false {
+      content.sections.insert(Section(header: smartListsHeader, entries: lists.map(Entry.row)), at: 0)
+    }
     content.emptyTitle = nil
+    return content
+  }
+
+  /// A smart list's screen: Play, then its leading rows in the list's order.
+  static func smartList(id: Int64, _ state: CarPlaySmartListState, maximumItemCount: Int) -> CarPlayListContent {
+    switch state {
+    case .loading, .list(_, nil):
+      return .loading
+    case .gone:
+      return CarPlayListContent(emptyTitle: "This list is no longer available")
+    case .list(let name, let snapshot?):
+      guard case .rows(let rows) = snapshot.content, rows.isEmpty == false else {
+        return CarPlayListContent(emptyTitle: CarPlayBrowseRoute.smartList(id: id).emptyMessage)
+      }
+      let layout = CarPlayListLayout(
+        rows: rows, hasPrevious: false, hasNext: false, maximumItemCount: maximumItemCount - 1)
+      var content = CarPlayListContent(sections: [Section(entries: [.playList(listID: id, name: name)])])
+      if layout.rows.isEmpty == false {
+        let isTruncated = layout.isTruncated || snapshot.isPartial
+        content.sections.append(
+          Section(header: isTruncated ? truncatedHeader : nil, entries: layout.rows.map(Entry.row)))
+      }
+      return content
+    }
+  }
+
+  /// Up Next: the run first when one is active, with its Stop row, then the queue under its own
+  /// header. Empty only when there is neither.
+  static func upNext(
+    run: RunSection?, queue: CarPlayBrowseSnapshot?, maximumItemCount: Int
+  ) -> CarPlayListContent {
+    guard let run else { return observed(queue, maximumItemCount: maximumItemCount) }
+    let runRows = Array(run.rows.prefix(max(0, maximumItemCount - 1)))
+    let runSection = Section(
+      header: "Playing from \(run.name)", entries: runRows.map(Entry.row) + [.stopRun(name: run.name)])
+    let leading = runSection.entries.count
+    guard case .rows(let rows) = queue?.content, rows.isEmpty == false else {
+      return CarPlayListContent(sections: [runSection])
+    }
+    let layout = CarPlayListLayout(
+      rows: rows, hasPrevious: false, hasNext: false, maximumItemCount: maximumItemCount - leading)
+    var content = CarPlayListContent(sections: [runSection])
+    if layout.rows.isEmpty == false {
+      content.sections.append(
+        Section(header: layout.isTruncated ? truncatedHeader : upNextHeader, entries: layout.rows.map(Entry.row)))
+    }
     return content
   }
 

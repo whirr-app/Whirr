@@ -76,6 +76,22 @@ struct SleepTimerActivityDriverTests {
     #expect(paused.remainingSeconds == 872)
   }
 
+  @Test("a clock-time timer keeps its end time through a pause")
+  func clockTimeKeepsRunningWhilePaused() async throws {
+    let harness = Harness()
+    harness.set(timer: .countdown(remainingSeconds: 900), playing: true, clockTime: true)
+    await harness.settle()
+
+    harness.clock.now.addTimeInterval(28)
+    harness.set(timer: .countdown(remainingSeconds: 872), playing: false, clockTime: true)
+    await harness.settle()
+
+    #expect(harness.holds.pending == 0, "nothing to hold: the clock does not stop")
+    let state = try #require(harness.sink.started.last)
+    #expect(state.isRunning)
+    #expect(harness.sink.updates.isEmpty, "the end time has not moved")
+  }
+
   @Test("a countdown is wall-clock listening time: a rate change does not move it")
   func countdownIgnoresRate() async throws {
     let harness = Harness()
@@ -126,6 +142,28 @@ struct SleepTimerActivityDriverTests {
     #expect(SleepTimerActivityDerivation.label(atPosition: 5_000, input: book) == .endOfBook)
     #expect(SleepTimerActivityDerivation.label(atPosition: 5_000, input: episode) == .endOfEpisode)
     #expect(SleepTimerActivityDerivation.label(atPosition: 4_000, input: chapter) == .endOfChapter)
+  }
+
+  @Test("a timer counting chapters shows how many are left, and only on a chapter boundary")
+  func chapterCountReachesTheActivity() {
+    var input = SleepTimerActivityInput(
+      timer: .endOfChapter(atPosition: 3_000), isPlaying: false, globalPosition: 100,
+      totalDuration: 5_000, isEpisode: false, rate: 1)
+    input.chaptersLeft = 3
+    let now = Date(timeIntervalSinceReferenceDate: 0)
+    let counted = SleepTimerActivityDerivation.contentState(for: input, isRunning: false, now: now)
+    #expect(counted?.chaptersLeft == 3)
+
+    input.chaptersLeft = 1
+    let last = SleepTimerActivityDerivation.contentState(for: input, isRunning: false, now: now)
+    #expect(last?.chaptersLeft == nil)
+    #expect(SleepTimerActivityDerivation.isMaterialChange(from: counted, to: last))
+
+    input.timer = .endOfChapter(atPosition: 5_000)
+    input.chaptersLeft = 2
+    let book = SleepTimerActivityDerivation.contentState(for: input, isRunning: false, now: now)
+    #expect(book?.label == .endOfBook)
+    #expect(book?.chaptersLeft == nil)
   }
 
   @Test("an extension updates the activity on screen")
@@ -280,6 +318,89 @@ struct SleepTimerActivityDriverTests {
     #expect(SleepTimerActivityDerivation.isMaterialChange(from: base, to: nil))
     #expect(SleepTimerActivityDerivation.isMaterialChange(from: nil, to: nil) == false)
   }
+
+  // MARK: A timer that has ended
+
+  @Test("a timer that stops playback leaves its activity on screen, ended, for the window")
+  func expiryLeavesAnEndedActivity() async throws {
+    let harness = Harness()
+    harness.set(timer: .countdown(remainingSeconds: 1_800), playing: true)
+    await harness.settle()
+    let endsAtStart = harness.sink.endAllCount
+
+    harness.set(timer: .off, playing: false, ended: .thirtyMinutes)
+    await harness.settle()
+
+    let ended = try #require(harness.sink.ended.last)
+    #expect(ended.state.hasEnded)
+    #expect(ended.state.label == .countdown)
+    #expect(ended.state.remainingSeconds == 1_800)
+    #expect(ended.date == harness.clock.now.addingTimeInterval(600))
+    #expect(harness.sink.endAllCount == endsAtStart)
+  }
+
+  @Test("a resume takes the ended activity down and starts the new timer")
+  func resumeReplacesTheEndedActivity() async throws {
+    let harness = Harness()
+    harness.set(timer: .countdown(remainingSeconds: 1_800), playing: true)
+    await harness.settle()
+    harness.set(timer: .off, playing: false, ended: .thirtyMinutes)
+    await harness.settle()
+    let endsAtEnded = harness.sink.endAllCount
+
+    harness.set(timer: .countdown(remainingSeconds: 1_800), playing: true)
+    await harness.settle()
+
+    #expect(harness.sink.endAllCount == endsAtEnded + 1)
+    #expect(harness.sink.started.count == 2)
+  }
+
+  @Test("Dismiss, or the ending going with no timer, takes the ended activity down once")
+  func dismissTakesTheEndedActivityDown() async throws {
+    let harness = Harness()
+    harness.set(timer: .countdown(remainingSeconds: 1_800), playing: true)
+    await harness.settle()
+    harness.set(timer: .off, playing: false, ended: .thirtyMinutes)
+    await harness.settle()
+    let endsAtEnded = harness.sink.endAllCount
+
+    harness.driver.dismissEnded()
+    harness.driver.dismissEnded()
+    #expect(harness.sink.endAllCount == endsAtEnded + 1)
+
+    let other = Harness()
+    other.set(timer: .countdown(remainingSeconds: 1_800), playing: true)
+    await other.settle()
+    other.set(timer: .off, playing: false, ended: .thirtyMinutes)
+    await other.settle()
+    let otherEnds = other.sink.endAllCount
+    other.set(timer: .off, playing: true)
+    await other.settle()
+    #expect(other.sink.endAllCount == otherEnds + 1)
+  }
+
+  @Test("with no activity on screen, a timer that ended starts nothing")
+  func endedWithoutAnActivityStartsNothing() async throws {
+    let harness = Harness()
+    harness.set(timer: .off, playing: false, ended: .thirtyMinutes)
+    await harness.settle()
+
+    #expect(harness.sink.started.isEmpty)
+    #expect(harness.sink.ended.isEmpty)
+  }
+
+  @Test("an ended state names the timer it would start again")
+  func endedStates() throws {
+    let derive = SleepTimerActivityDerivation.endedContentState
+    #expect(derive(.off, false) == nil)
+    let custom = try #require(derive(.custom(seconds: 1_200), false))
+    #expect(custom.label == .countdown && custom.remainingSeconds == 1_200 && custom.hasEnded)
+    #expect(derive(.endOfChapter, false)?.label == .endOfChapter)
+    #expect(derive(.endOfChapters(count: 3), false)?.chaptersLeft == 3)
+    #expect(derive(.endOfChapters(count: 1), false)?.chaptersLeft == nil)
+    #expect(derive(.endOfItem, true)?.label == .endOfEpisode)
+    #expect(derive(.endOfItem, false)?.label == .endOfBook)
+  }
 }
 
 // MARK: Fixtures
@@ -328,6 +449,7 @@ private final class FakeSink: SleepTimerActivitySink {
   private(set) var updates: [SleepTimerActivityAttributes.ContentState] = []
   private(set) var startAttempts = 0
   private(set) var endAllCount = 0
+  private(set) var ended: [(state: SleepTimerActivityAttributes.ContentState, date: Date)] = []
 
   var areActivitiesEnabled: Bool { enabled }
 
@@ -347,6 +469,11 @@ private final class FakeSink: SleepTimerActivitySink {
     endAllCount += 1
     hasActivity = false
   }
+
+  func end(_ state: SleepTimerActivityAttributes.ContentState, dismissingAt date: Date) {
+    ended.append((state, date))
+    hasActivity = false
+  }
 }
 
 @MainActor
@@ -363,17 +490,18 @@ private final class Harness {
     let holds = holds
     driver = SleepTimerActivityDriver(
       read: { source.input }, sink: sink, now: { clock.now },
-      scheduleHold: { holds.schedule($0, $1) })
+      scheduleHold: { holds.schedule($0, $1) }, endedWindow: { 600 })
     driver.start()
   }
 
   func set(
     timer: SleepTimerMode, playing: Bool, position: Double = 0, total: Double? = 10_000,
-    episode: Bool = false, rate: Double = 1
+    episode: Bool = false, rate: Double = 1, clockTime: Bool = false,
+    ended: SleepTimerDuration? = nil
   ) {
     source.input = SleepTimerActivityInput(
       timer: timer, isPlaying: playing, globalPosition: position, totalDuration: total,
-      isEpisode: episode, rate: rate)
+      isEpisode: episode, rate: rate, stopsAtClockTime: clockTime, ended: ended)
   }
 
   /// The driver re-reads on the main actor after an observation fires; this waits for it to have

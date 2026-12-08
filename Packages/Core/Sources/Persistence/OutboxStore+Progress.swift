@@ -38,9 +38,19 @@ extension OutboxStore {
     }
   }
 
-  /// The coalescing key every local-session position mirror shares: one unsent row per identity,
-  /// overwritten by each tick rather than queued per tick.
+  /// The coalescing key of the retired local-session position mirror (replaced by
+  /// `localSessionProgress`, PSW.2). Rows queued before the upgrade still drain under it, through
+  /// the stale-row preflight.
   public static let localSessionProgressCoalescingKey = "local-session-progress"
+
+  /// The coalescing key of the sessionless safety net's one pending row per identity.
+  public static let sessionlessProgressCoalescingKey = "sessionless-progress"
+
+  /// The prefix of the row `markSessionGone` queues to preserve a dead session's position.
+  public static let sessionGoneCoalescingKeyPrefix = "session-gone:"
+
+  /// The prefix of a keep-local conflict resolution's PATCH.
+  public static let resolutionCoalescingKeyPrefix = "resolution:progressConflict:"
 
   /// The prefix a playback finished-transition assertion coalesces under, segment-keyed so it can
   /// never merge with (or be overwritten by) a plain position for the same identity.
@@ -82,6 +92,8 @@ extension OutboxStore {
       existing.payloadAccumulatedDeltaSeconds =
         (existing.payloadAccumulatedDeltaSeconds ?? 0) + payload.accumulatedDeltaSeconds
       existing.localSequence = localSequence
+      // Coalescing copies by hand, so a new field needs its own line. The newest write's time wins.
+      existing.reachedAt = Self.later(existing.reachedAt, payload.reachedAt)
       try Self.updateRespectingItemQuarantine(db, record: &existing)
       return existing
     }
@@ -97,8 +109,17 @@ extension OutboxStore {
       localSequence: localSequence,
       payloadCurrentTime: payload.currentTime,
       payloadIsFinished: payload.isFinished,
-      payloadAccumulatedDeltaSeconds: payload.accumulatedDeltaSeconds)
+      payloadAccumulatedDeltaSeconds: payload.accumulatedDeltaSeconds,
+      reachedAt: payload.reachedAt)
     try Self.insertRespectingItemQuarantine(db, record: &record)
     return record
+  }
+
+  static func later(_ lhs: Date?, _ rhs: Date?) -> Date? {
+    switch (lhs, rhs) {
+    case (let lhs?, let rhs?): max(lhs, rhs)
+    case (let lhs?, nil): lhs
+    case (nil, let rhs): rhs
+    }
   }
 }

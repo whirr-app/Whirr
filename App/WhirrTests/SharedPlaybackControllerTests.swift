@@ -122,4 +122,26 @@ struct SharedPlaybackControllerTests {
     #expect(shared.quickActionsSleepTimer == expected)
     #expect(SecondaryPlaybackControllingView(shared: shared).quickActionsSleepTimer == expected)
   }
+
+  /// The protocol default is zero, which would hide every Turn Off from the Focus sleep timer.
+  @Test("the sleep-timer turn-off count forwards")
+  func sleepTimerTurnOffCountForwards() {
+    let (shared, fake) = makeSUT()
+    fake.sleepTimerTurnOffCount = 2
+
+    #expect(shared.sleepTimerTurnOffCount == 2)
+    #expect(SecondaryPlaybackControllingView(shared: shared).sleepTimerTurnOffCount == 2)
+  }
+
+  /// The protocol default is nil, which would hide every ended timer from the player and the
+  /// Lock Screen.
+  @Test("the ended sleep timer forwards")
+  func sleepTimerEndingForwards() {
+    let (shared, fake) = makeSUT()
+    let ending = SleepTimerEnding(choice: .thirtyMinutes, endedAt: 12)
+    fake.sleepTimerEnding = ending
+
+    #expect(shared.sleepTimerEnding == ending)
+    #expect(SecondaryPlaybackControllingView(shared: shared).sleepTimerEnding == ending)
+  }
 }

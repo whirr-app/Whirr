@@ -44,7 +44,10 @@ struct ListeningQueueSheet: View {
   @State private var editTick = 0
   @AccessibilityFocusState private var isUndoFocused: Bool
   /// The active smart list run. Optional because the harness mounts the sheet without a shell.
-  @Environment(SmartListRunModel.self) private var smartListRun: SmartListRunModel?
+  @Environment(SmartListRunModel.self) var smartListRun: SmartListRunModel?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.listenOfferStarts) private var listenOfferStarts
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   private var content: ListeningQueueSheetPresentation.Content {
     ListeningQueueSheetPresentation.content(
@@ -64,6 +67,11 @@ struct ListeningQueueSheet: View {
         Text(model.actionErrorMessage ?? "")
       }
       .sensoryFeedback(ItemActionHaptics.mutation, trigger: editTick)
+      .task(id: playback.nowPlayingIdentity) {
+        await model.refreshSeriesSuggestion(nowPlaying: playback.nowPlayingIdentity)
+      }
+      // The sheet covers the player, so it shows an ask raised from inside it.
+      .listenOfferStartPrompts(listenOfferStarts, isActive: style == .sheet)
       .sensoryFeedback(trigger: model.actionErrorMessage) { _, newMessage in
         newMessage == nil ? nil : ItemActionHaptics.failure
       }
@@ -108,14 +116,22 @@ struct ListeningQueueSheet: View {
   }
 
   /// Inline rows sit on the player's ambient canvas rather than on a list's own background.
-  private var rowBackground: Color? { style == .inline ? .clear : nil }
+  var rowBackground: Color? { style == .inline ? .clear : nil }
 
   @ViewBuilder private var contentBody: some View {
-    let layout = ListeningQueueSheetPresentation.layout(content: content, run: smartListRun?.run)
-    if let runSection = layout.runSection, let queueHeader = layout.queueHeader {
-      runList(runSection, queueHeader: queueHeader, content: layout.content)
+    let layout = ListeningQueueSheetPresentation.layout(
+      content: content, run: smartListRun?.run, series: model.seriesSuggestion)
+    if layout.isSectioned {
+      sectionedList(layout)
     } else {
-      stateBody(layout.content)
+      // Loading, empty, cleared and the list crossfade rather than cut.
+      ZStack {
+        stateBody(layout.content)
+          .id(layout.content)
+          .transition(.opacity)
+      }
+      .animation(
+        PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: layout.content)
     }
   }
 
@@ -140,7 +156,7 @@ struct ListeningQueueSheet: View {
   /// The sheet stays open after Clear and offers the restore in place. VoiceOver focus moves to
   /// Undo once, when the banner appears, and is never re-asserted, so a playback update behind the
   /// sheet cannot make it interrupt repeatedly.
-  private var clearedBanner: some View {
+  var clearedBanner: some View {
     VStack(spacing: WhirrSpacing.small) {
       Text(ListeningQueueSheetPresentation.clearedTitle)
         .font(WhirrTypeToken.headline.font)
@@ -170,7 +186,7 @@ struct ListeningQueueSheet: View {
     .accessibilityIdentifier(PlayerAccessibilityID.queueList)
   }
 
-  private func queueRows(_ rows: [ListeningQueueViewPresentation.Row]) -> some View {
+  func queueRows(_ rows: [ListeningQueueViewPresentation.Row]) -> some View {
     ForEach(rows) { row in
       queueRow(row, total: rows.count)
     }
@@ -178,63 +194,6 @@ struct ListeningQueueSheet: View {
       move(rows: rows, from: source, to: destination)
     }
     .listRowBackground(rowBackground)
-  }
-
-  /// With a run: the run's section first in every state, then the queue under its own header. The
-  /// non-row states sit in the queue's section as a single row so the run is never hidden by them.
-  private func runList(
-    _ run: ListeningQueueSheetPresentation.RunSection, queueHeader: String,
-    content: ListeningQueueSheetPresentation.Content
-  ) -> some View {
-    List {
-      Section {
-        ForEach(run.rows) { row in
-          VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-            Text(row.title).font(WhirrTypeToken.body.font).lineLimit(2)
-            Text(row.subtitle).font(WhirrTypeToken.caption.font)
-              .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
-          }
-          .accessibilityElement(children: .combine)
-        }
-        if let emptyMessage = run.emptyMessage {
-          Text(emptyMessage).font(WhirrTypeToken.caption.font)
-            .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
-        }
-        Button(run.stopLabel, role: .destructive) {
-          Task { await smartListRun?.stop() }
-        }
-        .accessibilityHint(run.stopHint)
-        .accessibilityIdentifier(PlayerAccessibilityID.queueStopSmartList)
-      } header: {
-        Text(run.header)
-      }
-      .listRowBackground(rowBackground)
-      Section {
-        switch content {
-        case .loading:
-          LoadingStateView(message: ListeningQueueModel.State.loading.copyText)
-            .frame(maxWidth: .infinity)
-        case .empty:
-          EmptyStateView(
-            title: ListeningQueueSheetPresentation.emptyTitle,
-            message: ListeningQueueSheetPresentation.emptyMessage,
-            systemImage: ListeningQueueSheetPresentation.emptySymbol
-          )
-          .frame(maxWidth: .infinity)
-        case .cleared:
-          clearedBanner
-        case .rows:
-          queueRows(ListeningQueueViewPresentation.rows(model.items))
-        }
-      } header: {
-        Text(queueHeader)
-      }
-      .listRowBackground(rowBackground)
-    }
-    .listStyle(.plain)
-    .scrollContentBackground(style == .inline ? .hidden : .automatic)
-    .contentMargins(.horizontal, style == .inline ? WhirrSpacing.xSmall : 0, for: .scrollContent)
-    .accessibilityIdentifier(PlayerAccessibilityID.queueList)
   }
 
   private func queueRow(
@@ -246,6 +205,11 @@ struct ListeningQueueSheet: View {
       displacedTitle: ListeningQueueSheetPresentation.displacedTitle(
         row: row.identity, nowPlaying: playback.nowPlayingIdentity,
         displayed: playback.displayedItem))
+    // A tombstone already reads as unavailable; an ebook opens the reader.
+    let isUnplayableOffline =
+      row.isSelectable
+      && offlineAvailability.isUnplayable(
+        itemID: row.identity.itemID, episodeID: row.identity.episodeID, category: row.category)
 
     return ListeningQueueRowView(
       primaryTitle: row.primaryTitle,
@@ -256,6 +220,7 @@ struct ListeningQueueSheet: View {
       nextLabel: ListeningQueueSheetPresentation.nextLabel,
       isTombstone: row.isSelectable == false,
       unavailableLabel: ListeningQueueSheetPresentation.unavailableLabel,
+      statusLabel: isUnplayableOffline ? ItemDownloadCopy.unavailableOffline : nil,
       positionText: ListeningQueueViewPresentation.positionText(
         rank: row.position + 1, total: total),
       moveEarlierLabel: ListeningQueueSheetPresentation.moveEarlierLabel,
@@ -291,6 +256,7 @@ struct ListeningQueueSheet: View {
           source: row.providerArtworkSource,
           author: row.itemAuthor,
           role: .libraryThumbnail,
+          isDimmed: isUnplayableOffline,
           revision: row.artworkRevision
         )
         .frame(width: PlayerMetric.queueRowCoverSize, height: PlayerMetric.queueRowCoverSize)
@@ -348,12 +314,21 @@ struct ListeningQueueSheet: View {
   /// `swapping` also returns what was playing to the front of Up Next once the start succeeds.
   private func playNow(_ row: ListeningQueueViewPresentation.Row, swapping: Bool = false) {
     guard row.isSelectable, let item = model.items.first(where: { $0.id == row.id }) else { return }
-    onPlayNowCommitted(ListeningQueueSheetPresentation.playerSeed(for: row))
+    let seed = ListeningQueueSheetPresentation.playerSeed(for: row)
     Task {
-      if swapping {
-        await playback.swap(toQueueItem: item)
-      } else {
-        await playback.start(queueItem: item)
+      // A whole-book row asks first (format offers plan FR.6); a chapter row names its own place.
+      let offers = item.chapter == nil ? listenOfferStarts : nil
+      _ = await ListenOfferStarting.startReporting(
+        offers, itemID: item.identity.itemID, episodeID: item.identity.episodeID,
+        playback: playback
+      ) {
+        onPlayNowCommitted(seed)
+        if swapping {
+          await playback.swap(toQueueItem: item)
+        } else {
+          await playback.start(queueItem: item)
+        }
+        return true
       }
       let outcome = ListeningQueueSheetPresentation.playNowOutcome(
         requested: row.identity,
@@ -377,7 +352,7 @@ struct ListeningQueueSheet: View {
   /// raising `actionErrorMessage` rather than throwing, so that, not the absence of an error from
   /// the call, says whether the edit landed. A failure gets the alert's own `.error` instead and
   /// must not also tap as though it had worked.
-  private func edit(_ mutate: @escaping () async -> Void) {
+  func edit(_ mutate: @escaping () async -> Void) {
     Task {
       await mutate()
       guard model.actionErrorMessage == nil else { return }

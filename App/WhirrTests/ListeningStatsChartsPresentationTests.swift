@@ -52,6 +52,25 @@ struct ListeningStatsChartsPresentationTests {
     #expect(shares.first?.fraction == 1)
   }
 
+  /// Home's card and the Stats screen both call `mediaSplit`, so this holds for both.
+  @Test("a native title is a podcast in the split, followed or not, and never reaches the catalogue")
+  func mediaSplitCountsNativeAsPodcasts() {
+    var looked: [String] = []
+    let shares = P.mediaSplit(
+      [
+        .init(serverItemId: "book", title: "A Book", author: nil, seconds: 600),
+        .init(source: .native(feedFingerprint: "fp"), title: "A Show", author: nil, seconds: 200),
+      ],
+      catalogued: { id in
+        looked.append(id)
+        return id == "book" ? Self.item("book", category: .audiobook) : nil
+      })
+
+    #expect(shares.map(\.kind) == [.books, .podcasts])
+    #expect(shares.map(\.seconds) == [600, 200])
+    #expect(looked == ["book"])
+  }
+
   @Test("no titles at all is an empty split")
   func mediaSplitEmpty() {
     #expect(P.mediaSplit([], catalogued: { _ in nil }).isEmpty)

@@ -17,7 +17,7 @@ import SwiftUI
 struct WideCompactCard<Content: View>: View {
   /// The artwork square of the item flavour, shared with the cover request so one decoded
   /// variant serves every list.
-  static var itemCoverSize: CGFloat { 56 }
+  static var itemCoverSize: CGFloat { WhirrMetric.thumbnailCoverSize }
 
   private enum Chrome {
     case item
@@ -28,27 +28,33 @@ struct WideCompactCard<Content: View>: View {
   private let provider: HomeWashProvider
   private let chrome: Chrome
   private let displaySize: CGFloat
-  private let content: (CoverWash) -> Content
+  /// Set only by callers that opt in to the offline dim; Downloads rows leave it nil, since every
+  /// title there is on disk or on its way.
+  private let offlineTitle: OfflineTitle?
+  private let content: (CoverWash, Bool) -> Content
 
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   private init(
     subject: EditorialWashSubject,
     provider: HomeWashProvider,
     chrome: Chrome,
     displaySize: CGFloat,
-    content: @escaping (CoverWash) -> Content
+    offlineTitle: OfflineTitle?,
+    content: @escaping (CoverWash, Bool) -> Content
   ) {
     self.subject = subject
     self.provider = provider
     self.chrome = chrome
     self.displaySize = displaySize
+    self.offlineTitle = offlineTitle
     self.content = content
   }
 
   var body: some View {
     let wash = provider.wash(for: subject)
-    chromed(content(wash), wash: wash)
+    chromed(content(wash, offlineAvailability.isUnplayable(offlineTitle)), wash: wash)
       .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
       .onAppear {
         provider.request(
@@ -83,6 +89,7 @@ extension WideCompactCard {
     metadata: String,
     accessibilityLabel: String,
     eyebrow: String? = nil,
+    offlineTitle: OfflineTitle? = nil,
     coverTitle: String? = nil,
     coverAuthor: String? = nil,
     @ViewBuilder inlineContent: @escaping () -> Inline,
@@ -92,14 +99,16 @@ extension WideCompactCard {
   ) {
     let coverSize = Self.itemCoverSize
     self.init(
-      subject: subject, provider: provider, chrome: .item, displaySize: coverSize
-    ) { wash in
+      subject: subject, provider: provider, chrome: .item, displaySize: coverSize,
+      offlineTitle: offlineTitle
+    ) { wash, isDimmed in
       container(
         MediaItemSummaryRow(
           title: title,
           subtitle: subtitle,
           metadata: metadata,
-          accessibilityLabel: accessibilityLabel,
+          accessibilityLabel: OfflineAvailability.spokenLabel(
+            accessibilityLabel, isUnplayable: isDimmed),
           coverSize: coverSize,
           wash: wash,
           eyebrow: eyebrow,
@@ -108,6 +117,9 @@ extension WideCompactCard {
               cover: CoverImageView(
                 itemID: subject.itemID, title: coverTitle ?? title, displaySize: coverSize,
                 client: coverClient, source: subject.artworkSource, author: coverAuthor,
+                // Fitted, as in Library's rows: a filled portrait ebook reads as square. The
+                // transparent margin shows the card's wash.
+                presentation: .fitTransparent, isDimmed: isDimmed,
                 revision: subject.artworkRevision),
               source: bookZoomSource)
           },
@@ -129,6 +141,7 @@ extension WideCompactCard {
     isPlaying: Bool,
     isSelecting: Bool = false,
     showsDate: Bool = true,
+    dimsWhenUnavailableOffline: Bool = false,
     onSelect: @escaping () -> Void,
     onPlay: @escaping () -> Void,
     adActivity: AdSkipActivityModel? = nil
@@ -138,8 +151,10 @@ extension WideCompactCard {
     let adActivity = adActivity ?? .shared
     let coverSize = PodcastEpisodeCardRowMetrics.coverSize
     self.init(
-      subject: episode.washSubject, provider: provider, chrome: .episode, displaySize: coverSize
-    ) { wash in
+      subject: episode.washSubject, provider: provider, chrome: .episode, displaySize: coverSize,
+      offlineTitle: dimsWhenUnavailableOffline
+        ? OfflineTitle(itemID: episode.itemID, episodeID: episode.episodeID) : nil
+    ) { wash, isDimmed in
       let presentation = HomePodcastEpisodePresentation(
         episode: episode,
         progressSeconds: playback.listPositionSeconds(
@@ -151,7 +166,9 @@ extension WideCompactCard {
         showTitle: presentation.showTitle,
         dateText: showsDate ? presentation.dateText : nil,
         durationText: presentation.durationText,
-        accessibilityLabel: presentation.accessibilityLabel,
+        episodeNumberText: presentation.episodeNumberText,
+        accessibilityLabel: OfflineAvailability.spokenLabel(
+          presentation.accessibilityLabel, isUnplayable: isDimmed),
         coverSize: coverSize,
         wash: wash,
         isPlaying: isPlaying,
@@ -165,7 +182,7 @@ extension WideCompactCard {
           CoverImageView(
             itemID: episode.itemID, title: episode.showTitle, displaySize: coverSize,
             client: coverClient, source: episode.providerArtworkSource,
-            revision: episode.artworkRevision)
+            isDimmed: isDimmed, revision: episode.artworkRevision)
         },
         onSelect: onSelect,
         onPlay: onPlay)

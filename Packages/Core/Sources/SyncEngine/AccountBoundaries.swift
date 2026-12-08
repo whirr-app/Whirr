@@ -97,6 +97,23 @@ public enum AccountLifecycleError: Error, Sendable, Equatable {
   /// port). `target` is where it pointed, so the copy can offer that address instead; nil when the
   /// response named none.
   case redirected(target: URL?)
+  /// `GET /status` was redirected to a different host than the one typed: almost always an access
+  /// gateway (Cloudflare Access, Authelia, Authentik) sending the app to its sign-in page. Not
+  /// `.redirected`, whose "use that address instead" cannot work for a sign-in page.
+  case redirectedToSignIn(target: URL?)
+  /// `GET /status` answered 404. A web server is at that address, but Audiobookshelf is not at
+  /// that path: a missing or extra path prefix. Not `.unreachable`: something answered.
+  case notFoundAtPath
+  /// `GET /status` answered 502, 503 or 504: a reverse proxy answered, but Audiobookshelf behind it
+  /// did not.
+  case upstreamUnavailable
+  /// The server is Audiobookshelf but has no user yet (`isInit: false`). It is finished in a
+  /// browser, not in Whirr.
+  case serverNotSetUp
+  /// An `https` check failed the TLS handshake (`URLError.secureConnectionFailed`), which is what a
+  /// plain-HTTP port does when spoken to over TLS. Not `.tlsUntrusted`: there is no certificate to
+  /// verify.
+  case httpsNotSupported
   /// This device could not read its own stored account state before the sign-in request was
   /// sent. Not `.localPersistenceFailed`: nothing was authenticated yet, so copy that says
   /// "you're signed in, but we couldn't save it" would misdescribe the failure.

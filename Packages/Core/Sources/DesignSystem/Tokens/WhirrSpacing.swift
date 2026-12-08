@@ -15,4 +15,8 @@ public enum WhirrSpacing {
 public enum WhirrMetric {
   /// Apple HIG minimum hit target. Every tappable control must be at least this size.
   public static let minimumTouchTarget: CGFloat = 44
+  /// The one thumbnail cover size, and the width every thumbnail is requested and bulk-cached at.
+  /// A surface that draws smaller (search rows, the mini player) still requests this size: the
+  /// cover byte cache is keyed by URL width, so a second width is a second cached file per item.
+  public static let thumbnailCoverSize: CGFloat = 56
 }

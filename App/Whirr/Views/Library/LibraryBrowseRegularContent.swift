@@ -30,7 +30,7 @@ private enum LibraryBrowseRegularProjection {
 /// Composition for the regular-width Library branch. The root owns the models and the scroll
 /// requests; this view owns only the grid projection, handed to the collection-view host as one
 /// snapshot.
-struct LibraryBrowseRegularContent<ModePicker: View>: View {
+struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View {
   let mode: LibraryBrowsePresentation.Mode
   @Bindable var browseModel: LibraryBrowseModel
   let authorsModel: AuthorSeriesBrowseModel?
@@ -55,6 +55,7 @@ struct LibraryBrowseRegularContent<ModePicker: View>: View {
   let onRefresh: () async -> Void
   let onScrollPhaseChange: (ScrollPhase) -> Void
   private let modePicker: ModePicker
+  private let offlinePrompt: OfflinePrompt
 
   init(
     mode: LibraryBrowsePresentation.Mode,
@@ -78,7 +79,8 @@ struct LibraryBrowseRegularContent<ModePicker: View>: View {
     scrollPosition: Binding<ScrollPosition>,
     onRefresh: @escaping () async -> Void,
     onScrollPhaseChange: @escaping (ScrollPhase) -> Void,
-    @ViewBuilder modePicker: () -> ModePicker
+    @ViewBuilder modePicker: () -> ModePicker,
+    @ViewBuilder offlinePrompt: () -> OfflinePrompt
   ) {
     self.mode = mode
     self._browseModel = Bindable(browseModel)
@@ -102,6 +104,7 @@ struct LibraryBrowseRegularContent<ModePicker: View>: View {
     self.onRefresh = onRefresh
     self.onScrollPhaseChange = onScrollPhaseChange
     self.modePicker = modePicker()
+    self.offlinePrompt = offlinePrompt()
   }
 
   var body: some View {
@@ -129,14 +132,19 @@ struct LibraryBrowseRegularContent<ModePicker: View>: View {
     }
   }
 
+  /// The hosted controls cell is reconfigured on every update, so the offline prompt below the
+  /// picker appears and goes without a snapshot change.
   private func controlsRow(availableSectionIDs: Set<String>) -> some View {
-    HStack(alignment: .center, spacing: WhirrSpacing.small) {
-      modePicker
-      Spacer(minLength: WhirrSpacing.small)
-      LibraryBrowseAlphabetJumpMenu(
-        availableSectionIDs: availableSectionIDs,
-        isQueryEffective: LibraryQuickFilter.isEffective(query),
-        onSelect: { jumpToSection($0, availableSectionIDs: availableSectionIDs) })
+    VStack(alignment: .leading, spacing: WhirrSpacing.small) {
+      HStack(alignment: .center, spacing: WhirrSpacing.small) {
+        modePicker
+        Spacer(minLength: WhirrSpacing.small)
+        LibraryBrowseAlphabetJumpMenu(
+          availableSectionIDs: availableSectionIDs,
+          isQueryEffective: LibraryQuickFilter.isEffective(query),
+          onSelect: { jumpToSection($0, availableSectionIDs: availableSectionIDs) })
+      }
+      offlinePrompt
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -498,12 +506,9 @@ struct LibraryBrowseRegularContent<ModePicker: View>: View {
         }
 
         if model.hasMore {
-          ProgressView()
-            .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
-            .accessibilityLabel(
-              "Loading more \(AuthorSeriesBrowseCopy.entityNoun(for: model.kind))"
-            )
-            .onAppear { Task { await model.loadMore() } }
+          LoadMoreIndicator(
+            accessibilityLabel: "Loading more \(AuthorSeriesBrowseCopy.entityNoun(for: model.kind))"
+          ) { Task { await model.loadMore() } }
         }
       }
     }

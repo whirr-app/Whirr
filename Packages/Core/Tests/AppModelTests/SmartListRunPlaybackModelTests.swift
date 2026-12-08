@@ -398,6 +398,56 @@ struct SmartListRunPlaybackModelTests {
   }
 
   @MainActor
+  @Test("a CarPlay list start begins the run, and the next completion plays the list, not Up Next")
+  func companionListStartBeginsRun() async throws {
+    let world = Self.makeWorld()
+    let queued = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    await world.queue.configure(rows: [Self.row(1, queued)])
+    await world.continuation.configure(run: nil, next: [Self.candidate("b")])
+    world.sync.stubStartSession(.success(Self.prepared("show", "a")))
+    let actions = CompanionPlaybackActions(
+      playback: world.model, player: world.player, account: world.account)
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+
+    // CarPlayPlaybackActions.playList and .playFromList both call this.
+    let result = await actions.startFromList(
+      listID: 7, source: source, episodeID: "a", starter: RunBeginningStarter(world.model))
+
+    #expect(result == .accepted)
+    #expect(await world.continuation.recordedStarts == [Self.recorded("a", listID: 7)])
+    #expect(await world.continuation.endedUnlessAnchored.isEmpty, "a list start never ends a run")
+
+    world.sync.stubStartSession(.success(Self.prepared("show", "b")))
+    world.player.pushProgress(Self.ended("show", "a"))
+    await world.continuation.waitForRecordedStarts(2)
+
+    #expect(world.model.loadedEpisodeID == "b")
+    #expect(await world.queue.identities == [queued], "Up Next keeps every row")
+  }
+
+  @MainActor
+  @Test("a CarPlay start of a list episode during that list's run restarts the run from it")
+  func companionListEpisodeRestartsRun() async throws {
+    let world = Self.makeWorld()
+    await world.continuation.configure(run: Self.run(anchor: "a"), next: [Self.candidate("c")])
+    world.sync.stubStartSession(.success(Self.prepared("show", "a")))
+    await world.model.start(itemID: "show", episodeID: "a")
+    let actions = CompanionPlaybackActions(
+      playback: world.model, player: world.player, account: world.account)
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+
+    world.sync.stubStartSession(.success(Self.prepared("show", "b")))
+    let result = await actions.startFromList(
+      listID: 7, source: source, episodeID: "b", starter: RunBeginningStarter(world.model))
+
+    #expect(result == .accepted)
+    #expect(await world.continuation.hasRun)
+    #expect(await world.continuation.anchor == "b")
+    #expect(await world.continuation.recordedStarts == [Self.recorded("b", listID: 7)])
+    #expect(await world.continuation.endedUnlessAnchored.count == 1, "only the plain start asked")
+  }
+
+  @MainActor
   @Test("a Siri play(selection:) of another episode ends the run, and of the anchor keeps it")
   func siriSelectionEndsRun() async throws {
     let world = Self.makeWorld()
@@ -551,6 +601,19 @@ struct SmartListRunPlaybackModelTests {
   }
 }
 
+/// The phone's `SmartListPlaybackAdapter`, which lives in the App target: a list start is
+/// `startReportingSuccess` with the list's run intent.
+@MainActor
+final class RunBeginningStarter: SmartListPlaybackStarting {
+  private let playback: PlaybackModel
+
+  init(_ playback: PlaybackModel) { self.playback = playback }
+
+  func startFromList(listID: Int64, itemID: String, episodeID: String) async -> Bool {
+    await playback.startReportingSuccess(itemID: itemID, episodeID: episodeID, run: .begin(listID: listID))
+  }
+}
+
 /// Mirrors the real run row's semantics in memory: one run, a stored anchor, ended unless the
 /// started identity is the anchor.
 actor FakeContinuationSource: PlaybackContinuationSource {
@@ -595,6 +658,15 @@ actor FakeContinuationSource: PlaybackContinuationSource {
     excluded.append(excluding)
     if readFails { throw ReadFailure() }
     return next.first
+  }
+
+  func nextEpisodes(
+    after run: SmartListRunState, excluding: ListeningIdentity, count: Int
+  ) async throws -> [SmartListCandidate] {
+    nextCalls += 1
+    excluded.append(excluding)
+    if readFails { throw ReadFailure() }
+    return Array(next.prefix(count))
   }
 
   func endRun(reason: SmartListRunEndReason) async {

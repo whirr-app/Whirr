@@ -76,7 +76,8 @@ public struct DefaultPodcastReading: PodcastReading, Sendable {
           download.expectedBytes AS downloadExpectedBytes,
           download.state AS downloadState,
           download.holdReason AS downloadHoldReason,
-          download.errorCategory AS downloadErrorCategory
+          download.errorCategory AS downloadErrorCategory,
+          download.autoRetryNotBefore IS NOT NULL AS downloadRetryScheduled
         FROM podcastEpisode AS episode
         JOIN selectedItem
           ON selectedItem.id = episode.itemId
@@ -229,6 +230,7 @@ public struct DefaultPodcastReading: PodcastReading, Sendable {
             download.state AS downloadState,
             download.holdReason AS downloadHoldReason,
             download.errorCategory AS downloadErrorCategory,
+            download.autoRetryNotBefore IS NOT NULL AS downloadRetryScheduled,
             selectedItem.title AS showTitle,
             selectedItem.author AS showAuthor,
             selectedItem.serverUpdatedAt AS showServerUpdatedAt
@@ -365,7 +367,8 @@ public struct DefaultPodcastReading: PodcastReading, Sendable {
               state: state,
               holdReason: (row["downloadHoldReason"] as String?).flatMap(DownloadHoldReason.init(rawValue:)),
               errorCategory: (row["downloadErrorCategory"] as String?).flatMap(
-                DownloadErrorCategory.init(rawValue:))))
+                DownloadErrorCategory.init(rawValue:)),
+              retryScheduled: (row["downloadRetryScheduled"] as Bool?) ?? false))
         }
         next += 1
       }

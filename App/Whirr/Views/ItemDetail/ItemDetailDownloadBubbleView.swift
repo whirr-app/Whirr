@@ -8,6 +8,7 @@ struct ItemDetailDownloadBubbleView: View {
   let category: ItemMediaCategory
   let hasReadableEbook: Bool
   @State private var isConfirmingRemove = false
+  @State private var isExplainingFailure = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   // MARK: - Download bubble
@@ -49,16 +50,22 @@ struct ItemDetailDownloadBubbleView: View {
             }
           }
         } else {
-          ForEach(formatOptions, id: \.self) { option in
-            Button(option.label) {
-              Task { await model.requestDownload(format: option.format) }
+          // The row long-press menu's entries, so both surfaces draw the same glyphs. The header
+          // carries the verb the short titles leave out.
+          Section(MediaActionCopy.download.title) {
+            ForEach(formatOptions, id: \.self) { option in
+              let entry = ItemContextMenuPresentation.downloadFormatEntry(option.format)
+              Button(option.label, systemImage: entry.systemImage) {
+                Task { await model.requestDownload(format: option.format) }
+              }
             }
           }
           if let removeLabel = ItemDetailDownloadBubblePresentation.formatMenuRemoveLabel(
             for: kind, options: formatOptions
           ) {
             Button(
-              removeLabel, role: .destructive
+              removeLabel, systemImage: MediaActionCopy.removeDownload.systemImage,
+              role: .destructive
             ) {
               Task { await model.remove() }
             }
@@ -98,6 +105,34 @@ struct ItemDetailDownloadBubbleView: View {
       bubbleIcon(systemImage: icon, progressFraction: nil, kind: kind)
         .accessibilityIdentifier(ScreenAccessibilityID.itemDetailDownloadControl)
         .accessibilityLabel(statusText)
+
+    case .explain:
+      failedDownloadBubble(kind: kind, icon: icon, statusText: statusText)
+    }
+  }
+
+  /// A failed download says why before it acts: the alert carries the category's full reason, and
+  /// retries or removes only from its buttons.
+  private func failedDownloadBubble(kind: DownloadControlKind, icon: String?, statusText: String) -> some View {
+    Button {
+      isExplainingFailure = true
+    } label: {
+      bubbleIcon(systemImage: icon, progressFraction: nil, kind: kind)
+    }
+    .disabled(!model.isActionable)
+    .accessibilityIdentifier(ScreenAccessibilityID.itemDetailDownloadControl)
+    .accessibilityLabel(statusText)
+    .accessibilityHint(ItemDetailDownloadBubblePresentation.menuAccessibilityHint(for: kind))
+    .alert(ItemDetailDownloadBubblePresentation.failureTitle, isPresented: $isExplainingFailure) {
+      Button(ItemDetailDownloadBubblePresentation.tryAgainLabel) {
+        Task { await model.resume() }
+      }
+      Button(ItemDetailDownloadBubblePresentation.removeLabel, role: .destructive) {
+        Task { await model.remove() }
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(ItemDetailDownloadBubblePresentation.failureMessage(for: model.status) ?? "")
     }
   }
 

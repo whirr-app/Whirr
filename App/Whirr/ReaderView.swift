@@ -14,7 +14,7 @@ enum ReaderPanel: Equatable {
 }
 
 struct ReaderView: View {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.colorScheme) var systemColorScheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
@@ -23,6 +23,9 @@ struct ReaderView: View {
   @State var brightnessLevel = 0.0
   @State var isShowingAppearance = false
   @State var appearanceDetent: PresentationDetent = .medium
+  @State var appearancePath: [ReaderAppearanceLevel] = []
+  /// Customise was tapped at half height and waits for the sheet to reach full height.
+  @State var isCustomisePending = false
   /// The open book's passage for the appearance sample, read when Customise opens.
   @State var sampleText: String?
   /// The page's frame in global coordinates, measured for the rail.
@@ -33,6 +36,7 @@ struct ReaderView: View {
   /// the seek reports its landing, so the readout never flicks back to the page being left.
   @State private var scrubPreview: ReaderProgressDisplay?
   @State private var isScrubSettling = false
+  @State private var readAlongInteraction = 0
   @State var isShowingTOC = false
   @State var isShowingSearch = false
   @State var pendingSearchHitID: String?
@@ -56,6 +60,16 @@ struct ReaderView: View {
   let initialPanel: ReaderPanel?
   /// Where the reader lands on this opening, when it was raised from a contents entry.
   let initialTarget: ReaderRestoreTarget?
+  /// Read from here's request, when the player raised the reader to find the audio's place.
+  let pickUpRequest: ReaderPickUpRequest?
+  /// Whether this opening may offer to read on from the audio.
+  let mayOfferPickUp: Bool
+  /// Whether this opening runs Go There at once.
+  let goesToAudio: Bool
+  /// Whether this opening follows the audio at once: the player's Read Along raised it.
+  let followsAudio: Bool
+  /// The player, for the read-along pill's transport.
+  let playback: PlaybackModel?
 
   init(
     itemID: String,
@@ -72,10 +86,20 @@ struct ReaderView: View {
     onThemeChange: @escaping (DesignSystem.ReaderTheme?) -> Void = { _ in },
     injectedTOC: [TOCEntry] = [],
     initialPanel: ReaderPanel? = nil,
-    initialTarget: ReaderRestoreTarget? = nil
+    initialTarget: ReaderRestoreTarget? = nil,
+    pickUp: ReaderPickUpDependencies? = nil,
+    pickUpRequest: ReaderPickUpRequest? = nil,
+    mayOfferPickUp: Bool = false,
+    goesToAudio: Bool = false,
+    followsAudio: Bool = false
   ) {
     self.title = title
+    self.followsAudio = followsAudio && pickUpRequest == nil
+    self.playback = playback
+    self.mayOfferPickUp = mayOfferPickUp && pickUpRequest == nil
+    self.goesToAudio = goesToAudio && pickUpRequest == nil
     self.initialTarget = initialTarget
+    self.pickUpRequest = pickUpRequest
     self.renderer = renderer
     self.onThemeChange = onThemeChange
     self.injectedTOC = injectedTOC
@@ -97,7 +121,8 @@ struct ReaderView: View {
         downloadIntents: downloadIntents,
         renderer: renderer,
         appLifecycle: appLifecycle,
-        playbackInterlock: playbackInterlock
+        playbackInterlock: playbackInterlock,
+        pickUp: pickUp
       ))
   }
 
@@ -143,9 +168,20 @@ struct ReaderView: View {
         .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
         // Inside the stack so the bottom safe area includes the toolbar: the offer rides above
         // the bar while the chrome shows and drops to the home indicator when it hides.
-        .overlay(alignment: .bottom) { returnOffer }
+        // The return toast stacks above the read-along pill.
+        .overlay(alignment: .bottom) {
+          VStack(spacing: 8) {
+            returnOffer
+            readAlongPill
+          }
+        }
+        .overlay(alignment: .top) { pickUpBanner }
     }
     .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: model.returnPoint)
+    .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: model.pickUp)
+    .animation(
+      ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: model.readAlong?.status
+    )
     // Driven by the value rather than by `withAnimation` at the toggle sites:
     // `ReaderModel.turnPage(fromTap:)` hides the chrome from inside the model, where the view has
     // no call site to wrap.
@@ -174,7 +210,10 @@ struct ReaderView: View {
         brightnessController = controller
       }
       onThemeChange(theme)
-      await model.open(initialTarget: initialTarget)
+      await model.open(
+        initialTarget: initialTarget, mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio,
+        followsAudio: followsAudio)
+      if let pickUpRequest { model.readFromHere(pickUpRequest) }
       syncAppearanceDraft(with: model.preferences)
       onThemeChange(theme)
       switch initialPanel {
@@ -209,11 +248,21 @@ struct ReaderView: View {
         scrubPreview = nil
       }
     }
+    // Listen from here has started the audio: the listener is going back to it.
+    .onChange(of: model.didStartListening) { _, started in
+      if started { close() }
+    }
     .onChange(of: model.preferences) { _, preferences in
       syncAppearanceDraft(with: preferences)
       onThemeChange(
         ReaderPresentation.designTheme(for: preferences.theme, systemScheme: systemColorScheme))
     }
+    .modifier(
+      ReaderReadAlongChromeModifier(
+        model: model, renderer: renderer, playback: playback,
+        isPresentingSheet: isShowingAppearance || isShowingTOC || isShowingSearch,
+        interaction: readAlongInteraction)
+    )
     .onChange(of: scenePhase) { _, newPhase in
       guard let brightnessController else { return }
       switch newPhase {
@@ -394,7 +443,9 @@ struct ReaderView: View {
     ToolbarItem(placement: .bottomBar) {
       Menu {
         let actions = ReaderPresentation.menuActions(
-          isSearchable: isSearchable, isFinishOfferVisible: model.isFinishOfferVisible)
+          isSearchable: isSearchable, isFinishOfferVisible: model.isFinishOfferVisible,
+          canListenFromHere: isReading && model.canListenFromHere,
+          canReadAlong: isReading && model.canReadAlong)
         ForEach(actions, id: \.self) { action in
           Button {
             perform(action)
@@ -425,11 +476,49 @@ struct ReaderView: View {
     }
   }
 
+  @ViewBuilder
+  private var pickUpBanner: some View {
+    if let status = model.pickUp, isReading {
+      ReaderPickUpBanner(
+        status: status,
+        gap: model.pickUpOfferGap,
+        onInstall: { model.installPickUpAsset() },
+        onGoThere: { model.goThere() },
+        onDismiss: { model.dismissPickUp() }
+      )
+      .padding(.top, 8)
+      .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+    }
+  }
+
+  @ViewBuilder
+  private var readAlongPill: some View {
+    if let readAlong = model.readAlong, let status = readAlong.status, isReading,
+      ReaderReadAlongChrome.showsPill(status: status, chromeVisible: model.isChromeVisible)
+    {
+      ReaderReadAlongPill(
+        status: status,
+        transport: playback.map {
+          PlayerTransportIntents(playback: $0, itemID: model.itemID, episodeID: nil)
+        },
+        onResume: { readAlong.resumeFollowing() },
+        onFindAgain: { readAlong.follow() },
+        onClose: { readAlong.stop() }
+      )
+      // Any touch on the pill restarts the chrome's fade.
+      .simultaneousGesture(TapGesture().onEnded { readAlongInteraction &+= 1 })
+      .padding(.bottom, 12)
+      .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+  }
+
   private func menuTitle(for action: ReaderMenuAction) -> String {
     switch action {
     case .contents: ReaderCopy.contents
     case .search: ReaderCopy.search
     case .appearance: ReaderCopy.appearance
+    case .listenFromHere: ReaderCopy.listenFromHere
+    case .readAlong: ReaderCopy.readAlong
     }
   }
 
@@ -438,6 +527,8 @@ struct ReaderView: View {
     case .contents: isShowingTOC = true
     case .search: isShowingSearch = true
     case .appearance: beginAppearanceEdit()
+    case .listenFromHere: model.listenFromHere()
+    case .readAlong: model.startReadAlong()
     }
   }
 

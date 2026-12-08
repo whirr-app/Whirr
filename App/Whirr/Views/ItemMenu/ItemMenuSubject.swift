@@ -25,9 +25,6 @@ struct ItemMenuSubject {
   let playback: PlaybackModel
   let actions: ItemActionsModel
 
-  /// Whether this subject is offered the shared menu at all.
-  var offersMenu: Bool { ItemContextMenuAvailability.offersMenu(for: category) }
-
   init(
     itemID: String,
     title: String,

@@ -14,6 +14,16 @@ public final class FakeLibraryReading: LibraryReading, @unchecked Sendable {
   }
   public init() {}
 
+  private let formatRecencies = Locked<[String: StoredFormatRecency]>([:])
+  /// What `currentFormatRecency` answers, by server item id.
+  public func stubFormatRecency(_ recency: StoredFormatRecency?, itemId: String) {
+    formatRecencies.withValue { $0[itemId] = recency }
+  }
+
+  public func currentFormatRecency(itemId: String) -> StoredFormatRecency? {
+    formatRecencies.value[itemId]
+  }
+
   private struct StreamSubscription<Value>: @unchecked Sendable {
     let id: UUID
     let continuation: AsyncStream<Value>.Continuation

@@ -58,6 +58,11 @@ public struct PlaybackTick: Sendable {
   /// transition, or a close each start a new segment so they are never merged together.
   public var segmentKey: String
   public var now: Date
+  /// Whether the listener did something: listened, sought, or crossed the finished line (PSW.9).
+  /// A tick without activity saves the local resume position only. It neither touches the session
+  /// nor queues a server write, since a server write is stamped on arrival and would make merely
+  /// opening the player outrank real listening elsewhere (last-writer-wins).
+  public var isActivity: Bool
 
   public init(
     globalPosition: Double,
@@ -66,7 +71,8 @@ public struct PlaybackTick: Sendable {
     localSequence: Int64,
     originKey: String,
     segmentKey: String,
-    now: Date
+    now: Date,
+    isActivity: Bool = true
   ) {
     self.globalPosition = globalPosition
     self.isFinished = isFinished
@@ -75,6 +81,7 @@ public struct PlaybackTick: Sendable {
     self.originKey = originKey
     self.segmentKey = segmentKey
     self.now = now
+    self.isActivity = isActivity
   }
 }
 

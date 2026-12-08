@@ -110,6 +110,7 @@ struct AddFeedSheetView: View {
       // The commit is pinned outside the scroll, matching the import preview: a directory search
       // below the preview can otherwise push it past the bottom of the sheet.
       .safeAreaInset(edge: .bottom, spacing: 0) { commitBar }
+      .sensoryFeedback(ItemActionHaptics.mutation, trigger: model.isPreviewFollowed)
       .navigationTitle(AddFeedSheetPresentation.navigationTitle)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -254,7 +255,7 @@ struct AddFeedSheetView: View {
         Task { await model.follow() }
       } label: {
         HStack(spacing: WhirrSpacing.small) {
-          if model.isFollowing { ProgressView() }
+          if model.isFollowing { ProgressView().tint(AppChrome.onTint) }
           Text(
             model.isFollowing
               ? AddFeedSheetPresentation.followingLabel
@@ -262,8 +263,7 @@ struct AddFeedSheetView: View {
         }
         .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
       }
-      .buttonStyle(.glassProminent)
-      .buttonBorderShape(.capsule)
+      .appPrimaryCapsule()
       // Not disabled while following, for the reason `OPMLImportPreviewView.commitBar` states:
       // `.glassProminent` drops its fill when disabled, so the in-flight follow would empty the
       // capsule reporting it.
@@ -289,8 +289,8 @@ struct AddFeedSheetView: View {
                 Text(author).font(.subheadline)
                   .foregroundStyle(WhirrColorToken.textSecondary.color)
               }
-              if let count = result.episodeCount {
-                Text(AddFeedSheetPresentation.episodeCountText(count))
+              if let metadata = result.metadataText {
+                Text(metadata)
                   .font(.caption)
                   .foregroundStyle(WhirrColorToken.textSecondary.color)
               }
@@ -356,17 +356,17 @@ struct AddFeedSheetView: View {
       CoverImageView(
         itemID: result.feedURL.absoluteString,
         title: result.title,
-        displaySize: 48,
+        displaySize: WhirrMetric.thumbnailCoverSize,
         client: artworkClient,
         source: .rss(source),
         revision: .unversioned
       )
-      .frame(width: 48, height: 48)
+      .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
     } else {
       RoundedRectangle(cornerRadius: WhirrSpacing.xSmall, style: .continuous)
         .fill(WhirrColorToken.groupedSurface.color)
         .overlay { Image(systemName: "antenna.radiowaves.left.and.right") }
-        .frame(width: 48, height: 48)
+        .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
     }
   }
 }

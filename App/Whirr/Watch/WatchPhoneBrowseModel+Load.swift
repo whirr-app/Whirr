@@ -135,7 +135,10 @@ extension WatchPhoneBrowseModel {
     var rows: [WatchBrowseEpisodeRow] = []
     var inProgress: Set<WatchSelection> = []
     for episode in episodes {
-      let title = bounded(episode.title, fallback: "Untitled episode")
+      // Display only: the Watch row has no line for the number, so it is dropped with the prefix.
+      let title = bounded(
+        NumberedEpisodeTitle(episode.title, storedNumberText: episode.episodeNumber).title,
+        fallback: "Untitled episode")
       let selection: WatchSelection
       let showIdentity: WatchBrowseShowIdentity
       switch show.id {

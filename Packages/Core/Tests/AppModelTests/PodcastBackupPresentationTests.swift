@@ -100,4 +100,43 @@ import Testing
       PodcastBackupPresentation.finishedMessage(NativePodcastRestoreOutcome(), smartListsFailed: true)
         == "Smart lists couldn’t be restored.")
   }
+
+  @Test func listeningHistoryIsCountedByCalendarDayInTheSummaryPreviewAndRestore() {
+    #expect(
+      PodcastBackupPresentation.exportSummary(
+        PodcastBackupExport(data: Data(), showCount: 0, episodeCount: 0, listeningDayCount: 12))
+        == "0 shows and 0 episodes. Includes podcast listening from 12 days.")
+    var outcome = NativePodcastRestoreOutcome()
+    outcome.showsAdded = 1
+    #expect(
+      PodcastBackupPresentation.previewMessage(outcome, syncOn: false, listeningDays: 1)
+        == "Adds 1 show and podcast listening from 1 day. "
+        + "Newer progress on this device is kept, and nothing is removed.")
+    let listening = NativeListeningMergeOutcome(daysAdded: 3, daysRaised: 1, calendarDays: 2)
+    #expect(PodcastBackupPresentation.listeningLine(listening) == "Added podcast listening from 2 days.")
+    #expect(PodcastBackupPresentation.listeningLine(NativeListeningMergeOutcome()) == nil)
+  }
+
+  @Test func aListeningOnlyRestoreSaysWhatItAddedNotThatNothingNeededRestoring() {
+    let listening = NativeListeningMergeOutcome(daysAdded: 1, calendarDays: 1)
+    #expect(
+      PodcastBackupPresentation.finishedMessage(NativePodcastRestoreOutcome(), listening: listening)
+        == "Added podcast listening from 1 day.")
+    var outcome = NativePodcastRestoreOutcome()
+    outcome.showsAdded = 1
+    outcome.addedFeedIDs = [1]
+    #expect(
+      PodcastBackupPresentation.finishedMessage(outcome, listening: listening)
+        == "Added 1 show. New shows fill in their episodes as they refresh. Added podcast listening from 1 day.")
+  }
+
+  @Test func aFailedListeningRestoreSaysSoAfterTheRestoredState() {
+    #expect(
+      PodcastBackupPresentation.finishedMessage(NativePodcastRestoreOutcome(), listeningFailed: true)
+        == "Podcast listening history couldn’t be restored.")
+    #expect(
+      PodcastBackupPresentation.finishedMessage(
+        NativePodcastRestoreOutcome(), smartListsFailed: true, listeningFailed: true)
+        == "Smart lists couldn’t be restored. Podcast listening history couldn’t be restored.")
+  }
 }

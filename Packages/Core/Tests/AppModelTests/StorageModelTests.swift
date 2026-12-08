@@ -32,7 +32,7 @@ import Testing
 
     #expect(model.rows.map(\.itemId) == ["item-1", "item-2"])
     #expect(model.rows.map(\.title) == ["Book One", "Book Two"])
-    #expect(model.rows.map(\.totalBytes) == [1_000, 2_000])
+    #expect(model.rows.map(\.completedBytes) == [1_000, 2_000])
     #expect(model.hasLoadedDownloadedItems)
     #expect(model.downloadedItemsTotalBytes == 3_000)
   }
@@ -48,6 +48,82 @@ import Testing
 
     #expect(model.rows[0].source == .rss)
     #expect(model.rows[0].author == "Host")
+  }
+
+  @Test func rowsSizeOnlyFinishedDownloadsWhileTheHeaderCountsEverythingOnDisk() async {
+    let (model, storageReading, _) = makeModel()
+    storageReading.pushDownloadedItems([
+      DownloadedItemTotals(
+        itemId: "book-1", title: "Book One", totalBytes: 573, unfinishedBytes: 566),
+      DownloadedItemTotals(itemId: "book-2", title: "Book Two", totalBytes: 1_000),
+    ])
+    await waitUntil { model.rows.count == 2 }
+
+    #expect(model.rows.map(\.completedBytes) == [7, 1_000])
+    #expect(
+      model.downloadedItemsTotalBytes == 1_573,
+      "the header still counts the partial file, which its progress row sizes")
+  }
+
+  @Test func aTransfersProgressMovesTheHeaderTotalWithoutRepublishingTheRows() async {
+    let (model, storageReading, _) = makeModel()
+    storageReading.pushDownloadedItems([
+      DownloadedItemTotals(
+        itemId: "book-1", title: "Book One", totalBytes: 573, unfinishedBytes: 566),
+      DownloadedItemTotals(itemId: "book-2", title: "Book Two", totalBytes: 1_000),
+    ])
+    await waitUntil { model.downloadedItemsTotalBytes == 1_573 }
+
+    let rowInvalidations = InvalidationCounter()
+    withObservationTracking {
+      _ = model.rows
+    } onChange: {
+      rowInvalidations.count += 1
+    }
+    let totalInvalidations = InvalidationCounter()
+    withObservationTracking {
+      _ = model.downloadedItemsTotalBytes
+    } onChange: {
+      totalInvalidations.count += 1
+    }
+
+    storageReading.pushDownloadedItems([
+      DownloadedItemTotals(
+        itemId: "book-1", title: "Book One", totalBytes: 907, unfinishedBytes: 900),
+      DownloadedItemTotals(itemId: "book-2", title: "Book Two", totalBytes: 1_000),
+    ])
+    await waitUntil { model.downloadedItemsTotalBytes == 1_907 }
+
+    #expect(
+      rowInvalidations.count == 0,
+      "a progress write must not redraw every completed row of the Downloads list")
+    #expect(totalInvalidations.count == 1)
+    #expect(model.rows.map(\.completedBytes) == [7, 1_000])
+  }
+
+  @Test func anUnchangedObservationRepublishesNoRows() async {
+    let (model, storageReading, _) = makeModel()
+    let items = [DownloadedItemTotals(itemId: "book-1", title: "Book One", totalBytes: 1_000)]
+    storageReading.pushDownloadedItems(items)
+    await waitUntil { model.rows.count == 1 }
+
+    let rowInvalidations = InvalidationCounter()
+    withObservationTracking {
+      _ = model.rows
+      _ = model.hasLoadedDownloadedItems
+    } onChange: {
+      rowInvalidations.count += 1
+    }
+
+    // The later, distinct total proves the repeat was applied before it.
+    storageReading.pushDownloadedItems(items)
+    storageReading.pushDownloadedItems([
+      DownloadedItemTotals(
+        itemId: "book-1", title: "Book One", totalBytes: 1_500, unfinishedBytes: 500)
+    ])
+    await waitUntil { model.downloadedItemsTotalBytes == 1_500 }
+
+    #expect(rowInvalidations.count == 0)
   }
 
   @Test func anItemWhoseDownloadsAreGoneLeavesTheList() async {
@@ -80,7 +156,7 @@ import Testing
     storageReading.pushDownloadedItems([
       DownloadedItemTotals(itemId: "item-1", title: "Book One", totalBytes: 0)
     ])
-    await waitUntil { model.rows.first?.totalBytes == 0 }
+    await waitUntil { model.rows.first?.completedBytes == 0 }
 
     #expect(model.rows.first?.isDeleting == true)
   }
@@ -473,4 +549,8 @@ private final class FakeStorageCeilingSummaryReading: StorageCeilingSummaryReadi
     lock.unlock()
     continuation?.yield(summary)
   }
+}
+
+private final class InvalidationCounter: @unchecked Sendable {
+  var count = 0
 }

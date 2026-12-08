@@ -227,6 +227,12 @@ struct CoverAmbientPaletteTests {
       #expect(scrubbingOpacity > regularOpacity)
     }
   }
+
+  @Test("An unresolved ambient page uses the selected app scheme")
+  func unresolvedAmbientPageUsesTheSelectedAppScheme() {
+    #expect(CoverAmbientPalette.fallbackCanvas(for: .dark).mode == .dark)
+    #expect(CoverAmbientPalette.fallbackCanvas(for: .light).mode == .light)
+  }
 }
 
 extension Color {

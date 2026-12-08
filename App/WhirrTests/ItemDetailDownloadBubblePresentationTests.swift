@@ -92,11 +92,47 @@ struct ItemDetailDownloadBubblePresentationTests {
 
   @Test("paused-family states tap directly to resume, and expose a reachable remove action")
   func pausedFamilyIsDirectWithRemove() {
-    let pausedFamily: [DownloadControlKind] = [.paused, .pausedAuth, .interrupted, .failed]
+    let pausedFamily: [DownloadControlKind] = [.paused, .pausedAuth, .interrupted]
     for kind in pausedFamily {
       #expect(ItemDetailDownloadBubblePresentation.tapBehavior(for: kind) == .direct)
       #expect(ItemDetailDownloadBubblePresentation.exposesSecondaryRemove(for: kind) == true)
     }
+  }
+
+  /// A failed download's glyph alone says nothing about why, and retrying blind repeats a failure
+  /// that only the server can clear, so the tap explains before it acts, as a podcast row does.
+  @Test("a failed download explains itself on tap, offering Try Again and Remove")
+  func failedExplainsOnTap() {
+    #expect(ItemDetailDownloadBubblePresentation.tapBehavior(for: .failed) == .explain)
+    #expect(ItemDetailDownloadBubblePresentation.exposesSecondaryRemove(for: .failed) == false)
+    #expect(ItemDetailDownloadBubblePresentation.failureTitle == "Download failed")
+    #expect(ItemDetailDownloadBubblePresentation.tryAgainLabel == "Try Again")
+    #expect(ItemDetailDownloadBubblePresentation.removeLabel == "Remove")
+    #expect(
+      ItemDetailDownloadBubblePresentation.menuAccessibilityHint(for: .failed)
+        == "Shows why this download failed and offers to try again or remove it.")
+  }
+
+  @Test("the failure explanation is the category's full reason, and absent when nothing failed")
+  func failureMessageIsTheCategoryReason() {
+    #expect(
+      ItemDetailDownloadBubblePresentation.failureMessage(for: .failed(category: .sizeMismatch))
+        == ItemDownloadCopy.failureReason(category: .sizeMismatch))
+    #expect(ItemDetailDownloadBubblePresentation.failureMessage(for: .paused) == nil)
+    #expect(ItemDetailDownloadBubblePresentation.failureMessage(for: .completed) == nil)
+  }
+
+  @Test("a failure with a scheduled retry explains it as a reason only, and keeps the title")
+  func failureMessageForAScheduledRetryIsReasonOnly() {
+    let status = ItemDownloadStatus.failed(category: .transport, retryScheduled: true)
+    let message = ItemDetailDownloadBubblePresentation.failureMessage(for: status)
+    #expect(message == "It will retry automatically.")
+    #expect(message?.hasPrefix(ItemDetailDownloadBubblePresentation.failureTitle) == false)
+    #expect(
+      ItemDetailDownloadBubblePresentation.failureMessage(
+        for: .failed(category: .transport, retryScheduled: false))
+        == ItemDownloadCopy.failureReason(category: .transport))
+    #expect(ItemDetailDownloadBubblePresentation.tapBehavior(for: .failed) == .explain)
   }
 
   @Test("in-flight download states open a menu of actions")
@@ -149,7 +185,7 @@ struct ItemDetailDownloadBubblePresentationTests {
       category: .audiobook,
       hasReadableEbook: true)
 
-    #expect(options.map(\.label) == ["Download Audiobook", "Download eBook", "Download Both"])
+    #expect(options.map(\.label) == ["Audiobook", "eBook", "Both"])
     #expect(
       ItemDetailDownloadBubblePresentation.tapBehavior(
         for: .notDownloaded, status: .notDownloaded, formatStatus: ItemFormatDownloadStatus(),
@@ -164,7 +200,7 @@ struct ItemDetailDownloadBubblePresentationTests {
       category: .audiobook,
       hasReadableEbook: true)
 
-    #expect(options.map(\.label) == ["Download eBook"])
+    #expect(options.map(\.label) == ["eBook"])
     #expect(
       ItemDetailDownloadBubblePresentation.tapBehavior(
         for: .completed, status: .completed,
@@ -172,7 +208,7 @@ struct ItemDetailDownloadBubblePresentationTests {
         hasReadableEbook: true) == .menu)
     #expect(
       ItemDetailDownloadBubblePresentation.formatMenuRemoveLabel(
-        for: .completed, options: options) == "Remove Download")
+        for: .completed, options: options) == "Remove Audiobook")
   }
 
   @Test("a mixed item with only ebook local offers the missing audiobook and removal")
@@ -183,7 +219,7 @@ struct ItemDetailDownloadBubblePresentationTests {
       category: .audiobook,
       hasReadableEbook: true)
 
-    #expect(options.map(\.label) == ["Download Audiobook"])
+    #expect(options.map(\.label) == ["Audiobook"])
     #expect(
       ItemDetailDownloadBubblePresentation.tapBehavior(
         for: .completed, status: .completed,
@@ -191,7 +227,7 @@ struct ItemDetailDownloadBubblePresentationTests {
         hasReadableEbook: true) == .menu)
     #expect(
       ItemDetailDownloadBubblePresentation.formatMenuRemoveLabel(
-        for: .completed, options: options) == "Remove Download")
+        for: .completed, options: options) == "Remove eBook")
   }
 
   @Test("a mixed item with both formats local offers removal without format downloads")

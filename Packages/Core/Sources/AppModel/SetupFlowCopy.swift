@@ -17,6 +17,11 @@ public struct RecoveryMessage: Sendable, Equatable {
     case notAudiobookshelfServer
     case blockedByProxy
     case redirected
+    case redirectedToSignIn
+    case notFoundAtPath
+    case upstreamUnavailable
+    case serverNotSetUp
+    case httpsNotSupported
     case localStateUnreadable
     case keychainUnavailable
     case singleSignOnRedirectNotAllowed
@@ -111,6 +116,32 @@ public enum SetupFlowCopy {
       )
     case .redirected(let target):
       return RecoveryMessage(key: .redirected, text: redirectedText(target))
+    case .redirectedToSignIn(let target):
+      return RecoveryMessage(key: .redirectedToSignIn, text: redirectedToSignInText(target))
+    case .notFoundAtPath:
+      return RecoveryMessage(
+        key: .notFoundAtPath,
+        text:
+          "A web server answered, but Audiobookshelf isn't at that path. If it's served under a path such as /audiobookshelf, include it in the address."
+      )
+    case .upstreamUnavailable:
+      return RecoveryMessage(
+        key: .upstreamUnavailable,
+        text:
+          "Your reverse proxy answered, but Audiobookshelf behind it didn't. Check that Audiobookshelf is running, then try again."
+      )
+    case .serverNotSetUp:
+      return RecoveryMessage(
+        key: .serverNotSetUp,
+        text:
+          "This Audiobookshelf server hasn't been set up yet. Finish setting it up in a browser first, then try again."
+      )
+    case .httpsNotSupported:
+      return RecoveryMessage(
+        key: .httpsNotSupported,
+        text:
+          "The server answered, but not over HTTPS. If it doesn't use HTTPS, switch the protocol to http:// and try again."
+      )
     case .localStateUnreadable:
       return RecoveryMessage(
         key: .localStateUnreadable,
@@ -182,6 +213,15 @@ public enum SetupFlowCopy {
         "This address redirects somewhere else, which Whirr doesn't follow. If your server uses HTTPS, enter the address starting with https:// instead."
     }
     return "This address redirects to \(address) — use that address instead."
+  }
+
+  /// An access gateway's sign-in page is no server address, so this names its host only to say
+  /// whose page it is, never as an address to use.
+  static func redirectedToSignInText(_ target: URL?) -> String {
+    let page =
+      target?.host(percentEncoded: false).map { "a sign-in page at \($0)" } ?? "another server's sign-in page"
+    return
+      "This address sends you to \(page). Whirr can't sign in through that page. Add the headers your gateway accepts under Advanced, or use an address that bypasses it."
   }
 
   /// The server base a refused `/status` redirect pointed to: scheme, host, port and any path

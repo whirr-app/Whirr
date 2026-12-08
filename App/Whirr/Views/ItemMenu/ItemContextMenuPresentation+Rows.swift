@@ -69,6 +69,9 @@ extension ItemContextMenuPresentation {
     /// `nil` where the menu offers no narrator link.
     var narratorLabel: String? = nil
     var usesEbookProgress = false
+    /// A title with audio and an ebook, whose Reset Progress resets listening alone beside a
+    /// separate Reset Reading (`BookMenuPresentation`).
+    var splitsProgressReset = false
     /// A book's send larger than the Watch's last reported free space: the question it asks first.
     var bookWatchOversizedMessage: String? = nil
   }
@@ -159,7 +162,12 @@ extension ItemContextMenuPresentation {
     case .markAsFinished:
       return row(.action(action), progressEntry(.markAsFinished))
     case .resetProgress:
-      return row(.action(action), progressEntry(.resetProgress))
+      return row(
+        .action(action),
+        context.splitsProgressReset
+          ? MenuEntry(MediaActionCopy.resetListeningProgress) : progressEntry(.resetProgress))
+    case .resetReadingProgress:
+      return row(.action(action), MenuEntry(MediaActionCopy.resetReadingProgress))
     case .removeFromContinueListening:
       let entry = progressEntry(
         .removeFromContinueListening, usesEbookProgress: context.usesEbookProgress)

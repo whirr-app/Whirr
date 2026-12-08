@@ -108,7 +108,7 @@ import Testing
     let summary = ListeningStatsSummary.make(
       snapshot: Self.snapshot(titles: titles), now: Self.date(2026, 11, 5), calendar: Self.calendar)
 
-    #expect(summary.topTitles.map(\.serverItemId) == (0..<10).map { "i\($0)" })
+    #expect(summary.topTitles.map(\.id) == (0..<10).map { "i\($0)" })
   }
 
   @Test("the history covers a year of days, zero-filled, oldest first, ending today")

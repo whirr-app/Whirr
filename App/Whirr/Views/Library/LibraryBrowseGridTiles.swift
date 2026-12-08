@@ -32,6 +32,7 @@ struct LibraryTitleGridTile: View {
   @Environment(\.displayScale) private var displayScale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
+  @Environment(\.offlineAvailability) private var offlineAvailability
 
   // The floor-arm branch sits behind the preprocessor, not just `HarnessSwitch.usesFloorTile`.
   // `body` is an implicit `@ViewBuilder`, so an `if`/`else` becomes a compile-time `buildEither`
@@ -68,20 +69,25 @@ struct LibraryTitleGridTile: View {
     let itemPlaybackStatus = finishedStatus.playbackStatus(item.serverItemId)
     let playbackStatus = LibraryBrowsePresentation.rowPlaybackStatus(
       playbackStatus: itemPlaybackStatus)
+    let isUnplayableOffline = offlineAvailability.isUnplayable(
+      itemID: item.serverItemId, episodeID: nil, category: item.category)
 
     return Button {
       selectItem(item)
     } label: {
-      harnessTimedSpan("Tile.label") { tileLabel(playbackStatus: playbackStatus) }
-        .frame(
-          width: tileWidth,
-          height: HarnessSwitch.pinnedTileHeight(tileWidth: tileWidth),
-          alignment: .topLeading
-        )
-        .contentShape(.rect)
+      harnessTimedSpan("Tile.label") {
+        tileLabel(playbackStatus: playbackStatus, isDimmed: isUnplayableOffline)
+      }
+      .frame(
+        width: tileWidth,
+        height: HarnessSwitch.pinnedTileHeight(tileWidth: tileWidth),
+        alignment: .topLeading
+      )
+      .contentShape(.rect)
     }
     .buttonStyle(.plain)
     .ablatable(HarnessSwitch.skipsTileAccessibility) { $0.accessibilityElement(children: .combine) }
+    .unavailableOfflineAccessibility(isUnplayableOffline)
     .libraryBrowseTitleInteractions(
       item: item,
       coverClient: coverClient,
@@ -107,7 +113,7 @@ struct LibraryTitleGridTile: View {
     if let bookZoomTransition,
       bookZoomTransition.selectBook(
         item, occurrence: "library-title-grid/\(item.serverItemId)",
-        artworkRole: .libraryThumbnail, displaySize: WhirrMetric.minimumTouchTarget)
+        artworkRole: .libraryThumbnail, displaySize: WhirrMetric.thumbnailCoverSize)
     {
     } else {
       onSelect(item)
@@ -116,7 +122,7 @@ struct LibraryTitleGridTile: View {
 
   @ViewBuilder
   private func tileLabel(
-    playbackStatus: LibraryBrowsePresentation.RowPlaybackStatus?
+    playbackStatus: LibraryBrowsePresentation.RowPlaybackStatus?, isDimmed: Bool
   ) -> some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
       CoverImageView(
@@ -131,7 +137,9 @@ struct LibraryTitleGridTile: View {
         fitAlignment: .top,
         artworkMarks: CoverArtworkMarks(
           stateSymbol: playbackStatus?.systemImage,
-          mediaKind: HomeViewPresentation.badgeKind(for: item.category)),
+          mediaKind: HomeViewPresentation.badgeKind(
+            for: item.category, hasReadableEbook: item.hasReadableEbook)),
+        isDimmed: isDimmed,
         cornerRadius: WhirrSpacing.xSmall,
         revision: item.artworkRevision
       )

@@ -139,6 +139,18 @@ extension PlaybackModel {
     }
   }
 
+  /// After a start fails, stops the title that was loaded before it. The coordinator closes the
+  /// playing session before it streams the new one, so without this the old title keeps sounding
+  /// with no session recording it while the model presents nothing. `closesSession` also closes
+  /// that session when the failure came before the coordinator's close; it is a no-op otherwise.
+  /// A cancelled start leaves both to the start that displaced it.
+  func stopDetachedTitleAfterFailedStart(generation: Int, closesSession: Bool) async {
+    guard ownsGeneration(generation), loadedItemID != nil else { return }
+    player.send(.stop)
+    setLoaded(itemID: nil, episodeID: nil, isStreaming: false)
+    if closesSession { try? await sync.stopSession() }
+  }
+
   private func requireUnfollowLoadedStopOwnership(generation: Int, itemID: String) throws {
     guard ownsGeneration(generation), loadedItemID == itemID else { throw CancellationError() }
   }

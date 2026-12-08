@@ -22,11 +22,16 @@ enum PodcastBackupComposition {
       appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
   }
 
-  @MainActor static func makeRestoreModel(podcastRefreshing: any PodcastRefreshing) -> PodcastBackupRestoreModel {
+  /// `listeningStatsModel` is told when a restore adds listening, so Home's card and the widget
+  /// re-read; nil where no stats surface is composed.
+  @MainActor static func makeRestoreModel(
+    podcastRefreshing: any PodcastRefreshing, listeningStatsModel: ListeningStatsModel? = nil
+  ) -> PodcastBackupRestoreModel {
     PodcastBackupRestoreModel(
       service: StoreOpeningBackupRestoreService(),
       sync: PodcastCloudSyncComposition.syncController,
       learnedAdsRestored: { await AdSkipComposition.coordinator?.learnedAdsRestored() },
+      listeningHistoryRestored: { await listeningStatsModel?.nativeListeningRestored() },
       refreshFeeds: { feedIDs in
         // A restored show has no catalogue until it refreshes, and the foreground pass reaches only
         // part of a large library, so each one is refreshed here.
@@ -74,5 +79,13 @@ private nonisolated struct StoreOpeningBackupRestoreService: PodcastBackupRestor
     -> PodcastSmartListsSnapshotCodec.RestoreOutcome?
   {
     try await service().restoreSmartLists(document)
+  }
+
+  func previewListeningHistory(_ document: PodcastBackupDocument) async throws -> Int {
+    try await service().previewListeningHistory(document)
+  }
+
+  func restoreListeningHistory(_ document: PodcastBackupDocument) async throws -> NativeListeningMergeOutcome? {
+    try await service().restoreListeningHistory(document)
   }
 }

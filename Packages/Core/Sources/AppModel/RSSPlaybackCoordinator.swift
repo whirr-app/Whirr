@@ -55,6 +55,8 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   private let requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void
   private let requestPodcastAutoDownloadReap: @Sendable () async -> Void
   private let settleObserver: (any PodcastPlaybackSettleObserving)?
+  private let listeningLedger: any NativeListeningLedgerStoring
+  private let calendar: Calendar
   private let now: @Sendable () -> Date
 
   private struct ActiveIdentity: Sendable, Equatable {
@@ -69,7 +71,13 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     /// The timeline length playback was prepared against. A promotion compares the local file to
     /// this rather than to the feed, because the stream actually playing may be a different cut.
     let preparedDuration: Double
+    /// When this stream last credited the listening ledger, or when it started. A credit never
+    /// exceeds the wall time since, plus `creditSlack`.
+    var lastCreditAt: Date
   }
+
+  /// Covers one player tick's worth of delta arriving just after the previous credit.
+  static let creditSlack: TimeInterval = 2
 
   private var activeIdentity: ActiveIdentity?
   private var isQuiescedForLogout = false
@@ -97,6 +105,8 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     },
     requestPodcastAutoDownloadReap: @escaping @Sendable () async -> Void = {},
     settleObserver: (any PodcastPlaybackSettleObserving)? = nil,
+    listeningLedger: any NativeListeningLedgerStoring = NoOpNativeListeningLedgerStore(),
+    calendar: Calendar = .autoupdatingCurrent,
     progressPersistInterval: TimeInterval = PlaybackSessionCoordinator.progressPersistInterval,
     now: @escaping @Sendable () -> Date = Date.init
   ) {
@@ -112,6 +122,8 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     self.requestFinishedDownloadDeletion = requestFinishedDownloadDeletion
     self.requestPodcastAutoDownloadReap = requestPodcastAutoDownloadReap
     self.settleObserver = settleObserver
+    self.listeningLedger = listeningLedger
+    self.calendar = calendar
     self.progressThrottle = ProgressPersistThrottle(interval: progressPersistInterval)
     self.now = now
   }
@@ -352,7 +364,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     activeIdentity = ActiveIdentity(
       itemID: itemID, episodeID: episodeID, episodeRowID: episodeRowID,
       capturedSequence: state?.localSequence ?? 0, lastPersistedFinished: nil,
-      preparedDuration: duration)
+      preparedDuration: duration, lastCreditAt: now())
     return prepared
   }
 
@@ -389,19 +401,19 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   // MARK: - Progress
 
   private func recordTick(
-    itemID: String, episodeID: String?, currentTime: Double, listenedDelta _: Double,
+    itemID: String, episodeID: String?, currentTime: Double, listenedDelta: Double,
     isFinished: Bool, isSeek: Bool
   ) async {
     guard let activeIdentity, let episodeID,
       activeIdentity.itemID == itemID, activeIdentity.episodeID == episodeID
     else { return }
 
-    // A native RSS row has no listened-delta semantics; only the latest position and finished
-    // flag are persisted, so the throttle's merged delta is ignored.
+    // The throttle sums the deltas of merged ticks, so each persisted write carries the listening
+    // since the previous one; `persist` credits it to the native listening ledger.
     let decision = progressThrottle.record(
       ProgressPersistThrottle.Tick(
-        itemID: itemID, episodeID: episodeID, currentTime: currentTime, listenedDelta: 0,
-        isFinished: isFinished),
+        itemID: itemID, episodeID: episodeID, currentTime: currentTime,
+        listenedDelta: listenedDelta, isFinished: isFinished),
       isSeek: isSeek, isPlaying: cadencePhase == .playing, now: now())
     for write in decision.writes {
       await persist(write.tick, for: activeIdentity)
@@ -417,6 +429,9 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   }
 
   private func persist(_ tick: ProgressPersistThrottle.Tick, for identity: ActiveIdentity) async {
+    // Credited first and on its own: the position write below can refuse (a near-zero reset, a
+    // stale sequence) or be dropped by the identity guard, yet the listener heard the audio.
+    await creditListening(tick, for: identity)
     // The identity is re-read for its sequence: an earlier write in the same decision has already
     // advanced it.
     let current = activeIdentity?.episodeRowID == identity.episodeRowID ? activeIdentity : nil
@@ -460,6 +475,24 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     } catch {
       // A local session write is best effort, matching the shared playback boundary contract.
     }
+  }
+
+  /// Adds the tick's listened amount to the ledger, keyed by the tick's own episode. Best effort,
+  /// like the position write.
+  private func creditListening(
+    _ tick: ProgressPersistThrottle.Tick, for identity: ActiveIdentity
+  ) async {
+    guard tick.listenedDelta > 0 else { return }
+    let creditAt = now()
+    let isActive = activeIdentity?.episodeRowID == identity.episodeRowID
+    let since = (isActive ? activeIdentity?.lastCreditAt : nil) ?? identity.lastCreditAt
+    // The reducer does not bound a delta, so a clock jump or a suspension gap must not invent
+    // listening. Moved before the write so a re-entrant credit measures from here.
+    let window = max(0, creditAt.timeIntervalSince(since)) + Self.creditSlack
+    if isActive { activeIdentity?.lastCreditAt = creditAt }
+    _ = try? await listeningLedger.credit(
+      episodeRowID: identity.episodeRowID, seconds: min(tick.listenedDelta, window),
+      at: creditAt, calendar: calendar)
   }
 
   /// `finished` is the flag the tick durably wrote, or `nil` when no write landed.

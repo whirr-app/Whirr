@@ -299,6 +299,39 @@ extension DownloadStoreTests {
     #expect(deleting["item-1"] == .deleting)
   }
 
+  @Test("observeItemAudioDownloadPresence summarises audio rows only")
+  func observeItemAudioDownloadPresenceIgnoresEbookRows() async throws {
+    let database = try AppDatabase.inMemory()
+    let (accountId, libraryId) = try await insertAccountAndLibrary(database)
+    let mixed = try await insertItem(
+      database, accountId: accountId, libraryId: libraryId, kind: "book", serverItemId: "mixed")
+    let ebookOnly = try await insertItem(
+      database, accountId: accountId, libraryId: libraryId, kind: "book", serverItemId: "ebook")
+    let store = try DownloadStore(database: database)
+    let reading = DefaultDownloadReading(database: database)
+    let observations = PersistenceObservationCollector(reading.observeItemAudioDownloadPresence())
+
+    let audio = try store.enqueue(
+      accountId: accountId, itemId: mixed, serverFileIno: "audio-ino", orderIndex: 0,
+      destinationRelativePath: "mixed.m4b", expectedBytes: 10,
+      expectedMimeType: "audio/mp4", fileDurationSeconds: 1)
+    _ = try store.transition(downloadId: try #require(audio.id), to: .downloading)
+    _ = try store.complete(downloadId: try #require(audio.id), finalSizeBytes: 10)
+    // A queued ebook makes the combined presence `.partial`; the audio projection ignores it.
+    _ = try store.enqueue(
+      accountId: accountId, itemId: mixed, serverFileIno: "ebook-ino", orderIndex: 0,
+      destinationRelativePath: "mixed.epub", expectedBytes: 10,
+      expectedMimeType: "application/epub+zip", fileDurationSeconds: 0, mediaKind: .ebook)
+    _ = try store.enqueue(
+      accountId: accountId, itemId: ebookOnly, serverFileIno: "ebook-only-ino", orderIndex: 0,
+      destinationRelativePath: "ebook.epub", expectedBytes: 10,
+      expectedMimeType: "application/epub+zip", fileDurationSeconds: 0, mediaKind: .ebook)
+
+    #expect(await TestSupport.waitUntil { observations.contains { $0["mixed"] == .completed } })
+    let latest = try #require(observations.last { $0["mixed"] == .completed })
+    #expect(latest["ebook"] == nil)
+  }
+
   @Test("ItemDownloadPresence.resolve mirrors the detailed rollup it summarises")
   func itemDownloadPresenceResolveMirrorsItemStatus() {
     #expect(ItemDownloadPresence.resolve(.notDownloaded) == ItemDownloadPresence.none)

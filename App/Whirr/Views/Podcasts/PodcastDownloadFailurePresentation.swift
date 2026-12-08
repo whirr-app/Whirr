@@ -25,12 +25,14 @@ nonisolated enum PodcastDownloadFailurePresentation {
   struct Alert: Equatable, Identifiable {
     let episodeID: String
     let category: DownloadErrorCategory
+    /// True when every failed file has an automatic retry scheduled; the message then promises it.
+    var retryScheduled = false
     /// The action Try Again dispatches, as `PodcastShowPresentation.primaryDeviceAction` answers
     /// it for a failed row.
     let retryAction: AppModel.MediaItemAction
 
     var id: String { episodeID }
-    var message: String { ItemDownloadCopy.failureReason(category: category) }
+    var message: String { ItemDownloadCopy.failureReason(category: category, retryScheduled: retryScheduled) }
   }
 
   enum Choice: Equatable {
@@ -54,11 +56,13 @@ nonisolated enum PodcastDownloadFailurePresentation {
   static func alert(
     for status: ItemDownloadStatus, episodeID: String, isAvailableOnServer: Bool
   ) -> Alert? {
-    guard case .failed(let category) = status,
+    guard case .failed(let category, let retryScheduled) = status,
       let retryAction = PodcastShowPresentation.primaryDeviceAction(
         status: status, isAvailableOnServer: isAvailableOnServer)
     else { return nil }
-    return Alert(episodeID: episodeID, category: category, retryAction: retryAction)
+    return Alert(
+      episodeID: episodeID, category: category, retryScheduled: retryScheduled,
+      retryAction: retryAction)
   }
 
   /// What one alert button dispatches: Try Again the one retry, Cancel nothing.

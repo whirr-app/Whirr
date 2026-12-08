@@ -36,16 +36,27 @@ public final class LibraryBrowseModel {
     didSet { stateRevision &+= 1 }
   }
 
-  /// The composite filter, settable directly. Only an actual change re-subscribes, so re-picking
-  /// the engaged media kind or re-toggling Downloaded to its current value is a no-op.
+  /// The composite filter, written only through the intents so the Downloaded origin stays in
+  /// step. Only an actual change re-subscribes, so re-picking the engaged media kind or
+  /// re-toggling Downloaded to its current value is a no-op.
   ///
   /// Writing this persists before re-subscribing, so the value that survives a crash is the one the
   /// screen is about to show, never the one it just left.
-  public var filters: BrowseFilters {
+  public private(set) var filters: BrowseFilters {
     didSet {
       guard filters != oldValue else { return }
-      BrowseFilterStorage.save(filters, for: .library, to: defaults)
+      persist()
       subscribe(filters: filters)
+    }
+  }
+
+  /// Who turned Downloaded on, persisted with the filter so a relaunch can still undo the offline
+  /// prompt's filter. Only `updateDownloadedOnly(_:)`, `clearFilters()` and the two offline intents
+  /// write it. An origin-only change saves but never re-subscribes: the rows are the same.
+  public private(set) var downloadedOnlyOrigin: DownloadedOnlyOrigin? {
+    didSet {
+      guard downloadedOnlyOrigin != oldValue else { return }
+      persist()
     }
   }
 
@@ -97,8 +108,9 @@ public final class LibraryBrowseModel {
 
     // The persisted filter is the starting one. Multiple media kinds are valid here: the Library
     // filter combines them with each other and with Downloaded/playback.
-    let stored = BrowseFilterStorage.load(.library, from: defaults)
+    let (stored, origin) = BrowseFilterStorage.loadLibrary(from: defaults)
     filters = stored
+    downloadedOnlyOrigin = origin
 
     // Explicit first subscribe: `filters`'s `didSet` does not fire for a stored property's own
     // initializer.
@@ -177,9 +189,43 @@ public final class LibraryBrowseModel {
     updateMediaCategories(categories)
   }
 
+  /// The funnel's toggle. Turning Downloaded on here makes it the reader's, even over the offline
+  /// prompt's filter, so it is never undone on reconnect.
+  ///
+  /// Turning on writes the origin first and turning off writes it last, so no intermediate save
+  /// records the wrong owner for a filter that is on.
   public func updateDownloadedOnly(_ downloadedOnly: Bool) {
+    if downloadedOnly {
+      downloadedOnlyOrigin = .reader
+      setDownloadedOnly(true)
+    } else {
+      setDownloadedOnly(false)
+      downloadedOnlyOrigin = nil
+    }
+  }
+
+  /// The offline prompt's action. A Downloaded filter the reader set is left as theirs.
+  public func applyOfflineDownloadedOnly() {
+    guard filters.downloadedOnly == false else { return }
+    downloadedOnlyOrigin = .offlinePrompt
+    setDownloadedOnly(true)
+  }
+
+  /// Undoes the offline prompt's Downloaded filter, keeping media kinds and playback. Does
+  /// nothing to a filter the reader set.
+  public func revertOfflineDownloadedOnly() {
+    guard downloadedOnlyOrigin == .offlinePrompt else { return }
+    setDownloadedOnly(false)
+    downloadedOnlyOrigin = nil
+  }
+
+  private func setDownloadedOnly(_ downloadedOnly: Bool) {
     filters = BrowseFilters(
       categories: filters.categories, downloadedOnly: downloadedOnly, playback: filters.playback)
+  }
+
+  private func persist() {
+    BrowseFilterStorage.saveLibrary(filters, origin: downloadedOnlyOrigin, to: defaults)
   }
 
   public func updatePlayback(_ playback: PlaybackFilter) {
@@ -191,6 +237,7 @@ public final class LibraryBrowseModel {
   /// a cleared filter and a fresh install are the same state on disk.
   public func clearFilters() {
     filters = .unfiltered
+    downloadedOnlyOrigin = nil
   }
 
   /// Pull-to-refresh: forwards to `SyncCoordinating.refresh()`. This model never talks to

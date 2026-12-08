@@ -105,18 +105,19 @@ public struct RSSDownloadStore: Sendable {
 
   public func claimOrCreateAsync(
     episodeId: Int64, relativePath: String, expectedBytes: Int64?, origin: DownloadOrigin = .manual,
-    decidedStamp: Date = Date(), now: Date = Date()
+    requestSource: DownloadRequestSource? = nil, decidedStamp: Date = Date(), now: Date = Date()
   ) async throws -> RSSDownloadRecord {
     try await database.writeAsync { db in
       try Self.claimOrCreate(
         episodeId: episodeId, relativePath: relativePath, expectedBytes: expectedBytes,
-        origin: origin, decidedStamp: decidedStamp, now: now, in: db)
+        origin: origin, requestSource: requestSource, decidedStamp: decidedStamp, now: now, in: db)
     }
   }
 
   @discardableResult
   public func claimOrCreateAsync(
-    episodeId: Int64, origin: DownloadOrigin = .manual, decidedStamp: Date = Date(), now: Date = Date()
+    episodeId: Int64, origin: DownloadOrigin = .manual, requestSource: DownloadRequestSource? = nil,
+    decidedStamp: Date = Date(), now: Date = Date()
   ) async throws -> RSSDownloadRecord {
     guard let episode = try await database.readAsync({ db in try RSSEpisodeRecord.fetchOne(db, key: episodeId) }),
       let rowID = episode.id,
@@ -128,7 +129,7 @@ public struct RSSDownloadStore: Sendable {
       enclosureMimeType: episode.enclosureType)
     return try await claimOrCreateAsync(
       episodeId: episodeId, relativePath: path, expectedBytes: episode.declaredBytes,
-      origin: origin, decidedStamp: decidedStamp, now: now)
+      origin: origin, requestSource: requestSource, decidedStamp: decidedStamp, now: now)
   }
 
   public func transitionAsync(
@@ -165,12 +166,12 @@ public struct RSSDownloadStore: Sendable {
   @discardableResult
   public func claimOrCreate(
     episodeId: Int64, relativePath: String, expectedBytes: Int64?, origin: DownloadOrigin = .manual,
-    decidedStamp: Date = Date(), now: Date = Date()
+    requestSource: DownloadRequestSource? = nil, decidedStamp: Date = Date(), now: Date = Date()
   ) throws -> RSSDownloadRecord {
     try database.write { db in
       try Self.claimOrCreate(
         episodeId: episodeId, relativePath: relativePath, expectedBytes: expectedBytes,
-        origin: origin, decidedStamp: decidedStamp, now: now, in: db)
+        origin: origin, requestSource: requestSource, decidedStamp: decidedStamp, now: now, in: db)
     }
   }
 
@@ -178,7 +179,8 @@ public struct RSSDownloadStore: Sendable {
   /// episode identity, so a caller cannot accidentally place RSS audio in an ABS directory.
   @discardableResult
   public func claimOrCreate(
-    episodeId: Int64, origin: DownloadOrigin = .manual, decidedStamp: Date = Date(), now: Date = Date()
+    episodeId: Int64, origin: DownloadOrigin = .manual, requestSource: DownloadRequestSource? = nil,
+    decidedStamp: Date = Date(), now: Date = Date()
   ) throws -> RSSDownloadRecord {
     guard let episode = try database.read({ db in try RSSEpisodeRecord.fetchOne(db, key: episodeId) }),
       let rowID = episode.id
@@ -192,7 +194,7 @@ public struct RSSDownloadStore: Sendable {
       feedId: feedId, episodeRowId: rowID, enclosureURL: url, enclosureMimeType: episode.enclosureType)
     return try claimOrCreate(
       episodeId: episodeId, relativePath: path, expectedBytes: episode.declaredBytes,
-      origin: origin, decidedStamp: decidedStamp, now: now)
+      origin: origin, requestSource: requestSource, decidedStamp: decidedStamp, now: now)
   }
 
   public func transition(
@@ -294,7 +296,7 @@ public struct RSSDownloadStore: Sendable {
 
   private static func claimOrCreate(
     episodeId: Int64, relativePath: String, expectedBytes: Int64?, origin: DownloadOrigin,
-    decidedStamp: Date, now: Date, in db: Database
+    requestSource: DownloadRequestSource?, decidedStamp: Date, now: Date, in db: Database
   ) throws -> RSSDownloadRecord {
     guard try RSSEpisodeRecord.fetchOne(db, key: episodeId) != nil else {
       throw RSSDownloadStoreError.episodeNotFound(episodeId)
@@ -314,7 +316,8 @@ public struct RSSDownloadStore: Sendable {
     }
     var record = RSSDownloadRecord(
       episodeId: episodeId, relativePath: relativePath, expectedBytes: expectedBytes,
-      origin: origin, decidedStamp: decidedStamp, createdAt: now, updatedAt: now)
+      origin: origin, decidedStamp: decidedStamp, createdAt: now, updatedAt: now,
+      requestSource: requestSource)
     try record.insert(db)
     if origin == .automatic {
       try stampEpisodeForAutomaticDecision(episodeId: episodeId, decidedAt: decidedStamp, in: db)

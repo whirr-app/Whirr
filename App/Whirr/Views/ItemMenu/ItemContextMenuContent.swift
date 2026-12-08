@@ -13,6 +13,8 @@ import SyncEngine
 struct ItemContextMenuContent: View {
   @Environment(\.episodeTranscriptOpener) var transcriptOpener
   @Environment(\.watchCopies) var watchCopies
+  /// Play's listen offer for a book row (format offers plan FR.6); nil where no shell hosts it.
+  @Environment(\.listenOfferStarts) var listenOfferStarts
 
   let itemID: String
   let author: String?
@@ -22,6 +24,9 @@ struct ItemContextMenuContent: View {
   let usesEbookProgress: Bool
   let episodeID: String?
   let playbackStatus: () -> ItemPlaybackStatus?
+  /// Whether each medium of a title with audio and an ebook has moved, where the caller knows;
+  /// `nil` offers both resets (`BookMenuPresentation.State`).
+  var mediumProgress: (listening: Bool?, reading: Bool?)? = nil
   let showsNarratorLink: Bool
   let narratorLabel: String
   let playback: PlaybackModel
@@ -138,6 +143,10 @@ struct ItemContextMenuContent: View {
             itemID: itemID, episodeID: nil, category: category)
         }
       }
+    // Not through `episodeProgressActions`: that seeks a playing session to the start, and this
+    // reset leaves the listening position where it is.
+    case .resetReadingProgress:
+      Task { await actions.resetReadingProgress(itemID: itemID) }
     case .removeFromContinueListening:
       Task { await actions.removeFromContinueListening(itemID: itemID, episodeID: episodeID) }
     case .transcript:

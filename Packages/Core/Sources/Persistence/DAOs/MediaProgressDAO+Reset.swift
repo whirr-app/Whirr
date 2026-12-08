@@ -91,6 +91,7 @@ extension MediaProgressDAO {
               record.ebookProgress = 0
               record.ebookLocation = nil
               record.readingPositionJSON = nil
+              record.readingAnchorJSON = nil
             case .audio, nil:
               record.currentTime = 0
               record.hideFromContinueListening = false

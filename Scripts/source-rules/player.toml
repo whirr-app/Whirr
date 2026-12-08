@@ -53,7 +53,7 @@ forbid = 'playback\.currentTime|playback\.listPlayheadSeconds|playback\.displaye
 allow = [
   "App/Whirr/Views/Player/ListeningMetadataSection.swift",
   "App/Whirr/Transcript/EpisodeTranscriptSheet.swift",
-  "App/Whirr/Transcript/PlayerLookBackSheet.swift",
+  "App/Whirr/Transcript/LookBackSheet.swift",
 ]
 example = 'let seconds = playback.currentTime'
 ok = ['let seconds = playback.listPositionSeconds(itemID: id, episodeID: nil, persisted: 0)']

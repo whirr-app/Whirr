@@ -656,10 +656,9 @@ import Testing
     let syncObject = try #require(JSONSerialization.jsonObject(with: syncBody) as? [String: Any])
     #expect(syncObject["currentTime"] as? Double == 50)
     #expect(syncObject["timeListened"] as? Double == 46)
-    let closeBody = try #require(harness.http.requests[2].body)
-    let closeObject = try #require(JSONSerialization.jsonObject(with: closeBody) as? [String: Any])
-    #expect(closeObject["currentTime"] as? Double == 50)
-    #expect(closeObject["timeListened"] as? Double == 0)
+    #expect(
+      harness.http.requests[2].body?.isEmpty ?? true,
+      "the /sync already carried the final position, so the close re-stamps nothing (PSW.9)")
     #expect(try harness.sessionStore.fetchActiveSession(accountId: harness.accountId) == nil)
   }
 

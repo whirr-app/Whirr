@@ -45,6 +45,15 @@ public struct MediaProgressRecord: Codable, Equatable, Sendable, FetchableRecord
   /// `localSequence` is a per-row edit counter, so neither answers "what did I play last".
   /// Never a conflict-resolution input.
   public var lastActivityAt: Date?
+  /// When this device last listened to the audio: a playback tick that listened (v111). Device-only
+  /// recency for the pick-up offer, never a conflict-resolution input.
+  public var lastListenedAt: Date?
+  /// When the reading position last moved: this device's reader, or an applied server ebook change
+  /// (v111). Device-only recency for the pick-up offer.
+  public var lastReadAt: Date?
+  /// The first block on screen with the saved reading position, a `ReadingAnchor` (v112).
+  /// Device-only, for the listen offer; cleared wherever `readingPositionJSON` is.
+  public var readingAnchorJSON: String?
   public var localSequence: Int64
   public var origin: ProgressOrigin
   public var originKey: String
@@ -73,7 +82,10 @@ public struct MediaProgressRecord: Codable, Equatable, Sendable, FetchableRecord
     ebookLocation: String? = nil,
     lastActivityAt: Date? = nil,
     serverProgressId: String? = nil,
-    serverProgressUpdatedAt: Date? = nil
+    serverProgressUpdatedAt: Date? = nil,
+    lastListenedAt: Date? = nil,
+    lastReadAt: Date? = nil,
+    readingAnchorJSON: String? = nil
   ) {
     self.id = id
     self.accountId = accountId
@@ -92,6 +104,9 @@ public struct MediaProgressRecord: Codable, Equatable, Sendable, FetchableRecord
     self.originKey = originKey
     self.serverProgressId = serverProgressId
     self.serverProgressUpdatedAt = serverProgressUpdatedAt
+    self.lastListenedAt = lastListenedAt
+    self.lastReadAt = lastReadAt
+    self.readingAnchorJSON = readingAnchorJSON
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

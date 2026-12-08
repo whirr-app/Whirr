@@ -80,10 +80,16 @@ extension LocalPlaybackSession: Encodable {
 public struct LocalSessionSyncOutcome: Sendable, Equatable {
   public let acknowledged: Set<String>
   public let unacknowledged: Set<String>
+  /// The acknowledged ids whose row said `progressSynced: false`: the server kept the session's
+  /// listening but skipped its progress write, because its stored progress was newer
+  /// (`PlaybackSessionManager.js:232`). A subset of `acknowledged`. An absent or malformed marker
+  /// is not in it.
+  public let progressNotSynced: Set<String>
 
-  public init(acknowledged: Set<String>, unacknowledged: Set<String>) {
+  public init(acknowledged: Set<String>, unacknowledged: Set<String>, progressNotSynced: Set<String> = []) {
     self.acknowledged = acknowledged
     self.unacknowledged = unacknowledged
+    self.progressNotSynced = progressNotSynced.intersection(acknowledged)
   }
 }
 
@@ -158,15 +164,18 @@ extension ABSClient {
     let rowsByID = Dictionary(grouping: wire.results, by: \.id)
     var acknowledged: Set<String> = []
     var unacknowledged: Set<String> = []
+    var progressNotSynced: Set<String> = []
     for session in sessions {
       let rows = rowsByID[session.id] ?? []
       if rows.count == 1, rows[0].success == true {
         acknowledged.insert(session.id)
+        if rows[0].progressSynced == false { progressNotSynced.insert(session.id) }
       } else {
         unacknowledged.insert(session.id)
       }
     }
-    return LocalSessionSyncOutcome(acknowledged: acknowledged, unacknowledged: unacknowledged)
+    return LocalSessionSyncOutcome(
+      acknowledged: acknowledged, unacknowledged: unacknowledged, progressNotSynced: progressNotSynced)
   }
 }
 
@@ -198,6 +207,8 @@ private struct LocalSessionSyncResponseDTO: Decodable {
 struct LocalSessionSyncResultDTO: Decodable {
   let id: String?
   let success: Bool?
+  /// Lossy like `success`: only an explicit `false` means the server skipped the progress write.
+  let progressSynced: Bool?
 
   private enum CodingKeys: String, CodingKey { case id, success, error, progressSynced }
 
@@ -205,5 +216,6 @@ struct LocalSessionSyncResultDTO: Decodable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decodeIfPresent(String.self, forKey: .id)
     success = try container.decode(LossyOptional<Bool>.self, forKey: .success).wrappedValue
+    progressSynced = try container.decode(LossyOptional<Bool>.self, forKey: .progressSynced).wrappedValue
   }
 }

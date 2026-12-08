@@ -200,6 +200,43 @@ import Testing
     #expect(reducer.state.sleepTimer.configuredSeconds == nil)
   }
 
+  // MARK: - the span a countdown covers
+
+  @Test func aCountdownSpansWhatItWasSetToAndReportsTheFractionLeft() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    _ = reducer.handle(.setSleepTimer(.fifteenMinutes), now: 0)
+    #expect(reducer.state.sleepTimer.spanSeconds == 900)
+    #expect(reducer.state.sleepTimer.fractionRemaining == 1)
+
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 300), now: 300)
+
+    #expect(reducer.state.sleepTimer.spanSeconds == 900)
+    #expect(abs((reducer.state.sleepTimer.fractionRemaining ?? 0) - 2.0 / 3.0) < 0.0001)
+  }
+
+  @Test func extendingWidensTheSpanByWhatWasAdded() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    _ = reducer.handle(.setSleepTimer(.fifteenMinutes), now: 0)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 600), now: 600)
+
+    _ = reducer.handle(.extendSleepTimer(by: 600), now: 600)
+
+    #expect(reducer.state.sleepTimer.mode == .countdown(remainingSeconds: 900))
+    #expect(reducer.state.sleepTimer.spanSeconds == 1_500)
+    #expect(reducer.state.sleepTimer.fractionRemaining == 0.6)
+  }
+
+  @Test func aBoundaryTimerAndAClearedTimerHaveNoSpan() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+
+    _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 0)
+    #expect(reducer.state.sleepTimer.spanSeconds == nil)
+    #expect(reducer.state.sleepTimer.fractionRemaining == nil)
+
+    _ = reducer.handle(.setSleepTimer(.off), now: 0)
+    #expect(reducer.state.sleepTimer.fractionRemaining == nil)
+  }
+
   @Test func extendingWhenTheTimerIsOffIsANoOp() {
     var reducer = PlayerReducer(now: 0)
 
@@ -478,22 +515,104 @@ import Testing
 
   // MARK: - item switch
 
-  @Test func loadingANewItemCancelsTheSleepTimerWithoutFiringItsCompletion() {
+  @Test func loadingADifferentItemDropsABoundaryTimerWithoutFiringItsCompletion() {
     var (reducer, _) = Self.playingItemWithChapterBoundary()
-    _ = reducer.handle(.setSleepTimer(.fifteenMinutes), now: 0)
+    _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 0)
 
-    let secondItem = Self.singleTrackItem(id: "item-2", duration: 500)
+    let secondItem = Self.singleTrackItem(id: "item-2", duration: 5_000)
     _ = reducer.handle(.load(item: secondItem, initialGlobalPosition: 0, rate: 1.0), now: 100)
     #expect(reducer.state.sleepTimer.mode == .off)
 
-    // Far past the original 15-minute deadline, on the new item, so it must not retroactively fire.
+    // Past the old item's chapter end, on the new item, so it must not fire there.
     _ = reducer.handle(.ready(generation: 2), now: 200)
     let result = reducer.handle(.play, now: 200)
-    let laterTick = reducer.handle(.positionUpdated(generation: 2, localOffset: 100), now: 10_000)
+    let laterTick = reducer.handle(.positionUpdated(generation: 2, localOffset: 1_500), now: 1_700)
 
     #expect(result.effects.contains(.pause) == false)
     #expect(laterTick.effects.contains(.pause) == false)
     #expect(reducer.state.phase == .playing)
+  }
+
+  /// "Stop in 15 minutes" is about the listener, not the item: Up Next and a newly chosen title
+  /// both keep counting what is left of it.
+  @Test func loadingADifferentItemKeepsARunningCountdown() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    _ = reducer.handle(.setSleepTimer(.fifteenMinutes), now: 0)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 100), now: 100)
+
+    let secondItem = Self.singleTrackItem(id: "item-2", duration: 5_000)
+    _ = reducer.handle(.load(item: secondItem, initialGlobalPosition: 0, rate: 1.0), now: 100)
+
+    #expect(
+      reducer.state.sleepTimer
+        == SleepTimerState(
+          mode: .countdown(remainingSeconds: 800), configuredSeconds: 900))
+
+    // Preparing is not listening: only the playing stretch after `.play` counts.
+    _ = reducer.handle(.ready(generation: 2), now: 150)
+    _ = reducer.handle(.play, now: 200)
+    _ = reducer.handle(.positionUpdated(generation: 2, localOffset: 100), now: 300)
+    #expect(reducer.state.sleepTimer.mode == .countdown(remainingSeconds: 700))
+
+    let expiry = reducer.handle(.positionUpdated(generation: 2, localOffset: 800), now: 1_000)
+    #expect(expiry.effects.contains(.pause))
+    #expect(reducer.state.sleepTimer.mode == .off)
+  }
+
+  @Test func aCarriedCountdownKeepsItsSpanAndRestartMarker() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    _ = reducer.restartSleepTimerOnResume(.thirtyMinutes, now: 0)
+    let restarted = reducer.state.sleepTimer
+    #expect(restarted.restartedOnResume)
+
+    let secondItem = Self.singleTrackItem(id: "item-2", duration: 5_000)
+    _ = reducer.handle(.load(item: secondItem, initialGlobalPosition: 0, rate: 1.0), now: 0)
+    #expect(reducer.state.sleepTimer == restarted)
+
+    _ = reducer.handle(.extendSleepTimer(by: 600), now: 0)
+    let extended = reducer.state.sleepTimer
+    let thirdItem = Self.singleTrackItem(id: "item-3", duration: 5_000)
+    _ = reducer.handle(.load(item: thirdItem, initialGlobalPosition: 0, rate: 1.0), now: 0)
+    #expect(reducer.state.sleepTimer == extended)
+    #expect(reducer.state.sleepTimer.spanSeconds == 2_400)
+  }
+
+  /// Promoting a stream to its finished download reloads the same item at the same position, so
+  /// a boundary set while streaming still names the right place.
+  @Test func reloadingTheSameItemKeepsABoundaryTimer() {
+    var (reducer, item) = Self.playingItemWithChapterBoundary()
+    _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 0)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 400), now: 400)
+
+    _ = reducer.handle(.load(item: item, initialGlobalPosition: 400, rate: 1.0), now: 400)
+    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 1_000))
+
+    _ = reducer.handle(.ready(generation: 2), now: 400)
+    _ = reducer.handle(.play, now: 400)
+    let expiry = reducer.handle(.positionUpdated(generation: 2, localOffset: 1_000), now: 1_000)
+    #expect(expiry.effects.contains(.pause))
+  }
+
+  @Test func aLoadInsideTheFadeKeepsTheFadedVolume() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    _ = reducer.handle(.setSleepTimer(.custom(seconds: 60)), now: 0)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 55), now: 55)
+    let faded = SleepTimerFade.volume(remainingSeconds: 5)
+    #expect(reducer.state.volume == faded)
+
+    let secondItem = Self.singleTrackItem(id: "item-2", duration: 5_000)
+    let load = reducer.handle(.load(item: secondItem, initialGlobalPosition: 0, rate: 1.0), now: 55)
+
+    #expect(load.effects.contains(.setVolume(faded)))
+    #expect(load.effects.contains(.setVolume(1.0)) == false)
+    #expect(reducer.state.volume == faded)
+  }
+
+  @Test func aLoadWithNoTimerRestoresFullVolume() {
+    var (reducer, _) = Self.playingItemWithChapterBoundary()
+    let secondItem = Self.singleTrackItem(id: "item-2", duration: 5_000)
+    let load = reducer.handle(.load(item: secondItem, initialGlobalPosition: 0, rate: 1.0), now: 10)
+    #expect(load.effects.contains(.setVolume(1.0)))
   }
 
   // MARK: - accessible remaining-time text

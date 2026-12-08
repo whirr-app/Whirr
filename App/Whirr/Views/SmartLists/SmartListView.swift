@@ -24,8 +24,15 @@ struct SmartListView: View {
   @State private var deferred = DeferredModel<SmartListModel>()
   @State private var homeWashProvider: HomeWashProvider
   @State private var availableWidth: CGFloat = 0
-  @State private var editorRequest: SmartListEditorRequest?
+  @State var editorRequest: SmartListEditorRequest?
+  /// A sort order waiting on the auto-download confirmation.
+  @State var pendingSortOrder: SmartListSortOrder?
+  @State var editMode: EditMode = .inactive
+  @State var selection = BatchSelectionController<String, SmartListSelectionAction>()
+  /// Download All's episodes waiting on its confirmation.
+  @State var pendingDownloadAll: SmartListModel.DownloadAllCandidates?
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
 
   init(
     listID: Int64,
@@ -67,29 +74,32 @@ struct SmartListView: View {
 
   var body: some View {
     let model = deferred.resolve { access.makeListModel(listID: listID) }
-    content(model)
+    let screen = content(model)
       .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
-      .navigationTitle(
-        SmartListsPresentation.listTitle(
-          loaded: model.list?.name, listID: listID, lists: access.model.lists)
+      .selectionChrome(
+        isSelecting: editMode.isEditing,
+        selectionTitle: SelectionChromePresentation.title(
+          screen: .smartListEpisodes, selectedCount: selection.selected.count,
+          isWorking: selection.isPerforming),
+        title: SmartListsPresentation.listTitle(
+          loaded: model.list?.name, listID: listID, lists: access.model.lists),
+        titleDisplayMode: .inlineLarge
       )
-      .toolbarTitleDisplayMode(.inlineLarge)
+      .toolbar { screenToolbar(model) }
+      .toolbar(editMode.isEditing ? .hidden : .automatic, for: .tabBar)
+      .hidesPlayerAccessory(whileSelecting: editMode.isEditing)
+      .environment(\.editMode, $editMode)
+      .navigationBarBackButtonHidden(editMode.isEditing)
+      .onChange(of: editMode) { _, mode in if !mode.isEditing { selection.selected.removeAll() } }
+      .onChange(of: loadedIDs(model)) { _, ids in selection.selected.formIntersection(ids) }
+      .itemActionErrorAlert(actions, isSuppressed: selection.isPerforming)
       .onGeometryChange(for: CGFloat.self) {
         $0.size.width
       } action: { _, width in
         availableWidth = width
       }
       .smartListEditorSheet(request: $editorRequest)
-      .alert(
-        SmartListsPresentation.errorTitle,
-        isPresented: Binding(
-          get: { model.error != nil },
-          set: { if $0 == false { model.clearError() } })
-      ) {
-        Button("OK", role: .cancel) {}
-      } message: {
-        Text(model.error?.message ?? "")
-      }
+    batchAlerts(listAlerts(screen, model: model), model: model)
   }
 
   @ViewBuilder
@@ -120,41 +130,63 @@ struct SmartListView: View {
     let nowPlaying = playback.nowPlayingIdentity
     let isPlaybackActive = playback.isPlaybackIntended
     let context = model.list.map { NavigationModel.SmartListContext(listID: $0.id, name: $0.name) }
-    return ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        // Inset by the card's own padding too, so the header shares the rows' artwork column.
-        header(model)
-          .padding(.horizontal, inset + PodcastEpisodeCardRowMetrics.contentPadding)
+    return List(selection: editMode.isEditing ? $selection.selected : nil) {
+      // Inset by the card's own padding too, so the header shares the rows' artwork column.
+      header(model)
+        .padding(.horizontal, inset + PodcastEpisodeCardRowMetrics.contentPadding)
+        .padding(.bottom, WhirrSpacing.small)
+        .plainListRow()
+        .selectionDisabled()
+
+      // Disabled while selecting, so the rows change only through actions, paging or writes.
+      PodcastEpisodeSearchField(
+        query: Binding(get: { model.query }, set: { model.setQuery($0) }), tint: nil
+      )
+      .padding(.horizontal, inset)
+      .disabled(editMode.isEditing)
+      .plainListRow()
+      .selectionDisabled()
+
+      if model.lastHidden.isEmpty == false {
+        hiddenBanner(model)
+          .padding(.horizontal, inset)
           .padding(.bottom, WhirrSpacing.small)
+          .plainListRow()
+          .selectionDisabled()
+      }
 
-        if model.lastHidden != nil {
-          hiddenBanner(model)
-            .padding(.horizontal, inset)
-            .padding(.bottom, WhirrSpacing.small)
+      if model.episodes.isEmpty {
+        Text(
+          SmartListsPresentation.emptyListText(
+            query: model.appliedQuery, isSearching: model.isSearching)
+        )
+        .font(WhirrTypeToken.subheadline.font)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .plainListRow()
+        .selectionDisabled()
+      } else {
+        ForEach(model.episodes) { episode in
+          row(
+            episode, model: model, context: context, nowPlaying: nowPlaying,
+            isPlaybackActive: isPlaybackActive)
         }
-
-        if model.episodes.isEmpty {
-          Text(SmartListsPresentation.emptyList)
-            .font(WhirrTypeToken.subheadline.font)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, inset)
-        } else {
-          ForEach(model.episodes) { episode in
-            row(
-              episode, model: model, context: context, nowPlaying: nowPlaying,
-              isPlaybackActive: isPlaybackActive)
+        if model.hasMore {
+          LoadMoreIndicator(accessibilityLabel: SmartListsPresentation.loadingMoreLabel) {
+            model.loadMore()
           }
-          if model.hasMore {
-            ProgressView()
-              .frame(maxWidth: .infinity)
-              .padding(WhirrSpacing.medium)
-              .onAppear { model.loadMore() }
-          }
+          .padding(.vertical, WhirrSpacing.xSmall)
+          .plainListRow()
+          .selectionDisabled()
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .swipeActionsContainerWhereSupported()
     }
+    // The rows pad themselves, as they did in the stack this replaced.
+    .listStyle(.plain)
+    .selectionMarkTint(isSelecting: editMode.isEditing)
+    .scrollContentBackground(.hidden)
+    .environment(\.defaultMinListRowHeight, 0)
     .scrollIndicators(.hidden, axes: .vertical)
     .refreshable { await model.reload() }
   }
@@ -172,7 +204,9 @@ struct SmartListView: View {
       HStack(alignment: .center, spacing: WhirrSpacing.medium) {
         SmartListPlayButton(model: model, playback: playback, washProvider: homeWashProvider)
         Spacer(minLength: 0)
-        if let count = SmartListsPresentation.matchCountText(model.matchCount) {
+        if let count = SmartListsPresentation.matchCountText(
+          model.matchCount, isSearching: model.isSearching)
+        {
           Text(count)
             .font(WhirrTypeToken.subheadline.font)
             .foregroundStyle(.secondary)
@@ -211,13 +245,14 @@ struct SmartListView: View {
 
   private func hiddenBanner(_ model: SmartListModel) -> some View {
     HStack {
-      Text(SmartListsPresentation.hiddenNotice)
+      Text(SmartListsPresentation.hiddenNotice(count: model.lastHidden.count))
         .font(WhirrTypeToken.subheadline.font)
       Spacer(minLength: WhirrSpacing.small)
       Button(SmartListsPresentation.undoHidden) {
-        guard let hidden = model.lastHidden else { return }
-        Task { await model.unhide(itemID: hidden.itemID, episodeID: hidden.episodeID) }
+        Task { await model.undoHide() }
       }
+      .buttonStyle(.borderless)
+      .disabled(editMode.isEditing)
     }
     .accessibilityElement(children: .contain)
   }
@@ -250,8 +285,10 @@ struct SmartListView: View {
         onSearch: onSearch),
       cardWidth: PodcastsViewPresentation.episodeSingleColumnCardWidth(columnWidth: columnWidth),
       horizontalInset: inset,
-      onHide: { Task { await model.hide(episode) } }
+      onHide: { Task { await model.hide(episode) } },
+      isSelecting: editMode.isEditing
     )
+    .plainListRow()
     .onAppear {
       if model.hasMore, episode.id == model.episodes.last?.id { model.loadMore() }
     }

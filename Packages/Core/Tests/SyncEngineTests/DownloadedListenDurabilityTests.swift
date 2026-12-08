@@ -120,13 +120,14 @@ struct DownloadedListenDurabilityTests {
     _ = try await coordinator.startSession(itemID: Self.itemID, episodeID: nil)
     try await Self.listen(coordinator: coordinator, clock: h.clock, seconds: 2400)
 
-    // Patchy signal throughout: not one of the mirrored progress rows ever reached the server, so
-    // the first pull after relaunch still describes the position the listen started from,
-    // carrying a `lastUpdate` newer than anything the local row has ever seen.
+    // Patchy signal throughout: not one of the session's uploads ever reached the server, so the
+    // first pull after relaunch still describes the position the listen started from, stamped
+    // before the listen began. A server row written after the listen wins instead (PSW.6), which
+    // `ProgressMergePolicyTests` pins.
     let engine = try Self.makeEngine(h)
     h.enqueuePullCycle(
       itemID: Self.itemID, serverCurrentTime: Self.startPosition,
-      serverLastUpdateEpochMillis: 2_000_000_000_000)
+      serverLastUpdateEpochMillis: 1_699_999_000_000)
 
     await engine.refresh()
 

@@ -73,4 +73,50 @@ import Testing
       try JSONDecoder().decode(State.self, from: Data(tampered.utf8))
     }
   }
+
+  /// An activity started by the build before chapter counts has no `chaptersLeft` key, and must
+  /// still decode in the updated extension.
+  @Test func aStateWithoutAChapterCountStillDecodes() throws {
+    let old = #"{"label":"endOfChapter","isRunning":false,"remainingSeconds":60,"canExtend":false,"isFading":false}"#
+    let state = try JSONDecoder().decode(State.self, from: Data(old.utf8))
+    #expect(state.chaptersLeft == nil)
+    #expect(state.hasEnded == false)
+  }
+
+  @Test func aChapterCountRoundTripsOnlyOnAChapterTimer() throws {
+    let state = try State(
+      label: .endOfChapter, isRunning: false, endsAt: nil, remainingSeconds: 60,
+      canExtend: false, isFading: false, chaptersLeft: 3)
+    #expect(try JSONDecoder().decode(State.self, from: JSONEncoder().encode(state)) == state)
+    #expect(throws: WidgetProtocolError.invalidValue) {
+      try State(
+        label: .countdown, isRunning: false, endsAt: nil, remainingSeconds: 60,
+        canExtend: true, isFading: false, chaptersLeft: 2)
+    }
+    #expect(throws: WidgetProtocolError.invalidValue) {
+      try State(
+        label: .endOfChapter, isRunning: false, endsAt: nil, remainingSeconds: 60,
+        canExtend: false, isFading: false, chaptersLeft: 0)
+    }
+  }
+
+  // MARK: - A timer that has ended
+
+  /// Kept on the Lock Screen after it stopped playback: frozen, with nothing left to extend.
+  @Test func anEndedTimerRoundTripsAndIsNeverRunning() throws {
+    let state = try State(
+      label: .countdown, isRunning: false, endsAt: nil, remainingSeconds: 1_800,
+      canExtend: false, isFading: false, hasEnded: true)
+    #expect(try JSONDecoder().decode(State.self, from: JSONEncoder().encode(state)) == state)
+    #expect(throws: WidgetProtocolError.invalidValue) {
+      try State(
+        label: .countdown, isRunning: true, endsAt: Date(timeIntervalSince1970: 100),
+        remainingSeconds: 1_800, canExtend: false, isFading: false, hasEnded: true)
+    }
+    #expect(throws: WidgetProtocolError.invalidValue) {
+      try State(
+        label: .countdown, isRunning: false, endsAt: nil, remainingSeconds: 1_800,
+        canExtend: true, isFading: false, hasEnded: true)
+    }
+  }
 }

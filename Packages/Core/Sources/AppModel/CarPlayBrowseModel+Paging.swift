@@ -85,7 +85,7 @@ extension CarPlayBrowseModel {
     _ route: CarPlayBrowseRoute, after position: CarPlayBrowseCursor.Position?, limit: Int
   ) async throws -> Rows? {
     switch route {
-    case .continueListening, .upNext, .recentBooks, .latestEpisodes:
+    case .continueListening, .upNext, .recentBooks, .latestEpisodes, .smartList:
       return nil
     case .authors:
       return try await entities(.author, after: position, limit: limit)
@@ -244,17 +244,22 @@ extension CarPlayBrowseModel {
     let detail = CarPlayEpisodeDetail(
       publishedAt: episode.publishedAt, durationSeconds: episode.durationSeconds,
       progressSeconds: episode.progressSeconds, isFinished: episode.isFinished, now: now)
+    let numbered = NumberedEpisodeTitle(episode.title)
     return CarPlayBrowseRow(
       id: "episode|\(episode.identity.itemID)|\(episode.identity.episodeID ?? "")",
-      identity: episode.identity, title: episode.title, subtitle: detail.text, artwork: .none,
+      identity: episode.identity, title: numbered.title,
+      subtitle: Self.numbered(detail.text, numbered.number), artwork: .none,
       isDownloaded: episode.audioDownloaded,
       isAvailable: episode.audioDownloaded || episode.isAvailableOnServer, progress: detail.progress)
   }
 
   private static func row(_ download: DownloadedAudioPageRow) -> CarPlayBrowseRow {
-    CarPlayBrowseRow(
+    // Only an episode's title carries a number; a book's is left whole.
+    let numbered = download.identity.episodeID == nil ? nil : NumberedEpisodeTitle(download.title)
+    return CarPlayBrowseRow(
       id: "download|\(download.identity.itemID)|\(download.identity.episodeID ?? "")",
-      identity: download.identity, title: download.title, subtitle: download.subtitle,
+      identity: download.identity, title: numbered?.title ?? download.title,
+      subtitle: numbered.map { Self.numbered(download.subtitle, $0.number) } ?? download.subtitle,
       artwork: download.artworkURL.map {
         .feed(itemID: download.identity.itemID, url: $0, feedURL: download.artworkFeedURL)
       } ?? .item(id: download.identity.itemID, updatedAt: download.serverUpdatedAt),

@@ -189,6 +189,7 @@ final class TestReaderStateReading: ReaderStateReading, @unchecked Sendable {
 actor TestReaderProgressAccess: ReaderProgressAccessing {
   var restoreTarget: ReaderRestoreTarget?
   var writtenPositions: [ReadingPosition] = []
+  var writtenEbookLocations: [String?] = []
   var writeAttemptCount = 0
   private var writeFailuresRemaining: Int
   var finishedItemIDs: [String] = []
@@ -239,14 +240,22 @@ actor TestReaderProgressAccess: ReaderProgressAccessing {
     fetchGate.release(fetchResult)
   }
 
-  func write(position: ReadingPosition, itemID: String) async throws {
+  func write(position: ReadingPosition, ebookLocation: String?, itemID: String) async throws {
     writeAttemptCount += 1
     if writeFailuresRemaining > 0 {
       writeFailuresRemaining -= 1
       throw TestReaderError.write
     }
     writtenPositions.append(position)
+    writtenEbookLocations.append(ebookLocation)
     events.append("write")
+  }
+
+  var writtenAnchors: [ReadingAnchor] = []
+
+  func write(anchor: ReadingAnchor, itemID: String) async throws {
+    writtenAnchors.append(anchor)
+    events.append("anchor")
   }
 
   func markEbookAsFinished(itemID: String) async throws {

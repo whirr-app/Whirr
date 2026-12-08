@@ -6,6 +6,19 @@ public enum CarPlaySelection: Sendable, Hashable {
   case resumeLastPlayed
   /// The row to play, with the chapter an Up Next chapter row carries.
   case play(ListeningIdentity, chapter: ListeningQueueRowChapter? = nil)
+  /// A smart list's Play: begins its run from the episode the phone's Play would start.
+  case playList(listID: Int64)
+  /// A smart list's episode: begins (or restarts) the list's run from it. Never `.play`, whose
+  /// start would end the run it should begin.
+  case playFromList(listID: Int64, ListeningIdentity)
+
+  /// The title the selection names, when it names one.
+  var identity: ListeningIdentity? {
+    switch self {
+    case .play(let identity, _), .playFromList(_, let identity): identity
+    case .resumeLastPlayed, .playList: nil
+    }
+  }
 }
 
 /// How one tap ends. Every tap gets exactly one of these, which is what lets the template call
@@ -20,6 +33,8 @@ public enum CarPlaySelectionOutcome: Sendable, Equatable {
   case superseded
   /// The scene went away or the account changed before the selection finished.
   case cancelled
+  /// The listen offer asked first; nothing started.
+  case asked
 }
 
 /// A start the car reported as accepted that then produced no audio.
@@ -44,8 +59,13 @@ public final class CarPlaySelectionOperations {
 
   private var pending: Pending?
   private var lastID = 0
-  /// The accepted selection whose audio has not yet been seen to play.
-  private var awaitingAudio: CarPlaySelection?
+  /// An accepted start whose audio has not yet been seen to play, with the title it started
+  /// when that is known.
+  private struct AwaitingAudio {
+    let identity: ListeningIdentity?
+  }
+
+  private var awaitingAudio: AwaitingAudio?
 
   public init() {}
 
@@ -81,7 +101,7 @@ public final class CarPlaySelectionOperations {
   /// per accepted selection, and never for a title the car did not start.
   public func lateFailure(in state: PlayerState) -> CarPlayLateFailure? {
     guard let awaitingAudio else { return nil }
-    if case .play(let identity, _) = awaitingAudio, let item = state.item,
+    if let identity = awaitingAudio.identity, let item = state.item,
       item.id != identity.itemID || item.episodeID != identity.episodeID
     {
       // Another surface loaded something else; its failures are not the car's to report.
@@ -108,8 +128,13 @@ public final class CarPlaySelectionOperations {
     guard let pending, pending.id == id else { return }
     switch result {
     case .accepted:
-      awaitingAudio = pending.selection
+      awaitingAudio = AwaitingAudio(identity: pending.selection.identity)
       end(with: .started)
+    case .acceptedEpisode(let identity):
+      awaitingAudio = AwaitingAudio(identity: identity)
+      end(with: .started)
+    case .asked:
+      end(with: .asked)
     case .rejected(.cancelled):
       // The playback model dropped this start for a newer one from another surface.
       end(with: .superseded)

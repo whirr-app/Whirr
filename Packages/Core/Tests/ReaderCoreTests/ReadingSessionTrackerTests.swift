@@ -311,35 +311,6 @@ import Testing
     #expect(emitter.intents.isEmpty)
   }
 
-  @Test func anEmittedIntentCarriesACFIOnlyWhenThePositionGatePassed() async {
-    let clock = ManualReadingClock(now: 0)
-    let emitter = RecordingIntentEmitter()
-    let tracker = ReadingSessionTracker(
-      restoreTargetProvider: RecordingRestoreTargetProvider(target: nil),
-      intentEmitter: emitter,
-      finishOfferer: RecordingFinishOfferer(),
-      clock: clock)
-    let stream = PositionStream()
-    let cfi = "epubcfi(/6/4!/4/2/1:0)"
-    let gated = position(totalProgression: 0.1, cfi: cfi)
-    let ungated = position(totalProgression: 0.2, cfi: "/4/2/1:0")
-
-    await tracker.open(positions: stream.stream)
-    stream.yield(gated)
-    #expect(await waitUntil { clock.pendingSleepCount > 0 })
-    await tracker.background()
-    #expect(await waitUntil { emitter.intents.count == 1 })
-
-    let sleepRequestsBeforeUngatedPosition = clock.sleepRequestCount
-    stream.yield(ungated)
-    #expect(await waitUntil { clock.sleepRequestCount > sleepRequestsBeforeUngatedPosition })
-    await tracker.background()
-    #expect(await waitUntil { emitter.intents.count == 2 })
-
-    #expect(emitter.intents[0].ebookLocation == cfi)
-    #expect(emitter.intents[1].ebookLocation == nil)
-  }
-
   @Test func anIntentWithNoCFIIsWellFormedRatherThanSuppressed() async {
     let clock = ManualReadingClock(now: 0)
     let emitter = RecordingIntentEmitter()
@@ -360,7 +331,6 @@ import Testing
     let intent = try! #require(emitter.intents.first)
     #expect(intent.position == withoutCFI)
     #expect(intent.ebookProgress == withoutCFI.ebookProgress)
-    #expect(intent.ebookLocation == nil)
   }
 
   private func position(totalProgression: Double, cfi: String? = nil) -> ReadingPosition {

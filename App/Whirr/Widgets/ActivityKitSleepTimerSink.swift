@@ -41,6 +41,13 @@ final class ActivityKitSleepTimerSink: SleepTimerActivitySink {
     }
   }
 
+  func end(_ state: SleepTimerActivityAttributes.ContentState, dismissingAt date: Date) {
+    guard let activity else { return }
+    self.activity = nil
+    let content = ActivityContent(state: state, staleDate: nil)
+    Task { await activity.end(content, dismissalPolicy: .after(date)) }
+  }
+
   private static func content(
     _ state: SleepTimerActivityAttributes.ContentState
   ) -> ActivityContent<SleepTimerActivityAttributes.ContentState> {

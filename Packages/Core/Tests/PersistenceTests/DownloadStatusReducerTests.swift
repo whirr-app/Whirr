@@ -50,6 +50,23 @@ import Testing
         .failed(category: .validation)
       ),
       (
+        "every failed row armed reports a scheduled retry",
+        [
+          RowSpec(state: .failed, errorCategory: .transport, retryScheduled: true),
+          RowSpec(state: .failed, errorCategory: .transport, retryScheduled: true),
+          RowSpec(state: .completed),
+        ],
+        .failed(category: .transport, retryScheduled: true)
+      ),
+      (
+        "one unarmed failed row withholds the retry promise",
+        [
+          RowSpec(state: .failed, errorCategory: .transport, retryScheduled: true),
+          RowSpec(state: .failed, errorCategory: .transport),
+        ],
+        .failed(category: .transport, retryScheduled: false)
+      ),
+      (
         "paused outranks downloading",
         [RowSpec(state: .downloading), RowSpec(state: .paused)],
         .paused
@@ -104,7 +121,8 @@ import Testing
         receivedBytes: spec.receivedBytes,
         state: spec.state,
         holdReason: spec.holdReason,
-        errorCategory: spec.errorCategory)
+        errorCategory: spec.errorCategory,
+        autoRetryNotBefore: spec.retryScheduled ? Date(timeIntervalSince1970: 1_000) : nil)
     }
     try await database.writeAsync { db in
       for var row in rows {
@@ -127,19 +145,22 @@ import Testing
     let receivedBytes: Int64
     let holdReason: DownloadHoldReason?
     let errorCategory: DownloadErrorCategory?
+    let retryScheduled: Bool
 
     init(
       state: DownloadState,
       expectedBytes: Int64 = 100,
       receivedBytes: Int64 = 0,
       holdReason: DownloadHoldReason? = nil,
-      errorCategory: DownloadErrorCategory? = nil
+      errorCategory: DownloadErrorCategory? = nil,
+      retryScheduled: Bool = false
     ) {
       self.state = state
       self.expectedBytes = expectedBytes
       self.receivedBytes = receivedBytes
       self.holdReason = holdReason
       self.errorCategory = errorCategory
+      self.retryScheduled = retryScheduled
     }
   }
 

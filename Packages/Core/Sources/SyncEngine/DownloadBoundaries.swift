@@ -30,6 +30,20 @@ public enum SavedShelfAutoDownloadPolicy: String, Codable, Sendable, Equatable, 
   }
 }
 
+/// Device-local policy for downloading the next book in a series once the listener is a quarter of
+/// the way through the current one. Its own type for the reason `SavedShelfAutoDownloadPolicy` is.
+/// Unlike the other two it defaults to `.wifiOnly`: it fetches one book at a time, so it
+/// "just works" without a flood.
+public enum SeriesAutoDownloadPolicy: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+  case never
+  case wifiOnly
+  case always
+
+  public init() {
+    self = .wifiOnly
+  }
+}
+
 /// The one preference the Up Next auto-download decorator needs. Narrower than the full
 /// `DownloadPreferences` surface so the decorator and its tests do not depend on unrelated
 /// cellular or delete-when-finished settings.
@@ -43,13 +57,19 @@ public protocol SavedShelfAutoDownloadPolicyProviding: Sendable {
   var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy { get }
 }
 
+/// The one preference the next-in-series download reconciler needs, narrow for the same reason as
+/// `QueueAutoDownloadPolicyProviding`.
+public protocol SeriesAutoDownloadPolicyProviding: Sendable {
+  var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy { get }
+}
+
 /// Persisted device-side download behavior. `DownloadCoordinator` gates starting transfers
 /// through the cellular opt-in combined with `NetworkConditions.isConstrainedOrCellular`;
 /// playback completion and explicit finished actions read `deleteWhenFinished` before removing
 /// the finished identity. Each change stream is multicast so every interested consumer observes
 /// the same user action.
 public protocol DownloadPreferences: Sendable, QueueAutoDownloadPolicyProviding,
-  SavedShelfAutoDownloadPolicyProviding
+  SavedShelfAutoDownloadPolicyProviding, SeriesAutoDownloadPolicyProviding
 {
   /// Defaults to `false` (rule 25): cellular downloads are opt-in.
   var allowCellular: Bool { get }
@@ -71,6 +91,12 @@ public protocol DownloadPreferences: Sendable, QueueAutoDownloadPolicyProviding,
   func setSavedShelfAutoDownloadPolicy(_ policy: SavedShelfAutoDownloadPolicy) async
   /// Every observer receives every Saved for Later auto-download policy update.
   var savedShelfAutoDownloadPolicyChanges: AsyncStream<SavedShelfAutoDownloadPolicy> { get }
+  /// Defaults to `.wifiOnly`: the next book in a series downloads on Wi-Fi once the current one is
+  /// a quarter heard.
+  var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy { get }
+  func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async
+  /// Every observer receives every next-in-series auto-download policy update.
+  var seriesAutoDownloadPolicyChanges: AsyncStream<SeriesAutoDownloadPolicy> { get }
   /// Defaults to `nil` (unlimited). The ceiling is measured in completed download bytes.
   var storageCeilingBytes: Int64? { get }
   func setStorageCeilingBytes(_ ceiling: Int64?) async
@@ -91,6 +117,11 @@ extension DownloadPreferences {
   public var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy { .never }
   public func setSavedShelfAutoDownloadPolicy(_ policy: SavedShelfAutoDownloadPolicy) async {}
   public var savedShelfAutoDownloadPolicyChanges: AsyncStream<SavedShelfAutoDownloadPolicy> {
+    AsyncStream { $0.finish() }
+  }
+  public var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy { .wifiOnly }
+  public func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async {}
+  public var seriesAutoDownloadPolicyChanges: AsyncStream<SeriesAutoDownloadPolicy> {
     AsyncStream { $0.finish() }
   }
 }
@@ -114,6 +145,11 @@ public struct NoOpDownloadPreferences: DownloadPreferences, Sendable {
   public var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy { .never }
   public func setSavedShelfAutoDownloadPolicy(_ policy: SavedShelfAutoDownloadPolicy) async {}
   public var savedShelfAutoDownloadPolicyChanges: AsyncStream<SavedShelfAutoDownloadPolicy> {
+    AsyncStream { $0.finish() }
+  }
+  public var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy { .never }
+  public func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async {}
+  public var seriesAutoDownloadPolicyChanges: AsyncStream<SeriesAutoDownloadPolicy> {
     AsyncStream { $0.finish() }
   }
   public var storageCeilingBytes: Int64? { nil }

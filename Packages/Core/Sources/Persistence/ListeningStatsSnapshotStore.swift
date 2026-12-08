@@ -15,17 +15,43 @@ public struct ListeningStatsSnapshot: Sendable, Equatable {
     }
   }
 
-  public struct Title: Sendable, Equatable, Codable {
-    public let serverItemId: String
+  public struct Title: Sendable, Equatable {
+    /// Where the listening was counted: an Audiobookshelf item, or a podcast followed in Whirr
+    /// and recorded on this device.
+    public enum Source: Sendable, Equatable, Hashable {
+      case server(itemId: String)
+      case native(feedFingerprint: String)
+    }
+
+    public let source: Source
     public let title: String?
     public let author: String?
     public let seconds: Double
 
-    public init(serverItemId: String, title: String?, author: String?, seconds: Double) {
-      self.serverItemId = serverItemId
+    public init(source: Source, title: String?, author: String?, seconds: Double) {
+      self.source = source
       self.title = title
       self.author = author
       self.seconds = seconds
+    }
+
+    public init(serverItemId: String, title: String?, author: String?, seconds: Double) {
+      self.init(source: .server(itemId: serverItemId), title: title, author: author, seconds: seconds)
+    }
+
+    /// The Audiobookshelf item id, or nil for native listening.
+    public var serverItemId: String? {
+      guard case .server(let itemId) = source else { return nil }
+      return itemId
+    }
+
+    /// Row identity, unique across sources. Never an item id: a native title's id must not reach
+    /// `PodcastSourceIdentity(itemId:)` or an Audiobookshelf request.
+    public var id: String {
+      switch source {
+      case .server(let itemId): itemId
+      case .native(let feedFingerprint): "native:" + feedFingerprint
+      }
     }
   }
 
@@ -37,15 +63,21 @@ public struct ListeningStatsSnapshot: Sendable, Equatable {
   public let weekdaySeconds: [Int: Double]
   /// Largest first.
   public let titles: [Title]
+  /// Whether this device's native listening ledger contributed, which `titles` alone cannot say
+  /// once its shows fall outside the retained titles. Never stored: a stored snapshot is the
+  /// server's alone.
+  public let includesNativeListening: Bool
 
   public init(
-    fetchedAt: Date, totalSeconds: Double, days: [Day], weekdaySeconds: [Int: Double], titles: [Title]
+    fetchedAt: Date, totalSeconds: Double, days: [Day], weekdaySeconds: [Int: Double], titles: [Title],
+    includesNativeListening: Bool = false
   ) {
     self.fetchedAt = fetchedAt
     self.totalSeconds = totalSeconds
     self.days = days
     self.weekdaySeconds = weekdaySeconds
     self.titles = titles
+    self.includesNativeListening = includesNativeListening
   }
 }
 
@@ -77,8 +109,7 @@ public struct ListeningStatsSnapshotStore: Sendable {
       guard
         let days = try? decoder.decode([ListeningStatsSnapshot.Day].self, from: Data(daysJSON.utf8)),
         let weekdays = try? decoder.decode([String: Double].self, from: Data(weekdaysJSON.utf8)),
-        let titles = try? decoder.decode(
-          [ListeningStatsSnapshot.Title].self, from: Data(titlesJSON.utf8))
+        let titles = try? decoder.decode([StoredTitle].self, from: Data(titlesJSON.utf8))
       else { return nil }
       var weekdaySeconds: [Int: Double] = [:]
       for (key, seconds) in weekdays {
@@ -87,7 +118,7 @@ public struct ListeningStatsSnapshotStore: Sendable {
       }
       return ListeningStatsSnapshot(
         fetchedAt: row["fetchedAt"], totalSeconds: row["totalSeconds"], days: days,
-        weekdaySeconds: weekdaySeconds, titles: titles)
+        weekdaySeconds: weekdaySeconds, titles: titles.map(\.snapshotTitle))
     }
   }
 
@@ -99,7 +130,9 @@ public struct ListeningStatsSnapshotStore: Sendable {
       decoding: try encoder.encode(
         Dictionary(uniqueKeysWithValues: snapshot.weekdaySeconds.map { (String($0.key), $0.value) })),
       as: UTF8.self)
-    let titlesJSON = String(decoding: try encoder.encode(snapshot.titles), as: UTF8.self)
+    // Only server titles are stored: the merged value with native titles is never written.
+    let titlesJSON = String(
+      decoding: try encoder.encode(snapshot.titles.compactMap(StoredTitle.init)), as: UTF8.self)
     try await database.writeAsync { db in
       try db.execute(
         sql: """
@@ -115,5 +148,27 @@ public struct ListeningStatsSnapshotStore: Sendable {
           """,
         arguments: [accountId, snapshot.fetchedAt, snapshot.totalSeconds, daysJSON, weekdaysJSON, titlesJSON])
     }
+  }
+}
+
+/// v88's stored title form. Its property names and synthesized coding, under `.sortedKeys`, keep
+/// the stored JSON byte for byte what builds before `Title.Source` wrote.
+private struct StoredTitle: Codable {
+  let serverItemId: String
+  let title: String?
+  let author: String?
+  let seconds: Double
+
+  init?(_ title: ListeningStatsSnapshot.Title) {
+    guard let itemId = title.serverItemId else { return nil }
+    serverItemId = itemId
+    self.title = title.title
+    author = title.author
+    seconds = title.seconds
+  }
+
+  var snapshotTitle: ListeningStatsSnapshot.Title {
+    ListeningStatsSnapshot.Title(
+      serverItemId: serverItemId, title: title, author: author, seconds: seconds)
   }
 }

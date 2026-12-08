@@ -126,6 +126,10 @@ public struct ReaderAppearanceControls: View {
   public let typographyLabel: String
   public let publisherStylesFooter: String
   public let customiseLabel: String
+  /// Opens the customise page in place of the row's own link. A caller that must ready its
+  /// container before the page arrives (the reader grows its sheet first) takes the push itself;
+  /// `nil` leaves the row an ordinary link carrying this type's `ReaderAppearanceLevel`.
+  public let onCustomise: (() -> Void)?
   /// Which page of the panel this instance draws. The customise page is pushed from the
   /// essentials page's customise row, with this type's `ReaderAppearanceLevel` as the value.
   public let level: ReaderAppearanceLevel
@@ -223,6 +227,7 @@ public struct ReaderAppearanceControls: View {
     brightnessAccessibilityLabel: String = "",
     brightnessValue: String = "",
     customiseLabel: String = "",
+    onCustomise: (() -> Void)? = nil,
     level: ReaderAppearanceLevel = .essentials,
     sample: AnyView? = nil,
     resetLabel: String = "",
@@ -312,6 +317,7 @@ public struct ReaderAppearanceControls: View {
     self.typographyLabel = typographyLabel
     self.publisherStylesFooter = publisherStylesFooter
     self.customiseLabel = customiseLabel
+    self.onCustomise = onCustomise
     self.level = level
     self.sample = sample
     self.resetLabel = resetLabel

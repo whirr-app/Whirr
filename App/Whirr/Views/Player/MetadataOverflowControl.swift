@@ -12,6 +12,8 @@ import TipKit
 /// every tick, and a `Menu` rebuilt mid-gesture closes under the finger. Everything the menu
 /// reads is in `Identity`; anything omitted would freeze at its first value for the session.
 struct MetadataOverflowControl: View, Equatable {
+  /// Read from the environment, so it stays out of `==` and reaches the popover on change.
+  @Environment(\.sleepRewindSetUp) private var sleepRewindSetUp
   let itemID: String
   let episodeID: String?
   /// What "mark as finished" would write. From the item's own length, never the playhead.
@@ -38,6 +40,12 @@ struct MetadataOverflowControl: View, Equatable {
   var onShowTranscript: (() -> Void)? = nil
   /// Raises the page's Look Back sheet; `nil` hides the entry. Only its presence is in `Identity`.
   var onShowLookBack: (() -> Void)? = nil
+  /// Raises the reader at the audio's place; `nil` hides the entry. Only its presence is in
+  /// `Identity`.
+  var onReadFromHere: (() -> Void)? = nil
+  /// Raises the reader following the audio; `nil` hides the entry. Only its presence is in
+  /// `Identity`.
+  var onReadAlong: (() -> Void)? = nil
 
   struct Identity: Equatable {
     let itemID: String
@@ -49,6 +57,8 @@ struct MetadataOverflowControl: View, Equatable {
     let includesAddBookmark: Bool
     let includesTranscript: Bool
     var includesLookBack = false
+    var includesReadFromHere = false
+    var includesReadAlong = false
   }
 
   var identity: Identity {
@@ -56,7 +66,8 @@ struct MetadataOverflowControl: View, Equatable {
       itemID: itemID, episodeID: episodeID, duration: duration, playbackStatus: playbackStatus,
       includesHistory: includesHistory, supplementCount: supplementCount,
       includesAddBookmark: onAddBookmark != nil, includesTranscript: onShowTranscript != nil,
-      includesLookBack: onShowLookBack != nil)
+      includesLookBack: onShowLookBack != nil, includesReadFromHere: onReadFromHere != nil,
+      includesReadAlong: onReadAlong != nil)
   }
 
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -70,18 +81,24 @@ struct MetadataOverflowControl: View, Equatable {
       onShowHistory: onShowHistory, supplementCount: supplementCount,
       onShowSupplements: onShowSupplements, onViewDetails: onViewDetails,
       onAddBookmark: onAddBookmark, onShowTranscript: onShowTranscript,
-      onShowLookBack: onShowLookBack
+      onShowLookBack: onShowLookBack, onReadFromHere: onReadFromHere, onReadAlong: onReadAlong
     ) {
       MetadataOverflowTrigger()
     }
     .buttonStyle(.plain)
-    // Introduces Look Back after a sleep timer paused this book, or Transcript on an episode
-    // (`PlayerOverflowTip`).
+    // Introduces Look Back after a sleep timer paused this book, or Transcript on an episode, or,
+    // on a later sleep-timer night, invites sleep rewind's setup (`PlayerOverflowTip`).
     .popoverTip(
       PlayerOverflowTip.choice(
-        includesLookBack: onShowLookBack != nil, includesTranscript: onShowTranscript != nil)?.tip,
+        includesLookBack: onShowLookBack != nil, includesTranscript: onShowTranscript != nil,
+        offersSleepRewindSetUp: sleepRewindSetUp != nil, lookBackRetired: LookBackTip().isRetired)?
+        .tip,
       arrowEdge: .top
-    )
+    ) { action in
+      guard action.id == SleepRewindSetUpTip.setUpActionID else { return }
+      SleepRewindSetUpTip.retire()
+      sleepRewindSetUp?.open()
+    }
     // Aligns the drawn circle with the metadata column's trailing margin (the line the title's
     // leading edge sits on) by letting the touch target hang past it into the page gutter. Without
     // this the column's padding lands on the target's edge and the disc reads as tucked in.

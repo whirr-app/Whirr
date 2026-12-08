@@ -26,9 +26,11 @@ struct AudioInterruptionRouteAdapterTests {
   }
 
   private func interruptionNotification(
-    center: NotificationCenter, type: AVAudioSession.InterruptionType, shouldResume: Bool = false
+    center: NotificationCenter, type: AVAudioSession.InterruptionType, shouldResume: Bool = false,
+    reason: AVAudioSession.InterruptionReason? = nil
   ) {
     var userInfo: [AnyHashable: Any] = [AVAudioSessionInterruptionTypeKey: type.rawValue]
+    if let reason { userInfo[AVAudioSessionInterruptionReasonKey] = reason.rawValue }
     if type == .ended {
       let options: AVAudioSession.InterruptionOptions = shouldResume ? .shouldResume : []
       userInfo[AVAudioSessionInterruptionOptionKey] = options.rawValue
@@ -164,6 +166,37 @@ struct AudioInterruptionRouteAdapterTests {
   }
 
   // MARK: - Observer teardown
+
+  @Test("headphones lost during an interruption stop the eventual shouldResume from resuming")
+  func lostRouteDuringInterruptionPreventsResume() {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    let adapter = AudioInterruptionRouteAdapter(player: player, notificationCenter: center)
+
+    interruptionNotification(center: center, type: .began)
+    player.state = Self.pausedState()
+    routeChangeNotification(center: center, reason: .oldDeviceUnavailable)
+    interruptionNotification(center: center, type: .ended, shouldResume: true)
+
+    #expect(player.sentIntents == [.pause])
+    withExtendedLifetime(adapter) {}
+  }
+
+  @Test("an interruption caused by a disconnected route never resumes")
+  func routeDisconnectedInterruptionNeverResumes() {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    let adapter = AudioInterruptionRouteAdapter(player: player, notificationCenter: center)
+
+    interruptionNotification(center: center, type: .began, reason: .routeDisconnected)
+    player.state = Self.pausedState()
+    interruptionNotification(center: center, type: .ended, shouldResume: true)
+
+    #expect(player.sentIntents == [.pause])
+    withExtendedLifetime(adapter) {}
+  }
 
   @Test("deallocating the adapter removes its observers - a later notification reaches no one")
   func deallocationRemovesObservers() {

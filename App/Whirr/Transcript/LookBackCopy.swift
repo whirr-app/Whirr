@@ -21,6 +21,10 @@ nonisolated enum LookBackCopy {
   static let reachesStart = "This goes back to the start of the book."
   static let reachesLimit = "Look Back goes back 30 minutes."
   /// The sheet's subtitle once a sentence is tapped, with the time counted back: "Playing from −4:10".
+  static let showLater = "Show Later"
+  static let showLaterHint = "Transcribes the two and a half minutes after the text shown."
+  static let transcribingLater = "Transcribing later…"
+  static let reachesLaterLimit = "This is where playback stopped"
   static func playingFrom(_ timestamp: String) -> String { "Playing from \(timestamp)" }
 
   static let notDownloadedTitle = "Download This Book"

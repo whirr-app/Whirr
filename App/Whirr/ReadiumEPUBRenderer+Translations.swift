@@ -48,12 +48,21 @@ extension ReadiumEPUBRenderer {
   static func resolveInitialLocation(
     for initialLocation: EPUBInitialLocation?,
     positions: [Locator]?,
-    progressionLocator: Locator?
+    progressionLocator: Locator?,
+    serverLocator: Locator? = nil
   ) -> (locator: Locator?, target: String) {
     switch initialLocation {
     case .position(let position):
       return (Self.locator(from: position), "position")
     case .totalProgression:
+      if let progressionLocator {
+        return (progressionLocator, "progression")
+      }
+      return (positions?.first, "fallback")
+    case .serverLocation:
+      if let serverLocator {
+        return (serverLocator, "server-location")
+      }
       if let progressionLocator {
         return (progressionLocator, "progression")
       }
@@ -229,7 +238,7 @@ extension ReadiumEPUBRenderer {
     }
   }
 
-  private static func normalizedResourceHref(_ href: String) -> String {
+  static func normalizedResourceHref(_ href: String) -> String {
     if let url = AnyURL(string: href) ?? AnyURL(legacyHREF: href) {
       return url.normalized.removingFragment().string
     }

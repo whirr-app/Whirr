@@ -31,3 +31,16 @@ enum AppChrome {
   /// them.
   static let onTint = Color(uiColor: .systemBackground)
 }
+
+extension View {
+  /// The app's primary capsule in its neutral tint, with the label ink that reads on it.
+  /// A prominent style paints its label white whatever the tint, and `AppChrome.tint` is
+  /// near-white in dark appearance, so the tint and ink are stated together here rather than at
+  /// each call site. A progress spinner inside the label needs `.tint(AppChrome.onTint)` itself.
+  func appPrimaryCapsule() -> some View {
+    tint(AppChrome.tint)
+      .foregroundStyle(AppChrome.onTint)
+      .buttonStyle(.glassProminent)
+      .buttonBorderShape(.capsule)
+  }
+}

@@ -190,15 +190,16 @@ import Testing
       id: "episode-1",
       timeline: PlaybackTimeline(tracks: [PlaybackTrack(index: 0, duration: 100)]),
       chapters: PlaybackChapterMap(chapters: [
-        PlaybackChapter(id: "c1", title: "One", start: 0, end: 40),
-        PlaybackChapter(id: "c2", title: "Two", start: 40, end: 100),
+        // Over a minute left when the timer is set, so End of Chapter counts this chapter.
+        PlaybackChapter(id: "c1", title: "One", start: 0, end: 70),
+        PlaybackChapter(id: "c2", title: "Two", start: 70, end: 100),
       ]))
     var reducer = Self.playingReducer(item: item)
     _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 1)
 
     _ = reducer.handle(.durationObserved(generation: 1, localDuration: 130), now: 2)
 
-    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 40))
+    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 70))
   }
 
   @Test func aCountdownTimerIsUntouchedByACorrection() throws {

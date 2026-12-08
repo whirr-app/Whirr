@@ -20,6 +20,13 @@ public protocol PlaybackControlling: Sendable {
   /// `@Observable` conformance lets a play/pause control depend on this alone and rebuild once
   /// per tap instead of twice a second. Anything needing the position keeps reading `state`.
   var isPlaybackIntended: Bool { get }
+  /// How many times the listener has turned the sleep timer off since launch. A timer running out
+  /// or dropped by a load does not count, so a reader comparing it across plays can tell the
+  /// listener's Turn Off from a timer that ended on its own.
+  var sleepTimerTurnOffCount: Int { get }
+  /// The sleep timer that last stopped playback, until the listener plays again or chooses a
+  /// timer; nil otherwise.
+  var sleepTimerEnding: SleepTimerEnding? { get }
   var progressEvents: AsyncStream<PlaybackProgressEvent> { get }
   func send(_ intent: PlayerIntent)
 }
@@ -35,6 +42,12 @@ extension PlaybackControlling {
   /// The answer for conformances with nothing finer to offer: test doubles and forwarding views
   /// that wrap another controller. `PlayerController` overrides it with its own tracked property.
   public var isPlaybackIntended: Bool { state.isPlaybackIntended }
+
+  /// Never turned off, for conformances that do not track it.
+  public var sleepTimerTurnOffCount: Int { 0 }
+
+  /// No ending to offer, for conformances that do not track it.
+  public var sleepTimerEnding: SleepTimerEnding? { nil }
 }
 
 /// A source of monotonically increasing wall-clock time, injected so listening-delta accrual

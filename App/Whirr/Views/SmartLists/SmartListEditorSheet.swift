@@ -52,6 +52,7 @@ private struct SmartListEditorForm: View {
   }
 
   @Bindable var model: SmartListEditorModel
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let mode: SmartListEditorModel.Mode
   let onDone: () -> Void
 
@@ -214,7 +215,7 @@ private struct SmartListEditorForm: View {
   ) -> some View {
     let isOpen = openLength == field
     Button {
-      withAnimation { openLength = isOpen ? nil : field }
+      withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { openLength = isOpen ? nil : field }
     } label: {
       LabeledContent {
         Text(

@@ -1,21 +1,30 @@
 import SwiftUI
 
-/// The three media kinds `HomeCardView` badges a cover with.
-/// Mirrors `Persistence.ItemMediaCategory` but is decoupled from it: this target imports no
-/// `Persistence` (ARCHITECTURE.md layering), so the App target maps its category to this kind at
-/// the call site, as `DownloadControlKind` does for `Persistence.ItemDownloadStatus`.
+/// The media kinds `HomeCardView` badges a cover with.
+/// Mirrors `Persistence.ItemMediaCategory`, plus an audiobook that also carries a readable EPUB,
+/// but is decoupled from it: this target imports no `Persistence` (ARCHITECTURE.md layering), so
+/// the App target maps its category to this kind at the call site, as `DownloadControlKind` does
+/// for `Persistence.ItemDownloadStatus`.
 public enum MediaKindBadge: Sendable, Equatable, CaseIterable {
   case audiobook
   case podcast
   case ebook
+  case audiobookAndEbook
 
-  /// The symbol that pictures this kind. Lives on the kind, not `MediaKindBadgeView`, because
-  /// other surfaces (a filtered empty state, say) must use the same one.
-  public var symbolName: String {
+  /// The symbol that pictures this kind on a surface with room for one glyph. Lives on the kind,
+  /// not `MediaKindBadgeView`, because other surfaces (a filtered empty state, say) must use the
+  /// same one. A dual-format item is pictured by its primary medium, its audio.
+  public var symbolName: String { symbolNames[0] }
+
+  /// Every glyph the badge draws, in order. SF Symbols has no combined headphones-and-book
+  /// symbol, so the dual-format badge draws the two single-medium glyphs side by side.
+  public var symbolNames: [String] {
     switch self {
-    case .audiobook: return "headphones"
-    case .podcast: return "antenna.radiowaves.left.and.right"
-    case .ebook: return "book"
+    case .audiobook: return ["headphones"]
+    case .podcast: return ["antenna.radiowaves.left.and.right"]
+    case .ebook: return ["book"]
+    case .audiobookAndEbook:
+      return MediaKindBadge.audiobook.symbolNames + MediaKindBadge.ebook.symbolNames
     }
   }
 }
@@ -34,33 +43,44 @@ public struct MediaKindBadgeView: View {
 
   public var systemImage: String { kind.symbolName }
 
+  public var systemImages: [String] { kind.symbolNames }
+
   public var accessibilityLabel: String { label }
 
   public var body: some View {
-    CoverBadgeSymbolView(systemImage: systemImage, label: accessibilityLabel)
+    CoverBadgeSymbolView(systemImages: systemImages, label: accessibilityLabel)
   }
 }
 
 /// The disc a cover's corner marks are drawn in: a caption-scaled symbol on a translucent disc.
 /// Shared so a media-kind badge and a source mark on the same grid read as one family. A `nil`
 /// label leaves no accessibility element, for callers that already combine their children into
-/// one utterance.
+/// one utterance. Several symbols share one pill, the disc stretched to fit them.
 public struct CoverBadgeSymbolView: View {
-  public let systemImage: String
+  public let systemImages: [String]
   public let label: String?
 
+  public var systemImage: String { systemImages[0] }
+
   public init(systemImage: String, label: String? = nil) {
-    self.systemImage = systemImage
+    self.init(systemImages: [systemImage], label: label)
+  }
+
+  public init(systemImages: [String], label: String? = nil) {
+    precondition(systemImages.isEmpty == false, "A cover badge draws at least one symbol")
+    self.systemImages = systemImages
     self.label = label
   }
 
   public var body: some View {
-    Image(systemName: systemImage)
-      .font(WhirrTypeToken.caption.font)
-      .modifier(CoverMarkDisc())
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(label ?? "")
-      .accessibilityHidden(label == nil)
+    HStack(spacing: WhirrSpacing.xxSmall) {
+      ForEach(systemImages, id: \.self) { Image(systemName: $0) }
+    }
+    .font(WhirrTypeToken.caption.font)
+    .modifier(CoverMarkDisc(isPill: systemImages.count > 1))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label ?? "")
+    .accessibilityHidden(label == nil)
   }
 }
 
@@ -157,12 +177,25 @@ public struct CoverMarkView: View {
 /// The disc a cover mark sits on: the shared badge fill. On a drained dark wash
 /// (`CoverWash.drainsDark`) the disc takes the cover's colour and the glyph the card's, so the
 /// marks carry the colour the card gave up, as they do on the light card.
+///
+/// A single glyph keeps the circle; `isPill` stretches it to a capsule for a row of glyphs.
 private struct CoverMarkDisc: ViewModifier {
+  var isPill = false
+
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
   @Environment(\.drainedCoverWash) private var drainedCoverWash
 
   func body(content: Content) -> some View {
+    if isPill {
+      disc(content, in: Capsule())
+    } else {
+      disc(content, in: Circle())
+    }
+  }
+
+  @ViewBuilder
+  private func disc(_ content: Content, in shape: some Shape) -> some View {
     if let drainedCoverWash,
       let mark = WashInk.drainedMark(
         colorScheme: colorScheme, wash: drainedCoverWash,
@@ -173,11 +206,11 @@ private struct CoverMarkDisc: ViewModifier {
         .foregroundStyle(drainedCoverWash.dark.color)
         .tint(drainedCoverWash.dark.color)
         .padding(WhirrSpacing.xxSmall)
-        .background(Circle().fill(mark.color))
+        .background(shape.fill(mark.color))
     } else {
       content
         .padding(WhirrSpacing.xxSmall)
-        .badgeBackground(in: Circle())
+        .badgeBackground(in: shape)
     }
   }
 }

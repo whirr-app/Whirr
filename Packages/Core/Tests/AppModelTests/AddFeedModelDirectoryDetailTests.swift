@@ -29,7 +29,8 @@ struct AddFeedModelDirectoryDetailTests {
       PodcastDirectoryResult(
         feedURL: feedURL, title: "Found", author: "Host",
         artworkURL: URL(string: "https://images.example.test/100.jpg"),
-        largeArtworkURL: URL(string: "https://images.example.test/600.jpg"), episodeCount: 40),
+        largeArtworkURL: URL(string: "https://images.example.test/600.jpg"), episodeCount: 40,
+        genre: "History"),
       PodcastDirectoryResult(
         feedURL: otherURL, title: "Also found", author: nil, artworkURL: nil, episodeCount: nil),
     ]
@@ -58,7 +59,7 @@ struct AddFeedModelDirectoryDetailTests {
     #expect(detail?.artworkURL == URL(string: "https://images.example.test/100.jpg"))
     #expect(detail?.largeArtworkURL == URL(string: "https://images.example.test/600.jpg"))
     #expect(detail?.heroArtworkURL == results().first?.heroArtworkURL)
-    #expect(detail?.episodeCountText == "40 episodes")
+    #expect(detail?.metadataText == "History · 40 episodes")
     #expect(detail?.content == .loading)
 
     await previews.complete(url: feedURL, with: preview)
@@ -71,7 +72,7 @@ struct AddFeedModelDirectoryDetailTests {
     await model.openDirectoryDetail(feedURL: feedURL)
 
     let detail = model.directoryDetail(for: feedURL)
-    #expect(detail?.episodeCountText == "42 episodes")
+    #expect(detail?.metadataText == "History · 42 episodes")
     guard case .loaded(let description, let episodes) = detail?.content else {
       Issue.record("expected loaded content, got \(String(describing: detail?.content))")
       return
@@ -128,6 +129,12 @@ struct AddFeedModelDirectoryDetailTests {
 
     #expect(model.directoryDetailPhase == .idle)
     #expect(previews.cancelledURLs == [feedURL])
+  }
+
+  @Test func resultRowsCarryTheGenreBesideTheCount() async {
+    let model = await searchedModel(previews: FakeFeedPreviewProviding(result: .success(preview)))
+
+    #expect(model.directoryResults.map(\.metadataText) == ["History · 40 episodes", nil])
   }
 
   @Test func openingAnotherResultIgnoresTheEarlierLoad() async {
@@ -214,6 +221,10 @@ private actor DetailStubDirectory: PodcastDirectorySearching {
   let results: [PodcastDirectoryResult]
   init(results: [PodcastDirectoryResult]) { self.results = results }
   func search(term _: String) async throws -> [PodcastDirectoryResult] { results }
+
+  func lookUpShow(id _: String, storefront _: String?) async throws -> PodcastDirectoryResult {
+    throw PodcastDirectorySearchError.showNotFound
+  }
 }
 
 private actor DetailStubFollowing: NativeFeedFollowing {

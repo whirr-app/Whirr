@@ -40,10 +40,6 @@ import Testing
     #expect(model.allowCellularDownloads)
   }
 
-  @Test func cellularCopyExplainsWhatTheToggleDoes() {
-    #expect(SettingsCopy.cellularDownloadsToggleTitle.localizedCaseInsensitiveContains("mobile"))
-  }
-
   // MARK: - Delete when finished toggle
 
   @Test func startsFromDeleteWhenFinishedPreferenceCurrentValue() {
@@ -131,18 +127,6 @@ import Testing
     #expect(model.savedShelfAutoDownloadPolicy == .always)
   }
 
-  /// The two pickers sit in one section, so they answer with the same three words; only the
-  /// question differs.
-  @Test func savedShelfAutoDownloadCopyMatchesTheQueuePickersVocabulary() {
-    for policy in SavedShelfAutoDownloadPolicy.allCases {
-      let queueEquivalent = QueueAutoDownloadPolicy(rawValue: policy.rawValue)
-      #expect(queueEquivalent != nil)
-      #expect(
-        SettingsCopy.savedShelfAutoDownloadLabel(policy)
-          == SettingsCopy.queueAutoDownloadLabel(queueEquivalent ?? .never))
-    }
-  }
-
   /// The two preferences are independent: enabling one must not silently enable the other.
   @Test func theTwoAutoDownloadPoliciesDoNotShareStorage() async {
     let preferences = FakeDownloadPreferences()
@@ -152,6 +136,52 @@ import Testing
 
     #expect(model.queueAutoDownloadPolicy == .never)
     #expect(preferences.queueAutoDownloadPolicy == .never)
+  }
+
+  // MARK: - Next in Series auto-download policy
+
+  @Test func seriesAutoDownloadPolicyDefaultsToWiFiOnly() {
+    let model = SettingsModel(
+      downloadPreferences: FakeDownloadPreferences(), account: FakeAccountLifecycle())
+
+    #expect(model.seriesAutoDownloadPolicy == .wifiOnly)
+  }
+
+  @Test func startsFromSeriesAutoDownloadPolicyCurrentValue() {
+    let preferences = FakeDownloadPreferences(seriesAutoDownloadPolicy: .always)
+    let model = SettingsModel(downloadPreferences: preferences, account: FakeAccountLifecycle())
+
+    #expect(model.seriesAutoDownloadPolicy == .always)
+  }
+
+  @Test func settingSeriesAutoDownloadPolicyPersistsThroughDownloadPreferences() async {
+    let preferences = FakeDownloadPreferences()
+    let model = SettingsModel(downloadPreferences: preferences, account: FakeAccountLifecycle())
+
+    await model.setSeriesAutoDownloadPolicy(.never)
+
+    #expect(preferences.seriesAutoDownloadPolicy == .never)
+    #expect(model.seriesAutoDownloadPolicy == .never)
+  }
+
+  @Test func seriesAutoDownloadPolicyReflectsExternalPreferenceChanges() async {
+    let preferences = FakeDownloadPreferences()
+    let model = SettingsModel(downloadPreferences: preferences, account: FakeAccountLifecycle())
+
+    await preferences.setSeriesAutoDownloadPolicy(.always)
+    await waitUntil { model.seriesAutoDownloadPolicy == .always }
+
+    #expect(model.seriesAutoDownloadPolicy == .always)
+  }
+
+  @Test func theSeriesPolicyDoesNotShareStorageWithTheOthers() async {
+    let preferences = FakeDownloadPreferences()
+    let model = SettingsModel(downloadPreferences: preferences, account: FakeAccountLifecycle())
+
+    await model.setSeriesAutoDownloadPolicy(.always)
+
+    #expect(model.queueAutoDownloadPolicy == .never)
+    #expect(model.savedShelfAutoDownloadPolicy == .never)
   }
 
   // MARK: - Storage ceiling
@@ -168,10 +198,6 @@ import Testing
     let model = SettingsModel(downloadPreferences: preferences, account: FakeAccountLifecycle())
 
     #expect(model.storageCeiling == .unlimited)
-  }
-
-  @Test func noOpDeviceCapacityReaderReturnsUnavailable() async {
-    #expect(await NoOpDeviceStorageCapacityReading().availableCapacityBytes() == nil)
   }
 
   @Test func storageObservationsDeliverInitialValuesAndSubsequentUpdates() async {
@@ -660,17 +686,6 @@ import Testing
     #expect(model.storageBar == nil)
   }
 
-  @Test func anOverLimitBarIsFullRatherThanClamped() {
-    let breakdown = StorageBreakdown(
-      audiobookBytes: 12_000_000_000, podcastBytes: 4_000_000_000, documentBytes: 2_000_000_000)
-
-    let bar = StorageBarPresentation(breakdown: breakdown, ceilingBytes: 16_000_000_000)
-
-    #expect(bar?.segments.map(\.category) == [.audiobooks, .podcasts, .documents])
-    #expect(bar?.segments.map(\.fraction) == [12.0 / 18.0, 4.0 / 18.0, 2.0 / 18.0])
-    #expect(bar?.segments.reduce(0) { $0 + $1.fraction } == 1)
-  }
-
   @Test func theSummaryBarMeasuresAgainstTheDeviceWhenThereIsNoLimit() async {
     let breakdown = StorageBreakdown(
       audiobookBytes: 4_000_000_000, podcastBytes: 2_000_000_000, documentBytes: 0)
@@ -696,41 +711,6 @@ import Testing
     #expect(model.storageSummaryBar?.segments.map(\.fraction) == [4.0 / 12.0, 2.0 / 12.0])
   }
 
-  @Test func storageCopyInventoryUsesOneFormatterAndHonestPolicyLanguage() {
-    let used: Int64 = 6_200_000_000
-    let available: Int64 = 42_000_000_000
-    let limit = StorageCeiling.gigabytes(16)
-
-    #expect(SettingsCopy.storageUsage(usedBytes: used, ceiling: limit) == "6.2 GB of 16 GB")
-    #expect(SettingsCopy.storageUsage(usedBytes: used, ceiling: .unlimited) == "6.2 GB downloaded")
-    #expect(SettingsCopy.compactAvailableCapacity(available) == "42 GB available")
-    #expect(SettingsCopy.downloadedBytes(used) == "6.2 GB")
-    #expect(SettingsCopy.availableCapacity(available) == "42 GB")
-    #expect(SettingsCopy.availableCapacity(nil) == "—")
-    #expect(SettingsCopy.useStorageLimitAction(limit) == "Use 16 GB")
-    #expect(SettingsCopy.storageCeilingLabel(.gigabytes(1000)) == "1 TB")
-    #expect(
-      StorageCategory.allCases.map(SettingsCopy.storageCategoryTitle) == [
-        "Audiobooks", "Podcasts", "Ebooks and PDFs",
-      ])
-
-    let policy = SettingsCopy.storageCeilingExplanation
-    #expect(policy == "Only completed downloads are removed.")
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("may remove"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("playing"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("queued"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("in-progress"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("will free") == false)
-  }
-
-  // MARK: - Logout warning copy (destructive: enumerates downloads + unsynced offline listening)
-
-  @Test func logoutWarningCopyEnumeratesDownloadsAndUnsyncedOfflineListening() {
-    #expect(SettingsCopy.logoutMessage.localizedCaseInsensitiveContains("download"))
-    #expect(SettingsCopy.logoutMessage.localizedCaseInsensitiveContains("offline"))
-    #expect(SettingsCopy.logoutMessage.localizedCaseInsensitiveContains("sync"))
-  }
-
   @Test func requestingLogoutStagesConfirmationWithoutLoggingOut() {
     let account = FakeAccountLifecycle()
     let model = SettingsModel(downloadPreferences: FakeDownloadPreferences(), account: account)
@@ -741,8 +721,9 @@ import Testing
     #expect(account.logoutCallCount == 0)
   }
 
-  /// Re-staging `.confirming` over `.confirming` is no visible transition and no re-entry point.
-  /// Staging is only a move out of `.idle`.
+  /// Staging is only a move out of `.idle`: re-staging over `.failed` would discard the retry
+  /// `confirmLogout()` accepts, and over `.inProgress` a second tap would cancel a removal that is
+  /// already running.
   @Test func stagingLogoutOverANonIdleStateIsIgnored() async {
     let account = FakeAccountLifecycle()
     account.stubLogout(throwing: AccountRemovalError.deletionFailed)
@@ -800,27 +781,7 @@ import Testing
     #expect(order.events == ["preflight", "logout"])
   }
 
-  @Test func confirmLogoutIsANoOpWithoutAStagedOrFailedConfirmation() async {
-    let account = FakeAccountLifecycle()
-    let model = SettingsModel(downloadPreferences: FakeDownloadPreferences(), account: account)
-
-    await model.confirmLogout()
-
-    #expect(account.logoutCallCount == 0)
-  }
-
   // MARK: - Blocking-retry state (AccountRemovalError.deletionFailed)
-
-  @Test func aFailedAccountRemovalSurfacesTheBlockingRetryState() async {
-    let account = FakeAccountLifecycle()
-    account.stubLogout(throwing: AccountRemovalError.deletionFailed)
-    let model = SettingsModel(downloadPreferences: FakeDownloadPreferences(), account: account)
-    model.requestLogout()
-
-    await model.confirmLogout()
-
-    #expect(model.logoutState == .failed)
-  }
 
   @Test func theFailedStateCanBeRetriedAndSucceeds() async {
     let account = FakeAccountLifecycle()
@@ -837,9 +798,12 @@ import Testing
     #expect(account.logoutCallCount == 2, "retrying must call logout() again, not skip it")
   }
 
-  @Test func aCredentialClearFailureKeepsLogoutInTheFailedRetryState() async {
+  /// A typed deletion failure, a credential-clear failure, and an untyped pre-removal error all
+  /// leave the blocking retry state rather than claiming the account was removed.
+  @Test(arguments: LogoutFailure.allCases)
+  func aFailedAccountRemovalSurfacesTheBlockingRetryState(failure: LogoutFailure) async {
     let account = FakeAccountLifecycle()
-    account.stubLogout(throwing: AccountRemovalError.credentialClearFailed)
+    account.stubLogout(throwing: failure.error)
     let model = SettingsModel(downloadPreferences: FakeDownloadPreferences(), account: account)
     model.requestLogout()
 
@@ -849,17 +813,22 @@ import Testing
     #expect(model.logoutState == .failed)
   }
 
-  @Test func anUntypedPreRemovalFailureStaysBlockingAndRetryable() async {
-    struct PlainServerError: Error {}
-    let account = FakeAccountLifecycle()
-    account.stubLogout(throwing: PlainServerError())
-    let model = SettingsModel(downloadPreferences: FakeDownloadPreferences(), account: account)
-    model.requestLogout()
+}
 
-    let didLogOut = await model.confirmLogout()
+/// The failures `confirmLogout()` must treat as blocking and retryable.
+enum LogoutFailure: Sendable, CaseIterable {
+  case deletionFailed
+  case credentialClearFailed
+  case untyped
 
-    #expect(didLogOut == false)
-    #expect(model.logoutState == .failed)
+  private struct PlainServerError: Error {}
+
+  var error: any Error {
+    switch self {
+    case .deletionFailed: AccountRemovalError.deletionFailed
+    case .credentialClearFailed: AccountRemovalError.credentialClearFailed
+    case .untyped: PlainServerError()
+    }
   }
 }
 

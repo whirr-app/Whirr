@@ -31,6 +31,17 @@ enum RSSDownloadsViewPresentation {
   static func episodeDeleteTitle(title: String) -> String {
     DownloadsViewPresentation.episodeDeleteTitle(title: title)
   }
+
+  /// The episode row's title without its leading episode number, which moves to `episodeDetail`.
+  static func episodeTitle(_ rawTitle: String) -> String {
+    NumberedEpisodeTitle(rawTitle).title
+  }
+
+  /// The episode row's second line: its transfer status, ended by "Ep 247" when the title carried
+  /// a number (a device feed's episode has no date line).
+  static func episodeDetail(rawTitle: String, status: String) -> String {
+    PodcastCopy.trailingNumbered(status, episodeNumber: NumberedEpisodeTitle(rawTitle).number)
+  }
 }
 
 /// The device-owned side of Downloads. Feeds are rows of the same `List` as the server-owned
@@ -125,10 +136,10 @@ struct RSSDownloadsView: View {
   @ViewBuilder private func episodeRow(feed: RSSDownloadedFeed, episode: RSSDownloadedEpisode) -> some View {
     let label = HStack {
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        Text(episode.title)
+        Text(RSSDownloadsViewPresentation.episodeTitle(episode.title))
           .font(WhirrTypeToken.subheadline.font.weight(.semibold))
           .lineLimit(2)
-        Text(statusText(for: episode))
+        Text(detailText(for: episode))
           .font(WhirrTypeToken.caption2.font)
           .foregroundStyle(WashInk.secondary)
           .lineLimit(1)
@@ -160,6 +171,11 @@ struct RSSDownloadsView: View {
             await model.purgeEpisodeDownload(feedId: feed.id, episodeID: episode.id)
           })
       }
+  }
+
+  private func detailText(for episode: RSSDownloadedEpisode) -> String {
+    RSSDownloadsViewPresentation.episodeDetail(
+      rawTitle: episode.title, status: statusText(for: episode))
   }
 
   private func statusText(for episode: RSSDownloadedEpisode) -> String {

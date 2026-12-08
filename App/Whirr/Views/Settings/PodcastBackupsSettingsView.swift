@@ -22,10 +22,14 @@ struct PodcastBackupsSettingsView: View {
     case backupFile, folder
   }
 
-  init(syncOn: Bool, podcastRefreshing: any PodcastRefreshing) {
+  init(
+    syncOn: Bool, podcastRefreshing: any PodcastRefreshing, listeningStatsModel: ListeningStatsModel? = nil
+  ) {
     self.syncOn = syncOn
     _backup = State(initialValue: PodcastBackupComposition.makeBackupModel())
-    _restore = State(initialValue: PodcastBackupComposition.makeRestoreModel(podcastRefreshing: podcastRefreshing))
+    _restore = State(
+      initialValue: PodcastBackupComposition.makeRestoreModel(
+        podcastRefreshing: podcastRefreshing, listeningStatsModel: listeningStatsModel))
   }
 
   var body: some View {
@@ -189,10 +193,17 @@ struct PodcastBackupsSettingsView: View {
 
   // MARK: - Alert
 
+  /// Smart lists and listening history count as changes, so a file that differs only in them can
+  /// still be merged.
+  private func previewHasChanges(_ outcome: NativePodcastRestoreOutcome) -> Bool {
+    PodcastBackupPresentation.hasChanges(outcome) || restore.smartListsPending > 0
+      || restore.listeningDaysPending > 0
+  }
+
   private var alertTitle: String {
     switch restore.phase {
     case .preview(_, let outcome):
-      (PodcastBackupPresentation.hasChanges(outcome) || restore.smartListsPending > 0)
+      previewHasChanges(outcome)
         ? PodcastBackupPresentation.previewTitle : PodcastBackupPresentation.nothingToRestoreTitle
     case .finished: PodcastBackupPresentation.finishedTitle
     case .failed: PodcastBackupPresentation.failedTitle
@@ -203,14 +214,16 @@ struct PodcastBackupsSettingsView: View {
   private var alertMessage: String {
     switch restore.phase {
     case .preview(let document, let outcome):
-      (PodcastBackupPresentation.hasChanges(outcome) || restore.smartListsPending > 0)
+      previewHasChanges(outcome)
         ? "\(Self.backupDate(document.exportedAt)) "
           + PodcastBackupPresentation.previewMessage(
-            outcome, syncOn: syncOn, smartLists: restore.smartListsPending)
+            outcome, syncOn: syncOn, smartLists: restore.smartListsPending,
+            listeningDays: restore.listeningDaysPending)
         : PodcastBackupPresentation.nothingToRestoreMessage
     case .finished(let outcome):
       PodcastBackupPresentation.finishedMessage(
-        outcome, smartLists: restore.smartListOutcome, smartListsFailed: restore.smartListsFailed)
+        outcome, smartLists: restore.smartListOutcome, smartListsFailed: restore.smartListsFailed,
+        listening: restore.listeningOutcome, listeningFailed: restore.listeningFailed)
     case .failed(let failure): PodcastBackupPresentation.failureMessage(failure)
     case .idle, .reading, .restoring: ""
     }
@@ -218,7 +231,7 @@ struct PodcastBackupsSettingsView: View {
 
   @ViewBuilder private var alertActions: some View {
     if case .preview(_, let outcome) = restore.phase,
-      PodcastBackupPresentation.hasChanges(outcome) || restore.smartListsPending > 0
+      previewHasChanges(outcome)
     {
       Button(PodcastDataSettingsCopy.consentCancel, role: .cancel) { restore.reset() }
       Button(PodcastBackupPresentation.previewConfirm) {

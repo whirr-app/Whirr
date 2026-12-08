@@ -20,6 +20,8 @@ public enum AddFeedError: Error, Sendable, Equatable {
   case invalidAddress
   case unreachable
   case notAFeed
+  /// A pasted show link resolved to a show the directory lists without a public feed.
+  case noPublicFeed
   case alreadyFollowing
   case couldNotFollow
 }
@@ -40,13 +42,15 @@ public struct DirectoryPodcastDisplay: Sendable, Equatable, Identifiable {
   public let title: String
   public let author: String?
   public let artworkURL: URL?
-  public let episodeCount: Int?
+  /// Genre and episode count, whichever the directory supplied.
+  public let metadataText: String?
 
   init(_ result: PodcastDirectoryResult) {
     feedURL = result.feedURL
     title = result.title
     author = result.author
     artworkURL = result.artworkURL
-    episodeCount = result.episodeCount
+    metadataText = AddFeedSheetPresentation.directoryMetadataText(
+      genre: result.genre, episodeCount: result.episodeCount)
   }
 }

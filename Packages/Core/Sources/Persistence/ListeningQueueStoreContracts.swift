@@ -122,6 +122,9 @@ public protocol ListeningQueueStoring: Sendable {
   /// still explicit user intent, so completion skips it rather than consuming a row the user
   /// never withdrew. Sync may revive the item later.
   func peekNextLive() async -> ListeningQueueItem?
+  /// The first `limit` non-tombstoned rows in order, left in place, so an advance can pass over a
+  /// title that can't play right now without consuming its row.
+  func peekLiveRows(limit: Int) async -> [ListeningQueueItem]
   /// Idempotent removal, from wherever they sit, of the title's whole-book or episode row and,
   /// when `rowID` names one, the started chapter row. The book's other chapter rows stay. Every
   /// successful playback start, manual or automatic, routes through this call.
@@ -136,6 +139,11 @@ public protocol ListeningQueueStoring: Sendable {
 }
 
 extension ListeningQueueStoring {
+  /// A reader that can only peek offers its one row.
+  public func peekLiveRows(limit: Int) async -> [ListeningQueueItem] {
+    await peekNextLive().map { [$0] } ?? []
+  }
+
   @discardableResult
   public func append(identity: ListeningIdentity) async throws -> ListeningQueueAppendOutcome {
     try await append(identity: identity, chapter: nil)

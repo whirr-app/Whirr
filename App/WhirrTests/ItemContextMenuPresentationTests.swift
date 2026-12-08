@@ -101,15 +101,8 @@ struct ItemContextMenuPresentationTests {
   /// family.
   @Test("podcast rows use a podcast-specific context menu")
   func podcastRowsUsePodcastSpecificMenu() {
-    #expect(ItemContextMenuAvailability.offersMenu(for: .podcast))
     #expect(ItemMediaCapability.derive(category: .podcast, hasReadableEbook: false) == .podcast)
     #expect(ItemMediaCapability.derive(category: .podcast, hasReadableEbook: true) == .podcast)
-  }
-
-  @Test("audiobook and ebook rows keep the item-level context menu")
-  func nonPodcastRowsKeepTheMenu() {
-    #expect(ItemContextMenuAvailability.offersMenu(for: .audiobook))
-    #expect(ItemContextMenuAvailability.offersMenu(for: .ebook))
   }
 
   /// The two capability flags `BookMenuPresentation` reads, for every book-family shape it can be
@@ -165,20 +158,21 @@ struct ItemContextMenuPresentationTests {
 
   /// Titles come from `ItemDownloadCopy`, which the detail screen's bubble menu also reads, so the
   /// two surfaces name each choice the same way. Glyphs are the media badges' own, and `.both`
-  /// keeps the plain download glyph.
+  /// takes the stacked download glyph, which must exist on the deployment target.
   @Test("download format entries reuse the shared copy and the media badge glyphs")
   func downloadFormatEntriesReuseSharedCopyAndGlyphs() {
     let audio = ItemContextMenuPresentation.downloadFormatEntry(.audio)
-    #expect(audio.title == "Download Audiobook")
+    #expect(audio.title == "Audiobook")
     #expect(audio.systemImage == MediaKindBadge.audiobook.symbolName)
 
     let ebook = ItemContextMenuPresentation.downloadFormatEntry(.ebook)
-    #expect(ebook.title == "Download eBook")
+    #expect(ebook.title == "eBook")
     #expect(ebook.systemImage == MediaKindBadge.ebook.symbolName)
 
     let both = ItemContextMenuPresentation.downloadFormatEntry(.both)
-    #expect(both.title == "Download Both")
-    #expect(both.systemImage == ItemContextMenuPresentation.downloadEntry.systemImage)
+    #expect(both.title == "Both")
+    #expect(both.systemImage == "square.and.arrow.down.on.square")
+    #expect(UIImage(systemName: both.systemImage) != nil)
   }
 
   @Test("saved entries carry state in both their copy and glyph")

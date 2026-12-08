@@ -174,14 +174,26 @@ struct MarqueeTextTests {
     }
   }
 
+  /// The line travels until the copy that follows it sits exactly where the line began, so the
+  /// restart at the start is invisible.
   @Test
-  func scrollDistanceIsTheOverflowBeyondAvailableWidth() {
-    #expect(MarqueeTextGeometry.scrollDistance(contentWidth: 140, availableWidth: 100) == 40)
+  func loopDistanceIsTheTitlePlusTheGapBeforeItsCopy() {
+    #expect(
+      MarqueeTextGeometry.loopDistance(contentWidth: 140, availableWidth: 100)
+        == 140 + MarqueeTextGeometry.loopGap
+    )
   }
 
   @Test
-  func scrollDistanceIsZeroWhenTextFits() {
-    #expect(MarqueeTextGeometry.scrollDistance(contentWidth: 90, availableWidth: 100) == 0)
+  func loopDistanceIsZeroWhenTextFitsOrOverflowIsWithinEpsilon() {
+    #expect(MarqueeTextGeometry.loopDistance(contentWidth: 90, availableWidth: 100) == 0)
+    #expect(MarqueeTextGeometry.loopDistance(contentWidth: 100.5, availableWidth: 100) == 0)
+  }
+
+  @Test(arguments: [CGFloat.zero, -1, .nan, .infinity])
+  func loopDistanceIsZeroForUnresolvedWidths(width: CGFloat) {
+    #expect(MarqueeTextGeometry.loopDistance(contentWidth: 140, availableWidth: width) == 0)
+    #expect(MarqueeTextGeometry.loopDistance(contentWidth: width, availableWidth: 100) == 0)
   }
 
   @Test
@@ -201,49 +213,30 @@ struct MarqueeTextTests {
     )
   }
 
-  @Test
-  func cycleDurationCoversBothTravelsAndBothDwells() {
-    let distance: CGFloat = 60
-    let pointsPerSecond: CGFloat = 30
-    let expected = MarqueeTextGeometry.cycleSchedule(
-      distance: distance, pointsPerSecond: pointsPerSecond
-    ).reduce(0) { $0 + $1.duration }
+  /// Measured from screen recordings of the system Music mini player: a 325pt loop took 9.25s and
+  /// a 239pt loop 6.78s, the same average pace for both.
+  @Test(arguments: [(CGFloat(325), 9.25), (CGFloat(239), 6.78)])
+  func defaultPaceMatchesTheSystemPlayer(distance: CGFloat, measuredSeconds: Double) {
+    let duration = MarqueeTextGeometry.travelDuration(
+      distance: distance, pointsPerSecond: MarqueeTextGeometry.defaultPointsPerSecond)
 
-    #expect(
-      MarqueeTextGeometry.cycleDuration(distance: distance, pointsPerSecond: pointsPerSecond)
-        == expected
-    )
+    #expect(abs(duration - measuredSeconds) < 0.1)
   }
 
-  /// The cycle is a round trip, not a reveal-and-reset: the line dwells, travels out, dwells, and
-  /// travels back at the same speed, so the view can loop it without ever snapping the text home.
-  @Test
-  func cycleScheduleDwellsTravelsOutDwellsAndTravelsBack() {
-    let distance: CGFloat = 60
-    let pointsPerSecond: CGFloat = 30
-    let travel = MarqueeTextGeometry.travelDuration(
-      distance: distance, pointsPerSecond: pointsPerSecond)
-
-    #expect(
-      MarqueeTextGeometry.cycleSchedule(distance: distance, pointsPerSecond: pointsPerSecond)
-        == [
-          MarqueePassStep(
-            phase: .atStart, offset: 0, duration: MarqueeTextGeometry.dwellSeconds, animated: false),
-          MarqueePassStep(phase: .travelling, offset: -distance, duration: travel, animated: true),
-          MarqueePassStep(
-            phase: .atEnd, offset: -distance, duration: MarqueeTextGeometry.dwellSeconds, animated: false),
-          MarqueePassStep(phase: .travelling, offset: 0, duration: travel, animated: true),
-        ]
-    )
+  /// Progress of the system player's line at each tenth of a pass, averaged over three recorded
+  /// passes of two titles. The line sets off at speed and spends most of the pass slowing down.
+  @Test(arguments: [
+    (0.1, 0.126), (0.2, 0.267), (0.3, 0.415), (0.4, 0.555), (0.5, 0.685),
+    (0.6, 0.794), (0.7, 0.882), (0.8, 0.944), (0.9, 0.983),
+  ])
+  func travelCurveFollowsTheMeasuredSystemPass(time: Double, measuredProgress: Double) {
+    #expect(abs(MarqueeTextGeometry.travelCurve.value(at: time) - measuredProgress) < 0.015)
   }
 
   @Test
-  func cycleScheduleEndsWhereItBeginsSoItCanRepeatWithoutASnap() {
-    let schedule = MarqueeTextGeometry.cycleSchedule(distance: 60, pointsPerSecond: 30)
-
-    #expect(schedule.first?.offset == schedule.last?.offset)
-    #expect(schedule.last?.animated == true)
-    #expect(schedule.allSatisfy { $0.duration > 0 })
+  func travelCurveSetsOffWithoutEasingInAndComesToRest() {
+    #expect(MarqueeTextGeometry.travelCurve.velocity(at: 0) >= 1)
+    #expect(MarqueeTextGeometry.travelCurve.velocity(at: 1) < 0.01)
   }
 
   @Test
@@ -258,16 +251,5 @@ struct MarqueeTextTests {
       MarqueeTextGeometry.edgeFades(phase: .travelling, distance: 40, availableWidth: 100)
         == (leading: expectedWidth, trailing: expectedWidth)
     )
-    #expect(
-      MarqueeTextGeometry.edgeFades(phase: .atEnd, distance: 40, availableWidth: 100)
-        == (leading: expectedWidth, trailing: 0)
-    )
-  }
-
-  @Test(arguments: [CGFloat.zero, .nan, .infinity, -.infinity])
-  func zeroOrNonFiniteDistanceDoesNotAnimate(distance: CGFloat) {
-    let schedule = MarqueeTextGeometry.cycleSchedule(distance: distance, pointsPerSecond: 30)
-
-    #expect(schedule.allSatisfy { $0.animated == false })
   }
 }

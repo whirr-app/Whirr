@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Persistence
 import SwiftUI
 
@@ -26,7 +27,9 @@ extension LibraryCollectionView {
       .onChange(of: visibleEntryIDs) { _, ids in
         selection.selected.formIntersection(ids)
         // A refresh that emptied the list leaves nothing to select.
-        if ids.isEmpty, editMode.isEditing { withAnimation { editMode = .inactive } }
+        if ids.isEmpty, editMode.isEditing {
+          withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive }
+        }
       }
       .alert(
         selection.pending?.action.title ?? "Selected Items",
@@ -183,6 +186,6 @@ extension LibraryCollectionView {
       },
       dismissError: actions.dismissActionError,
       batch: { await actions.performBatch(batchAction, on: $0, playback: playback).succeeded },
-      exitEditMode: { withAnimation { editMode = .inactive } })
+      exitEditMode: { withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive } })
   }
 }

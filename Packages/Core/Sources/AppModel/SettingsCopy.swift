@@ -49,6 +49,7 @@ public enum SettingsCopy {
   public static let automaticDownloadsSectionTitle = "Automatic Downloads"
   public static let queueAutoDownloadTitle = "Download Up Next"
   public static let savedShelfAutoDownloadTitle = "Download Saved for Later"
+  public static let seriesAutoDownloadTitle = "Download Next in Series"
   public static let queueAutoDownloadNever = "Never"
   public static let queueAutoDownloadWiFiOnly = "Wi-Fi Only"
   public static let queueAutoDownloadAlways = "Always"
@@ -98,6 +99,15 @@ public enum SettingsCopy {
   /// Shares Up Next's value vocabulary: adjacent pickers answering the same question with
   /// different wording would read as different questions.
   public static func savedShelfAutoDownloadLabel(_ policy: SavedShelfAutoDownloadPolicy) -> String {
+    switch policy {
+    case .never: queueAutoDownloadNever
+    case .wifiOnly: queueAutoDownloadWiFiOnly
+    case .always: queueAutoDownloadAlways
+    }
+  }
+
+  /// Shares Up Next's value vocabulary, for the same reason as the Saved for Later picker.
+  public static func seriesAutoDownloadLabel(_ policy: SeriesAutoDownloadPolicy) -> String {
     switch policy {
     case .never: queueAutoDownloadNever
     case .wifiOnly: queueAutoDownloadWiFiOnly
@@ -159,6 +169,8 @@ public enum SettingsCopy {
     "Turning off a library keeps its downloads, listening progress and Up Next."
   public static let librarySelectionLoading = "Loading libraries…"
   public static let librarySelectionEmpty = "No accessible libraries are available."
+  public static let librarySelectionFailed = "Whirr couldn't read your libraries on this device."
+  public static let librarySelectionRetry = "Try Again"
   public static let librarySelectionRefreshUnavailable =
     "Refresh unavailable, cached list shown."
   public static let librarySelectionLastLibraryMessage =

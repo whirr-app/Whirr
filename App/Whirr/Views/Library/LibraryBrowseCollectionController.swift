@@ -8,6 +8,7 @@ import UIKit
 struct LibraryBrowseHostedCellEnvironment: Equatable {
   var bookZoomTransitionContext: BookZoomTransitionContext?
   var bookZoomActiveSources: Set<BookZoomTransitionSource>
+  var offlineAvailability: OfflineAvailability?
 }
 
 /// The root of every hosted cell. `transaction(value:)` stops a reconfigure (a reused cell taking
@@ -24,6 +25,7 @@ private struct LibraryBrowseHostedCell<Content: View>: View {
       .tint(AppChrome.tint)
       .environment(\.bookZoomTransitionContext, environment.bookZoomTransitionContext)
       .environment(\.bookZoomActiveSources, environment.bookZoomActiveSources)
+      .environment(\.offlineAvailability, environment.offlineAvailability)
       .transaction(value: identity) { $0.disablesAnimations = true }
   }
 }

@@ -13,7 +13,9 @@ public enum ItemDownloadStatus: Sendable, Equatable {
   case pausedAuth
   case interrupted
   case deleting
-  case failed(category: DownloadErrorCategory)
+  /// `retryScheduled` is true when every failed file has an automatic retry scheduled, so the
+  /// copy can say the download will retry by itself. It carries no time.
+  case failed(category: DownloadErrorCategory, retryScheduled: Bool = false)
   case completed
 }
 

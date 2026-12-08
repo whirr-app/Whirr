@@ -1,6 +1,7 @@
 import AppModel
 import Foundation
 import Persistence
+import SyncEngine
 import Testing
 import WidgetProtocol
 
@@ -111,6 +112,28 @@ struct WidgetStatsAssemblyTests {
     #expect(summary.todaySeconds == 240)
   }
 
+  @Test("a snapshot with native listening merged in reads the same in the widget and the app")
+  func mergedSnapshotAgreesWithTheAppSummary() async throws {
+    let server = Self.snapshot(days: [("2026-03-08", 600), ("2026-03-09", 400), ("2026-03-10", 30)], total: 1_030)
+    let native = NativeListeningTotals(
+      days: [.init(dayKey: "2026-03-10", seconds: 45)],
+      shows: [.init(feedFingerprint: "fp", title: "Show", author: nil, seconds: 45)],
+      weekdaySeconds: [3: 45], totalSeconds: 45, lastCreditedAt: Self.now)
+    let provider = MergedListeningStatsProvider(
+      server: FixedServerStats(snapshot: server), ledger: FixedLedger(totals: native),
+      calendar: { [calendar = Self.calendar] in calendar }, now: { [now = Self.now] in now })
+    let merged = try #require(await provider.cachedListeningStats())
+
+    let stats = try #require(WidgetStatsAssembly.make(snapshot: merged, now: Self.now, calendar: Self.calendar))
+    let summary = ListeningStatsSummary.make(snapshot: merged, now: Self.now, calendar: Self.calendar)
+    let widget = WidgetStatsPresentation(stats: stats, now: Self.now, calendar: Self.calendar)
+
+    #expect(widget.todaySeconds == 75)
+    #expect(widget.todaySeconds == summary.todaySeconds)
+    #expect(widget.lastSevenDaysSeconds == summary.lastSevenDaysSeconds)
+    #expect(widget.streakDays == summary.streakDays)
+  }
+
   private static func make(days: [(String, Double)], total: Double = 5_000) -> WidgetStats? {
     WidgetStatsAssembly.make(snapshot: snapshot(days: days, total: total), now: now, calendar: calendar)
   }
@@ -121,4 +144,26 @@ struct WidgetStatsAssemblyTests {
       days: days.map { ListeningStatsSnapshot.Day(date: $0.0, seconds: $0.1) }, weekdaySeconds: [:],
       titles: [])
   }
+}
+
+private nonisolated struct FixedServerStats: ListeningStatsProviding {
+  let snapshot: ListeningStatsSnapshot?
+
+  func cachedListeningStats() async -> ListeningStatsSnapshot? { snapshot }
+
+  func refreshListeningStats(
+    trigger: ListeningStatsRefreshTrigger, beforeFetch: @escaping @concurrent @Sendable () async -> Void
+  ) async -> Bool { false }
+}
+
+private nonisolated struct FixedLedger: NativeListeningLedgerStoring {
+  let totals: NativeListeningTotals
+
+  func credit(episodeRowID: Int64, seconds: Double, at date: Date, calendar: Calendar)
+    async throws -> Bool
+  { false }
+
+  func totals(calendar: Calendar) async throws -> NativeListeningTotals { totals }
+  func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+  func clear() async throws {}
 }

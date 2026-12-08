@@ -15,6 +15,18 @@ nonisolated enum NoAccessibleLibraryViewPresentation {
     guard isNoAccessibleLibrary else { return [] }
     return canChooseLibraries ? actions : [.retry, .signOut]
   }
+
+  /// The button whose work is running, which shows the progress in place of its title so the
+  /// layout never shifts. Nil while idle.
+  static func progressAction(isRetrying: Bool, isSigningOut: Bool) -> Action? {
+    if isSigningOut { return .signOut }
+    return isRetrying ? .retry : nil
+  }
+
+  /// Retry is the one prominent action; the escape routes are bordered beneath it.
+  static func isProminent(_ action: Action) -> Bool {
+    action == .retry
+  }
 }
 
 /// The authenticated-but-empty account escape surface. It keeps the account signed in while a
@@ -42,21 +54,17 @@ struct NoAccessibleLibraryView: View {
         Text("This account does not have access to a library on the current server.")
       }
 
-      HStack(spacing: WhirrSpacing.small) {
+      VStack(spacing: WhirrSpacing.small) {
         ForEach(
           NoAccessibleLibraryViewPresentation.actions(
             isNoAccessibleLibrary: true, canChooseLibraries: canChooseLibraries),
           id: \.self
         ) { action in
-          button(for: action)
+          styled(button(for: action), prominent: NoAccessibleLibraryViewPresentation.isProminent(action))
             .disabled(isRetrying || isSigningOut)
         }
       }
-
-      if isRetrying || isSigningOut {
-        ProgressView()
-          .accessibilityLabel(isSigningOut ? "Signing out" : "Retrying library resolution")
-      }
+      .frame(maxWidth: 360)
     }
     .padding(WhirrSpacing.large)
     .alert("Sign Out and Change Server?", isPresented: $isConfirmingSignOut) {
@@ -80,23 +88,62 @@ struct NoAccessibleLibraryView: View {
   }
 
   @ViewBuilder
+  private func styled(_ button: some View, prominent: Bool) -> some View {
+    if prominent {
+      button.appPrimaryCapsule()
+    } else {
+      button
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+    }
+  }
+
+  @ViewBuilder
   private func button(for action: NoAccessibleLibraryViewPresentation.Action) -> some View {
     switch action {
     case .retry:
-      Button(Self.retryTitle) {
+      Button {
         Task {
           isRetrying = true
           await onRetry()
           isRetrying = false
         }
+      } label: {
+        label(Self.retryTitle, action: .retry, progressLabel: "Retrying library resolution")
       }
     case .chooseLibraries:
-      Button(Self.chooseLibrariesTitle, action: onChooseLibraries)
+      Button(action: onChooseLibraries) {
+        label(Self.chooseLibrariesTitle, action: .chooseLibraries, progressLabel: nil)
+      }
     case .signOut:
-      Button(Self.signOutTitle, role: .destructive) {
+      Button(role: .destructive) {
         isConfirmingSignOut = true
+      } label: {
+        label(Self.signOutTitle, action: .signOut, progressLabel: "Signing out")
       }
     }
+  }
+
+  /// The title stays laid out under the spinner, so the button keeps its size while it works.
+  private func label(
+    _ title: String, action: NoAccessibleLibraryViewPresentation.Action, progressLabel: String?
+  ) -> some View {
+    let isInProgress =
+      NoAccessibleLibraryViewPresentation.progressAction(
+        isRetrying: isRetrying, isSigningOut: isSigningOut) == action
+    return ZStack {
+      Text(title)
+        .multilineTextAlignment(.center)
+        .opacity(isInProgress ? 0 : 1)
+      if isInProgress {
+        // On the filled button the spinner takes the button's label colour, not the tint.
+        ProgressView()
+          .tint(NoAccessibleLibraryViewPresentation.isProminent(action) ? AppChrome.onTint : nil)
+      }
+    }
+    .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(isInProgress ? (progressLabel ?? title) : title)
   }
 
   private func attemptSignOut() async {

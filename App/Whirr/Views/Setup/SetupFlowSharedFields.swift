@@ -1,7 +1,9 @@
 import ABSApi
+import AppModel
 import DesignSystem
 import Foundation
 import SwiftUI
+import SyncEngine
 
 /// Split out of `SetupFlowView` so a keystroke invalidates only this (see `SetupDraft`). The
 /// scheme `Menu` in particular must not be rebuilt per character.
@@ -9,8 +11,12 @@ struct ServerURLFields: View {
   @Bindable var draft: SetupDraft
   @FocusState.Binding var focusedField: SetupFlowField?
   let onSubmit: ([String: String]) -> Void
+  /// Setup passes this to offer "Find on my network" under Continue. Settings › Add address does
+  /// not, so the link never appears there.
+  var makeNetworkScan: (() -> ServerScanModel)?
 
   @State private var headersExpanded = false
+  @State private var networkScan: ServerScanModel?
   @State private var headerValidationMessage: String?
 
   var body: some View {
@@ -45,7 +51,9 @@ struct ServerURLFields: View {
         Divider()
           .frame(height: 28)
 
-        TextField("192.168.1.10:13378", text: $draft.serverAddress)
+        // A hostname, not a LAN IP: with the scheme defaulting to https://, an IP-style example
+        // invites a first attempt at a home server that has no TLS.
+        TextField("abs.example.com", text: $draft.serverAddress)
           .textContentType(.URL)
           .keyboardType(.URL)
           .autocorrectionDisabled()
@@ -74,7 +82,42 @@ struct ServerURLFields: View {
       .disabled(draft.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       .accessibilityLabel("Continue")
       .id(SetupFlowField.server)
+
+      if let makeNetworkScan {
+        Button {
+          focusedField = nil
+          networkScan = makeNetworkScan()
+        } label: {
+          Label(ServerScanCopy.link, systemImage: "wifi")
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("setup.findOnNetwork")
+      }
     }
+    .sheet(isPresented: isShowingNetworkScan) {
+      if let networkScan {
+        ServerScanSheet(model: networkScan, onChoose: chooseScannedServer)
+          .adaptiveSheetPresentation(role: .form)
+      }
+    }
+  }
+
+  private var isShowingNetworkScan: Binding<Bool> {
+    Binding(
+      get: { networkScan != nil },
+      set: { if $0 == false { networkScan = nil } })
+  }
+
+  /// A found server continues exactly as if its address had been typed, with `http://` visible in
+  /// the menu: the sweep never tries https.
+  private func chooseScannedServer(_ server: DiscoveredServer) {
+    networkScan = nil
+    guard let input = ServerAddressInput(text: server.url.absoluteString, defaultScheme: .http) else { return }
+    draft.serverAddress = input.displayAddress
+    draft.scheme = SetupServerScheme(input.scheme)
+    submit()
   }
 
   private func submit() {
@@ -187,7 +230,7 @@ struct ProxyHeadersDisclosure: View {
         if let validationMessage {
           Text(validationMessage)
             .font(.footnote)
-            .foregroundStyle(.red)
+            .foregroundStyle(WhirrColorToken.errorText.color)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("setup.serverHeaders.validationError")
         }

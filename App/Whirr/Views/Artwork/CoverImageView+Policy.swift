@@ -113,6 +113,23 @@ extension CoverImageView {
     key.fallingBack(to: fallbackSource)
   }
 
+  /// The fallback's cover at the primary's width, then at each seed rung, drawn while the primary
+  /// is still loading. An episode's own image is a distinct, often full-size URL on its first
+  /// request, while the show's cover was usually just drawn by the row that opened this one.
+  /// Display only: it never counts as a seed of the primary, so it changes no verdict.
+  static func standInKeys(
+    for key: ArtworkKey, fallbackSource: ArtworkSource?, seedVariants: [ArtworkVariant]
+  ) -> [ArtworkKey] {
+    guard let fallbackKey = fallbackKey(for: key, fallbackSource: fallbackSource) else {
+      return []
+    }
+    let rungs = seedVariants.filter { $0 != key.variant }.map { variant in
+      ArtworkKey(
+        source: fallbackKey.source, itemID: key.itemID, variant: variant, revision: key.revision)
+    }
+    return [fallbackKey] + rungs
+  }
+
   /// A primary that ended unavailable (no usable cover) or failed (this attempt could not reach it)
   /// draws the fallback in place of the generated cover or the blank; a failed one keeps being
   /// reprobed, and the real cover replaces the fallback when it arrives. A seed means a smaller

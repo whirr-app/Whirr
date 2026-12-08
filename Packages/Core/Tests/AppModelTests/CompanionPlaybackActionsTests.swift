@@ -220,6 +220,85 @@ import Testing
     #expect(harness.playback.companionLastListenedAt == nil)
   }
 
+  // MARK: - List starts
+
+  @Test func listStartWhileSignedOutOrQuiescedStartsNothing() async throws {
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let signedOut = Self.makeHarness(isAuthenticated: false)
+    let starter = SmartListPlaybackSpy()
+    #expect(
+      await signedOut.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+        == .rejected(.accountUnavailable))
+
+    let quiesced = Self.makeHarness()
+    quiesced.playback.markQuiescedForLogout()
+    #expect(
+      await quiesced.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+        == .rejected(.accountUnavailable))
+    #expect(starter.calls.isEmpty)
+  }
+
+  @Test func listStartOfAMalformedOrCancelledSelectionStartsNothing() async throws {
+    let harness = Self.makeHarness()
+    let starter = SmartListPlaybackSpy()
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    #expect(
+      await harness.actions.startFromList(listID: 7, source: source, episodeID: "", starter: starter)
+        == .rejected(.invalidSelection))
+
+    let task = Task { @MainActor in
+      await harness.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+    }
+    task.cancel()
+    #expect(await task.value == .rejected(.cancelled))
+    #expect(starter.calls.isEmpty)
+  }
+
+  @Test func listStartIsAcceptedOnlyOnceItsEpisodeIsLoaded() async throws {
+    let harness = Self.makeHarness()
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let starter = SmartListPlaybackSpy()
+    starter.onStart = {
+      harness.sync.stubStartSession(.success(Self.preparedPlayback(itemID: "show", episodeID: "a")))
+      await harness.playback.start(itemID: "show", episodeID: "a")
+    }
+
+    let result = await harness.actions.startFromList(
+      listID: 7, source: source, episodeID: "a", starter: starter)
+
+    #expect(result == .accepted)
+    #expect(starter.calls == [.init(listID: 7, itemID: "show", episodeID: "a")])
+  }
+
+  @Test func listStartThatLoadsAnotherEpisodeIsAPreparationFailure() async throws {
+    let harness = Self.makeHarness()
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let starter = SmartListPlaybackSpy()
+    starter.onStart = {
+      harness.sync.stubStartSession(.success(Self.preparedPlayback(itemID: "show", episodeID: "b")))
+      await harness.playback.start(itemID: "show", episodeID: "b")
+    }
+
+    #expect(
+      await harness.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+        == .rejected(.preparationFailed))
+  }
+
+  @Test func laterStartSupersedesAListStartInFlight() async throws {
+    let harness = Self.makeHarness()
+    let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let book = try #require(PodcastSourceIdentity.abs(itemId: "book-1"))
+    let starter = SmartListPlaybackSpy()
+    starter.onStart = {
+      harness.sync.stubStartSession(.success(Self.preparedPlayback(itemID: "book-1")))
+      #expect(await harness.actions.start(source: book, episodeID: nil) == .accepted)
+    }
+
+    #expect(
+      await harness.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+        == .rejected(.staleRequest))
+  }
+
   private struct Harness {
     let actions: CompanionPlaybackActions
     let playback: PlaybackModel

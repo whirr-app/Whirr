@@ -52,6 +52,9 @@ public actor OutboxDrainer {
   /// Operation ids with an in-flight request, alongside `drainingEntityKeys`: at most one active
   /// request per operation.
   private var inFlightOperationIDs: Set<Int64> = []
+  /// Operations whose `local-all` row came back `progressSynced: false`, between the send that
+  /// learned it and the acknowledgement that applies it (PSW.5). `AttemptOutcome` cannot carry it.
+  var progressNotSyncedOperationIDs: Set<Int64> = []
 
   /// Float tolerance for comparing a close row's sent position against authoritative server
   /// progress during close-ambiguity reconciliation. Never an exact `==` on a value that crossed
@@ -166,6 +169,9 @@ public actor OutboxDrainer {
       // be attempted out of turn either.
       guard isDue(head, now: now) else { break }
       guard inFlightOperationIDs.contains(operationId) == false else { break }
+      // A stale online session's queued `/sync` rows would each overwrite newer progress on
+      // arrival; convert them to a newer-wins `local-all` tail first (PSW.11), then re-read.
+      if await convertStaleSessionTailIfNeeded(head, now: now) { continue }
 
       inFlightOperationIDs.insert(operationId)
       let shouldContinue = await attempt(head, now: now, randomUnit: randomUnit())
@@ -188,7 +194,7 @@ public actor OutboxDrainer {
       let sending = try? outboxStore.transition(operationId: operationId, to: .sending)
     else { return false }
 
-    let outcome = await send(sending)
+    let outcome = await send(sending, now: now)
     await recordEbookDiagnosticIfNeeded(operation: sending, outcome: outcome)
 
     // Session-gone 404s are classified ahead of the generic permanent-error branch. Only session
@@ -354,6 +360,10 @@ public actor OutboxDrainer {
       } catch {
         return false
       }
+    case OutboxOperationKind.localSessionProgress.rawValue:
+      return await acknowledgeLocalSessionProgress(operation)
+    case OutboxOperationKind.sessionTailUpload.rawValue:
+      return await acknowledgeSessionTail(operation)
     default:
       do {
         try await outboxStore.acknowledgeAsync(operationId: operationId) { _ in }
@@ -368,10 +378,18 @@ public actor OutboxDrainer {
 
   /// Routes each persisted operation kind to its field-specific wire leg while keeping the common
   /// `OutboxAcknowledgementPolicy.AttemptOutcome` contract unchanged.
-  private func send(_ operation: OutboxOperationRecord) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
+  private func send(_ operation: OutboxOperationRecord, now: Date) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
     switch operation.operationKind {
     case OutboxOperationKind.sessionSync.rawValue, OutboxOperationKind.sessionClose.rawValue:
       return await sendSessionOperation(operation)
+    case OutboxOperationKind.localSessionProgress.rawValue:
+      return await sendLocalSessionProgress(operation)
+    case OutboxOperationKind.sessionTailUpload.rawValue:
+      return await sendSessionTail(operation)
+    case OutboxOperationKind.localSessionUpload.rawValue:
+      // The `local-all` batch drain's alone (`fetchQueued` never returns it). Sent here as a
+      // progress PATCH it would be deleted on success and the session's listening lost.
+      return .decodeAmbiguous
     case OutboxOperationKind.ebookPosition.rawValue:
       return await sendEbookPosition(operation)
     case OutboxOperationKind.ebookReset.rawValue:
@@ -387,7 +405,7 @@ public actor OutboxDrainer {
       OutboxOperationKind.bookmarkDelete.rawValue:
       return await sendAudioBookmark(operation)
     default:
-      return await sendProgress(operation)
+      return await sendProgress(operation, now: now)
     }
   }
 

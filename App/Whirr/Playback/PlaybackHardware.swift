@@ -62,6 +62,8 @@ final class PlaybackHardware {
   private var hasObservedScenePhase = false
   /// Keeps the engine's Voice Boost switch in step with the preference for the process's lifetime.
   private var voiceBoostObserver: VoiceBoostPreferenceObserver?
+  /// Pauses when the system volume is turned down to zero, for the process's lifetime.
+  private let mutedVolumePauseAdapter: MutedVolumePauseAdapter
 
   /// Diagnostic for tests: background intent launches bind Now Playing before any SwiftUI window
   /// supplies its display scale.
@@ -83,11 +85,12 @@ final class PlaybackHardware {
     let controller = PlayerController(
       engine: engine, clock: SystemPlaybackClock(), preferences: UserDefaultsPlaybackPreferences(),
       authorizationRenewer: authorizationRenewerBox,
-      stallScheduler: TaskPlayerStallScheduler())
+      stallScheduler: TaskPlayerStallScheduler(), heartbeatScheduler: TaskPlayerStallScheduler())
     let interruptionAdapter = AudioInterruptionRouteAdapter(player: controller)
 
     let player = SharedPlaybackController(underlying: controller, interruptionAdapter: interruptionAdapter)
     self.player = player
+    mutedVolumePauseAdapter = MutedVolumePauseAdapter(player: player)
 
     remoteCommandAdapter = RemoteCommandAdapter(
       center: remoteCommandCenter, controller: player, rateCoordinator: rateCoordinatorBox,
@@ -141,6 +144,15 @@ final class PlaybackHardware {
       guard let playback, playback.loadedEpisodeID != nil else { return nil }
       return playback.loadedItemID
     }
+  }
+
+  /// The podcast episode loaded in the bound account's player, if any: overnight transcription
+  /// takes it first. Nil on a cold background launch, where no player is bound.
+  var loadedEpisode: ListeningIdentity? {
+    guard let playback = playbackAvailabilityBox.playback, let itemID = playback.loadedItemID,
+      let episodeID = playback.loadedEpisodeID
+    else { return nil }
+    return ListeningIdentity.resolving(itemID: itemID, episodeID: episodeID)
   }
 
   /// Clears the process-wide playback surfaces after the model-level logout preflight has stopped

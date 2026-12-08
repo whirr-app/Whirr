@@ -10,6 +10,7 @@ final class FakeAudioEngine: AudioEngine {
     [(track: PlaybackTrack, localOffset: Double, rate: Double, generation: Int, trim: PlayerTrimMap?)] = []
   private(set) var seekCalls: [Double] = []
   private(set) var playCallCount = 0
+  private(set) var resumeIfRunningCallCount = 0
   private(set) var pauseCallCount = 0
   private(set) var stopCallCount = 0
   private(set) var setRateCalls: [Double] = []
@@ -30,6 +31,7 @@ final class FakeAudioEngine: AudioEngine {
   }
 
   func play() { playCallCount += 1 }
+  func resumeIfRunning() { resumeIfRunningCallCount += 1 }
   func pause() { pauseCallCount += 1 }
   func seek(toLocalOffset offset: Double) { seekCalls.append(offset) }
   func setRate(_ rate: Double) { setRateCalls.append(rate) }

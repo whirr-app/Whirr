@@ -51,23 +51,6 @@ struct SearchViewPresentationTests {
 
   // MARK: - Page margin
 
-  @Test("Search keeps the base margin until the window outgrows the browse page")
-  func searchPageInsetCentresOnlyBeyondTheBrowsePage() {
-    let base = WhirrSpacing.medium
-    let pageWidth = HomePodcastsBrowseLayout.pageMaxWidth
-    func inset(_ width: CGFloat, _ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
-      SearchViewPresentation.pageInset(availableWidth: width, horizontalSizeClass: sizeClass)
-    }
-    #expect(inset(393, .compact) == base)
-    #expect(inset(2000, .compact) == base)
-    #expect(inset(2000, nil) == base)
-    // Every full-screen iPad runs edge to edge, as Home and the Podcasts root do.
-    for width in [CGFloat(744), 1032, 1376, pageWidth + 2 * base] {
-      #expect(inset(width, .regular) == base)
-    }
-    #expect(inset(pageWidth + 2 * base + 200, .regular) == base + 100)
-  }
-
   @Test("Search uses the Home and Podcasts browse margin, not a rule of its own")
   func searchPageInsetMatchesTheBrowseRoots() {
     for width in stride(from: CGFloat(0), through: 3000, by: 125) {
@@ -156,57 +139,135 @@ struct SearchViewPresentationTests {
     #expect(ordered.map(\.kind) == [.author, .series, .book])
   }
 
-  // MARK: - Subtitle and match reason
+  // MARK: - Card lines
 
-  @Test("a row with a match reason renders it; a row without one renders the author")
-  func itemSubtitleFallsBackToAuthor() {
-    let withReason = makeRow(
-      kind: .book, entityID: "b1", title: "Ocean", subtitle: "Neil Gaiman",
-      matchReason: SearchMatchReason(field: "narrator", text: "Rob Inglis"))
-    #expect(SearchViewPresentation.itemSubtitle(for: withReason) == "Narrator: Rob Inglis")
-
-    let withoutReason = makeRow(
-      kind: .book, entityID: "b2", title: "Ocean", subtitle: "Neil Gaiman", matchReason: nil)
-    #expect(SearchViewPresentation.itemSubtitle(for: withoutReason) == "Neil Gaiman")
-
-    let withNeither = makeRow(kind: .book, entityID: "b3", title: "Ocean", subtitle: nil, matchReason: nil)
-    #expect(SearchViewPresentation.itemSubtitle(for: withNeither).isEmpty == false)
-  }
-
-  @Test("a row in a series leads with the series, so it survives truncation")
-  func itemSubtitleLeadsWithTheSeries() {
-    // Every result for "dinniman" reads "Author: Matt Dinniman"; the series is the only part that
-    // tells the rows apart, so it goes first rather than off the end of a truncated line.
+  @Test("a book in a series puts the series on its own line and the author, unlabelled, below it")
+  func bookInASeriesGetsASeriesLineAndAnAuthorLine() {
     let row = makeRow(
       kind: .book, entityID: "b1", title: "The Gate of the Feral Gods", subtitle: "Matt Dinniman",
       matchReason: SearchMatchReason(field: "author", text: "Matt Dinniman"),
       seriesName: "Dungeon Crawler Carl #6")
+    let lines = SearchViewPresentation.cardLines(for: row, showTitles: [:])
+    #expect(lines.title == "The Gate of the Feral Gods")
+    #expect(lines.series == "Dungeon Crawler Carl #6")
+    #expect(lines.contributorCandidates == ["Matt Dinniman"])
     #expect(
-      SearchViewPresentation.itemSubtitle(for: row)
-        == "Dungeon Crawler Carl #6 · Author: Matt Dinniman")
+      lines.metaArrangements == [
+        ["Dungeon Crawler Carl #6", "Matt Dinniman"], ["Dungeon Crawler Carl #6 · Matt Dinniman"],
+      ])
   }
 
-  @Test("a row with no series is unchanged, with no stray separator")
-  func itemSubtitleWithoutSeriesIsUnchanged() {
-    let row = makeRow(
-      kind: .book, entityID: "b1", title: "Ocean", subtitle: "Neil Gaiman", seriesName: nil)
-    #expect(SearchViewPresentation.itemSubtitle(for: row) == "Neil Gaiman")
+  @Test("a book with no series has only its contributor below the title")
+  func bookWithoutASeriesGivesTheContributorBothLines() {
+    let row = makeRow(kind: .book, entityID: "b1", title: "Ocean", subtitle: "Neil Gaiman")
+    let lines = SearchViewPresentation.cardLines(for: row, showTitles: [:])
+    #expect(lines.series == nil)
+    #expect(lines.contributorCandidates == ["Neil Gaiman"])
+    #expect(lines.metaArrangements == [["Neil Gaiman"]])
 
     // A series stored as empty text is "no series", not a series called "".
     let blank = makeRow(
       kind: .book, entityID: "b2", title: "Ocean", subtitle: "Neil Gaiman", seriesName: "   ")
-    #expect(SearchViewPresentation.itemSubtitle(for: blank) == "Neil Gaiman")
+    #expect(SearchViewPresentation.cardLines(for: blank, showTitles: [:]).series == nil)
   }
 
-  @Test("a series row does not repeat its own title as a series name")
-  func seriesMatchDoesNotRepeatItself() {
-    // The query matched the series, so the match reason already names it. Printing it twice
-    // would read "Dungeon Crawler Carl · Series: Dungeon Crawler Carl".
+  @Test("a series match shows the series once, on its own line, never as a labelled reason")
+  func seriesMatchIsNotRepeated() {
     let row = makeRow(
       kind: .book, entityID: "b1", title: "The Gate of the Feral Gods", subtitle: "Matt Dinniman",
       matchReason: SearchMatchReason(field: "seriesName", text: "Dungeon Crawler Carl #6"),
       seriesName: "Dungeon Crawler Carl #6")
-    #expect(SearchViewPresentation.itemSubtitle(for: row) == "Series: Dungeon Crawler Carl #6")
+    let lines = SearchViewPresentation.cardLines(for: row, showTitles: [:])
+    #expect(lines.series == "Dungeon Crawler Carl #6")
+    #expect(lines.contributorCandidates == ["Matt Dinniman"])
+  }
+
+  @Test("a match on another field leads the contributor line, with the author as its fallback")
+  func otherFieldMatchLeadsWithTheAuthorAsFallback() {
+    let row = makeRow(
+      kind: .book, entityID: "b1", title: "Ocean", subtitle: "Neil Gaiman",
+      matchReason: SearchMatchReason(field: "narrator", text: "Rob Inglis"))
+    #expect(
+      SearchViewPresentation.cardLines(for: row, showTitles: [:]).contributorCandidates
+        == ["Narrator: Rob Inglis", "Neil Gaiman"])
+  }
+
+  @Test("a long contributor list offers a condensed form after the full one")
+  func longContributorListOffersACondensedForm() {
+    let authors =
+      "Jonathan P. Wyatt, Robin N. Illingworth, Colin A. Graham, Kerstin Hogg, Colin Robertson, "
+      + "Michael Clancy"
+    let row = makeRow(
+      kind: .book, entityID: "b1", title: "Oxford Handbook of Emergency Medicine",
+      subtitle: authors, seriesName: "Oxford Medical Handbooks")
+    #expect(
+      SearchViewPresentation.cardLines(for: row, showTitles: [:]).contributorCandidates
+        == [authors, "Jonathan P. Wyatt and 5 others"])
+
+    let narrated = makeRow(
+      kind: .book, entityID: "b2", title: "World War Z", subtitle: "Max Brooks",
+      matchReason: SearchMatchReason(field: "narratorName", text: "Alan Alda, Mark Hamill"))
+    #expect(
+      SearchViewPresentation.cardLines(for: narrated, showTitles: [:]).contributorCandidates
+        == [
+          "Narrator: Alan Alda, Mark Hamill", "Narrator: Alan Alda and 1 other", "Max Brooks",
+        ])
+  }
+
+  @Test("a condensed author list leads with the author the query matched")
+  func condensedListLeadsWithTheMatchedAuthor() {
+    let row = makeRow(
+      kind: .book, entityID: "b1", title: "Handbook",
+      subtitle: "Jonathan P. Wyatt, Colin A. Graham, Kerstin Hogg",
+      matchReason: SearchMatchReason(field: "authors", text: "Colin A. Graham"))
+    #expect(
+      SearchViewPresentation.cardLines(for: row, showTitles: [:]).contributorCandidates.last
+        == "Colin A. Graham and 2 others")
+  }
+
+  @Test("a single contributor has no condensed form")
+  func singleContributorHasNoCondensedForm() {
+    #expect(SearchViewPresentation.condensedContributors("Neil Gaiman") == nil)
+    #expect(SearchViewPresentation.condensedContributors("A, B") == "A and 1 other")
+  }
+
+  @Test("a row with no author still draws a contributor line")
+  func rowWithoutAnAuthorStillHasAContributorLine() {
+    let row = makeRow(kind: .book, entityID: "b1", title: "Ocean")
+    let candidates = SearchViewPresentation.cardLines(for: row, showTitles: [:])
+      .contributorCandidates
+    #expect(candidates.count == 1)
+    #expect(candidates.first?.isEmpty == false)
+  }
+
+  @Test("author and series rows name their kind on the contributor line")
+  func entityRowsNameTheirKind() {
+    let author = makeRow(kind: .author, entityID: "a1", title: "James Islington")
+    let lines = SearchViewPresentation.cardLines(for: author, showTitles: [:])
+    #expect(lines.title == "James Islington")
+    #expect(lines.series == nil)
+    #expect(lines.contributorCandidates == ["Author"])
+  }
+
+  @Test("a book's spoken label reads its title, series and full contributor line")
+  func bookAccessibilityLabelReadsEveryLine() {
+    let row = makeRow(
+      kind: .book, entityID: "b1", title: "The Gate of the Feral Gods", subtitle: "Matt Dinniman",
+      seriesName: "Dungeon Crawler Carl #6")
+    #expect(
+      SearchViewPresentation.displayAccessibilityLabel(for: row, showTitles: [:])
+        == "The Gate of the Feral Gods, Dungeon Crawler Carl #6, Matt Dinniman")
+  }
+
+  @Test("separate series and contributor lines come first, then the two folded onto one line")
+  func metaArrangementsTrySeparateLinesBeforeFolding() {
+    let lines = SearchCardLines(title: "T", series: "S", contributorCandidates: ["A", "A2"])
+    #expect(lines.metaArrangements == [["S", "A"], ["S", "A2"], ["S · A"], ["S · A2"]])
+  }
+
+  @Test("a title stops at three lines")
+  func titleStopsAtThreeLines() {
+    #expect(SearchViewPresentation.cardLongTitleLineCount == 3)
   }
 
   // MARK: - The incompleteness annotation
@@ -296,7 +357,39 @@ struct SearchViewPresentationTests {
     #expect(SearchViewPresentation.episodeShowName(for: episodeRow, showTitles: [:]).isEmpty == false)
 
     let showRow = makeRow(kind: .podcast, entityID: "show1", title: "The Daily", mediaCategory: .podcast)
-    #expect(SearchViewPresentation.symbolName(for: episodeRow) != SearchViewPresentation.symbolName(for: showRow))
+    #expect(SearchViewPresentation.artworkMarks(for: episodeRow) != SearchViewPresentation.artworkMarks(for: showRow))
+  }
+
+  @Test("a numbered episode row draws its title bare and leads its show line with the number")
+  func numberedEpisodeRowMovesItsNumberToTheShowLine() {
+    let titles = ["show1": "The Rest Is Politics: US"]
+    let numbered = makeRow(
+      kind: .episode, entityID: "ep1", parentItemID: "show1", title: "247. Why It Will Backfire")
+
+    #expect(SearchViewPresentation.displayTitle(for: numbered) == "Why It Will Backfire")
+    let lines = SearchViewPresentation.cardLines(for: numbered, showTitles: titles)
+    #expect(lines.title == "Why It Will Backfire")
+    #expect(lines.series == nil)
+    #expect(lines.contributorCandidates == ["Ep 247 · The Rest Is Politics: US"])
+    #expect(
+      SearchViewPresentation.displayAccessibilityLabel(for: numbered, showTitles: titles)
+        == "Why It Will Backfire, Episode 247, The Rest Is Politics: US")
+    // Matching keeps the raw title.
+    #expect(numbered.title == "247. Why It Will Backfire")
+
+    let plain = makeRow(
+      kind: .episode, entityID: "ep2", parentItemID: "show1", title: "10 Things I Learned")
+    #expect(SearchViewPresentation.displayTitle(for: plain) == "10 Things I Learned")
+    #expect(
+      SearchViewPresentation.cardLines(for: plain, showTitles: titles).contributorCandidates
+        == ["The Rest Is Politics: US"])
+  }
+
+  @Test("a numbered title on a non-episode row is left whole")
+  func numberedTitleOnABookRowIsLeftWhole() {
+    let book = makeRow(kind: .book, entityID: "b1", title: "12. Rules for Life", subtitle: "Author")
+    #expect(SearchViewPresentation.displayTitle(for: book) == "12. Rules for Life")
+    #expect(SearchViewPresentation.cardLines(for: book, showTitles: [:]).title == "12. Rules for Life")
   }
 
   // MARK: - Prefetcher indices are global, not per-section
@@ -332,6 +425,28 @@ struct SearchViewPresentationTests {
   func nilCategoryBookRowFallsBackToAudiobookGlyph() {
     let row = makeRow(kind: .book, entityID: "b1", title: "Ocean", mediaCategory: nil)
     #expect(SearchViewPresentation.symbolName(for: row) == MediaKindBadge.audiobook.symbolName)
+  }
+
+  @Test("an audiobook row with a readable EPUB carries the dual-format badge")
+  func dualFormatBookRowCarriesDualBadge() {
+    let row = makeRow(
+      kind: .book, entityID: "b1", title: "Ocean", mediaCategory: .audiobook,
+      hasReadableEbook: true)
+    let badge = SearchViewPresentation.mediaBadge(for: row)
+    #expect(badge?.kind == .audiobookAndEbook)
+    #expect(badge?.label == "Audiobook and eBook")
+  }
+
+  @Test("item rows mark their cover with the media kind, as Library does; episodes carry no mark")
+  func itemRowsMarkTheirCoverWithTheMediaKind() {
+    let book = makeRow(
+      kind: .book, entityID: "b1", title: "Ocean", mediaCategory: .audiobook,
+      hasReadableEbook: true)
+    let show = makeRow(kind: .podcast, entityID: "p1", title: "Show", mediaCategory: .podcast)
+    let episode = makeRow(kind: .episode, entityID: "e1", parentItemID: "p1", title: "Episode")
+    #expect(SearchViewPresentation.artworkMarks(for: book) == CoverArtworkMarks(mediaKind: .audiobookAndEbook))
+    #expect(SearchViewPresentation.artworkMarks(for: show) == CoverArtworkMarks(mediaKind: .podcast))
+    #expect(SearchViewPresentation.artworkMarks(for: episode) == .none)
   }
 
   @Test("a podcast row exposes the podcast symbol")
@@ -399,6 +514,20 @@ struct SearchViewPresentationTests {
     #expect(SearchViewPresentation.episodeRef(for: book) == nil)
   }
 
+  @Test func offlineDimmingNamesBooksAndEpisodesButNeverShows() {
+    let book = makeRow(kind: .book, entityID: "b1", title: "Ocean", mediaCategory: .ebook)
+    let episode = makeRow(kind: .episode, entityID: "ep-1", parentItemID: "show-1", title: "One")
+    let show = makeRow(kind: .podcast, entityID: "show-1", title: "A Show")
+
+    #expect(
+      SearchViewPresentation.offlineTitle(for: book)
+        == OfflineTitle(itemID: "b1", category: .ebook))
+    #expect(
+      SearchViewPresentation.offlineTitle(for: episode)
+        == OfflineTitle(itemID: "show-1", episodeID: "ep-1"))
+    #expect(SearchViewPresentation.offlineTitle(for: show) == nil)
+  }
+
   /// When an episode row cannot yet identify both its show and itself, `episodeRef(for:)` yields
   /// nothing and the caller falls back to the show push from `itemSummary(for:)`. That push cannot
   /// be represented when the show itself is unknown.
@@ -439,12 +568,14 @@ struct SearchViewPresentationTests {
     subtitle: String? = nil,
     matchReason: SearchMatchReason? = nil,
     mediaCategory: ItemMediaCategory? = nil,
+    hasReadableEbook: Bool = false,
     seriesName: String? = nil,
     serverUpdatedAt: Date? = nil
   ) -> SearchResultRow {
     SearchResultRow(
       kind: kind, entityID: entityID, parentItemID: parentItemID, title: title, subtitle: subtitle,
-      matchReason: matchReason, mediaCategory: mediaCategory, seriesName: seriesName,
+      matchReason: matchReason, mediaCategory: mediaCategory, hasReadableEbook: hasReadableEbook,
+      seriesName: seriesName,
       libraryID: "lib", serverUpdatedAt: serverUpdatedAt)
   }
 }

@@ -136,11 +136,12 @@ extension View {
     nowPlaying: ListeningIdentity?,
     playback: PlaybackModel,
     actions: ItemActionsModel,
+    isSelecting: Bool = false,
     hide: (() -> Void)? = nil
   ) -> some View {
     modifier(
       PodcastEpisodeSwipeActionsModifier(
         episode: PodcastEpisodeSwipeSubject(episode), nowPlaying: nowPlaying, playback: playback,
-        actions: actions, hide: hide))
+        actions: actions, isSelecting: isSelecting, hide: hide))
   }
 }

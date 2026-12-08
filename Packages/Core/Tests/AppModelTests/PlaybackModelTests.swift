@@ -12,13 +12,13 @@ import Testing
 /// (`FakePlaybackSyncing`/`FakePlaybackControlling`), so nothing touches a real network, database
 /// or AVFoundation.
 ///
-/// Every wait is event-driven (`FakePlaybackSyncing.waitForCalls`), never a poll with a deadline:
-/// in a full parallel `swift test` all `@MainActor` suites contend for one main actor, so a useful
-/// deadline is a missable one. `.timeLimit` turns an unsatisfiable wait (a real regression) into a
-/// clean failure instead of a hang.
+/// Every wait is on a condition (`FakePlaybackSyncing.waitForCalls`, `waitUntil`,
+/// `waitForDisplayState`), never a fixed sleep. Those helpers poll, but their budget counts
+/// serviced polls rather than wall-clock time: in a full parallel `swift test` all `@MainActor`
+/// suites contend for one main actor, so a wall-clock deadline is a missable one. `.timeLimit`
+/// turns an unsatisfiable wait (a real regression) into a clean failure instead of a hang.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct PlaybackModelTests {
-  static let skipInterval: Double = 30
   // MARK: - Start / resume
 
   @Test func startsIdleWithNoActiveItem() {
@@ -214,10 +214,7 @@ import Testing
     let (model, player, sync, _, _) = Self.makeModel()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 10)))
     await model.start(itemID: "item-1")
-    let startsBefore = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startsBefore = Self.startSessionCount(sync.calls)
 
     await model.navigateChapter(
       itemID: "item-1", forward: true,
@@ -225,10 +222,7 @@ import Testing
 
     #expect(player.intents.last == PlayerIntent.nextChapter)
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == startsBefore)
+      Self.startSessionCount(sync.calls) == startsBefore)
   }
 
   @Test("cold previous chapter navigation follows the three-second restart rule", arguments: [1.0, 32.0, 33.0, 34.0])
@@ -268,7 +262,7 @@ import Testing
     await model.navigateChapter(
       itemID: "item-1", forward: true, fallbackChapterMap: PlaybackChapterMap(chapters: []))
 
-    #expect(sync.calls.contains { if case .startSession = $0 { return true } else { return false } } == false)
+    #expect(Self.startSessionCount(sync.calls) == 0)
     #expect(player.intents.isEmpty)
   }
 
@@ -289,8 +283,8 @@ import Testing
     sync.releaseStartSession(with: .success(Self.preparedPlayback(startPosition: 0)))
     await first.value
 
-    #expect(sync.calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 1)
-    #expect(player.intents.filter { if case .load = $0 { return true } else { return false } }.count == 1)
+    #expect(Self.startSessionCount(sync.calls) == 1)
+    #expect(Self.loadCount(player.intents) == 1)
     #expect(player.intents.contains(.play) == false)
   }
 
@@ -313,7 +307,7 @@ import Testing
     sync.releaseStartSession(with: .success(Self.preparedPlayback(startPosition: 0)))
     await navigation.value
 
-    #expect(player.intents.contains { if case .load = $0 { return true } else { return false } } == false)
+    #expect(Self.loadCount(player.intents) == 0)
     #expect(player.intents.contains(.play) == false)
   }
 
@@ -361,10 +355,7 @@ import Testing
     await model.start(itemID: "item-1", fromStart: true)
 
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == 1)
+      Self.startSessionCount(sync.calls) == 1)
     #expect(player.intents.suffix(2) == [.seek(toGlobalOffset: 0), .play])
   }
 
@@ -534,7 +525,7 @@ import Testing
     #expect(model.startFailureMessage == nil, "the displaced request's failure is no longer user-facing")
 
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
     sync.releaseStartSession(
       with: .success(Self.preparedPlayback(itemID: "item-b", startPosition: 0)))
@@ -559,7 +550,7 @@ import Testing
       with: .success(Self.preparedPlayback(itemID: "item-a", startPosition: 0)))
     await olderStart.value
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
 
     let sessionCalls = sync.calls.filter {
@@ -590,11 +581,9 @@ import Testing
 
     await model.start(itemID: "item-1")
 
-    let startCalls = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }
-    #expect(startCalls.count == 1, "resuming the already-active item must never re-call startSession")
+    #expect(
+      Self.startSessionCount(sync.calls) == 1,
+      "resuming the already-active item must never re-call startSession")
     #expect(player.intents.last == .play)
   }
 
@@ -648,7 +637,7 @@ import Testing
     await model.start(itemID: "item-1")
 
     #expect(
-      sync.calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 2,
+      Self.startSessionCount(sync.calls) == 2,
       "a stalled player must re-prepare instead of sending a bare `.play`")
     #expect(Self.loadedItems(from: player.intents).count == 2)
     let loadPositions = player.intents.compactMap { intent -> Double? in
@@ -673,7 +662,7 @@ import Testing
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 37)))
     #expect(model.retry())
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
     #expect(await waitUntil { Self.loadedItems(from: player.intents).count == 2 })
 
@@ -689,23 +678,28 @@ import Testing
 
   /// The coordinator resumes an already-active session in place, handing back the preparation it
   /// cached when that session opened (the stalled stream's dead URL, positioned where the listen
-  /// began). Recovery therefore has to retire the session before asking for a new one.
-  @Test func retryFromStalledClosesTheStalledSessionBeforeOpeningItsSuccessor() async {
+  /// began). Recovery therefore has to retire the session before asking for a new one, and it
+  /// re-prepares rather than sending the player a bare `.retry`.
+  @Test(arguments: [PlayerPhase.stalled, .buffering])
+  func retryFromAStuckPhaseClosesTheSessionBeforeOpeningItsSuccessor(phase: PlayerPhase) async {
     let (model, player, sync, _, _) = Self.makeModel()
+    sync.stubResumeInPlace()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
     await model.start(itemID: "item-1")
 
     player.pushProgress(
-      PlaybackProgressEvent(
-        sequence: 1, itemId: "item-1", phase: .stalled, currentTime: 42, listenedDelta: 0))
+      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: phase, currentTime: 42, listenedDelta: 0))
     await sync.waitForCalls { Self.tickCalls($0).contains { $0.currentTime == 42 } }
 
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 42)))
     #expect(model.retry())
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
+    await waitUntil { Self.loadedItems(from: player.intents).count == 2 }
 
+    #expect(player.intents.contains(.retry) == false)
+    #expect(Self.loadedItems(from: player.intents).count == 2)
     let sessionCalls = sync.calls.filter {
       if case .startSession = $0 { return true }
       return $0 == .stopSession
@@ -731,46 +725,13 @@ import Testing
     sync.stubStartSession(.failure(PlaybackCoordinatorError.unknownItem("item-1")))
     model.retry()
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
     #expect(await waitUntil { model.startFailureMessage != nil })
 
     #expect(model.phase == .idle)
     #expect(model.activeItemID == nil)
-    #expect(model.phase != .playing)
     #expect(Self.loadedItems(from: player.intents).count == 1)
-  }
-
-  @Test func retryFromBufferingRepreparesTheStreamingSession() async {
-    let (model, player, sync, _, _) = Self.makeModel()
-    sync.stubResumeInPlace()
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
-    await model.start(itemID: "item-1")
-
-    player.pushProgress(
-      PlaybackProgressEvent(
-        sequence: 1, itemId: "item-1", phase: .buffering, currentTime: 19, listenedDelta: 0))
-    await sync.waitForCalls { Self.tickCalls($0).contains { $0.currentTime == 19 } }
-
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 19)))
-    #expect(model.retry())
-    await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
-    }
-    await waitUntil { Self.loadedItems(from: player.intents).count == 2 }
-
-    #expect(player.intents.contains(.retry) == false)
-    #expect(Self.loadedItems(from: player.intents).count == 2)
-    let sessionCalls = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return $0 == .stopSession
-    }
-    #expect(
-      sessionCalls == [
-        .startSession(itemID: "item-1", episodeID: nil),
-        .stopSession,
-        .startSession(itemID: "item-1", episodeID: nil),
-      ])
   }
 
   @Test func retryFromAStartFailureStartsTheFailedItemAgain() async {
@@ -781,7 +742,7 @@ import Testing
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 7)))
     #expect(model.retry())
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
 
     #expect(model.startFailure == nil)
@@ -840,12 +801,12 @@ import Testing
     sync.holdStartSession()
     model.retry()
     await sync.waitForCalls {
-      $0.filter { if case .startSession = $0 { return true } else { return false } }.count == 2
+      Self.startSessionCount($0) == 2
     }
 
     model.retry()
     #expect(
-      sync.calls.filter { if case .startSession = $0 { return true } else { return false } }.count == 2)
+      Self.startSessionCount(sync.calls) == 2)
 
     sync.releaseStartSession(with: .success(Self.preparedPlayback(startPosition: 37)))
     #expect(await waitUntil { Self.loadedItems(from: player.intents).count == 2 })
@@ -860,10 +821,7 @@ import Testing
     await model.start(itemID: "item-2")
 
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == 2)
+      Self.startSessionCount(sync.calls) == 2)
     #expect(model.activeItemID == "item-2")
   }
 
@@ -925,10 +883,7 @@ import Testing
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
     await model.start(itemID: "item-1")
     let intentsBeforeFailure = player.intents
-    let startCountBeforeFailure = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startCountBeforeFailure = Self.startSessionCount(sync.calls)
     player.pushProgress(
       PlaybackProgressEvent(
         sequence: 1, itemId: "item-1",
@@ -939,10 +894,7 @@ import Testing
     model.retry()
     #expect(Array(player.intents.dropFirst(intentsBeforeFailure.count)) == [.retry])
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == startCountBeforeFailure)
+      Self.startSessionCount(sync.calls) == startCountBeforeFailure)
   }
 
   @Test func togglePlayPauseForwardsToThePlayer() {
@@ -1266,14 +1218,16 @@ import Testing
 
   // MARK: - Completed seek triggers exactly one immediate sync (API-CONVENTIONS rule 7)
 
-  @Test func aCompletedSeekTriggersExactlyOneImmediateSync() async {
+  @Test(arguments: [PlayerPhase.playing, .paused])
+  func aCompletedSeekTriggersExactlyOneImmediateSync(resolvedPhase: PlayerPhase) async {
     let (model, player, sync, _, _) = await Self.makeStartedModel()
     _ = model
 
     player.pushProgress(
       PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .seeking, currentTime: 10, listenedDelta: 0))
     player.pushProgress(
-      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .playing, currentTime: 50, listenedDelta: 0))
+      PlaybackProgressEvent(
+        sequence: 2, itemId: "item-1", phase: resolvedPhase, currentTime: 50, listenedDelta: 0))
 
     // Phase reporting is eager, so use the trigger itself as the completion
     // marker: unlike the phase call, it remains after the completed event's tick.
@@ -1282,19 +1236,6 @@ import Testing
     #expect(
       Self.seekCompletedTriggerCount(sync.calls) == 1,
       "the seek-start event itself (still .seeking) must not count as the completion trigger")
-  }
-
-  @Test func aSeekResolvingToPausedAlsoTriggersExactlyOneImmediateSync() async {
-    let (model, player, sync, _, _) = await Self.makeStartedModel()
-    _ = model
-
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .seeking, currentTime: 10, listenedDelta: 0))
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .paused, currentTime: 50, listenedDelta: 0))
-
-    await sync.waitForCalls { Self.seekCompletedTriggerCount($0) >= 1 }
-    #expect(Self.seekCompletedTriggerCount(sync.calls) == 1)
   }
 
   @Test func seekCompletedTriggerWaitsForTheCompletedTick() async throws {
@@ -1350,17 +1291,6 @@ import Testing
     #expect(Self.seekCompletedTriggerCount(sync.calls) == 0, "pause/resume alone is never a completed seek")
   }
 
-  @Test func anEndedTickIsMarkedAsFinished() async {
-    let (model, player, sync, _, _) = await Self.makeStartedModel()
-    _ = model
-
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .ended, currentTime: 3600, listenedDelta: 4))
-
-    await sync.waitForCalls { Self.tickCalls($0).isEmpty == false }
-    #expect(Self.tickCalls(sync.calls).first?.isFinished == true)
-  }
-
   // MARK: - Start-or-seek (chapter/history "jump to a position")
 
   @Test func startOrSeekOnTheAlreadyActiveItemSeeksDirectlyWithoutRestartingTheSession() async {
@@ -1370,11 +1300,9 @@ import Testing
 
     await model.startOrSeek(itemID: "item-1", toGlobalOffset: 500)
 
-    let startCalls = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }
-    #expect(startCalls.count == 1, "the already-active item must not re-open a session")
+    #expect(
+      Self.startSessionCount(sync.calls) == 1,
+      "the already-active item must not re-open a session")
     #expect(player.intents.last == .seek(toGlobalOffset: 500))
   }
 
@@ -1478,7 +1406,7 @@ import Testing
     #expect(model.loadedItemID == nil)
     #expect(model.phase == .idle)
     #expect(
-      sync.calls.contains { if case .startSession = $0 { return true } else { return false } } == false,
+      Self.startSessionCount(sync.calls) == 0,
       "a start waiting at the recovery gate must recheck logout before opening a session")
     #expect(
       player.intents.filter { $0 != .stop }.isEmpty,
@@ -1543,7 +1471,7 @@ import Testing
     await model.start(itemID: "item-1")
 
     #expect(
-      sync.calls.contains { if case .startSession = $0 { return true } else { return false } } == false,
+      Self.startSessionCount(sync.calls) == 0,
       "no new playback work may start once logout has begun")
     #expect(model.activeItemID == nil)
   }

@@ -60,9 +60,15 @@ struct LibrarySelectionSettingsView: View {
           ProgressView()
           Text(SettingsCopy.librarySelectionLoading)
         }
-      case .loaded, .failed:
+      case .loaded:
         Text(SettingsCopy.librarySelectionEmpty)
           .foregroundStyle(WhirrColorToken.textSecondary.color)
+      case .failed:
+        Label(SettingsCopy.librarySelectionFailed, systemImage: "exclamationmark.triangle")
+          .foregroundStyle(WhirrColorToken.textSecondary.color)
+        Button(SettingsCopy.librarySelectionRetry) {
+          Task { await model.retryLoad() }
+        }
       }
     } else {
       ForEach(model.libraries, id: \.serverLibraryID) { library in

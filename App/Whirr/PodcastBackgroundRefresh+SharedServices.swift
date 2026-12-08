@@ -548,7 +548,7 @@ extension PodcastBackgroundRefreshHardware {
     let reconciler = SmartListDownloadReconciler(
       accountID: accountId,
       store: store,
-      requesting: downloadCoordinator,
+      requesting: downloadCoordinator.requests(from: .smartList),
       networkConditions: networkConditions,
       nativeSettings: NativePodcastSettingsStore(database: database),
       serverSettings: podcastSettingsReading,

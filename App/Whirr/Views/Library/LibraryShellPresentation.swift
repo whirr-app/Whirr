@@ -99,6 +99,13 @@ enum LibraryShellPresentation {
     section == .search
   }
 
+  /// Whether the shell-wide status glyphs (connectivity, sign-in, downloads) lead the bar. The
+  /// Settings sheet shares the shell's toolbar but leads with its close button, which a glyph would
+  /// push inwards; the tab it was opened from still shows them.
+  static func showsShellStatus(in section: NavigationModel.Section) -> Bool {
+    section != .settings
+  }
+
   /// Whether Library's Select control is present: only Titles offers selection. Derived from the
   /// shell's browse mode so it is right on the first frame of a pop back; a flag set from
   /// appearance callbacks would drop the control for the whole swipe.

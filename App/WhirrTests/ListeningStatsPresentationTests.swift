@@ -205,17 +205,99 @@ struct ListeningStatsPresentationTests {
     #expect(ListeningStatsScreenPresentation.weekdayName(2, calendar: Self.calendar, short: true) == "Mon")
   }
 
-  @Test("the native-podcasts note shows only while native podcasts are on")
+  @Test("the native-listening note shows only while the figures include native listening")
   func footnotes() {
     #expect(
-      ListeningStatsScreenPresentation.footnotes(nativePodcastsEnabled: false)
+      ListeningStatsScreenPresentation.footnotes(includesNativeListening: false)
         == [ListeningStatsCopy.dayBoundaryFootnote])
     #expect(
-      ListeningStatsScreenPresentation.footnotes(nativePodcastsEnabled: true)
-        == [ListeningStatsCopy.dayBoundaryFootnote, ListeningStatsCopy.nativePodcastsFootnote])
+      ListeningStatsScreenPresentation.footnotes(includesNativeListening: true)
+        == [ListeningStatsCopy.dayBoundaryFootnote, ListeningStatsCopy.nativeListeningFootnote])
+  }
+
+  // MARK: - Native titles
+
+  @Test("a followed native show's row links to the show and colours from its own artwork")
+  func followedNativeRow() {
+    let show = Self.nativeShow(itemID: "rss:7", fingerprint: "fp-a")
+    let rows = ListeningStatsScreenPresentation.titleRows(
+      [.init(source: .native(feedFingerprint: "fp-a"), title: "Show A", author: "Host", seconds: 60)],
+      catalogued: { _ in
+        Issue.record("a native title reached the catalogue")
+        return nil
+      },
+      followedShow: { $0 == "fp-a" ? show : nil })
+
+    #expect(rows[0].item == show)
+    #expect(rows[0].kind == .podcasts)
+    #expect(rows[0].washSubject == show.washSubject)
+    #expect(rows[0].washSubject?.itemID == "rss:7")
+  }
+
+  @Test("an unfollowed native show's row is plain text with no artwork subject")
+  func unfollowedNativeRow() {
+    let rows = ListeningStatsScreenPresentation.titleRows(
+      [.init(source: .native(feedFingerprint: "fp-gone"), title: "Gone", author: nil, seconds: 60)],
+      catalogued: { _ in nil })
+
+    #expect(rows[0].item == nil)
+    #expect(rows[0].kind == .podcasts)
+    #expect(rows[0].washSubject == nil, "never an Audiobookshelf cover for a native title")
+  }
+
+  @Test("row ids are unique across sources and a native id is never an item id")
+  func rowIDsAcrossSources() {
+    let rows = ListeningStatsScreenPresentation.titleRows(
+      [
+        .init(serverItemId: "fp", title: "Book", author: nil, seconds: 120),
+        .init(source: .native(feedFingerprint: "fp"), title: "Show", author: nil, seconds: 60),
+      ],
+      catalogued: { _ in nil })
+
+    #expect(rows.map(\.id) == ["fp", "native:fp"])
+  }
+
+  @Test("followed shows resolve by fingerprint only while native subscriptions are on")
+  func followedShowLookup() {
+    let a = Self.nativeShow(itemID: "rss:1", fingerprint: "fp-a")
+    let unfingerprinted = ItemSummary(
+      serverItemId: "rss:2", mediaKind: "podcast", title: "B", author: nil, durationSeconds: nil,
+      category: .podcast)
+
+    #expect(
+      ListeningStatsScreenPresentation.followedShowsByFingerprint(
+        [a, unfingerprinted], nativePodcastsEnabled: true) == ["fp-a": a])
+    #expect(
+      ListeningStatsScreenPresentation.followedShowsByFingerprint([a], nativePodcastsEnabled: false)
+        .isEmpty)
+  }
+
+  @Test("a native title tab-filters with podcasts")
+  func nativeRowsFilterAsPodcasts() {
+    let rows = ListeningStatsScreenPresentation.titleRows(
+      [
+        .init(serverItemId: "book", title: "Book", author: nil, seconds: 600),
+        .init(source: .native(feedFingerprint: "fp"), title: "Show", author: nil, seconds: 60),
+      ],
+      catalogued: { _ in
+        ItemSummary(
+          serverItemId: "book", mediaKind: "book", title: "Book", author: nil, durationSeconds: nil,
+          category: .audiobook)
+      },
+      kind: .podcasts, limit: nil)
+
+    #expect(rows.map(\.id) == ["native:fp"])
+    #expect(rows.first?.share == 1)
   }
 
   // MARK: - Fixtures
+
+  private static func nativeShow(itemID: String, fingerprint: String) -> ItemSummary {
+    ItemSummary(
+      serverItemId: itemID, mediaKind: "podcast", title: "Show", author: nil, durationSeconds: nil,
+      category: .podcast, podcastFeedFingerprint: fingerprint,
+      artworkFeedURL: URL(string: "https://feeds.example/\(fingerprint).xml"))
+  }
 
   private static let calendar: Calendar = {
     var calendar = Calendar(identifier: .gregorian)

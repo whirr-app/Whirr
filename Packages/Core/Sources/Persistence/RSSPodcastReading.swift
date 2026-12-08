@@ -163,6 +163,7 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
               download.state AS downloadState,
               download.holdReason AS holdReason,
               download.errorCode AS errorCode,
+              download.autoRetryNotBefore IS NOT NULL AS retryScheduled,
               feed.refreshGeneration AS refreshGeneration,
               feed.title AS showTitle,
               feed.author AS showAuthor,
@@ -251,6 +252,7 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
           download.state AS downloadState,
           download.holdReason AS holdReason,
           download.errorCode AS errorCode,
+          download.autoRetryNotBefore IS NOT NULL AS retryScheduled,
           feed.refreshGeneration AS refreshGeneration
         FROM rssEpisode AS episode
         JOIN rssFeed AS feed ON feed.id = episode.feedId
@@ -341,7 +343,8 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
         holdReason: (row["holdReason"] as String?).flatMap { raw in
           raw == RSSDownloadHoldReason.waitingForWiFi.rawValue ? .waitingForWiFi : nil
         },
-        errorCategory: (row["errorCode"] as String?).flatMap(DownloadErrorCategory.init(rawValue:)))
+        errorCategory: (row["errorCode"] as String?).flatMap(DownloadErrorCategory.init(rawValue:)),
+        retryScheduled: (row["retryScheduled"] as Bool?) ?? false)
     ]
   }
 }

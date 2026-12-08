@@ -153,6 +153,10 @@ public final class PlaybackModel: LogoutPreflighting {
   /// fresh login) does not carry it forward.
   public private(set) var isQuiescedForLogout = false
 
+  /// Whether a title cannot play right now because the device is offline and its audio is not on
+  /// disk (`OfflinePlayability`). Composition binds it; `nil` gates nothing.
+  @ObservationIgnored public var isUnplayableOffline: (@MainActor (String, String?) -> Bool)?
+
   internal let sync: any PlaybackSyncing
   internal let player: any PlaybackControlling
   internal let account: any AccountLifecycle
@@ -182,6 +186,10 @@ public final class PlaybackModel: LogoutPreflighting {
   /// The app's Look Back tip records it durably here rather than by observing state, because the
   /// app may not be foregrounded again before the system ends it.
   @ObservationIgnored public var onBookSleepTimerPause: (@MainActor () -> Void)?
+  /// Every accepted progress event of the loaded item, with the rate read at ingest, for sleep
+  /// rewind's trace and offer (`SleepRewindOfferModel`). Separate from `onBookSleepTimerPause`,
+  /// which is single-slot and belongs to the Look Back tip.
+  @ObservationIgnored internal var onTraceEvent: (@MainActor (PlaybackProgressEvent, Double) -> Void)?
   @ObservationIgnored internal let trim: PlaybackTrimDependencies?
   /// Whether the loaded item has had its trim plan adopted; false between loads.
   @ObservationIgnored internal var hasLoadedTrimTarget = false
@@ -249,6 +257,10 @@ public final class PlaybackModel: LogoutPreflighting {
   @ObservationIgnored internal var skipRangeChangesTask: Task<Void, Never>?
   @ObservationIgnored internal var analysisStatusTask: Task<Void, Never>?
   @ObservationIgnored internal var analysisStatusChangesTask: Task<Void, Never>?
+  /// The first live Up Next row, which decides the playing chapter's stop
+  /// (`PlaybackModel+QueuedChapterStop.swift`).
+  @ObservationIgnored internal var upNextFront: ListeningQueueItem?
+  @ObservationIgnored internal var upNextFrontTask: Task<Void, Never>?
   internal var latestBookmark: PlaybackBookmark?
   internal var nativeSubscriptionsEnabled: Bool?
 
@@ -445,6 +457,7 @@ public final class PlaybackModel: LogoutPreflighting {
     nativePodcastSubscriptions: any NativePodcastSubscriptionsReading =
       NoOpNativePodcastSubscriptionsReading(),
     listeningQueue: any ListeningQueueStoring = NoOpListeningQueueStore(),
+    queueReading: any ListeningQueueReading = NoOpListeningQueueStore(),
     rateCoordinator: PlaybackRateCoordinator? = nil,
     requestReachabilityProbe: @escaping @Sendable () -> Void = {},
     bufferingClock: any PlaybackBufferingClock = SystemPlaybackBufferingClock(),
@@ -518,6 +531,8 @@ public final class PlaybackModel: LogoutPreflighting {
         self.refreshDisplayedBookmarkProjection()
       }
     }
+
+    upNextFrontTask = observeUpNextFront(queueReading)
   }
 
   deinit {
@@ -525,6 +540,7 @@ public final class PlaybackModel: LogoutPreflighting {
     stalledRecoveryTask?.cancel()
     bookmarkTask?.cancel()
     nativeSubscriptionsTask?.cancel()
+    upNextFrontTask?.cancel()
     promotionObservationTask?.cancel()
     skipRangeTask?.cancel()
     skipRangeChangesTask?.cancel()

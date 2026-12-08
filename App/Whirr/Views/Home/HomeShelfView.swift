@@ -139,8 +139,10 @@ struct HomeShelfView: View {
     switch section.content {
     // Item shelves decide progress per section kind, and Continue Listening never mixes.
     case .items: false
-    case .podcastEpisodes(let episodes):
-      HomeViewPresentation.shelfReservesProgressLine(episodes: episodes)
+    // Every card on an episode shelf holds the bar's line, started or not, so starting an episode
+    // never resizes the shelf. Holding it only once something was started made the playing card
+    // grow on the live playhead and the rest follow when the position was saved.
+    case .podcastEpisodes: true
     case .savedEntries(let entries):
       HomeViewPresentation.shelfReservesProgressLine(savedEntries: entries)
     case .listeningStats, .smartLists: false

@@ -10,8 +10,9 @@ import Persistence
 /// the foreground while nothing plays, a removed download or the listener's cancel ends it at a
 /// checkpoint: what was final is saved, and a later session resumes a pad before the first
 /// uncovered second. A request survives a checkpoint, and runs again once the app is in the
-/// foreground and the conditions allow; a session is never started in the background, where the
-/// recogniser was seen to refuse to start with the phone locked.
+/// foreground and the conditions allow. In the background a session starts only during an
+/// overnight run (`transcribeOvernight`), which grants the background without ever claiming the
+/// foreground, so a background refusal stays a checkpoint and never marks the file failed.
 ///
 /// The transcript is user content: never log its words.
 public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
@@ -57,7 +58,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     public var joinRepeatsDropped = 0
   }
 
-  private struct Summary: Equatable {
+  struct Summary: Equatable {
     var state: EpisodeTranscriptState
     var coveredThrough: Double
     var duration: Double
@@ -67,8 +68,10 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     }
   }
 
-  private struct Running {
+  struct Running {
     let identity: AdSkipEpisodeIdentity
+    /// `.filler` for an overnight episode, `.session` for the listener's request.
+    let claimant: TranscriberGate.Claimant
     let task: Task<Void, Never>
     let hold: EpisodeTranscriptHold
     var pauseTimer: Task<Void, Never>?
@@ -79,7 +82,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   }
 
   /// The transcript a session is adding to, in memory.
-  private struct Active {
+  struct Active {
     let identity: AdSkipEpisodeIdentity
     let fingerprint: EpisodeTranscriptFingerprint
     var words: [TranscriptWord]
@@ -93,49 +96,57 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     var lastSaved: Date
   }
 
-  private enum Outcome {
+  enum Outcome {
     case finished
     case stopped
+    /// A session that would not start or run in the background during an overnight run: a
+    /// checkpoint that also ends the run.
+    case refused
     case deferred
     case failed
   }
 
-  private struct Observer {
+  struct Observer {
     let identity: AdSkipEpisodeIdentity
     let continuation: AsyncStream<EpisodeTranscriptStatus>.Continuation
     var last: EpisodeTranscriptStatus?
   }
 
-  private struct IdentityObserver {
+  struct IdentityObserver {
     let itemID: String
     let episodeID: String
     let continuation: AsyncStream<AdSkipEpisodeIdentity?>.Continuation
     var last: AdSkipEpisodeIdentity?
   }
 
-  private let dependencies: Dependencies
-  private var localEpisodes: [AdSkipEpisodeIdentity: AdSkipLocalEpisode] = [:]
+  let dependencies: Dependencies
+  var localEpisodes: [AdSkipEpisodeIdentity: AdSkipLocalEpisode] = [:]
   private var hasLocalEpisodes = false
   private var isAllowed = false
-  private var isForeground = false
+  var isForeground = false
   private var isPlaying = false
   private var isDeferred = false
   private var requests: [AdSkipEpisodeIdentity] = []
-  private var summaries: [AdSkipEpisodeIdentity: Summary] = [:]
-  private var running: Running?
-  private var active: Active?
-  private var observers: [UInt64: Observer] = [:]
-  private var identityObservers: [UInt64: IdentityObserver] = [:]
-  private var completeObservers: [UInt64: AsyncStream<AdSkipEpisodeIdentity>.Continuation] = [:]
+  var summaries: [AdSkipEpisodeIdentity: Summary] = [:]
+  var running: Running?
+  var active: Active?
+  var observers: [UInt64: Observer] = [:]
+  var identityObservers: [UInt64: IdentityObserver] = [:]
+  var completeObservers: [UInt64: AsyncStream<AdSkipEpisodeIdentity>.Continuation] = [:]
   private var nextObserverID: UInt64 = 0
   private var feeders: [Task<Void, Never>] = []
-  private var cleanup: Task<Void, Never>?
-  private var isCleanupOwed = false
-  private var hasSwept = false
+  var cleanup: Task<Void, Never>?
+  var isCleanupOwed = false
+  var hasSwept = false
   /// True while Look Back has the recogniser: no session starts, whichever input calls `pump()`.
-  private var isYielded = false
-  private var startedAt: Date?
+  /// Open yields: Look Back, Pick Up and read-along each hold one, and read-along's spans theirs
+  ///. No session starts until every one is resumed.
+  private var yieldCount = 0
+  var startedAt: Date?
   private var counts = Counts()
+  /// The overnight run in progress, if any: its queue, allowance and what it has done.
+  var overnight: OvernightRun?
+  var isListeningForContention = false
 
   public init(dependencies: Dependencies) {
     self.dependencies = dependencies
@@ -224,6 +235,10 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   public func request(_ identity: AdSkipEpisodeIdentity) {
     guard isEligible(identity), summaries[identity]?.state != .complete else { return }
     if requests.contains(identity) == false { requests.append(identity) }
+    // The listener goes first: an overnight session makes way at a checkpoint and resumes after.
+    if let running, running.claimant == .filler, running.identity != identity {
+      running.task.cancel()
+    }
     publish()
     pump()
   }
@@ -237,17 +252,21 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
 
   /// Makes way for Look Back: the running session, if any, stops at a checkpoint as it does on
   /// leaving the foreground (what was final is saved, the request is kept), and no session starts
-  /// until `resumeAfterLookBack()`. Returns once that session has finished and released the gate.
+  /// until every yield has had its `resumeAfterLookBack()`. Returns once that session has finished
+  /// and released the gate.
   public func yieldForLookBack() async {
-    isYielded = true
+    yieldCount += 1
     guard let running else { return }
     running.task.cancel()
     await running.task.value
   }
 
-  /// Ends a yield; a request stopped by it resumes a pad before its first uncovered second.
+  /// Ends one yield; once none is open, a request stopped by them resumes a pad before its first
+  /// uncovered second. A resume with no open yield does nothing.
   public func resumeAfterLookBack() {
-    isYielded = false
+    guard yieldCount > 0 else { return }
+    yieldCount -= 1
+    guard yieldCount == 0 else { return }
     pump()
   }
 
@@ -352,35 +371,50 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     completeObservers[id] = nil
   }
 
-  private func publishCompleteChange(_ identity: AdSkipEpisodeIdentity) {
+  func publishCompleteChange(_ identity: AdSkipEpisodeIdentity) {
     for continuation in completeObservers.values { continuation.yield(identity) }
   }
 
   // MARK: - Sessions
 
-  private func isEligible(_ identity: AdSkipEpisodeIdentity) -> Bool {
+  func isEligible(_ identity: AdSkipEpisodeIdentity) -> Bool {
     guard let episode = localEpisodes[identity] else { return false }
     return ShowLanguagePolicy.isAnalysable(languageTag: episode.languageTag)
   }
 
-  private func pump() {
+  func pump() {
     requests.removeAll { summaries[$0]?.state == .complete }
-    guard running == nil, isYielded == false, hasSwept, isAllowed, isForeground, isDeferred == false,
-      let identity = requests.first, let episode = localEpisodes[identity]
+    guard running == nil, hasSwept else { return }
+    settleOvernight()
+    guard yieldCount == 0, isAllowed, isForeground || overnight != nil, isDeferred == false,
+      let (identity, claimant) = nextSession(), let episode = localEpisodes[identity]
     else { return }
     let hold = EpisodeTranscriptHold()
     running = Running(
-      identity: identity, task: Task { await self.run(episode, hold: hold) }, hold: hold)
+      identity: identity, claimant: claimant,
+      task: Task { await self.run(episode, claimant: claimant, hold: hold) }, hold: hold)
+    if claimant == .filler { overnight?.started(identity) }
     counts.sessions += 1
     publish()
   }
 
-  private func run(_ episode: AdSkipLocalEpisode, hold: EpisodeTranscriptHold) async {
+  /// The listener's request first, then the overnight run's next episode.
+  private func nextSession() -> (AdSkipEpisodeIdentity, TranscriberGate.Claimant)? {
+    if let identity = requests.first { return (identity, .session) }
+    if let overnight, overnight.ending == nil, let identity = overnight.queue.first {
+      return (identity, .filler)
+    }
+    return nil
+  }
+
+  private func run(
+    _ episode: AdSkipLocalEpisode, claimant: TranscriberGate.Claimant, hold: EpisodeTranscriptHold
+  ) async {
     let identity = episode.identity
     let outcome: Outcome
     do {
       let start = try await prepare(episode)
-      try await dependencies.gate.acquire(for: .session)
+      try await dependencies.gate.acquire(for: claimant)
       running?.hasGate = true
       publish()
       do {
@@ -402,7 +436,11 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     } catch {
       // A recogniser that will not start in the background is waiting for the foreground, and
       // one that did not survive a hold is owed a resume; neither is a failure of the file.
-      outcome = isForeground && running?.wasHeld != true ? .failed : .stopped
+      if isForeground && running?.wasHeld != true {
+        outcome = .failed
+      } else {
+        outcome = overnight != nil && isForeground == false ? .refused : .stopped
+      }
     }
     // A checkpoint arrives as this task's cancellation, and the database refuses a write from a
     // cancelled task, so the save runs in a task of its own.
@@ -452,6 +490,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
         active.hasUnsavedWords = true
       }
       if through > active.coveredThrough {
+        countOvernightCoverage(through - active.coveredThrough, of: identity)
         active.coveredThrough = through
         active.hasUnsavedWords = true
       }
@@ -477,14 +516,21 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
         await save(isComplete: true)
       }
       requests.removeAll { $0 == identity }
+      overnight?.finished(identity)
     case .stopped:
       await saveIfStillCurrent(identity)
       counts.checkpoints += 1
+    case .refused:
+      await saveIfStillCurrent(identity)
+      counts.checkpoints += 1
+      overnight?.end(.refused)
     case .deferred:
       isDeferred = true
       await saveIfStillCurrent(identity)
+      overnight?.end(.refused)
     case .failed:
       requests.removeAll { $0 == identity }
+      overnight?.dropped(identity)
       if let active, active.identity == identity {
         do {
           try await dependencies.store.markFailed(
@@ -511,7 +557,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   }
 
   /// Whether the download `active` is transcribing is still there, unchanged.
-  private func isCurrent(_ active: Active) -> Bool {
+  func isCurrent(_ active: Active) -> Bool {
     guard let episode = localEpisodes[active.identity],
       let current = dependencies.fingerprinting.fingerprint(ofFileAt: episode.fileURL)
     else { return false }
@@ -563,112 +609,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   }
 
   /// Without the foreground or audio the process may be suspended at any moment: checkpoint now.
-  private func checkpointIfNotLive() {
-    guard isForeground == false, isPlaying == false, let running else { return }
+  func checkpointIfNotLive() {
+    guard isForeground == false, isPlaying == false, overnight == nil, let running else { return }
     running.task.cancel()
-  }
-
-  // MARK: - Cleanup
-
-  private func scheduleCleanup() {
-    guard cleanup == nil else {
-      isCleanupOwed = true
-      return
-    }
-    cleanup = Task {
-      await self.runCleanup()
-    }
-  }
-
-  private func runCleanup() async {
-    repeat {
-      isCleanupOwed = false
-      try? await cleanUp()
-    } while isCleanupOwed
-    cleanup = nil
-    publish()
-    pump()
-  }
-
-  /// Deletes rows whose download has gone or changed; on the first pass also rows whose file is
-  /// missing, then files on the transcript root that no row names.
-  private func cleanUp() async throws {
-    let store = dependencies.store
-    let records = try await store.allRecords()
-    var removals: [AdSkipEpisodeIdentity] = []
-    for record in records {
-      guard let episode = localEpisodes[record.identity],
-        let current = dependencies.fingerprinting.fingerprint(ofFileAt: episode.fileURL),
-        current.byteSize == record.fileByteSize,
-        current.modificationTime == record.fileModificationTime
-      else {
-        removals.append(record.identity)
-        continue
-      }
-    }
-    // A re-download under the same identity replaces the file the session is reading.
-    if let running, let active, active.identity == running.identity, isCurrent(active) == false {
-      running.task.cancel()
-    }
-    if removals.isEmpty == false {
-      try await store.deleteEpisodes(removals)
-      for identity in removals { summaries[identity] = nil }
-      let complete = Set(records.filter { $0.state == .complete }.map(\.identity))
-      for identity in removals where complete.contains(identity) { publishCompleteChange(identity) }
-    }
-    guard hasSwept == false else { return }
-    let removed = Set(removals)
-    for record in records where removed.contains(record.identity) == false {
-      switch record.state {
-      case .failed:
-        summaries[record.identity] = Summary(state: .failed, coveredThrough: 0, duration: 0)
-      case .partial, .complete:
-        // Deletes a row whose file did not come back from a restore.
-        if let entry = try await store.transcript(for: record.identity) {
-          summaries[record.identity] = Summary(
-            state: record.state, coveredThrough: entry.transcript.coverage.first?.end ?? 0,
-            duration: entry.transcript.duration)
-        }
-      }
-    }
-    // Files this process wrote are newer than its start, so the cutoff cannot catch a save whose
-    // row is still being written.
-    _ = try await store.sweepFiles(modifiedBefore: startedAt ?? dependencies.now())
-    hasSwept = true
-  }
-
-  // MARK: - Observers
-
-  private func publish() {
-    for (id, observer) in observers {
-      let current = status(for: observer.identity)
-      guard current != observer.last else { continue }
-      observers[id]?.last = current
-      observer.continuation.yield(current)
-    }
-  }
-
-  private func removeObserver(_ id: UInt64) {
-    observers[id] = nil
-  }
-
-  private func publishIdentities() {
-    for (id, observer) in identityObservers {
-      let current = eligibleIdentity(itemID: observer.itemID, episodeID: observer.episodeID)
-      guard current != observer.last else { continue }
-      identityObservers[id]?.last = current
-      observer.continuation.yield(current)
-    }
-  }
-
-  private func removeIdentityObserver(_ id: UInt64) {
-    identityObservers[id] = nil
-  }
-
-  private func eligibleIdentity(itemID: String, episodeID: String) -> AdSkipEpisodeIdentity? {
-    let matches = localEpisodes.keys.filter {
-      $0.itemID == itemID && $0.episodeID == episodeID && isEligible($0)
-    }
-    return matches.count == 1 ? matches.first : nil
   }
 }

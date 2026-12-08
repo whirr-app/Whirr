@@ -3,8 +3,8 @@ import Foundation
 import SyncEngine
 
 /// Production `DownloadPreferences`: persists the cellular-download and delete-when-finished
-/// opt-ins (both default `false`) and the Up Next auto-download policy (default `.never`) to
-/// `UserDefaults`, like `UserDefaultsPlaybackPreferences`. Each change stream is an
+/// opt-ins (both default `false`), the Up Next and Saved for Later auto-download policies (default
+/// `.never`) and the Next in Series policy (default `.wifiOnly`) to `UserDefaults`, like `UserDefaultsPlaybackPreferences`. Each change stream is an
 /// `AsyncEventMulticaster` subscription yielding only values set after subscribing.
 final class UserDefaultsDownloadPreferences: DownloadPreferences, @unchecked Sendable {
   static let allowCellularKey = "com.remoteconcern.whirr.downloadsAllowCellular"
@@ -12,6 +12,7 @@ final class UserDefaultsDownloadPreferences: DownloadPreferences, @unchecked Sen
   static let queueAutoDownloadPolicyKey = "com.remoteconcern.whirr.queueAutoDownloadPolicy"
   static let savedShelfAutoDownloadPolicyKey =
     "com.remoteconcern.whirr.savedShelfAutoDownloadPolicy"
+  static let seriesAutoDownloadPolicyKey = "com.remoteconcern.whirr.seriesAutoDownloadPolicy"
   static let storageCeilingBytesKey = "com.remoteconcern.whirr.storageCeilingBytes"
 
   private let defaults: UserDefaults
@@ -19,6 +20,7 @@ final class UserDefaultsDownloadPreferences: DownloadPreferences, @unchecked Sen
   private let deleteWhenFinishedMulticaster = AsyncEventMulticaster<Bool>()
   private let queueAutoDownloadPolicyMulticaster = AsyncEventMulticaster<QueueAutoDownloadPolicy>()
   private let savedShelfAutoDownloadPolicyMulticaster = AsyncEventMulticaster<SavedShelfAutoDownloadPolicy>()
+  private let seriesAutoDownloadPolicyMulticaster = AsyncEventMulticaster<SeriesAutoDownloadPolicy>()
   private let storageCeilingBytesMulticaster = AsyncEventMulticaster<Int64?>()
 
   init(defaults: UserDefaults = .standard) {
@@ -41,6 +43,12 @@ final class UserDefaultsDownloadPreferences: DownloadPreferences, @unchecked Sen
   var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy {
     SavedShelfAutoDownloadPolicy(
       rawValue: defaults.string(forKey: Self.savedShelfAutoDownloadPolicyKey) ?? "") ?? .never
+  }
+
+  /// On unless turned off: it fetches at most one book ahead, once, on Wi-Fi.
+  var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy {
+    SeriesAutoDownloadPolicy(
+      rawValue: defaults.string(forKey: Self.seriesAutoDownloadPolicyKey) ?? "") ?? .wifiOnly
   }
 
   var storageCeilingBytes: Int64? {
@@ -81,6 +89,15 @@ final class UserDefaultsDownloadPreferences: DownloadPreferences, @unchecked Sen
 
   var savedShelfAutoDownloadPolicyChanges: AsyncStream<SavedShelfAutoDownloadPolicy> {
     savedShelfAutoDownloadPolicyMulticaster.subscribe()
+  }
+
+  func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async {
+    defaults.set(policy.rawValue, forKey: Self.seriesAutoDownloadPolicyKey)
+    seriesAutoDownloadPolicyMulticaster.yield(policy)
+  }
+
+  var seriesAutoDownloadPolicyChanges: AsyncStream<SeriesAutoDownloadPolicy> {
+    seriesAutoDownloadPolicyMulticaster.subscribe()
   }
 
   func setStorageCeilingBytes(_ ceiling: Int64?) async {

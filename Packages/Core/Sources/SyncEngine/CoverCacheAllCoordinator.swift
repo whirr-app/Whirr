@@ -78,25 +78,23 @@ public struct CoverShapeMeasurement: Sendable {
 }
 
 /// Performs the automatic, account-wide cover-cache fill on an unconstrained foreground. Not a
-/// heuristic artwork warm-up: it targets the keys used by library rows, detail/context-preview
-/// surfaces, podcast episode rows, and podcast show cards, skips bytes already present per
+/// heuristic artwork warm-up: it targets the keys used by every thumbnail row (library, episode,
+/// queue and saved lists), detail/context-preview surfaces, and cards, skips bytes already present per
 /// variant, and can be repeated safely after cancellation or an OS cache purge.
 public actor CoverCacheAllCoordinator: CoalescedPassHost {
   let accountDAO: AccountDAO
   let itemDAO: ItemDAO
   let covers: any CoverCacheFilling
-  /// The resolved pixel width for the canonical library-row thumbnail key. App composition must
-  /// pass `ArtworkVariant.libraryThumbnail(displaySize: 44, displayScale: scale).pixelWidth` so
-  /// this UIKit-free coordinator warms the exact URL the row requests.
+  /// The resolved pixel width for the one thumbnail key every row surface requests. App
+  /// composition must pass `ArtworkVariant.libraryThumbnail(displaySize: 56, displayScale:
+  /// scale).pixelWidth` (`WhirrMetric.thumbnailCoverSize`) so this UIKit-free coordinator warms
+  /// the exact URL the rows request.
   private let libraryThumbnailPixelWidth: Int
   /// App composition must pass `ArtworkVariant.highFidelity(displaySize: 272, displayScale:
   /// scale).pixelWidth`: the detail hero (272 pt) and context preview (300 pt) quantize to this
   /// width. This UIKit-free actor must not re-derive it; a wrong value warms a key no surface
   /// requests.
   private let highFidelityPixelWidth: Int
-  /// Podcast episode cards use a 56-point thumbnail rather than the canonical 44-point library
-  /// row size. Podcast-only, so audiobooks and ebooks do not enlarge the thumbnail tier.
-  private let podcastEpisodeThumbnailPixelWidth: Int
   /// The 140-point card rung, warmed for every item. The regular-width Library browse grid asks
   /// for it for every title, not just podcasts. App composition resolves the scale-specific
   /// 280/420px width.
@@ -132,7 +130,6 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
   enum CacheVariant: Sendable {
     case libraryThumbnail
     case highFidelity
-    case podcastEpisodeThumbnail
     case homeCard
   }
 
@@ -152,7 +149,6 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
     covers: any CoverCacheFilling,
     libraryThumbnailPixelWidth: Int,
     highFidelityPixelWidth: Int,
-    podcastEpisodeThumbnailPixelWidth: Int,
     homeCardPixelWidth: Int,
     artworkScope: ArtworkAccountScope,
     shapes: CoverShapeMeasurement? = nil,
@@ -165,7 +161,6 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
     self.covers = covers
     self.libraryThumbnailPixelWidth = libraryThumbnailPixelWidth
     self.highFidelityPixelWidth = highFidelityPixelWidth
-    self.podcastEpisodeThumbnailPixelWidth = podcastEpisodeThumbnailPixelWidth
     self.homeCardPixelWidth = homeCardPixelWidth
     self.artworkScope = artworkScope
     shapeStore = CoverShapeRecordStore(database: database)
@@ -479,8 +474,6 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
       artworkVariant = .libraryThumbnail(pixelWidth: libraryThumbnailPixelWidth)
     case .highFidelity:
       artworkVariant = detailVariant(for: item)
-    case .podcastEpisodeThumbnail:
-      artworkVariant = .libraryThumbnail(pixelWidth: podcastEpisodeThumbnailPixelWidth)
     case .homeCard:
       artworkVariant = .homeCard(pixelWidth: homeCardPixelWidth)
     }
@@ -507,14 +500,11 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
   }
 
   func variants(for item: ItemDAO.ServerItemKind) -> [CacheVariant] {
-    // The card rung is unconditional: the regular-width Library grid draws it for every title.
-    // The episode thumbnail stays podcast-only (no book surface requests that 56-point size).
-    // The card comes before the detail cover because the detail width is measured from it.
-    var variants: [CacheVariant] = [.homeCard, .libraryThumbnail, .highFidelity]
-    if item.mediaKind == ItemMediaCategory.podcast.rawValue {
-      variants.append(.podcastEpisodeThumbnail)
-    }
-    return variants
+    // The same three rungs for every kind: books appear on the same thumbnail surfaces as
+    // podcasts (Saved, Downloads, Up Next), and the regular-width Library grid draws the card for
+    // every title. The card comes before the detail cover because the detail width is measured
+    // from it.
+    [.homeCard, .libraryThumbnail, .highFidelity]
   }
 
   private func publishProgress(

@@ -21,6 +21,9 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
   /// The show item's server `updatedAt`: the revision of the show's ABS cover, which every episode
   /// draws (see `ItemSummary`). Nil for RSS episodes.
   public let showServerUpdatedAt: Date?
+  /// The episode's own declared image, distinct from the show's (ingestion stores nil when they
+  /// match). Only the RSS Latest reading fills it, for artwork warming; no row draws it.
+  public let episodeArtworkURL: URL?
 
   public init(
     itemID: String,
@@ -35,7 +38,8 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
     isFinished: Bool = false,
     artworkURL: URL? = nil,
     artworkFeedURL: URL? = nil,
-    showServerUpdatedAt: Date? = nil
+    showServerUpdatedAt: Date? = nil,
+    episodeArtworkURL: URL? = nil
   ) {
     self.itemID = itemID
     self.showTitle = showTitle
@@ -50,5 +54,6 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
     self.artworkURL = artworkURL
     self.artworkFeedURL = artworkFeedURL
     self.showServerUpdatedAt = showServerUpdatedAt
+    self.episodeArtworkURL = episodeArtworkURL
   }
 }

@@ -34,4 +34,13 @@ extension AdSkipCoordinator {
       return try await loadedAudioLibrary()
     }
   }
+
+  /// Before an arrival, the stored plans of the library it changes, so its replan carries the
+  /// plans its audio cannot change instead of querying every episode a cold process has not
+  /// planned. Best effort: a library that cannot be loaded costs only that saving, and the decode
+  /// that follows meets the same failure itself.
+  func seedStoredPlansBeforeArrival() async {
+    guard plans.seedsBeforeArrival, let library = try? await loadedAudioLibrary() else { return }
+    await plans.seedStoredPlans(in: library, on: self)
+  }
 }

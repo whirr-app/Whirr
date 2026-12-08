@@ -14,12 +14,20 @@ public enum SleepTimerDuration: Sendable, Equatable {
   case sixtyMinutes
   case custom(seconds: Double)
   case endOfChapter
+  /// Stop at the end of the `count`th chapter, counting the one playing as the first. A count of
+  /// 1 is `endOfChapter`.
+  case endOfChapters(count: Int)
   case endOfItem
+  /// Stop at a time of day, `secondsFromNow` ahead when chosen. Unlike every other timed choice
+  /// it keeps to the clock: time spent paused, or with the phone asleep, counts towards it
+  /// (`PlayerController` holds the deadline). Passing it while paused cancels it.
+  case untilClockTime(secondsFromNow: Double)
 
   /// Countdown length in seconds, or nil for the modes that are not time-based.
   var seconds: Double? {
     switch self {
-    case .off, .endOfChapter, .endOfItem: return nil
+    case .off, .endOfChapter, .endOfChapters, .endOfItem: return nil
+    case .untilClockTime(let secondsFromNow): return secondsFromNow
     case .fifteenMinutes: return 15 * 60
     case .thirtyMinutes: return 30 * 60
     case .fortyFiveMinutes: return 45 * 60
@@ -58,12 +66,44 @@ public struct SleepTimerState: Sendable, Equatable {
   /// rewrite only `mode`; extending or replacing the timer rebuilds the state and clears it.
   public var restartedOnResume: Bool
 
+  /// The whole stretch a running countdown covers, in seconds: what it was set to plus anything
+  /// added since. Unlike `configuredSeconds` it survives an extension, so a progress ring can show
+  /// how much of the timer is left without the ring jumping back to full. nil for a boundary timer.
+  public var spanSeconds: Double?
+
+  /// True for a countdown to a time of day (`SleepTimerDuration.untilClockTime`): its remainder
+  /// follows the clock, paused or not, so a surface can show it running while playback is paused.
+  public var stopsAtClockTime: Bool
+
+  /// How many chapters a chapter timer was set to cover (End of Chapter is 1), so the menu can
+  /// mark the choice. nil for every other timer, End of Episode and End of Book included.
+  public var chapterCount: Int?
+
+  /// How many chapters a chapter timer has left to play, including the one playing; the reducer
+  /// rewrites it as chapters end or the listener seeks. nil when not counting chapters.
+  public var chaptersLeft: Int?
+
   public init(
-    mode: SleepTimerMode, configuredSeconds: Double? = nil, restartedOnResume: Bool = false
+    mode: SleepTimerMode, configuredSeconds: Double? = nil, restartedOnResume: Bool = false,
+    spanSeconds: Double? = nil, stopsAtClockTime: Bool = false, chapterCount: Int? = nil,
+    chaptersLeft: Int? = nil
   ) {
     self.mode = mode
     self.configuredSeconds = configuredSeconds
     self.restartedOnResume = restartedOnResume
+    self.spanSeconds = spanSeconds ?? configuredSeconds
+    self.stopsAtClockTime = stopsAtClockTime
+    self.chapterCount = chapterCount
+    self.chaptersLeft = chaptersLeft
+  }
+
+  /// How much of a countdown is left, from 1 when it starts to 0 when it fires; nil when no
+  /// countdown with a known span is running.
+  public var fractionRemaining: Double? {
+    guard case .countdown(let remaining) = mode, let spanSeconds, spanSeconds > 0 else {
+      return nil
+    }
+    return min(1, max(0, remaining / spanSeconds))
   }
 
   public static let off = SleepTimerState(mode: .off)
@@ -79,7 +119,8 @@ public struct SleepTimerState: Sendable, Equatable {
       guard let clock = remainingClock else { return nil }
       return "\(clock) remaining"
     case .endOfChapter:
-      return "Until end of chapter"
+      guard let chaptersLeft, chaptersLeft > 1 else { return "Until end of chapter" }
+      return "\(chaptersLeft) chapters remaining"
     }
   }
 
@@ -96,7 +137,8 @@ public struct SleepTimerState: Sendable, Equatable {
     case .endOfChapter:
       // Not "End of chapter": the row gives each control roughly a clock's width, and the longer
       // phrase only fits by shrinking below the size its three siblings are drawn at.
-      return "Chapter"
+      guard let chaptersLeft, chaptersLeft > 1 else { return "Chapter" }
+      return "\(chaptersLeft) ch"
     }
   }
 
@@ -107,5 +149,20 @@ public struct SleepTimerState: Sendable, Equatable {
     let seconds = Int(clamped) % 60
     let paddedSeconds = seconds < 10 ? "0\(seconds)" : "\(seconds)"
     return "\(minutes):\(paddedSeconds)"
+  }
+}
+
+/// A sleep timer that stopped playback, kept until the listener plays again or chooses a timer, so
+/// a surface can offer to start it again.
+public struct SleepTimerEnding: Sendable, Equatable {
+  /// What the listener had chosen, as `SleepTimerResumeGrace` remembers it: a clock-time timer
+  /// comes back as its length.
+  public let choice: SleepTimerDuration
+  /// When it stopped playback, as a `PlaybackClock.continuousNow()` reading.
+  public let endedAt: Double
+
+  public init(choice: SleepTimerDuration, endedAt: Double) {
+    self.choice = choice
+    self.endedAt = endedAt
   }
 }

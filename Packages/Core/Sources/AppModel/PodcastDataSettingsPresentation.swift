@@ -30,6 +30,11 @@ public enum PodcastDataSettingsCopy {
     "For podcasts followed directly in Whirr. Audiobookshelf data continues to use your server."
   public static let iCloudSyncRowTitle = "iCloud Sync"
   public static let backupsRowTitle = "Backups"
+  public static let clearListeningRowTitle = "Clear Podcast Listening History"
+  public static let clearListeningConfirmTitle = "Clear Podcast Listening History?"
+  public static let clearListeningConfirmMessage =
+    "Listening Stats will no longer count the time you spent on podcasts followed in Whirr on this device. Episode progress and your Audiobookshelf stats are not affected."
+  public static let clearListeningConfirmAction = "Clear History"
   public static let on = "On"
   public static let off = "Off"
 

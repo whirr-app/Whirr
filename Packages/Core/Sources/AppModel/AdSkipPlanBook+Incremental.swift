@@ -38,4 +38,30 @@ extension AdSkipPlanBook {
     stageOnePairChecks += checks
     return carried
   }
+
+  // MARK: - Seeding
+
+  /// Whether an arrival should first take the stored plans of the library it changes: no earlier
+  /// invalidation kept plans for the next library, so whatever is not planned yet would otherwise be
+  /// queried. A cold process is the case that matters: it has planned nothing.
+  var seedsBeforeArrival: Bool {
+    dependencies.replansIncrementally && dependencies.transcribesWholeFiles == false
+      && retainedPlans == nil
+  }
+
+  /// Takes each episode's plan stored under `library`'s key that is not planned yet, so the
+  /// arrival's invalidation keeps it for the next library. Never queries: an episode with no
+  /// stored plan is queried when next planned, as before. A stored plan is what `stageOnePlan`
+  /// would read for this library anyway, so taking it early changes no plan.
+  func seedStoredPlans(
+    in library: AudioLibrary, on coordinator: isolated AdSkipCoordinator
+  ) async {
+    guard let rows = try? await dependencies.episodes.allEpisodes() else { return }
+    for row in rows
+    where library.queryIndex[row.identity] != nil && stageOnePlans[row.identity] == nil
+      && carriedStageOnePlans[row.identity] == nil
+    {
+      if let plan = await storedPlan(of: row, in: library, on: coordinator) { adopt(plan, for: row.identity) }
+    }
+  }
 }

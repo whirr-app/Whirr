@@ -17,6 +17,7 @@ struct HomeSettingsView: View {
   @AppStorage(HomeSectionOrder.storageKey) private var sectionOrder = ""
   @AppStorage(HomeSectionVisibility.continueCardOpenOnTapStorageKey)
   private var opensContinueCardImmediately = true
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var sections: [HomeMoreSection] { HomeSectionOrder.ordered(in: sectionOrder) }
 
@@ -76,6 +77,7 @@ struct HomeSettingsView: View {
             AppChrome.brandTint
           )
           .imageScale(.large)
+          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
           .accessibilityHidden(true)
         Text(HomeCopy.sectionTitle(section))
           .foregroundStyle(WhirrColorToken.textPrimary.color)

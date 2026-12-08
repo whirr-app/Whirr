@@ -230,12 +230,12 @@ struct AppEnvironmentCompositionTests {
     #expect((environment.dependencies.historyAccess is NoOpListeningHistoryProviding) == false)
   }
 
-  @Test("AppDependencies wires the real ListeningStatsCoordinator, not the NoOp default")
-  func listeningStatsDependencyIsTheRealCoordinator() {
+  @Test("AppDependencies wires the merged stats provider, not the NoOp default or the bare coordinator")
+  func listeningStatsDependencyIsTheMergedProvider() {
     let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
     let environment = Self.environment(hardware: hardware)
 
-    #expect(environment.dependencies.listeningStatsAccess is ListeningStatsCoordinator)
+    #expect(environment.dependencies.listeningStatsAccess is MergedListeningStatsProvider)
   }
 
   // MARK: - Home (phase-4b-home-screen.md T4B.7b)
@@ -466,6 +466,29 @@ struct AppEnvironmentCompositionTests {
     await cancelForegroundSync()
 
     #expect(Self.isShutDown(engine) == true)
+  }
+
+  /// A rebuild (login, endpoint switch) composes three outbox stores while the old graph's drainer
+  /// may have a row in flight. None of them may requeue it, or a `/sync` is sent twice.
+  @Test("composing a graph on a live database leaves an in-flight outbox row sending")
+  func compositionLeavesAnInFlightOutboxRowSending() throws {
+    let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+    let database = try Self.authenticatedDatabase()
+    let accountID = try #require(try AccountDAO(database: database).fetch()?.id)
+    let liveStore = try OutboxStore(database: database)
+    let operationID = try #require(
+      try liveStore.enqueueProgress(
+        accountId: accountID, entityKey: "item:in-flight", podcastEpisodeId: nil,
+        coalescingKey: "session-in-flight", localSequence: 1,
+        payload: OutboxProgressPayload(currentTime: 30, isFinished: false, accumulatedDeltaSeconds: 30)
+      ).id)
+    _ = try liveStore.transition(operationId: operationID, to: .sending)
+
+    let environment = Self.environment(hardware: hardware, mode: .runtime, database: database)
+
+    let state = try database.read { db in try OutboxOperationRecord.fetchOne(db, key: operationID)?.state }
+    #expect(state == .sending)
+    withExtendedLifetime(environment) {}
   }
 
   /// Removal gets the live graph's drain, so unsent progress has one bounded send before the

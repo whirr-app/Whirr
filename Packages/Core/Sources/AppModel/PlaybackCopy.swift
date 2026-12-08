@@ -19,6 +19,11 @@ public enum PlaybackCopy {
   /// `PlaybackModel.start`).
   public static let genericStartFailure = "Couldn't start playback. Try again."
 
+  /// A start refused because the title's audio isn't on disk and the device is offline. Shared by
+  /// the offline start gate and `PlaybackCoordinatorError.unplayableOffline`.
+  public static let unplayableOffline =
+    "This title isn't downloaded and the server can't be reached right now."
+
   /// `PlaybackCoordinatorError`'s distinct, actionable message per case (mirrors
   /// `SetupFlowCopy.recoveryMessage(for:)`); any other error type falls back to
   /// `genericStartFailure`.
@@ -42,7 +47,7 @@ public enum PlaybackCopy {
     case .localSourceUnavailable:
       return "This download is being removed. Try again once it finishes."
     case .unplayableOffline:
-      return "This title isn't downloaded and the server can't be reached right now."
+      return unplayableOffline
     }
   }
 }

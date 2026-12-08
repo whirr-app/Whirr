@@ -69,10 +69,11 @@ extension LibraryShellView {
                   nativePodcastsEnabled: root.nativeSubscriptionsEnabled,
                   coverClient: dependencies.coverClient,
                   catalogued: { dependencies.library.currentItemDetail(itemId: $0) },
+                  nativeShows: dependencies.nativePodcastShowsReading,
                   onSelectItem: { item in
                     select(
                       item, artworkRole: .libraryThumbnail,
-                      displaySize: WhirrMetric.minimumTouchTarget)
+                      displaySize: WhirrMetric.thumbnailCoverSize)
                   })
               } else if section == .smartLists {
                 // Home opens `.smartLists` itself; this is a restored path that names the section.
@@ -100,7 +101,7 @@ extension LibraryShellView {
                   onSelectItem: { item in
                     select(
                       item, artworkRole: .libraryThumbnail,
-                      displaySize: WhirrMetric.minimumTouchTarget)
+                      displaySize: WhirrMetric.thumbnailCoverSize)
                   },
                   onPresentReader: presentReader,
                   onResumeListening: resumeListening,
@@ -262,8 +263,11 @@ extension LibraryShellView {
                 nativeFeedManaging: dependencies.nativeFeedManaging,
                 nativeShowsReading: dependencies.nativePodcastShowsReading,
                 subscriptionOPMLModel: subscriptionOPMLModel,
+                listeningStatsModel: listeningStatsModel,
                 serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
                 automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting)
+            case .playbackSettings:
+              PlaybackSettingsView(playbackRate: playbackRate)
             case .podcastShowSettings(let itemID, let titleSeed):
               PodcastShowSettingsView(
                 itemID: itemID, titleSeed: titleSeed, reading: dependencies.podcastSettingsReading,
@@ -283,9 +287,15 @@ extension LibraryShellView {
                       serverLibraryID: libraryID, kind: kind, serverID: serverID),
                     reading: dependencies.libraryCollections.reading,
                     queue: dependencies.libraryCollections.queue,
-                    startPlayback: { [playback] itemID, episodeID, fromStart in
-                      await playback.startReportingSuccess(
-                        itemID: itemID, episodeID: episodeID, fromStart: fromStart)
+                    startPlayback: { [playback, listenOfferStarts] itemID, episodeID, fromStart in
+                      // Play Again from the start never asks; a resume goes through the offer.
+                      await ListenOfferStarting.startReporting(
+                        fromStart ? nil : listenOfferStarts, itemID: itemID, episodeID: episodeID,
+                        playback: playback
+                      ) {
+                        await playback.startReportingSuccess(
+                          itemID: itemID, episodeID: episodeID, fromStart: fromStart)
+                      }
                     })
                 },
                 makePinModel: {
@@ -300,7 +310,7 @@ extension LibraryShellView {
                 onSelectItem: { item in
                   select(
                     item, artworkRole: .libraryThumbnail,
-                    displaySize: WhirrMetric.minimumTouchTarget)
+                    displaySize: WhirrMetric.thumbnailCoverSize)
                 },
                 onSelectEpisode: selectEpisode)
             }
@@ -342,12 +352,16 @@ extension LibraryShellView {
     // Leading, and unconditional across sections: reachability is one shell-wide fact, so a
     // per-section answer would let three tabs imply by silence that the server is fine. Not part
     // of `rootToolbarTrailingOrder`, which only arbitrates per-section trailing controls.
-    if let status = connectivityStatus {
+    let showsShellStatus = LibraryShellPresentation.showsShellStatus(in: section)
+    if showsShellStatus, let status = connectivityStatus {
       ToolbarItem(placement: .topBarLeading) {
+        // Grey, not the sign-in indicator's orange: being offline is a state the user chose or
+        // can see, and the dimmed cards already say what it costs.
         ShellStatusIndicatorView(
           title: status.title,
           message: status.message,
           systemImage: status.systemImage,
+          tint: WhirrColorToken.textSecondary.color,
           actionTitle: status.retryTitle,
           onAction: dependencies.requestReachabilityProbe)
       }
@@ -357,7 +371,9 @@ extension LibraryShellView {
     // shell-wide fact. It follows connectivity because while the server is unreachable,
     // reconnecting cannot succeed. Never a banner: it must not cover the Settings button beside
     // it, the only route to signing out of an account the server no longer recognises.
-    if let authRecoveryPresentation, authRecoveryPresentation.isIndicatorVisible {
+    if showsShellStatus, let authRecoveryPresentation,
+      authRecoveryPresentation.isIndicatorVisible
+    {
       ToolbarItem(placement: .topBarLeading) {
         ShellStatusIndicatorView(
           title: AuthRecoveryCopy.indicatorTitle,
@@ -368,6 +384,16 @@ extension LibraryShellView {
           onAction: { authRecoveryPresentation.presentSheet() }
         )
         .accessibilityIdentifier(AuthRecoveryAccessibilityID.indicator)
+      }
+    }
+
+    // Leading with the other shell-wide facts, and only while a book or episode is queued or downloading.
+    // Reads the presence alone, so progress ticks redraw the indicator, never this toolbar.
+    if showsShellStatus, showsDownloadActivity {
+      ToolbarItem(placement: .topBarLeading) {
+        DownloadActivityIndicator(model: downloadActivity) {
+          navigation.navigate(to: .storage)
+        }
       }
     }
 
@@ -434,6 +460,8 @@ extension LibraryShellView {
       nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
       storageCeilingSummaryReading: dependencies.storageCeilingSummaryReading,
       downloadIntents: dependencies.downloadIntents,
+      downloadStatus: downloadStatus,
+      downloadActivity: downloadActivity,
       coverClient: dependencies.coverClient,
       paletteService: dependencies.paletteService,
       playback: playback,
@@ -441,7 +469,7 @@ extension LibraryShellView {
       onSelectItem: { item in
         select(
           item, artworkRole: .libraryThumbnail,
-          displaySize: WhirrMetric.minimumTouchTarget)
+          displaySize: WhirrMetric.thumbnailCoverSize)
       },
       onPresentReader: presentReader,
       onSearch: showSearch
@@ -460,7 +488,7 @@ extension LibraryShellView {
       onSelectItem: { item in
         select(
           item, artworkRole: .libraryThumbnail,
-          displaySize: WhirrMetric.minimumTouchTarget)
+          displaySize: WhirrMetric.thumbnailCoverSize)
       },
       onPresentReader: presentReader,
       onSelectEpisode: selectEpisode,

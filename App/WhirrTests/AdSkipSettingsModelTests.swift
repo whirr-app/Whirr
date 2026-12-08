@@ -287,7 +287,32 @@ struct AdSkipSettingsModelTests {
         == .init(title: "13 of 14 episodes analysed", detail: "1 couldn’t be analysed"))
     #expect(
       copy(10, 2, 14, .analysing)
-        == .init(title: "10 of 14 episodes analysed", detail: "Analysing… · 2 couldn’t be analysed"))
+        == .init(title: "10 of 14 episodes analysed", detail: "Analysing…\n2 couldn’t be analysed"))
+  }
+
+  @Test("Transcribe Overnight's line counts downloads, waits for charging and says when done")
+  func transcriptionLine() {
+    let line = AdSkipProgressCopy.transcription
+    #expect(line(nil, true) == nil)
+    #expect(line(TranscribedDownloads(transcribed: 0, total: 0), true) == nil)
+    #expect(line(TranscribedDownloads(transcribed: 3, total: 7), true) == "3 of 7 transcribed")
+    #expect(
+      line(TranscribedDownloads(transcribed: 3, total: 7), false) == "Waiting for iPhone to charge")
+    #expect(line(TranscribedDownloads(transcribed: 7, total: 7), false) == "All downloads transcribed")
+  }
+
+  @Test("the Reduce Ads copy names Transcribe Overnight and uses no dot separators")
+  func overnightCopy() {
+    #expect(AdSkipSettingsCopy.goodToKnowRows.map(\.title).last == "Full transcripts overnight")
+    #expect(AdSkipSettingsCopy.howItWorksRows.map(\.title).last == "Transcribes whole episodes")
+    #expect(AdSkipSettingsCopy.hostReadDetail.contains("Transcribe Overnight"))
+    let rows =
+      AdSkipSettingsCopy.goodToKnowRows + AdSkipSettingsCopy.howItWorksRows
+      + AdSkipSettingsCopy.whenItGetsItWrongRows
+    for row in rows {
+      #expect(row.title.contains("·") == false)
+      #expect(row.detail?.contains("·") != true)
+    }
   }
 
   @Test("the root row's detail says what Reduce Ads is doing right now")
@@ -358,6 +383,22 @@ struct AdSkipSettingsModelTests {
     defaults.set(false, forKey: AdSkipPreference.onlyWhileChargingKey)
     await model.refresh()
     #expect(model.isOnlyWhileCharging == false)
+  }
+
+  @Test("Transcribe Overnight is off by default, even with Reduce Ads on, and the toggle writes it")
+  func transcribeOvernightToggle() async throws {
+    let defaults = try defaults()
+    defaults.set(true, forKey: AdSkipPreference.key)
+    let model = model(Installer(.installed), defaults: defaults, calls: Calls())
+    #expect(model.isTranscribingOvernight == false)
+
+    model.setTranscribeOvernight(true)
+    #expect(model.isTranscribingOvernight)
+    #expect(TranscribeOvernightPreference.isEnabled(in: defaults))
+
+    defaults.set(false, forKey: TranscribeOvernightPreference.key)
+    await model.refresh()
+    #expect(model.isTranscribingOvernight == false)
   }
 
   @Test("progress carries the reason analysis is paused")
@@ -435,6 +476,7 @@ struct AdSkipReceiptTests {
         AdSkipSettingsCopy.downloadedOnlyTitle,
         AdSkipSettingsCopy.autoDownloadsTitle,
         AdSkipSettingsCopy.batteryTitle,
+        AdSkipSettingsCopy.overnightTitle,
       ])
     #expect(
       AdSkipSettingsCopy.goodToKnowRows.first?.detail
@@ -448,8 +490,8 @@ struct AdSkipReceiptTests {
       AdSkipSettingsCopy.whenItGetsItWrongRows.first { $0.title == AdSkipSettingsCopy.hostReadTitle })
     #expect(
       row.detail
-        == "Most aren’t caught. Transcribing the episode finds more, usually where the host "
-        + "reads out a web address.")
+        == "Most aren’t caught. Transcribing the episode, or turning on Transcribe Overnight, "
+        + "finds more, usually where the host reads out a web address.")
     #expect(
       AdSkipSettingsCopy.whenItGetsItWrongRows.map(\.title) == [
         "New ads",

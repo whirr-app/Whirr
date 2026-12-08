@@ -157,7 +157,7 @@
       let key = CoverPaletteService.artworkKey(
         itemID: item.serverItemId,
         coverClient: session.coverClient,
-        displaySize: WhirrMetric.minimumTouchTarget,
+        displaySize: WhirrMetric.thumbnailCoverSize,
         displayScale: 3,
         role: .libraryThumbnail,
         revision: item.artworkRevision)

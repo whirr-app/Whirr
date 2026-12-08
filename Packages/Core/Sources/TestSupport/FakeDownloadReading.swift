@@ -67,8 +67,15 @@ public final class FakeDownloadReading: DownloadReading, @unchecked Sendable {
     ItemFormatDownloadStatus()
   }
 
+  private let currentFormatStatusesBox = Locked<[String: ItemFormatDownloadStatus]>([:])
+  /// What `currentItemFormatDownloadStatusAsync(itemId:)` returns for `itemId` (default: nothing
+  /// downloaded).
+  public func stubCurrentFormatStatus(_ status: ItemFormatDownloadStatus, itemId: String) {
+    currentFormatStatusesBox.withValue { $0[itemId] = status }
+  }
+
   public func currentItemFormatDownloadStatusAsync(itemId: String) async -> ItemFormatDownloadStatus {
-    ItemFormatDownloadStatus()
+    currentFormatStatusesBox.value[itemId] ?? ItemFormatDownloadStatus()
   }
 
   public func observeItemFormatDownloadStatus(itemId: String)
@@ -108,6 +115,25 @@ public final class FakeDownloadReading: DownloadReading, @unchecked Sendable {
 
   /// Test-only: how many `observeItemDownloadPresence()` subscriptions have been opened.
   public var presenceSubscriptionCount: Int { presenceSubscriptionCountBox.value }
+
+  private let audioPresenceContinuations =
+    Locked<[AsyncStream<[String: ItemDownloadPresence]>.Continuation]>([])
+  private let audioPresenceSubscriptionCountBox = Locked(0)
+
+  public func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+    audioPresenceSubscriptionCountBox.withValue { $0 += 1 }
+    return AsyncStream { continuation in
+      audioPresenceContinuations.withValue { $0.append(continuation) }
+    }
+  }
+
+  /// Test-only: simulates `observeItemAudioDownloadPresence()` firing again.
+  public func pushAudioPresence(_ presence: [String: ItemDownloadPresence]) {
+    for continuation in audioPresenceContinuations.value { continuation.yield(presence) }
+  }
+
+  /// Test-only: how many `observeItemAudioDownloadPresence()` subscriptions have been opened.
+  public var audioPresenceSubscriptionCount: Int { audioPresenceSubscriptionCountBox.value }
 
   private let episodePresenceContinuations =
     Locked<[AsyncStream<[EpisodeDownloadKey: ItemDownloadPresence]>.Continuation]>([])

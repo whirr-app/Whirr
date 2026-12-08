@@ -6,11 +6,17 @@ import Persistence
 /// from reading one way on Home and another a tap away.
 public struct HomeCardText: Sendable, Equatable {
   public let title: String
+  /// The number lifted out of a presented episode's title, for the surface's time line
+  /// (`PodcastCopy.trailingNumbered`); nil for a book, a show row, or an unnumbered title.
+  public let episodeNumber: Int?
   /// `nil` rather than "" when there is no second line, so a surface can omit it.
   public let subtitle: String?
   /// What the badge names. A reading surface badges the item as an ebook even when it also has
   /// audio, because the progress beside it is reading progress.
   public let badgeCategory: ItemMediaCategory
+  /// Whether the badge also names the item's readable EPUB. Only a surface without progress badges
+  /// both media; a progress shelf names the one medium its bar measures.
+  public let badgeHasReadableEbook: Bool
   /// `nil` on a surface without progress, and for a finished item: marking a title done leaves its
   /// stored position where the listener left it, so the fraction alone still reads as part-played,
   /// and a bar frozen there contradicts the finished mark beside it.
@@ -27,10 +33,14 @@ public struct HomeCardText: Sendable, Equatable {
     progressSeconds: Double? = nil
   ) {
     let presentsEpisode = showsProgress && item.category == .podcast && item.episodeID != nil
-    title = presentsEpisode ? (item.episodeTitle ?? PodcastCopy.untitledEpisode) : item.title
+    let numbered = presentsEpisode ? item.episodeTitle.map { NumberedEpisodeTitle($0) } : nil
+    title =
+      presentsEpisode ? (numbered?.title ?? PodcastCopy.untitledEpisode) : item.title
+    episodeNumber = numbered?.number
     let secondLine = presentsEpisode ? item.title : item.author
     subtitle = (secondLine?.isEmpty == false) ? secondLine : nil
     badgeCategory = usesEbookProgress ? .ebook : item.category
+    badgeHasReadableEbook = showsProgress == false && item.hasReadableEbook
 
     let fraction =
       usesEbookProgress

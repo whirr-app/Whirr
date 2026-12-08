@@ -24,11 +24,20 @@ nonisolated struct PlaybackRatePresetConfiguration: Equatable, Sendable {
 
   var isDefault: Bool { rates == Self.defaults }
 
+  var isFull: Bool { rates.count >= Self.maximumCount }
+
+  /// The shortcuts with `rate` sorted in. A full set or a rate already present is left as it is,
+  /// since the initializer would otherwise drop the fastest shortcut to stay under the limit.
+  func adding(_ rate: Double) -> Self {
+    guard isFull == false, rates.contains(rate) == false else { return self }
+    return Self(rates: rates + [rate])
+  }
+
   /// The reset confirmation's message, naming exactly what the shortcuts become.
   static var resetMessage: String {
     let names = defaults.map(display)
     let list = names.dropLast().joined(separator: ", ") + " and " + (names.last ?? "")
-    return "Your speed shortcuts will go back to \(list)."
+    return "Your speeds will go back to \(list)."
   }
 
   static func decode(_ encoded: String) -> Self {
@@ -62,6 +71,14 @@ nonisolated struct PlaybackRatePresetConfiguration: Equatable, Sendable {
   static func customRate(fromInput text: String, locale: Locale = .current) -> Double? {
     guard let value = parsedRate(text, locale: locale) else { return nil }
     let clamped = min(max(value, customSpeedRange.lowerBound), customSpeedRange.upperBound)
+    return normalizedRate(clamped)
+  }
+
+  /// Settings' Add Speed commit: rounded to 0.05× and clamped to `allowedRange`, for the same
+  /// reason as `customRate`.
+  static func presetRate(fromInput text: String, locale: Locale = .current) -> Double? {
+    guard let value = parsedRate(text, locale: locale) else { return nil }
+    let clamped = min(max(value, allowedRange.lowerBound), allowedRange.upperBound)
     return normalizedRate(clamped)
   }
 

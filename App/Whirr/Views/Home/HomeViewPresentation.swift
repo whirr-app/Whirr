@@ -168,19 +168,24 @@ nonisolated enum HomeViewPresentation {
   /// sized to fill it would set the scroll view's own content height, and a content height derived
   /// from the container is self-sustaining. One drag collapses the large title, which grows the
   /// container, which grows the content, which holds the title collapsed.
-  nonisolated enum Placeholder: Equatable {
+  nonisolated enum Placeholder: Hashable {
     case loading
     case empty
   }
 
-  /// How long `.loading` must persist before the overlay placeholder shows, so a launch whose
-  /// observations land promptly shows no spinner. The readiness barrier is all-or-nothing across
-  /// up to eight sources, so crossing it is routine.
-  static let loadingPlaceholderDelay: Duration = .milliseconds(350)
+  /// `hasWaitedForContent` is false until `RootPresentationMotion.loadingPlaceholderDelay` has
+  /// elapsed in the current `.loading` state. Only the loading placeholder is withheld: `.empty` is
+  /// a terminal answer, and delaying it would render a genuinely empty Home as a blank scroll view.
+  /// The overlay is padded by the filter row's measured height, which is zero until its first
+  /// layout. Placing it before then would draw it under the chips and shift it a frame later.
+  static func placeholderIsPlaceable(filterRowHeight: CGFloat) -> Bool {
+    filterRowHeight > 0
+  }
 
-  /// `hasWaitedForContent` is false until `loadingPlaceholderDelay` has elapsed in the current
-  /// `.loading` state. Only the loading placeholder is withheld: `.empty` is a terminal answer,
-  /// and delaying it would render a genuinely empty Home as a blank scroll view.
+  /// Redacted shelves drawn for a first load that outlasts
+  /// `RootPresentationMotion.loadingPlaceholderDelay`.
+  static let loadingPlaceholderShelfCount = 3
+
   static func placeholder(
     for state: HomeModel.State, hasWaitedForContent: Bool
   ) -> Placeholder? {
@@ -227,6 +232,8 @@ nonisolated enum HomeViewPresentation {
     nonisolated enum Kind: Equatable {
       case filter
       case section(Section.Kind)
+      /// Not a section: the user cannot hide or move it, and it follows no section's visibility.
+      case tipPrompt
     }
 
     let kind: Kind
@@ -238,6 +245,8 @@ nonisolated enum HomeViewPresentation {
         return "filter"
       case .section(let kind):
         return "section-\(kind)"
+      case .tipPrompt:
+        return "tipPrompt"
       }
     }
   }
@@ -381,7 +390,8 @@ nonisolated enum HomeViewPresentation {
     smartListCount: Int = 0,
     filter: MediaFilter = .all,
     hiddenSections: Set<HomeMoreSection> = [],
-    sectionOrder: String = ""
+    sectionOrder: String = "",
+    showsTipPrompt: Bool = false
   ) -> [ContentElement] {
     let filterElement = ContentElement(kind: .filter, section: nil)
     guard state == .loaded else { return [filterElement] }
@@ -401,7 +411,13 @@ nonisolated enum HomeViewPresentation {
     ).map { section in
       ContentElement(kind: .section(section.kind), section: section)
     }
-    return [filterElement] + sectionElements
+    var elements = [filterElement] + sectionElements
+    if showsTipPrompt {
+      // After the first shelf, so resuming playback stays at the top; after the filter when every
+      // shelf is empty or hidden.
+      elements.insert(ContentElement(kind: .tipPrompt, section: nil), at: min(2, elements.count))
+    }
+    return elements
   }
 
   /// Full-bleed list rows carry the page's vertical rhythm themselves.
@@ -412,7 +428,7 @@ nonisolated enum HomeViewPresentation {
     switch kind {
     case .filter:
       return 0
-    case .section:
+    case .section, .tipPrompt:
       return isLast ? WhirrSpacing.medium : 0
     }
   }
@@ -433,6 +449,12 @@ nonisolated enum HomeViewPresentation {
     case .podcast: return .podcast
     case .ebook: return .ebook
     }
+  }
+
+  /// The badge for one item, which also names a readable EPUB beside an audiobook's audio. The
+  /// flag is ignored for an ebook or a podcast, matching `HomeRowPresentation.badgeLabel`.
+  static func badgeKind(for category: ItemMediaCategory, hasReadableEbook: Bool) -> MediaKindBadge {
+    category == .audiobook && hasReadableEbook ? .audiobookAndEbook : badgeKind(for: category)
   }
 
   /// The Downloaded shelf is the only Home context that narrows a podcast show on arrival.
@@ -483,7 +505,6 @@ nonisolated enum HomeViewPresentation {
     /// every other card. `PodcastSourceMarkPolicy` decides, and the shelf passes it its own
     /// resolved contents rather than each card re-deriving them.
     let sourceMark: PodcastSourceMark?
-    let usesItemContextMenu: Bool
   }
 
   /// Whether a shelf holds podcasts from both sources, and so needs its server ones marked. Taken
@@ -504,13 +525,6 @@ nonisolated enum HomeViewPresentation {
   static func shelfMixesPodcastSources(savedEntries: [SavedShelfItem]) -> Bool {
     PodcastSourceMarkPolicy.surfaceMixesSources(
       podcastItemIDs: savedEntries.compactMap(savedEntryShowID))
-  }
-
-  /// Every card on an episode shelf holds the progress bar's line, started or not, so starting an
-  /// episode never resizes the shelf. Holding it only once something was started made the playing
-  /// card grow on the live playhead and the rest follow when the position was saved.
-  static func shelfReservesProgressLine(episodes: [HomePodcastEpisode]) -> Bool {
-    true
   }
 
   /// New Episodes leaves finished episodes out, so an empty track there always means unstarted.
@@ -545,15 +559,16 @@ nonisolated enum HomeViewPresentation {
     return Card(
       title: text.title,
       subtitle: text.subtitle ?? "",
-      badgeKind: badgeKind(for: text.badgeCategory),
-      badgeLabel: HomeRowPresentation.badgeLabel(for: text.badgeCategory),
+      badgeKind: badgeKind(for: text.badgeCategory, hasReadableEbook: text.badgeHasReadableEbook),
+      badgeLabel: HomeRowPresentation.badgeLabel(
+        for: text.badgeCategory, hasReadableEbook: text.badgeHasReadableEbook),
       progressFraction: text.progressFraction,
-      trailingCaption: showsProgress ? trailingCaption : nil,
+      trailingCaption: showsProgress
+        ? PodcastCopy.trailingNumbered(trailingCaption, episodeNumber: text.episodeNumber) : nil,
       finishedLabel: item.isFinished ? ItemFinishedCopy.badgeLabel : nil,
       sourceMark: PodcastSourceMarkPolicy.mark(
         itemID: item.serverItemId, category: item.category,
-        surfaceMixesSources: surfaceMixesSources),
-      usesItemContextMenu: ItemContextMenuAvailability.offersMenu(for: item.category)
+        surfaceMixesSources: surfaceMixesSources)
     )
   }
 
@@ -573,13 +588,12 @@ nonisolated enum HomeViewPresentation {
       badgeKind: badgeKind(for: .podcast),
       badgeLabel: HomeRowPresentation.badgeLabel(for: .podcast),
       progressFraction: presentation.listening.progressFraction,
-      trailingCaption: presentation.dateText,
+      trailingCaption: presentation.numberedDateText,
       // New Episodes leaves finished episodes out (`DefaultHomeReading+Projection`), so there is
       // never a mark to draw; Saved for Later keeps them and draws its own below.
       finishedLabel: nil,
       sourceMark: PodcastSourceMarkPolicy.mark(
-        itemID: episode.itemID, category: .podcast, surfaceMixesSources: surfaceMixesSources),
-      usesItemContextMenu: ItemContextMenuAvailability.offersMenu(for: .podcast))
+        itemID: episode.itemID, category: .podcast, surfaceMixesSources: surfaceMixesSources))
   }
 
   static func savedCard(
@@ -590,25 +604,29 @@ nonisolated enum HomeViewPresentation {
         for: episode, progressSeconds: progressSeconds, surfaceMixesSources: surfaceMixesSources)
       return Card(
         title: card.title,
+        // No date line here, so the stripped episode number leads the subtitle instead.
         subtitle: entry.isUnavailable
           ? PodcastCopy.unavailableOnServer
-          : (entry.contextTitle ?? card.subtitle),
+          : PodcastCopy.numbered(
+            entry.contextTitle ?? card.subtitle,
+            episodeNumber: NumberedEpisodeTitle(episode.title).number),
         badgeKind: card.badgeKind,
         badgeLabel: card.badgeLabel,
         progressFraction: card.progressFraction,
         // The New Episodes date says nothing about why an episode was saved.
         trailingCaption: nil,
         finishedLabel: episode.isFinished ? ItemFinishedCopy.badgeLabel : nil,
-        sourceMark: card.sourceMark,
-        usesItemContextMenu: card.usesItemContextMenu)
+        sourceMark: card.sourceMark)
     }
 
     let summary = entry.itemSummary
     return Card(
       title: entry.subjectTitle.isEmpty ? (summary?.title ?? "") : entry.subjectTitle,
       subtitle: entry.isUnavailable ? HomeCopy.savedItemUnavailable : (summary?.author ?? ""),
-      badgeKind: badgeKind(for: entry.category),
-      badgeLabel: HomeRowPresentation.badgeLabel(for: entry.category),
+      badgeKind: badgeKind(
+        for: entry.category, hasReadableEbook: summary?.hasReadableEbook ?? false),
+      badgeLabel: HomeRowPresentation.badgeLabel(
+        for: entry.category, hasReadableEbook: summary?.hasReadableEbook ?? false),
       progressFraction: nil,
       trailingCaption: nil,
       // ItemSummary has no finished-state flag, so this slice cannot derive the overlay mark.
@@ -617,7 +635,6 @@ nonisolated enum HomeViewPresentation {
         PodcastSourceMarkPolicy.mark(
           itemID: $0.serverItemId, category: entry.category,
           surfaceMixesSources: surfaceMixesSources)
-      },
-      usesItemContextMenu: ItemContextMenuAvailability.offersMenu(for: entry.category))
+      })
   }
 }

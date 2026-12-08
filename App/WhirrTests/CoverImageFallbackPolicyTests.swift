@@ -87,3 +87,61 @@ struct CoverImageFallbackPolicyTests {
     #expect(view.fallbackSource == nil)
   }
 }
+
+/// While an episode's own cover is still on its way, the show's cover the row just drew stands in
+/// for it, rather than a blank tile.
+@MainActor
+struct CoverImageStandInPolicyTests {
+  private static func rss(_ name: String) -> ArtworkSource {
+    .rss(
+      RSSArtworkSource(
+        feedIdentity: "rss:1", artworkURL: URL(string: "https://images.example.test/\(name).jpg")!,
+        feedURL: URL(string: "https://feeds.example.test/show.xml")!)!)
+  }
+
+  private static let thumbnail = ArtworkVariant.libraryThumbnail(displaySize: 56, displayScale: 3)
+  private static let card = ArtworkVariant.homeCard(displaySize: 140, displayScale: 3)
+
+  private static func key(_ source: ArtworkSource, _ variant: ArtworkVariant) -> ArtworkKey {
+    ArtworkKey(source: source, itemID: "rss:1", variant: variant, revision: .unversioned)
+  }
+
+  @Test("stand-in keys are the show's cover at the primary's width first, then the seed rungs")
+  func standInKeysPreferThePrimaryWidth() {
+    let primary = Self.key(Self.rss("episode"), Self.thumbnail)
+
+    let keys = CoverImageView.standInKeys(
+      for: primary, fallbackSource: Self.rss("show"), seedVariants: [Self.card, Self.thumbnail])
+
+    #expect(
+      keys == [Self.key(Self.rss("show"), Self.thumbnail), Self.key(Self.rss("show"), Self.card)])
+  }
+
+  @Test("no fallback source, or a generated primary, has no stand-in")
+  func noStandInWithoutAFallback() {
+    let primary = Self.key(Self.rss("episode"), Self.thumbnail)
+    let generated = Self.key(.generated(ArtworkAccountScope("artwork:generated:rss")), Self.thumbnail)
+
+    #expect(
+      CoverImageView.standInKeys(for: primary, fallbackSource: nil, seedVariants: [Self.card])
+        .isEmpty)
+    #expect(
+      CoverImageView.standInKeys(
+        for: generated, fallbackSource: Self.rss("show"), seedVariants: [Self.card]
+      ).isEmpty)
+  }
+
+  @Test("the show's prepared cover stands in on the first frame; the episode's own is never asked")
+  func preparedShowCoverStandsIn() {
+    let cache = PreparedArtworkCache()
+    let show = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+    cache.insert(show, for: Self.key(Self.rss("show"), Self.card))
+    let primary = Self.key(Self.rss("episode"), Self.thumbnail)
+
+    let standIn = cache.firstImage(
+      for: CoverImageView.standInKeys(
+        for: primary, fallbackSource: Self.rss("show"), seedVariants: [Self.card, Self.thumbnail]))
+
+    #expect(standIn?.image === show)
+  }
+}

@@ -368,7 +368,7 @@ import Testing
     #expect(material.startedAt == clampedStart)
     #expect(material.updatedAt == clampedUpdate)
     let released = try #require(
-      try outbox.fetchQueued(accountId: accountId, entityKey: "session:\(started.clientSessionId)").first)
+      try outbox.fetchQueuedLocalSessionUploads(accountId: accountId, limit: 50).first)
     #expect(released.state == .pending)
   }
 
@@ -534,7 +534,7 @@ import Testing
     #expect(
       shapes.filter { $0.operationKind == OutboxOperationKind.localSessionUpload.rawValue }.count == 1,
       "exactly one upload row, whichever else the close leaves behind")
-    #expect(shapes.count == 3, "that upload plus the rule-11a position mirror and finished assertion")
+    #expect(shapes.count == 2, "that upload plus the finished assertion; the in-progress upload folds into it")
   }
 
   @Test func acknowledgeSyncAsyncMatchesTheSyncTwinAndRemovesOnlyItsOperation() async throws {
@@ -711,33 +711,34 @@ import Testing
     #expect(progress.originKey == ProgressOrigin.serverOriginKey)
   }
 
-  // MARK: - Local-session position mirroring
+  // MARK: - Local-session in-progress upload (PSW.2)
 
-  @Test func localTickMirrorsItsPositionWithoutEverAssertingUnfinished() async throws {
+  @Test func localTickQueuesTheSessionsInProgressUploadAndNoProgressPatch() async throws {
     let fixture = try await makeFixture()
     let started = try seedSession(in: fixture, clientSessionId: "client-session-1", isOffline: true)
     let sessionId = try #require(started.id)
+    let now = Date(timeIntervalSince1970: 1_700_000_030)
 
     _ = try fixture.store.recordLocalTick(
       sessionId: sessionId,
       tick: PlaybackTick(
         globalPosition: 30, isFinished: false, deltaSecondsSinceLastTick: 30, localSequence: 1,
-        originKey: "device-uuid", segmentKey: "seg-0", now: Date(timeIntervalSince1970: 1_700_000_030)))
+        originKey: "device-uuid", segmentKey: "seg-0", now: now))
 
-    let mirrored = try await progressOutboxRows(in: fixture)
-    #expect(mirrored.count == 1, "a local tick mirrors its position for the server, not only at close")
-    let row = try #require(mirrored.first)
-    #expect(row.entityKey == "item-1")
-    #expect(row.podcastEpisodeId == nil)
-    #expect(row.coalescingKey == "local-session-progress")
-    #expect(row.payloadCurrentTime == 30)
     #expect(
-      row.payloadIsFinished == nil,
-      "a position mirror must omit isFinished entirely - sending false would un-finish a server row")
-    #expect(row.payloadAccumulatedDeltaSeconds == 0, "listening time stays on the rule-10 local-all path")
+      try await progressOutboxRows(in: fixture).isEmpty,
+      "an open local session's position goes through newer-wins local-all, never an overwriting PATCH")
+    let uploads = try await localSessionProgressRows(in: fixture)
+    #expect(uploads.count == 1)
+    let row = try #require(uploads.first)
+    #expect(row.entityKey == "session-progress:client-session-1")
+    #expect(row.playbackSessionId == sessionId)
+    #expect(row.payloadCurrentTime == 30)
+    #expect(row.payloadAccumulatedDeltaSeconds == 30)
+    #expect(row.reachedAt == now)
   }
 
-  @Test func repeatedLocalTicksCoalesceIntoOneMirroredProgressRow() async throws {
+  @Test func repeatedLocalTicksReplaceTheOneUnsentUploadWithCumulativeListening() async throws {
     let fixture = try await makeFixture()
     let started = try seedSession(in: fixture, clientSessionId: "client-session-1", isOffline: true)
     let sessionId = try #require(started.id)
@@ -751,10 +752,31 @@ import Testing
           now: Date(timeIntervalSince1970: 1_700_000_000 + position)))
     }
 
-    let mirrored = try await progressOutboxRows(in: fixture)
-    #expect(mirrored.count == 1, "an unsent mirror is overwritten, never queued once per tick")
-    #expect(mirrored.first?.payloadCurrentTime == 60)
-    #expect(mirrored.first?.localSequence == 3)
+    let uploads = try await localSessionProgressRows(in: fixture)
+    #expect(uploads.count == 1, "an unsent upload is overwritten, never queued once per tick")
+    #expect(uploads.first?.payloadCurrentTime == 60)
+    #expect(uploads.first?.localSequence == 3)
+    #expect(
+      uploads.first?.payloadAccumulatedDeltaSeconds == 45,
+      "the session's whole listening, replaced not summed: local-all replaces it server-side too")
+    #expect(uploads.first?.reachedAt == Date(timeIntervalSince1970: 1_700_000_060))
+  }
+
+  @Test func aNonActivityLocalTickSavesThePositionButQueuesNothing() async throws {
+    let fixture = try await makeFixture()
+    let started = try seedSession(in: fixture, clientSessionId: "client-session-1", isOffline: true)
+    let sessionId = try #require(started.id)
+
+    _ = try fixture.store.recordLocalTick(
+      sessionId: sessionId,
+      tick: PlaybackTick(
+        globalPosition: 12, isFinished: false, deltaSecondsSinceLastTick: 0, localSequence: 1,
+        originKey: "device-uuid", segmentKey: "seg-0",
+        now: Date(timeIntervalSince1970: 1_700_000_012), isActivity: false))
+
+    #expect(try await outboxShapes(in: fixture).isEmpty, "opening the player is not a claim (PSW.9)")
+    #expect(try await sessionRows(in: fixture).first?.lastActivityAt == nil)
+    #expect(try await progressRows(in: fixture).first?.currentTime == 12)
   }
 
   @Test func aLocalTickThatFinishesAssertsFinishedExactlyOnce() async throws {
@@ -777,7 +799,7 @@ import Testing
     #expect(finished.first?.coalescingKey == "playback-finished:seg-1")
   }
 
-  @Test func localTickMirrorsEpisodeScopedProgressAgainstItsEpisodeRow() async throws {
+  @Test func anEpisodeLocalTickScopesItsFinishedAssertionToTheEpisodeRow() async throws {
     let fixture = try await makeFixture()
     let episodeId = try await PersistenceFixtures.insertEpisode(
       fixture.database, accountId: fixture.accountId, itemId: fixture.itemId)
@@ -793,15 +815,16 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-0", now: Date(timeIntervalSince1970: 1_700_000_120)))
 
     let rows = try await progressOutboxRows(in: fixture)
-    #expect(rows.isEmpty == false)
+    #expect(rows.count == 1, "only the finished assertion travels by PATCH")
     #expect(
       rows.allSatisfy { $0.entityKey == "item-1" && $0.podcastEpisodeId == episodeId },
-      "every mirrored row is episode-scoped, so the drainer reaches /api/me/progress/{item}/{episode}")
-    #expect(rows.contains { $0.payloadCurrentTime == 120 && $0.payloadIsFinished == nil })
-    #expect(rows.contains { $0.payloadIsFinished == true })
+      "the assertion is episode-scoped, so the drainer reaches /api/me/progress/{item}/{episode}")
+    #expect(rows.first?.payloadIsFinished == true)
+    #expect(rows.first?.reachedAt == Date(timeIntervalSince1970: 1_700_000_120))
+    #expect(try await localSessionProgressRows(in: fixture).first?.payloadCurrentTime == 120)
   }
 
-  @Test func closingALocalSessionMirrorsItsFinalPositionAlongsideTheUploadRow() async throws {
+  @Test func closingALocalSessionFoldsItsInProgressUploadIntoTheCloseUpload() async throws {
     let fixture = try await makeFixture()
     let started = try seedSession(in: fixture, clientSessionId: "client-session-1", isOffline: true)
     let sessionId = try #require(started.id)
@@ -817,13 +840,15 @@ import Testing
         globalPosition: 90, deltaSecondsSinceLastSend: 30, localSequence: 2,
         now: Date(timeIntervalSince1970: 1_700_000_090)))
 
-    let mirrored = try await progressOutboxRows(in: fixture)
-    #expect(mirrored.count == 1)
     #expect(
-      mirrored.first?.payloadCurrentTime == 90,
-      "the close carries a position up to a whole tick interval ahead of the last mirror")
+      try await localSessionProgressRows(in: fixture).isEmpty,
+      "the close upload carries everything the unsent in-progress upload did, and more")
+    #expect(try await progressOutboxRows(in: fixture).isEmpty)
     let uploads = try fixture.outbox.fetchQueuedLocalSessionUploads(accountId: fixture.accountId, limit: 50)
-    #expect(uploads.count == 1, "mirroring never displaces the rule-10 local-all upload")
+    #expect(uploads.count == 1)
+    #expect(uploads.first?.reachedAt == Date(timeIntervalSince1970: 1_700_000_090))
+    let material = try fixture.store.fetchLocalSessionUploadMaterial(sessionId: sessionId)
+    #expect(material?.updatedAt == Date(timeIntervalSince1970: 1_700_000_090))
   }
 
   @Test func takingTheServerValueDropsEveryUnsentLocalClaimForThatIdentity() async throws {
@@ -849,10 +874,12 @@ import Testing
 
     #expect(
       try await progressOutboxRows(in: fixture).isEmpty,
-      "a resolution that takes the server's value must not leave a mirror behind to push the local one back")
+      "a resolution that takes the server's value must not leave a claim behind to push the local one back")
     let progress = try #require(try await progressRows(in: fixture).first)
     #expect(progress.currentTime == 4)
     #expect(progress.isFinished == false)
+    // The server's position is listening done elsewhere.
+    #expect(progress.lastListenedAt == Date(timeIntervalSince1970: 1_700_000_500))
   }
 
   // MARK: - Helpers
@@ -861,6 +888,15 @@ import Testing
     try await fixture.database.readAsync { db in
       try OutboxOperationRecord
         .filter(Column("operationKind") == OutboxOperationKind.progress.rawValue)
+        .order(Column("id"))
+        .fetchAll(db)
+    }
+  }
+
+  private func localSessionProgressRows(in fixture: SessionFixture) async throws -> [OutboxOperationRecord] {
+    try await fixture.database.readAsync { db in
+      try OutboxOperationRecord
+        .filter(Column("operationKind") == OutboxOperationKind.localSessionProgress.rawValue)
         .order(Column("id"))
         .fetchAll(db)
     }

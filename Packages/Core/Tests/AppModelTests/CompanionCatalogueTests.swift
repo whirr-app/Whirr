@@ -152,6 +152,39 @@ import Testing
     #expect(snapshot.recentEpisodes.first?.id.source.source == .rss(feedId: 7))
   }
 
+  @Test("every shelf draws a numbered episode's title without the number and leads its show line with it")
+  func numberedEpisodesMoveTheirNumberToTheShowLine() {
+    let continuing = Self.item(
+      id: "show", title: "The Show", category: .podcast, episodeID: "continuing",
+      episodeTitle: "593. The Return", progress: 20)
+    let bookmark = PlaybackBookmark(
+      serverItemId: "playing", episodeID: "playing", episodeTitle: "#12 - Now Playing",
+      showTitle: "Other Show", title: "Other Show", author: nil, durationSeconds: 600,
+      positionSeconds: 30, isFinished: false)
+    let feed = RSSDownloadedFeed(
+      id: 7, title: "Native Show", sourceURL: URL(string: "https://feed.example")!,
+      episodes: [
+        RSSDownloadedEpisode(
+          id: "native", title: "Ep 4: Downloaded", state: .completed,
+          actualBytes: 10, expectedBytes: 10, holdReason: nil)
+      ])
+    let snapshot = CompanionCatalogueBuilder.build(
+      CompanionCatalogueInput(
+        accountIdentity: Self.identity,
+        continueListening: [continuing],
+        currentBookmark: bookmark,
+        recentEpisodes: [Self.episode(itemID: "show", episodeID: "recent", title: "247. Recent")],
+        nativeDownloads: [feed]))
+
+    func lines(_ section: CompanionCatalogueSection) -> [String] {
+      snapshot.items(in: section).map { "\($0.title) / \($0.subtitle ?? "-")" }
+    }
+    #expect(
+      lines(.continueListening) == ["Now Playing / Ep 12 · Other Show", "The Return / Ep 593 · The Show"])
+    #expect(lines(.recentEpisodes) == ["Recent / Ep 247 · Show"])
+    #expect(lines(.downloads) == ["Downloaded / Ep 4 · Native Show"])
+  }
+
   @Test("native downloads are phone-only and incomplete rows are excluded")
   func nativeDownloadCapabilities() {
     let feed = RSSDownloadedFeed(

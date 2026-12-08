@@ -9,6 +9,7 @@ enum AdSkipSettingsCopy {
   static let off = "Off"
   static let rowSummary = "Skips ads in downloaded episodes"
   static let onlyWhileCharging = "Only While Charging"
+  static let transcribeOvernight = "Transcribe Overnight"
 
   static let goodToKnow = "Good to Know"
   static let onDeviceTitle = "Runs on this iPhone"
@@ -25,6 +26,10 @@ enum AdSkipSettingsCopy {
   static let batteryDetail =
     "Analysing a large batch of episodes can use noticeable power. Only While Charging limits "
     + "this to when the iPhone is plugged in."
+  static let overnightTitle = "Full transcripts overnight"
+  static let overnightDetail =
+    "With Transcribe Overnight on, Whirr transcribes downloaded episodes in full while iPhone "
+    + "charges, after ads are found. Up Next goes first."
   /// What to expect, privacy first: the first row carries both what the feature does and the
   /// claim that it stays on the phone.
   static let goodToKnowRows: [(title: String, detail: String?, systemImage: String)] = [
@@ -32,6 +37,7 @@ enum AdSkipSettingsCopy {
     (downloadedOnlyTitle, downloadedOnlyDetail, "arrow.down.circle"),
     (autoDownloadsTitle, autoDownloadsDetail, "arrow.triangle.2.circlepath"),
     (batteryTitle, batteryDetail, "bolt.batteryblock"),
+    (overnightTitle, overnightDetail, "moon"),
   ]
 
   static let howItWorks = "How It Works"
@@ -45,11 +51,16 @@ enum AdSkipSettingsCopy {
   static let decidesDetail =
     "An on-device text classifier scores each transcript as ad or show. Ads are remembered and "
     + "skipped wherever they turn up next."
+  static let wholeEpisodesTitle = "Transcribes whole episodes"
+  static let wholeEpisodesDetail =
+    "Downloaded episodes are transcribed in full overnight, up to about six hours of audio a "
+    + "night, so host reads and ads you mark work in them."
   /// In-context copy for the How It Works rows, which live behind a disclosure.
   static let howItWorksRows: [(title: String, detail: String?, systemImage: String)] = [
     (repeatsTitle, repeatsDetail, "waveform"),
     (transcribesTitle, transcribesDetail, "text.quote"),
     (decidesTitle, decidesDetail, "checklist"),
+    (wholeEpisodesTitle, wholeEpisodesDetail, "doc.text"),
   ]
 
   static let whenItGetsItWrong = "When It Gets It Wrong"
@@ -57,8 +68,8 @@ enum AdSkipSettingsCopy {
   static let newAdsDetail = "Whirr can only skip an ad it has heard in another episode."
   static let hostReadTitle = "Host-read sponsor messages"
   static let hostReadDetail =
-    "Most aren’t caught. Transcribing the episode finds more, usually where the host reads out "
-    + "a web address."
+    "Most aren’t caught. Transcribing the episode, or turning on Transcribe Overnight, finds "
+    + "more, usually where the host reads out a web address."
   static let markAdsTitle = "Mark ads yourself"
   static let markAdsDetail =
     "In its transcript, mark a stretch as an ad, or tap Not an ad on one Whirr skipped. A "
@@ -120,7 +131,17 @@ enum AdSkipProgressCopy {
     }
     return Status(
       title: "\(progress.analysed) of \(progress.total) \(noun) analysed",
-      detail: details.isEmpty ? nil : details.joined(separator: " · "))
+      detail: details.isEmpty ? nil : details.joined(separator: "\n"))
+  }
+
+  /// Transcribe Overnight's line in the same progress row; nil with no analysable downloads.
+  nonisolated static func transcription(
+    _ downloads: TranscribedDownloads?, isCharging: Bool
+  ) -> String? {
+    guard let downloads, downloads.total > 0 else { return nil }
+    if downloads.transcribed >= downloads.total { return "All downloads transcribed" }
+    if isCharging == false { return "Waiting for iPhone to charge" }
+    return "\(downloads.transcribed) of \(downloads.total) transcribed"
   }
 }
 

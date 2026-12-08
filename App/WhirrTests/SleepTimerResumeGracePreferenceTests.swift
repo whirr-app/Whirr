@@ -3,8 +3,8 @@ import Testing
 
 @testable import Whirr
 
-/// The stored resume window for the sleep timer. Off until the listener picks a window, and read
-/// back in seconds.
+/// The stored resume window for the sleep timer. Five minutes until the listener picks a window,
+/// Off once they choose Off, and read back in seconds.
 @Suite("Sleep timer resume grace preference")
 struct SleepTimerResumeGracePreferenceTests {
 
@@ -15,9 +15,18 @@ struct SleepTimerResumeGracePreferenceTests {
     return defaults
   }
 
-  @Test("off until a window is chosen")
-  func offByDefault() throws {
+  @Test("five minutes until a window is chosen")
+  func fiveMinutesByDefault() throws {
     let preferences = UserDefaultsPlaybackPreferences(defaults: try isolatedDefaults())
+    #expect(preferences.loadSleepTimerResumeGraceSeconds() == 300)
+    #expect(UserDefaultsPlaybackPreferences.sleepTimerResumeGraceDefault == 300)
+  }
+
+  @Test("choosing Off is kept, not read as never chosen")
+  func chosenOffStaysOff() throws {
+    let defaults = try isolatedDefaults()
+    defaults.set(0, forKey: UserDefaultsPlaybackPreferences.sleepTimerResumeGraceKey)
+    let preferences = UserDefaultsPlaybackPreferences(defaults: defaults)
     #expect(preferences.loadSleepTimerResumeGraceSeconds() == 0)
   }
 

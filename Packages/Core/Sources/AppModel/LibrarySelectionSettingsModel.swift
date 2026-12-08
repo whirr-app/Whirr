@@ -124,6 +124,14 @@ public final class LibrarySelectionSettingsModel {
     }
   }
 
+  /// Reads the selection again after a failed first read. A no-op in any other state, so a
+  /// double tap cannot start a second refresh.
+  public func retryLoad() async {
+    guard loadState == .failed else { return }
+    hasLoaded = false
+    await load()
+  }
+
   public func dismissToggleError() {
     toggleError = nil
   }

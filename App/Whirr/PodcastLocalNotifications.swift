@@ -41,16 +41,25 @@ final class PodcastLocalNotificationCenter: RSSLocalNotificationScheduling,
   }
 
   func schedule(_ request: RSSNotificationRequest) async throws {
+    try await center.add(
+      UNNotificationRequest(
+        identifier: request.identifier, content: Self.content(for: request), trigger: nil))
+  }
+
+  /// The title and body come verbatim from the request; the stripped episode number, if any,
+  /// becomes the subtitle.
+  static func content(for request: RSSNotificationRequest) -> UNMutableNotificationContent {
     let content = UNMutableNotificationContent()
     content.title = request.title
+    if let number = request.episodeNumber {
+      content.subtitle = PodcastCopy.episodeNumber(number)
+    }
     content.body = request.body
     content.sound = request.playsSound ? .default : nil
     if let data = try? JSONEncoder().encode(request.route) {
-      content.userInfo[Self.routeUserInfoKey] = data.base64EncodedString()
+      content.userInfo[routeUserInfoKey] = data.base64EncodedString()
     }
-    try await center.add(
-      UNNotificationRequest(
-        identifier: request.identifier, content: content, trigger: nil))
+    return content
   }
 
   func cancel(requestIDs: [String]) async {

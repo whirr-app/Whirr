@@ -654,7 +654,9 @@ private actor DownloadSchedulingCompletion {
     #expect(completed.receivedBytes == 50)
   }
 
-  @Test func mismatchedResponseMetadataFailsWithADistinctValidationCategory() async throws {
+  /// A Content-Length that disagrees with the recorded size means stale server metadata, which
+  /// only a re-scan clears, so it fails under its own category rather than `.validation`.
+  @Test func mismatchedContentLengthFailsAsASizeMismatch() async throws {
     let harness = try await DownloadCoordinatorHarness()
     harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
     try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
@@ -670,7 +672,7 @@ private actor DownloadSchedulingCompletion {
 
     let failed = try #require(try harness.downloadStore.fetch(downloadId: downloadId))
     #expect(failed.state == .failed)
-    #expect(failed.errorCategory == .validation)
+    #expect(failed.errorCategory == .sizeMismatch)
   }
 
   @Test func progressEventsUpdateReceivedBytesWithoutChangingState() async throws {

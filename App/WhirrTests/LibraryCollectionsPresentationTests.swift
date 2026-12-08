@@ -206,6 +206,21 @@ struct LibraryCollectionsPresentationTests {
       LibraryCollectionPresentation.accessibilityLabel(for: episode) == "Episode, Pilot, The Show")
   }
 
+  @Test("a numbered episode row strips its title and leads the show line with the number")
+  func numberedEpisodeRowMovesItsNumberToTheShowLine() {
+    let episode = LibraryCollectionEntry.episode(
+      HomePodcastEpisode(
+        itemID: "show", showTitle: "The Show", showAuthor: nil, episodeID: "e",
+        title: "593. The Return of the Far Right", subtitle: nil, publishedAt: .distantPast,
+        durationSeconds: 30))
+
+    #expect(LibraryCollectionPresentation.title(for: episode) == "The Return of the Far Right")
+    #expect(LibraryCollectionPresentation.subtitle(for: episode) == "Ep 593 · The Show")
+    #expect(
+      LibraryCollectionPresentation.accessibilityLabel(for: episode)
+        == "Episode, The Return of the Far Right, Episode 593, The Show")
+  }
+
   @Test("every list refresh is followed by a pinned-list pass, so new members download")
   func listRefreshesRunThePinnedListPass() throws {
     // One site in `AppEnvironment.init` (the sync traversal) and one in the Collections fill.

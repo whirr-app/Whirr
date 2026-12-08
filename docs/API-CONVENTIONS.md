@@ -52,7 +52,9 @@ and an architecture decision.
     5 min (about 7.6 minutes in all), without waiting for another request or for the admission
     backoff. Any successful refresh, a definitive
     rejection (4a), replacement tokens or logout ends the schedule; a failure inside it never
-    starts another. A server that answered (any status) is not an unknown outcome.
+    starts another. A server that answered (any status) is not an unknown outcome, but a 2xx whose
+    rotated pair the token store refuses is: only the old refresh token survives, so the same
+    schedule recovers the pair, and a store failure never enters `reauthenticationRequired`.
 4. Refresh is global and single-flight. Concurrent callers await the same operation, then each
    original request retries at most once through the normal request gate.
 4a. Definitive rejection latches `reauthenticationRequired` for that live account. Further
@@ -84,7 +86,12 @@ and an architecture decision.
     an authentication failure may trigger exactly one authorization renewal, resource
     reconfiguration, and reload. Ignore stale/non-auth failures and stop after a second consecutive
     auth failure; never create an engine-owned refresh loop.
-7. Sync every 15 seconds while playing, or every 60 seconds in Low Power Mode or on a
+7. Write to the server only on activity: listening, a seek or other move of the position, or a
+   finished transition. A `/sync`
+   with no listening still re-stamps the server row, so opening the player or pausing writes the
+   resume position locally only, and a close sends its body only when the session has activity
+   the server has not acknowledged. Sync every 15 seconds while playing, or every 60 seconds in Low
+   Power Mode or on a
    constrained/cellular connection. Also sync immediately on pause, completed seek, backgrounding,
    item switch, and close. An open ebook writes its latest position at most every 15
    seconds, and on backgrounding and close; each write requests a drain, and backgrounding waits
@@ -104,20 +111,38 @@ and an architecture decision.
    guaranteed termination callback.
 10. Offline playback records stable client-UUID local sessions and uploads them in bounded
     `POST /api/session/local-all` batches. Never concurrently replay the same session; clear only
-    result rows explicitly marked successful.
+    result rows explicitly marked successful. `local-all` is the server's only newer-wins write: it
+    applies a session's progress only when the session's `updatedAt` (its last activity) is later
+    than the row's `lastUpdate`, and answers `progressSynced: false` when it is not. An upload of
+    an existing session id replaces that session's listening and position rather than adding to
+    them, so one session may be uploaded more than once: while open (rule 11a), at close, and, for
+    an online session whose queued `/sync` rows went stale, under the server's own session id after
+    a body-less `/close` (SYNC-SPEC §5). On `progressSynced: false` delete this device's unsent
+    automatic progress for the identity, so the next pull adopts the server's value.
 11. One-shot progress and finished changes use `PATCH /api/me/progress/{libraryItemId}` (or the
     episode/batch variant). Never include an `id` field in a progress payload. A reset deletes the
     row by its server id (`DELETE /api/me/progress/{progressId}`, id resolved by
     `GET /api/me/progress/{libraryItemId}[/{episodeId}]`), matching the stock clients, and
-    restores a surviving other-medium position with a field-scoped PATCH.
-11a. While a downloaded item plays locally, mirror its latest position through the one-shot PATCH,
-     coalesced to one unsent row per item/episode identity. Omit `isFinished` unless a genuine
-     transition sets it to `true`; an explicit `false` could reopen server progress. Listening time
-     remains in the local-session batch. Taking the server side of a conflict discards the unsent
-     mirror in the same transaction.
+    restores a surviving other-medium position with a field-scoped PATCH. The PATCH overwrites
+    unconditionally and stamps the row on arrival, so an automatic PATCH (a finished assertion,
+    the sessionless net, a session-gone or keep-local resolution row) reached more than two minutes
+    before it drains first GETs the row, and is dropped unsent if the server's `lastUpdate` is
+    later than its reached-at. One that passes carries `lastUpdate` = its reached-at, in epoch
+    milliseconds, so its stamp stays honest. Explicit user operations are never preflighted and
+    never carry `lastUpdate`.
+11a. While a downloaded item plays locally, keep the server informed through an in-progress
+     `local-all` upload of the open session (one unsent row per session, the session's cumulative
+     listening and current position), drained by the ordinary playback drain. The close upload
+     supersedes it, and is never sent while an in-progress upload of the same session is in
+     flight (rule 10). `local-all` cannot carry `isFinished`, so a genuine finished transition is
+     still asserted with `PATCH { "isFinished": true }`. An automatic PATCH omits `isFinished`
+     unless it is `true`: `isFinished: false` makes the server zero `currentTime`, and a
+     `currentTime`-only PATCH also un-finishes a finished row, so omission is not harmless either,
+     which is why such a PATCH is preflighted (rule 11).
 11b. Progress PATCHes are field-scoped: omit untouched fields rather than sending `null`. An ebook
-     position sends `ebookProgress` and, only when Readium supplies a complete bounded
-     `epubcfi(...)`, an `ebookLocation`; it never sends `currentTime` or `id`. Ebook completion is
+     position sends `ebookProgress` and, only when the renderer has a round-tripped, epub.js-safe
+     CFI for the block on screen at that position, an `ebookLocation`; it never sends
+     `currentTime` or `id`. Ebook completion is
      its own `{ "isFinished": true }` operation, and the server holds one item-wide finish flag.
 12. Apply [SYNC-SPEC.md](SYNC-SPEC.md) conflict rules: acknowledged server timestamps are
     authoritative, local timestamps are monotonic and skew-clamped, non-trivial progress is
@@ -284,7 +309,9 @@ and an architecture decision.
     remain bounded by ADR 0004 and their implementation checkpoints.
 28. RSS artwork uses a separate source-specific request pool capped at two, with a separate cache
     and identity namespace from ABS covers. Eligible URLs are only show artwork explicitly declared
-    by a followed feed and iTunes thumbnails returned by directory search. Identity is source + feed
+    by a followed feed, an episode's own item-level `<itunes:image>` (fetched when drawn, or in the
+    bounded warm of Latest's newest 30 episodes: foreground, unmetered, subscriptions on), and
+    iTunes thumbnails returned by directory search. Identity is source + feed
     identity + normalized artwork URL, where a directory result's provider identity supplies the
     pre-follow feed identity. A URL or `ETag`/`Last-Modified` validator change refreshes the entry;
     without validators the existing entry is periodically revalidated rather than given a new

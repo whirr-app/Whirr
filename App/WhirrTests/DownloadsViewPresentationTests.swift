@@ -39,6 +39,37 @@ struct DownloadsViewPresentationTests {
     #expect(DownloadsViewPresentation.episodeDetail(episode) == "Jun 15, 2024")
   }
 
+  @Test("a numbered downloaded episode shows its title bare and ends its detail with the number")
+  func numberedEpisodeMovesItsNumberToTheDetail() {
+    let numbered = Self.episode(title: "247. Why It Will Backfire", episodeNumber: nil)
+    #expect(DownloadsViewPresentation.episodeTitle(numbered) == "Why It Will Backfire")
+    #expect(DownloadsViewPresentation.episodeDetail(numbered) == "Jun 15, 2024 · Ep 247")
+
+    let plain = Self.episode(title: "10 Things I Learned", episodeNumber: nil)
+    #expect(DownloadsViewPresentation.episodeTitle(plain) == "10 Things I Learned")
+    #expect(DownloadsViewPresentation.episodeDetail(plain) == "Jun 15, 2024")
+
+    // A stored number that disagrees with the prefix leaves the title whole.
+    let conflicting = Self.episode(title: "247. Why It Will Backfire", episodeNumber: "12")
+    #expect(DownloadsViewPresentation.episodeTitle(conflicting) == "247. Why It Will Backfire")
+    #expect(DownloadsViewPresentation.episodeDetail(conflicting) == "Jun 15, 2024")
+
+    let empty = Self.episode(title: "", episodeNumber: nil)
+    #expect(DownloadsViewPresentation.episodeTitle(empty) == PodcastCopy.untitledEpisode)
+  }
+
+  @Test("a numbered device-feed episode ends its status line with the number")
+  func numberedFeedEpisodeMovesItsNumberToTheStatus() {
+    #expect(RSSDownloadsViewPresentation.episodeTitle("Ep. 12: Hello") == "Hello")
+    #expect(
+      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Ep. 12: Hello", status: "Downloaded")
+        == "Downloaded · Ep 12")
+    #expect(RSSDownloadsViewPresentation.episodeTitle("Hello") == "Hello")
+    #expect(
+      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Hello", status: "Downloaded")
+        == "Downloaded")
+  }
+
   @Test("podcasts use the system disclosure interaction")
   func podcastDisclosure() {
     #expect(DownloadsViewPresentation.podcastExpansion == .systemDisclosure)
@@ -240,6 +271,15 @@ struct DownloadsViewPresentationTests {
     #expect(plan.absEpisodeIDs.isEmpty)
     #expect(plan.rssEpisodeIDs.count == 1)
     #expect(plan.rssFeedIDs.isEmpty)
+  }
+
+  private static func episode(title: String, episodeNumber: String?) -> PodcastEpisodeSummary {
+    PodcastEpisodeSummary(
+      id: "episode", title: title, subtitle: nil, episodeDescription: nil, seasonNumber: nil,
+      episodeNumber: episodeNumber, episodeType: nil, durationSeconds: 3_600, sizeBytes: nil,
+      publishedAt: Date(timeIntervalSince1970: 1_718_494_200), progressSeconds: 0,
+      isPlayed: false, isFinished: false, downloadStatus: .completed,
+      isAvailableOnServer: true)
   }
 
   private static func executableText(for filename: String) throws -> String {

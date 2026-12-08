@@ -17,6 +17,14 @@ public enum VoicePlaybackActionUnavailabilityReason: Sendable, Equatable {
   case itemUnavailable
   /// Extend was asked for with no countdown running. PlayerCore extends a countdown only.
   case noSleepTimer
+  /// Next chapter was asked for in the last chapter, where PlayerCore does nothing.
+  case noNextChapter
+  /// The loaded item takes no Audiobookshelf bookmark: a podcast episode or a device-owned item.
+  case notBookmarkable
+  /// A bookmark already lies within a second of the playhead.
+  case alreadyBookmarked
+  /// The bookmark could not be saved.
+  case bookmarkFailed
 }
 
 /// The complete result visible to platform voice adapters. Playback content stays inside the
@@ -38,6 +46,10 @@ public protocol VoicePlaybackActionHandling: AnyObject {
   func setSleepTimer(_ duration: SleepTimerDuration) -> VoicePlaybackActionResult
   func play(selection: CompanionSelection) async -> VoicePlaybackActionResult
   func extendSleepTimer(by seconds: Double) -> VoicePlaybackActionResult
+  func navigateChapter(forward: Bool) -> VoicePlaybackActionResult
+  /// Bookmarks the live playhead of the loaded audiobook. A nil or blank title takes the default
+  /// the player's own Add Bookmark gives.
+  func addBookmark(title: String?) async -> VoicePlaybackActionResult
 }
 
 /// Privacy-safe voice playback orchestration over the same `PlaybackModel` and PlayerCore
@@ -56,17 +68,27 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   /// Starts a named selection with the account and RSS-scope checks the Watch already relies on.
   /// Built here, per account, so a widget's play works whether or not a Watch is paired.
   private let selectionStarter: CompanionPlaybackActions
+  /// Nil where no composition wires bookmarks (CarPlay); adding then fails as unsaved.
+  private let audioBookmarks: (any AudioBookmarkIntents)?
+  /// The player's one-tap title for a position, so a voice bookmark reads like a tapped one.
+  private let defaultBookmarkTitle: @MainActor (_ position: Double, _ chapters: [PlaybackChapter]) -> String
 
   public init(
     playback: PlaybackModel,
     player: any PlaybackControlling,
     account: any AccountLifecycle,
-    bookmarkStore: any PlaybackBookmarkStoring
+    bookmarkStore: any PlaybackBookmarkStoring,
+    audioBookmarks: (any AudioBookmarkIntents)? = nil,
+    defaultBookmarkTitle:
+      @escaping @MainActor (_ position: Double, _ chapters: [PlaybackChapter])
+      -> String = { _, _ in "Bookmark" }
   ) {
     self.playback = playback
     self.player = player
     self.account = account
     self.bookmarkStore = bookmarkStore
+    self.audioBookmarks = audioBookmarks
+    self.defaultBookmarkTitle = defaultBookmarkTitle
     self.selectionStarter = CompanionPlaybackActions(
       playback: playback, player: player, account: account)
   }
@@ -102,6 +124,15 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     // merges this device's saved progress with the `/play` response. Seeking back to the bookmark
     // snapshot fetched before that merge could regress a newer server position.
     return .performed
+  }
+
+  /// What `resumeLastPlayed` would start, read without starting it. Nil when it would start
+  /// nothing.
+  public func resumeTarget() async -> (itemID: String, episodeID: String?)? {
+    guard accountOwnsPlayback else { return nil }
+    if let active = activeIdentity { return active }
+    guard playback.activeItemID == nil, let bookmark = await ownedBookmark() else { return nil }
+    return (bookmark.serverItemId, bookmark.episodeID)
   }
 
   public func pausePlayback() -> VoicePlaybackActionResult {
@@ -146,7 +177,12 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   public func setSleepTimer(_ duration: SleepTimerDuration) -> VoicePlaybackActionResult {
     guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
     guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
-    if duration == .endOfChapter, player.quickActions.item?.hasChapters != true {
+    let countsChapters =
+      switch duration {
+      case .endOfChapter, .endOfChapters: true
+      default: false
+      }
+    if countsChapters, player.quickActions.item?.hasChapters != true {
       // PlayerCore otherwise falls back to the end of the whole item, which would make a spoken
       // “end of chapter” confirmation materially untrue.
       return .unavailable(.noChapters)
@@ -182,6 +218,41 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     else { return .unavailable(.noSleepTimer) }
     player.send(.extendSleepTimer(by: seconds))
     return .performed
+  }
+
+  /// Acts on the loaded session only, like pause; PlayerCore's next and previous rules (previous
+  /// restarts a chapter more than a few seconds in) stay the source of truth.
+  public func navigateChapter(forward: Bool) -> VoicePlaybackActionResult {
+    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
+    guard player.quickActions.item?.hasChapters == true, let chapters = player.state.item?.chapters
+    else { return .unavailable(.noChapters) }
+    if forward, chapters.nextChapter(after: player.state.globalPosition) == nil {
+      return .unavailable(.noNextChapter)
+    }
+    player.send(forward ? .nextChapter : .previousChapter)
+    return .performed
+  }
+
+  /// Goes through `AudioBookmarksModel.addBookmark`, the player's own add, so the write, its
+  /// whole-second rounding and the nearby-bookmark rule are the same.
+  public func addBookmark(title: String?) async -> VoicePlaybackActionResult {
+    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard let active = activeIdentity else { return .unavailable(.noActivePlayback) }
+    guard AudioBookmarksModel.isBookmarkable(itemID: active.itemID, episodeID: active.episodeID)
+    else { return .unavailable(.notBookmarkable) }
+    guard let audioBookmarks else { return .unavailable(.bookmarkFailed) }
+    let position = Self.normalizedPosition(player.state.globalPosition)
+    let spoken = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let resolvedTitle =
+      spoken.isEmpty
+      ? defaultBookmarkTitle(position, player.state.item?.chapters.chapters ?? []) : spoken
+    let model = AudioBookmarksModel(itemID: active.itemID, intents: audioBookmarks)
+    switch await model.addBookmark(at: position, title: resolvedTitle) {
+    case .added: return .performed
+    case .alreadyBookmarked: return .unavailable(.alreadyBookmarked)
+    case .failed: return .unavailable(.bookmarkFailed)
+    }
   }
 
   private var accountOwnsPlayback: Bool {

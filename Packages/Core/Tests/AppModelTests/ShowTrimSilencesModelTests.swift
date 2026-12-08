@@ -178,11 +178,8 @@ struct ShowTrimSilencesModelTests {
   }
 
   /// The strength names are display only: the stored values stay `moderate` and `maximum`.
-  @Test func theSettingsCopyIsShortAndNamesTheStrengthsLowAndHigh() {
+  @Test func theStrengthsAreNamedLowAndHigh() {
     #expect(TrimSilencesCopy.strengthLabel(.moderate) == "Low")
     #expect(TrimSilencesCopy.strengthLabel(.maximum) == "High")
-    #expect(
-      TrimSilencesCopy.settingsFooter
-        == "Shortens pauses in downloaded podcast episodes. Shows can have their own setting.")
   }
 }

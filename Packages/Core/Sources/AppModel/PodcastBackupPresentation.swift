@@ -66,6 +66,7 @@ public enum PodcastBackupPresentation {
       text += export.skippedEpisodes == 1 ? "is left out." : "are left out."
     }
     if export.learnedAdCount > 0 { text += " Includes \(count(export.learnedAdCount, "learned ad"))." }
+    if export.listeningDayCount > 0 { text += " Includes \(listening(export.listeningDayCount))." }
     return text
   }
 
@@ -75,10 +76,11 @@ public enum PodcastBackupPresentation {
   }
 
   public static func previewMessage(
-    _ outcome: NativePodcastRestoreOutcome, syncOn: Bool, smartLists: Int = 0
+    _ outcome: NativePodcastRestoreOutcome, syncOn: Bool, smartLists: Int = 0, listeningDays: Int = 0
   ) -> String {
     var text = describe(
-      outcome, added: "Adds", restored: "Restores", restoredAfterAdds: "restores", smartLists: smartLists)
+      outcome, added: "Adds", restored: "Restores", restoredAfterAdds: "restores", smartLists: smartLists,
+      listeningDays: listeningDays)
     text += " Newer progress on this device is kept, and nothing is removed."
     if syncOn { text += " iCloud Sync runs first, and restored podcasts then sync to your other devices." }
     return text
@@ -86,19 +88,29 @@ public enum PodcastBackupPresentation {
 
   public static func finishedMessage(
     _ outcome: NativePodcastRestoreOutcome, smartLists: PodcastSmartListsSnapshotCodec.RestoreOutcome? = nil,
-    smartListsFailed: Bool = false
+    smartListsFailed: Bool = false, listening: NativeListeningMergeOutcome? = nil, listeningFailed: Bool = false
   ) -> String {
     let lists = smartListsFailed ? smartListsFailedLine : smartLists.flatMap(smartListsLine)
+    let history = listeningFailed ? listeningFailedLine : listening.flatMap(listeningLine)
+    let sections = [lists, history].compactMap { $0 }.joined(separator: " ")
     guard hasChanges(outcome) else {
       var text = outcome.episodesUnmatched > 0 ? unmatched(outcome.episodesUnmatched) : "Nothing needed restoring."
-      if let lists { text = outcome.episodesUnmatched > 0 ? text + " " + lists : lists }
+      if sections.isEmpty == false { text = outcome.episodesUnmatched > 0 ? text + " " + sections : sections }
       return text
     }
     var text = describe(outcome, added: "Added", restored: "Restored", restoredAfterAdds: "restored")
     if outcome.showsAdded > 0 { text += " New shows fill in their episodes as they refresh." }
     if outcome.episodesUnmatched > 0 { text += " " + unmatched(outcome.episodesUnmatched) }
-    if let lists { text += " " + lists }
+    if sections.isEmpty == false { text += " " + sections }
     return text
+  }
+
+  /// The podcast state restored; only the listening history did not.
+  public static let listeningFailedLine = "Podcast listening history couldn’t be restored."
+
+  /// Nil unless a day was added or raised.
+  public static func listeningLine(_ outcome: NativeListeningMergeOutcome) -> String? {
+    outcome.calendarDays > 0 ? "Added \(listening(outcome.calendarDays))." : nil
   }
 
   /// The podcast state restored; only the lists did not.
@@ -126,7 +138,7 @@ public enum PodcastBackupPresentation {
 
   private static func describe(
     _ outcome: NativePodcastRestoreOutcome, added: String, restored: String, restoredAfterAdds: String,
-    smartLists: Int = 0
+    smartLists: Int = 0, listeningDays: Int = 0
   ) -> String {
     var additions: [String] = []
     if outcome.showsAdded > 0 { additions.append(count(outcome.showsAdded, "show")) }
@@ -134,6 +146,7 @@ public enum PodcastBackupPresentation {
     if outcome.savesAdded > 0 { additions.append(count(outcome.savesAdded, "saved episode")) }
     if outcome.learnedAdsAdded > 0 { additions.append(count(outcome.learnedAdsAdded, "learned ad")) }
     if smartLists > 0 { additions.append(count(smartLists, "smart list")) }
+    if listeningDays > 0 { additions.append(listening(listeningDays)) }
     var restorations: [String] = []
     if outcome.globalSettingsApplied { restorations.append("podcast settings") }
     if outcome.bookmarkApplied { restorations.append("the last episode you played") }
@@ -148,6 +161,10 @@ public enum PodcastBackupPresentation {
 
   private static func unmatched(_ episodes: Int) -> String {
     "\(count(episodes, "episode")) couldn’t be matched."
+  }
+
+  private static func listening(_ days: Int) -> String {
+    "podcast listening from \(count(days, "day"))"
   }
 
   static func count(_ value: Int, _ noun: String) -> String {

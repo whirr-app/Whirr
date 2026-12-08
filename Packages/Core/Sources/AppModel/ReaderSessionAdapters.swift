@@ -17,10 +17,59 @@ struct ReaderRestoreProvider: ReadingRestoreTargetProviding {
 }
 
 struct ReaderIntentEmitter: ReadingSyncIntentEmitting {
+  /// How long a position waits for its anchor: a background or close flush usually runs
+  /// before the anchor for a just-turned page is taken. Past it the position goes without a CFI.
+  static let anchorWait: Duration = .milliseconds(1_000)
+
   let itemID: String
   let progress: any ReaderProgressAccessing
+  let renderer: any EPUBRendering
+  var anchorWait: Duration = Self.anchorWait
+
   func emit(_ intent: ReadingSyncIntent) async throws {
-    try await progress.write(position: intent.position, itemID: itemID)
+    let renderer = renderer
+    let position = intent.position
+    let anchor = await BoundedWait.value(within: anchorWait) {
+      await renderer.readingAnchor(for: position)
+    }.flatMap { $0.position == position ? $0 : nil }
+    // Only an anchor taken at this position names its block; otherwise no CFI, never an older one.
+    try await progress.write(position: position, ebookLocation: anchor?.cfi, itemID: itemID)
+    // After the position, so the row exists; a lost anchor only costs the listen offer its
+    // exact start, so its failure never fails the position's write.
+    if let anchor {
+      try? await progress.write(anchor: anchor, itemID: itemID)
+    }
+  }
+}
+
+/// The first of an operation's result and nil once a limit passes. Unstructured on purpose: the
+/// operation may await a task that ignores cancellation, which a task group would wait out.
+enum BoundedWait {
+  static func value<T: Sendable>(
+    within limit: Duration, _ operation: @escaping @Sendable () async -> T?
+  ) async -> T? {
+    await withCheckedContinuation { continuation in
+      let once = ResumeOnce(continuation)
+      let timer = Task {
+        try? await Task.sleep(for: limit)
+        once.resume(nil)
+      }
+      Task {
+        let value = await operation()
+        timer.cancel()
+        once.resume(value)
+      }
+    }
+  }
+
+  private final class ResumeOnce<T: Sendable>: Sendable {
+    private let continuation: Mutex<CheckedContinuation<T?, Never>?>
+    init(_ continuation: CheckedContinuation<T?, Never>) {
+      self.continuation = Mutex(continuation)
+    }
+    func resume(_ value: T?) {
+      continuation.withLock { $0.take() }?.resume(returning: value)
+    }
   }
 }
 

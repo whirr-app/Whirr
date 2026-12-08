@@ -80,6 +80,43 @@ public struct PlaybackChapterMap: Sendable, Equatable {
     return chapters.first { $0.start > position }
   }
 
+  /// A chapter with less than this left when a sleep timer counts chapters from it is not
+  /// counted, so End of Chapter set just before a boundary does not stop seconds later.
+  public static let sleepCountMinimumSeconds: Double = 60
+
+  /// Where a sleep timer counting `count` chapters from `position` stops: the end of the
+  /// `count`th counted chapter, or of the last chapter when there are fewer. Nil when no chapter
+  /// covers `position`, so the caller can fall back to the item's end.
+  public func sleepBoundary(chapters count: Int, from position: Double) -> Double? {
+    guard count >= 1, let first = firstCountedIndex(from: position) else { return nil }
+    return chapters[min(first + count - 1, chapters.count - 1)].end
+  }
+
+  /// How many chapters follow the first one a sleep timer would count from `position`: 0 means
+  /// only End of Chapter is meaningful, 2 means After 3 Chapters still stops before the end.
+  public func chaptersAhead(from position: Double) -> Int {
+    guard let first = firstCountedIndex(from: position) else { return 0 }
+    return chapters.count - 1 - first
+  }
+
+  /// How many counted chapters are left before a sleep timer stops at `target`: every chapter
+  /// end up to it, except one under `sleepCountMinimumSeconds` away that is not the target
+  /// itself. Nil when there are no chapters to count.
+  public func sleepChaptersLeft(from position: Double, until target: Double) -> Int? {
+    guard chapters.isEmpty == false else { return nil }
+    let tolerance = 0.001
+    return chapters.count { chapter in
+      guard chapter.end > position, chapter.end <= target + tolerance else { return false }
+      return chapter.end >= target - tolerance || chapter.end - position >= Self.sleepCountMinimumSeconds
+    }
+  }
+
+  private func firstCountedIndex(from position: Double) -> Int? {
+    guard let index = currentIndex(at: position) else { return nil }
+    let isAlmostOver = chapters[index].end - position < Self.sleepCountMinimumSeconds
+    return isAlmostOver && index + 1 < chapters.count ? index + 1 : index
+  }
+
   private func currentIndex(at position: Double) -> Int? {
     var result: Int?
     for (index, chapter) in chapters.enumerated()

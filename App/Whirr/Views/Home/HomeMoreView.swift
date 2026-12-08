@@ -19,13 +19,13 @@ nonisolated enum HomeMoreEditorialRowPresentation {
 /// A bounded push from Home. It never becomes the Library tab: the section and filter that were
 /// visible on Home determine the local projection shown here.
 struct HomeMoreView: View {
-  /// Larger than the 44pt browse thumbnail: these rows carry three or four lines of text, and a
-  /// touch-target-sized cover left the artwork stranded beside them.
-  static let coverSize: CGFloat = 56
+  /// The one thumbnail size, shared with every row so a cover is cached at one width.
+  static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   @State private var deferredModel = DeferredModel<HomeMoreModel>()
   @State var selectionEditMode: EditMode = .inactive
   @State var selection = BatchSelectionController<String, HomeMoreSelectionAction>()
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State private var homeWashProvider: HomeWashProvider
   @State private var bookZoomOccurrenceID = UUID()
   @Environment(\.bookZoomTransitionContext) private var bookZoomTransition
@@ -161,6 +161,13 @@ struct HomeMoreView: View {
     .scrollContentBackground(.hidden)
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
     .primaryScrollEdgeEffect(role: offersSelection && selectionEditMode.isEditing ? .selecting : .titled)
+    // Holds wash publication and cover revalidation until the list settles, as Home does: a
+    // publication mid-fling re-renders every visible row.
+    .onScrollPhaseChange { _, phase in
+      homeWashProvider.setScrollInteractionActive(
+        phase, source: homeWashProvider.scrollSource(for: .homeMoreOuter))
+    }
+    .onDisappear { homeWashProvider.retireAllScrollSources() }
     .selectionMarkTint(isSelecting: offersSelection && selectionEditMode.isEditing)
     // An overlay, not a row: the placeholder must never become scroll content under a large title.
     .overlay {
@@ -169,6 +176,17 @@ struct HomeMoreView: View {
           .allowsHitTesting(placeholder.allowsHitTesting)
       }
     }
+    // One batched read of the saved palette rows, so titles Home's shelf never drew still open
+    // coloured; only true record misses go through the rows' lazy visible requests.
+    .task(id: Set(washPreloadSubjects)) {
+      // Memory first, synchronously, so anything another screen already coloured needs no read.
+      homeWashProvider.seedCachedWashes(washPreloadSubjects)
+      await homeWashProvider.preloadCachedWashes(washPreloadSubjects)
+    }
+  }
+
+  private var washPreloadSubjects: [EditorialWashSubject] {
+    model.items.map(\.washSubject) + model.podcastEpisodes.map(\.washSubject)
   }
 
   private var statePlaceholder: HomeMoreViewPresentation.Placeholder? {
@@ -277,6 +295,9 @@ struct HomeMoreView: View {
         .compactMap { $0 }
         .joined(separator: ", "),
       eyebrow: rowText.eyebrow,
+      // Continue Reading opens the reader, so missing audio never dims it.
+      offlineTitle: section == .continueReading
+        ? nil : OfflineTitle(itemID: item.serverItemId, category: item.category),
       coverTitle: item.title,
       coverAuthor: item.author,
       inlineContent: {
@@ -336,7 +357,7 @@ struct HomeMoreView: View {
     }
 
     return Group {
-      if !isSelecting, ItemContextMenuAvailability.offersMenu(for: item.category) {
+      if !isSelecting {
         rowWithAccessibilityHint.itemContextMenu(
           ItemMenuSubject(
             item: item,
@@ -432,6 +453,7 @@ struct HomeMoreView: View {
       downloadStatus: downloadStatus,
       playback: playback,
       isPlaying: isPlaying,
+      dimsWhenUnavailableOffline: true,
       onSelect: {
         // This row's tap opens the episode itself, not the show.
         onSelectEpisode(episode.itemID, episode.episodeID)

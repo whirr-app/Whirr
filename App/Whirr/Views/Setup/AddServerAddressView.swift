@@ -37,7 +37,7 @@ struct AddServerAddressView: View {
         if case .failed(let message) = model.addState {
           Section {
             Text(message)
-              .foregroundStyle(.red)
+              .foregroundStyle(WhirrColorToken.errorText.color)
               .accessibilityIdentifier(ScreenAccessibilityID.serverAddressError)
           }
         }
@@ -86,7 +86,11 @@ struct AddServerAddressView: View {
           .focused($focusedField, equals: .password)
           .accessibilityIdentifier(ScreenAccessibilityID.serverAddressPassword)
         Button(ServerAddressesCopy.verifyAndAdd) {
-          Task { await model.add(address: address, headers: submittedHeaders, username: username, password: password) }
+          Task {
+            await model.add(
+              address: draft.serverAddress, scheme: draft.scheme.addressScheme, headers: submittedHeaders,
+              username: username, password: password)
+          }
         }
         .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
       } else {
@@ -95,19 +99,25 @@ struct AddServerAddressView: View {
           .focused($focusedField, equals: .apiToken)
           .accessibilityIdentifier(ScreenAccessibilityID.serverAddressAPIToken)
         Button(ServerAddressesCopy.verifyAndAdd) {
-          Task { await model.add(address: address, headers: submittedHeaders, apiToken: apiToken) }
+          Task {
+            await model.add(
+              address: draft.serverAddress, scheme: draft.scheme.addressScheme, headers: submittedHeaders,
+              apiToken: apiToken)
+          }
         }
         .disabled(apiToken.isEmpty)
       }
     }
   }
 
-  private var address: String {
-    "\(draft.scheme.rawValue)://\(draft.serverAddress.trimmingCharacters(in: .whitespacesAndNewlines))"
-  }
-
   private func submit(headers: [String: String]) {
     submittedHeaders = headers
-    Task { await model.add(address: address, headers: headers) }
+    // Same normalisation as setup: the field shows the base actually probed, and a pasted scheme
+    // replaces the menu's instead of being prefixed by it.
+    if let input = ServerAddressInput(text: draft.serverAddress, defaultScheme: draft.scheme.addressScheme) {
+      draft.serverAddress = input.displayAddress
+      draft.scheme = SetupServerScheme(input.scheme)
+    }
+    Task { await model.add(address: draft.serverAddress, scheme: draft.scheme.addressScheme, headers: headers) }
   }
 }

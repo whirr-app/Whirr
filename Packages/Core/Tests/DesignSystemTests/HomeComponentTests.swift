@@ -30,10 +30,22 @@ struct HomeComponentTests {
     #expect(kind.symbolName == systemImage)
   }
 
-  @Test("media kind badge symbols are pairwise distinct across every kind")
+  @Test("media kind badge glyph sets are pairwise distinct across every kind")
   func mediaKindBadgeSymbolsAreDistinctAcrossKinds() {
-    let symbols = Set(MediaKindBadge.allCases.map { MediaKindBadgeView(kind: $0, label: "x").systemImage })
+    let symbols = Set(
+      MediaKindBadge.allCases.map { MediaKindBadgeView(kind: $0, label: "x").systemImages })
     #expect(symbols.count == MediaKindBadge.allCases.count)
+  }
+
+  @Test("the dual-format badge draws the audiobook glyph then the ebook glyph")
+  func dualFormatBadgeDrawsBothGlyphs() {
+    let badge = MediaKindBadgeView(kind: .audiobookAndEbook, label: "Audiobook and eBook")
+    #expect(
+      badge.systemImages
+        == [MediaKindBadge.audiobook.symbolName, MediaKindBadge.ebook.symbolName])
+    // A single-glyph surface pictures the item by its primary medium.
+    #expect(MediaKindBadge.audiobookAndEbook.symbolName == MediaKindBadge.audiobook.symbolName)
+    #expect(MediaKindBadge.audiobook.symbolNames == ["headphones"])
   }
 
   @Test("media kind badge exposes the caller-supplied label as its accessibility label")

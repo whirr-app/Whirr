@@ -320,6 +320,7 @@ struct ReleaseAuditTests {
     let approved: [String: Any] = [
       "aps-environment": push,
       "com.apple.developer.carplay-audio": true,
+      "com.apple.developer.healthkit": true,
       "com.apple.developer.icloud-container-environment": container,
       "com.apple.developer.icloud-container-identifiers": ["iCloud.com.remoteconcern.whirr"],
       "com.apple.developer.icloud-services": ["CloudKit"],
@@ -343,6 +344,13 @@ struct ReleaseAuditTests {
     var missingGroup = approved
     missingGroup.removeValue(forKey: "com.apple.security.application-groups")
     #expect(hasEntitlementFinding(missingGroup))
+    // Sleep Rewind reads sleep data only: clinical records or background delivery is a new grant.
+    var clinicalRecords = approved
+    clinicalRecords["com.apple.developer.healthkit.access"] = ["health-records"]
+    #expect(hasEntitlementFinding(clinicalRecords))
+    var backgroundDelivery = approved
+    backgroundDelivery["com.apple.developer.healthkit.background-delivery"] = true
+    #expect(hasEntitlementFinding(backgroundDelivery))
     for (key, value) in [
       ("aps-environment", wrongPush as Any),
       ("com.apple.developer.icloud-container-environment", wrongContainer as Any),

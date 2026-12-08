@@ -288,6 +288,70 @@ import Testing
     #expect(harness.model.snapshot(for: .latestEpisodes) == harness.model.latestEpisodes)
   }
 
+  // MARK: Episode numbers
+
+  @Test func continueListeningMovesAnEpisodesNumberToTheShowLineAndLeavesBooksWhole() async throws {
+    let harness = Harness()
+    harness.model.start()
+    await Self.settle(harness)
+    harness.home.pushContinueListening([
+      Self.book("book-1", recency: 100, title: "5. The Fifth Book"),
+      Self.episode(itemID: "show-1", episodeID: "a", recency: 300, title: "247. Why It Will Backfire"),
+      Self.episode(itemID: "show-2", episodeID: "b", recency: 200),
+    ])
+    harness.native.push([])
+    await Self.until("continue listening delivered") { harness.model.continueListening.content != .loading }
+
+    let rows = Self.rows(harness.model.continueListening)
+    #expect(rows.map(\.title) == ["Why It Will Backfire", "Episode b", "5. The Fifth Book"])
+    #expect(rows.map(\.subtitle) == ["Ep 247 · Show show-1", "Show show-2", "Author"])
+  }
+
+  @Test func latestEpisodesPutTheNumberOnTheDateLineAfterTheShow() async throws {
+    let harness = Harness()
+    harness.model.start()
+    await Self.until("followed latest episodes observed") { harness.nativeLatest.limits.isEmpty == false }
+    harness.home.pushNewPodcastEpisodes([
+      Self.latest(itemID: "show-1", "n", hoursAgo: 2, title: "247. Why It Will Backfire"),
+      Self.latest(itemID: "show-1", "plain", hoursAgo: 3),
+    ])
+    harness.nativeLatest.push([])
+    await Self.until("latest episodes delivered") { harness.model.latestEpisodes.content != .loading }
+
+    let rows = Self.rows(harness.model.latestEpisodes)
+    #expect(rows.map(\.title) == ["Why It Will Backfire", "Episode plain"])
+    #expect(rows.map(\.subtitle) == ["Show show-1 · Ep 247 · Today · 30 min", "Show show-1 · Today · 30 min"])
+    #expect(rows.map(\.id) == ["latest|show-1|n", "latest|show-1|plain"])
+  }
+
+  @Test func showEpisodesNumberTheirDetailAndLeaveAPlainTitleAlone() async throws {
+    let harness = Harness(limit: 5)
+    harness.serverPodcasts.episodes.rows = [
+      try Self.pagedEpisode(itemID: "show-1", "n", title: "247. Why It Will Backfire"),
+      try Self.pagedEpisode(itemID: "show-1", "plain"),
+    ]
+
+    let page = try Self.page(await harness.model.page(.showEpisodes(itemID: "show-1"), generation: 4))
+
+    #expect(page.rows.map(\.title) == ["Why It Will Backfire", "Episode plain"])
+    #expect(page.rows.map(\.subtitle) == ["Ep 247", nil])
+  }
+
+  @Test func downloadsStripAnEpisodesNumberButNotABooks() async throws {
+    let harness = Harness(limit: 5)
+    harness.serverDownloads.rows = [
+      try Self.download(itemID: "book-1", title: "5. The Fifth Book", subtitle: "Author")
+    ]
+    harness.followedDownloads.rows = [
+      try Self.download(feedID: 7, "guid-1", title: "12 - Some Episode", subtitle: "Show")
+    ]
+
+    let page = try Self.page(await harness.model.page(.downloads, generation: 4))
+
+    #expect(page.rows.map(\.title) == ["5. The Fifth Book", "Some Episode"])
+    #expect(page.rows.map(\.subtitle) == ["Author", "Ep 12 · Show"])
+  }
+
   @Test func followedEpisodesAreLeftOutOfLatestWhileNativeSubscriptionsAreOff() async throws {
     let harness = Harness(nativeEnabled: false)
     harness.model.start()
@@ -411,6 +475,125 @@ import Testing
     #expect(harness.native.observeCallCount == 1)
   }
 
+  // MARK: Smart lists
+
+  @Test func smartListsFollowTheStoreAndNameTheNextUnfinishedEpisode() async throws {
+    let fixture = try SmartListFixture()
+    let feed = try await fixture.feed("https://a.example/feed")
+    try await fixture.finish(try await fixture.episode(feed: feed, "heard", ageSeconds: 60))
+    try await fixture.episode(feed: feed, "next", ageSeconds: 3_600)
+    let all = try await fixture.services.store.create(
+      name: "Everything", rules: SmartListRules(includePlayed: true))
+    let unplayed = try await fixture.services.store.create(name: "Unplayed")
+    try await fixture.services.store.move(id: unplayed.id, toPosition: 0)
+    let harness = Harness(smartLists: fixture.services)
+    harness.model.start()
+
+    await Self.until("both summaries") {
+      harness.model.smartListRows.count == 2 && harness.model.smartListRows.allSatisfy { $0.subtitle != nil }
+    }
+    let rows = harness.model.smartListRows
+    #expect(rows.map(\.title) == ["Unplayed", "Everything"])
+    #expect(rows.map(\.child) == [.smartList(id: unplayed.id), .smartList(id: all.id)])
+    #expect(rows.map(\.subtitle) == ["1 episode · Next: T-next", "2 episodes · Next: T-next"])
+    #expect(rows.allSatisfy { $0.identity == nil && $0.isPlaying == false })
+  }
+
+  @Test func turningNativeSubscriptionsOffEmptiesAListOfFollowedFeeds() async throws {
+    let fixture = try SmartListFixture()
+    try await fixture.episode(feed: try await fixture.feed("https://a.example/feed"), "a")
+    try await fixture.signIn()
+    try await fixture.services.store.create(name: "Followed")
+    let harness = Harness(smartLists: fixture.services)
+    harness.model.start()
+    await Self.until("summary") { harness.model.smartListRows.first?.subtitle == "1 episode · Next: T-a" }
+
+    await fixture.preference.setEnabled(false)
+
+    await Self.until("native off") { harness.model.smartListRows.first?.subtitle == "No episodes" }
+  }
+
+  @Test func theSectionShowsAtMostTheLimitAndKeepsUnchangedObservations() async throws {
+    let fixture = try SmartListFixture()
+    try await fixture.episode(feed: try await fixture.feed("https://a.example/feed"), "a")
+    var ids: [Int64] = []
+    for index in 0...CarPlayBrowseModel.smartListLimit {
+      ids.append(try await fixture.services.store.create(name: "List \(index)").id)
+    }
+    let harness = Harness(smartLists: fixture.services)
+    harness.model.start()
+    await Self.until("summaries") {
+      harness.model.smartListRows.count == CarPlayBrowseModel.smartListLimit
+        && harness.model.smartListRows.allSatisfy { $0.subtitle != nil }
+    }
+    #expect(Set(harness.model.smartListSummaryTasks.keys) == Set(ids.prefix(CarPlayBrowseModel.smartListLimit)))
+    let kept = try #require(harness.model.smartListSummaryTasks[ids[1]])
+
+    try await fixture.services.store.rename(id: ids[0], to: "Renamed")
+
+    await Self.until("rename") { harness.model.smartListRows.first?.title == "Renamed" }
+    #expect(harness.model.smartListSummaryTasks[ids[1]] == kept)
+  }
+
+  @Test func theListBeingPlayedIsMarked() async throws {
+    let fixture = try SmartListFixture()
+    let first = try await fixture.services.store.create(name: "First")
+    let second = try await fixture.services.store.create(name: "Second")
+    let harness = Harness(smartLists: fixture.services)
+    harness.model.start()
+    await Self.until("lists") { harness.model.smartListRows.count == 2 }
+
+    try await fixture.services.runs.begin(listID: second.id)
+
+    await Self.until("marked") { harness.model.smartListRows.map(\.isPlaying) == [false, true] }
+    try await fixture.services.runs.end()
+    await Self.until("unmarked") { harness.model.smartListRows.allSatisfy { $0.isPlaying == false } }
+    #expect(harness.model.smartListRows.map(\.child) == [.smartList(id: first.id), .smartList(id: second.id)])
+  }
+
+  @Test func anOpenListReadsItsRowsUntilClosedAndLeavesWhenDeleted() async throws {
+    let fixture = try SmartListFixture()
+    let feed = try await fixture.feed("https://a.example/feed")
+    try await fixture.episode(feed: feed, "new", ageSeconds: 60)
+    try await fixture.episode(feed: feed, "old", ageSeconds: 3_600)
+    let list = try await fixture.services.store.create(name: "Commute")
+    let harness = Harness(smartLists: fixture.services)
+    harness.model.start()
+
+    harness.model.openSmartList(list.id)
+    await harness.model.smartListSettled(list.id)
+
+    guard case .list(let name, let snapshot?) = harness.model.smartListState(list.id) else {
+      Issue.record("open list has no rows")
+      return
+    }
+    #expect(name == "Commute")
+    #expect(snapshot.generation == 4)
+    #expect(snapshot.route == .smartList(id: list.id))
+    #expect(snapshot.isPartial == false)
+    #expect(harness.model.snapshot(for: .smartList(id: list.id)) == snapshot)
+    let rows = Self.rows(snapshot)
+    #expect(rows.map(\.title) == ["T-new", "T-old"])
+    #expect(rows.allSatisfy { $0.listID == list.id && $0.identity != nil })
+    #expect(rows.first?.id.hasPrefix("smartlist|\(list.id)|") == true)
+
+    harness.model.closeSmartList(list.id)
+    #expect(harness.model.smartListState(list.id) == .list(name: "Commute", snapshot: nil))
+
+    try await fixture.services.store.delete(id: list.id)
+    await Self.until("deleted") { harness.model.smartListState(list.id) == .gone }
+  }
+
+  @Test func withoutSmartListsTheSectionIsEmptyAndAnyListIsGone() async {
+    let harness = Harness()
+    harness.model.start()
+    harness.model.openSmartList(1)
+    await harness.model.smartListSettled(1)
+
+    #expect(harness.model.smartListRows.isEmpty)
+    #expect(harness.model.smartListState(1) == .gone)
+  }
+
   @MainActor
   private final class Generation {
     var value = 4
@@ -431,7 +614,10 @@ import Testing
     let current = Generation()
     let model: CarPlayBrowseModel
 
-    init(nativeEnabled: Bool = true, limit: Int = CarPlayBrowseModel.defaultRowLimit) {
+    init(
+      nativeEnabled: Bool = true, limit: Int = CarPlayBrowseModel.defaultRowLimit,
+      smartLists: SmartListServices? = nil
+    ) {
       let current = current
       model = CarPlayBrowseModel(
         generation: 4, currentGeneration: { current.value }, home: home, nativeContinueListening: native,
@@ -441,7 +627,7 @@ import Testing
           queue: queue, audiobooks: books, entities: entities, serverPodcasts: serverPodcasts,
           followedPodcasts: followedPodcasts, serverDownloads: serverDownloads,
           followedDownloads: followedDownloads),
-        limit: limit, now: { CarPlayBrowseModelTests.now })
+        smartLists: smartLists, limit: limit, now: { CarPlayBrowseModelTests.now })
     }
   }
 
@@ -580,11 +766,11 @@ import Testing
   nonisolated static let now = Date(timeIntervalSince1970: 1_794_571_200)
 
   private static func latest(
-    itemID: String, _ episodeID: String, hoursAgo: Double, progress: Double = 0
+    itemID: String, _ episodeID: String, hoursAgo: Double, progress: Double = 0, title: String? = nil
   ) -> HomePodcastEpisode {
     HomePodcastEpisode(
       itemID: itemID, showTitle: "Show \(itemID)", showAuthor: nil, episodeID: episodeID,
-      title: "Episode \(episodeID)", subtitle: nil, publishedAt: now.addingTimeInterval(-hoursAgo * 3_600),
+      title: title ?? "Episode \(episodeID)", subtitle: nil, publishedAt: now.addingTimeInterval(-hoursAgo * 3_600),
       durationSeconds: 1_800, progressSeconds: progress)
   }
 
@@ -633,23 +819,24 @@ import Testing
 
   private static func pagedEpisode(
     itemID: String? = nil, feedID: Int64? = nil, _ episodeID: String, downloaded: Bool = false,
-    onServer: Bool = true
+    onServer: Bool = true, title: String? = nil
   ) throws -> PodcastEpisodePageRow {
     let identity =
       feedID.map { ListeningIdentity.rssEpisode(feedID: $0, episodeID: episodeID) }
       ?? ListeningIdentity.podcastEpisode(itemID: itemID ?? "", episodeID: episodeID)
     return PodcastEpisodePageRow(
-      identity: try #require(identity), title: "Episode \(episodeID)", publishedAt: nil,
+      identity: try #require(identity), title: title ?? "Episode \(episodeID)", publishedAt: nil,
       durationSeconds: nil, isFinished: false, audioDownloaded: downloaded, isAvailableOnServer: onServer)
   }
 
   private static func download(
-    itemID: String? = nil, feedID: Int64? = nil, _ episodeID: String? = nil
+    itemID: String? = nil, feedID: Int64? = nil, _ episodeID: String? = nil, title: String = "Download",
+    subtitle: String? = nil
   ) throws -> DownloadedAudioPageRow {
     let identity =
       feedID.flatMap { feedID in episodeID.flatMap { ListeningIdentity.rssEpisode(feedID: feedID, episodeID: $0) } }
       ?? ListeningIdentity.resolving(itemID: itemID ?? "", episodeID: episodeID)
-    return DownloadedAudioPageRow(identity: try #require(identity), title: "Download", subtitle: nil)
+    return DownloadedAudioPageRow(identity: try #require(identity), title: title, subtitle: subtitle)
   }
 
   private static func rows(_ snapshot: CarPlayBrowseSnapshot) -> [CarPlayBrowseRow] {
@@ -657,18 +844,21 @@ import Testing
     return rows
   }
 
-  private static func book(_ itemID: String, recency: TimeInterval? = nil) -> HomeItem {
+  private static func book(_ itemID: String, recency: TimeInterval? = nil, title: String? = nil) -> HomeItem {
     HomeItem(
-      serverItemId: itemID, title: "Book \(itemID)", author: "Author", category: .audiobook,
+      serverItemId: itemID, title: title ?? "Book \(itemID)", author: "Author", category: .audiobook,
       durationSeconds: 100, progressSeconds: 10, isFinished: false, addedAt: nil,
       isDownloaded: false, progressRecency: recency.map(Date.init(timeIntervalSince1970:)))
   }
 
-  private static func episode(itemID: String, episodeID: String, recency: TimeInterval) -> HomeItem {
+  private static func episode(
+    itemID: String, episodeID: String, recency: TimeInterval, title: String? = nil
+  ) -> HomeItem {
     HomeItem(
       serverItemId: itemID, title: "Show \(itemID)", author: "Host", category: .podcast,
       durationSeconds: 100, progressSeconds: 10, isFinished: false, addedAt: nil,
-      isDownloaded: false, episodeID: episodeID, episodeTitle: "Episode \(episodeID)",
+      isDownloaded: false, episodeID: episodeID,
+      episodeTitle: title ?? "Episode \(episodeID)",
       progressRecency: Date(timeIntervalSince1970: recency))
   }
 

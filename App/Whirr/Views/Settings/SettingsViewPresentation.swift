@@ -1,5 +1,6 @@
 import AppModel
 import Persistence
+import SwiftUI
 import SyncEngine
 
 nonisolated enum SettingsSection: CaseIterable, Equatable {
@@ -65,4 +66,18 @@ nonisolated enum SettingsViewPresentation {
   /// which interrupts the system's in-flight swipe animation.
   static let colorSchemeScope: ColorSchemeScope = .contentEnvironment
 
+}
+
+nonisolated enum SettingsMotion {
+  /// A Settings screen's swap between loading, failed and loaded sections. The Form's own section
+  /// insertion slides rows, so Reduce Motion takes the plain swap.
+  static func contentSwapAnimation(reduceMotion: Bool) -> Animation? {
+    reduceMotion ? nil : .smooth(duration: 0.3)
+  }
+
+  /// A row's one-line explanation wraps at accessibility text sizes rather than truncating to a
+  /// word or two.
+  static func detailLineLimit(isAccessibilitySize: Bool) -> Int? {
+    isAccessibilitySize ? nil : 1
+  }
 }

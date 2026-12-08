@@ -382,6 +382,13 @@ public actor AdSkipCoordinator {
     await waitUntilIdle()
   }
 
+  /// Whether overnight transcription may take the recogniser after `drainBacklog()`: every input
+  /// has arrived, the setting is on, analysis is allowed, and the worker has nothing queued and is
+  /// not deferred. A backlog held back reads as not drained.
+  public var hasDrainedForFiller: Bool {
+    hasAllInputs && isEnabled == true && isAllowed && hasQueuedWork == false && isDeferred == false
+  }
+
   private var hasAllInputs: Bool {
     isEnabled != nil && localEpisodes != nil && hasAllowedSignal
   }

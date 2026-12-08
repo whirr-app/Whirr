@@ -95,7 +95,8 @@ This is a paginated reconciliation, not a synchronous unpaginated launch sweep. 
 - An acknowledged server `lastUpdate` is authoritative for server state. Preserve it separately from local wall time.
 - Each local user mutation receives a database-monotonic `localSequence`; ordering on one device never depends solely on wall clock.
 - Offline session timestamps use wall time for the server protocol but are clamped at upload to `min(localTimestamp, observedServerNow + 5 minutes)`. `observedServerNow` comes from the HTTP response `Date` header when available, regardless of whether the configured transport is HTTP or HTTPS. A larger skew is surfaced in local diagnostics and requires confirmation before it can overwrite newer server progress.
-- Compare differing origins in this order: unacknowledged local operation by `localSequence`; otherwise server timestamp; then deterministic tie-break `(isFinished, currentTime, stable origin key)`. The account's persisted client UUID is the origin key for local state; server state uses the fixed sentinel `server`. Duplicate server rows that are identical on the preceding fields are semantically equivalent. This identity must never be regenerated on ordinary relaunch, because doing so would change conflict outcomes.
+- Compare differing origins in this order: unacknowledged local operation by `localSequence`, provided it was reached at or after the incoming server `lastUpdate`; otherwise server timestamp; then deterministic tie-break `(isFinished, currentTime, stable origin key)`. The account's persisted client UUID is the origin key for local state; server state uses the fixed sentinel `server`. Duplicate server rows that are identical on the preceding fields are semantically equivalent. This identity must never be regenerated on ordinary relaunch, because doing so would change conflict outcomes.
+- An unacknowledged local write carries the time this device reached it: listened to it, sought to it, or crossed the finished line (an automatic row's `reachedAt`; a session's last activity). Opening the player is not activity and writes nothing to the server, so a device's stamp means it was used. A write reached before the incoming server row was written loses to it, last-writer-wins by time reached, as the server's own `local-all` orders sessions; the superseded automatic rows are deleted with the apply. An explicit user operation, a reset, and a write with no recorded time (queued before the field existed) keep protecting as before.
 - A server position at or below 5 seconds may not overwrite local progress above both 60 seconds and 2% unless there is reset evidence. Without it, record a `needsResolution` conflict and keep the local value visible.
 - Reset evidence is loss of server row identity, never a timestamp. Each pulled row's server `id` is stored per identity. On a successful, complete `/api/me` snapshot (no element dropped by lossy decoding), the reset is evidenced when that stored id is gone: either no row exists for the identity, or no row carries the id and the winning row's `startedAt` is later than the stored `lastUpdate`. Evidence applies the reset without consulting the server clock, but never outranks an unacknowledged local write, a live session, or an active offline session. A near-zero value on the same row id remains a conflict. A playback start the guard would refuse asks the same question of the single row (`GET`) before its session can recreate the server row, and records the conflict when there is no evidence.
 - An unfinished transition is also evidence: the local row is finished with that finish acknowledged by the server, and the incoming row is unfinished with a newer `lastUpdate`.
@@ -125,9 +126,16 @@ States are `pending`, `sending`, `retryWaiting`, `needsResolution`, and `deadLet
   batch.
 - A local row whose session is confirmed gone, or whose payload is missing, is dead-lettered with a privacy-safe reason; a local read failure retains the row and stops the drain.
 - Retry attempts are bounded to one active request per operation UUID. A lost response can cause a
-  safe replay only for endpoint/id combinations documented as idempotent. Online session sync adds
-  `timeListened` and is not idempotent, so an ambiguous outcome (transport failure or cancellation)
-  is reconciled before any replay: the session's own server-side `timeListening` is compared against
+  safe replay only for endpoint/id combinations documented as idempotent. A progress PATCH and a
+  `/sync` overwrite server progress unconditionally, stamped on arrival, so a queued one is not
+  live once its session's last activity is more than two minutes old. A stale automatic PATCH is
+  preflighted (API-CONVENTIONS rule 11). A stale online session's queued `/sync` and `/close` rows
+  are replaced, in one transaction, by one tail row that closes the session with no body (which
+  writes no progress) and then uploads it through `local-all` under the server's session id with
+  its whole listening total and its last activity as `updatedAt`. That upload is newer-wins and
+  replaces the session's listening, so it needs no replay reconciliation; its phase is persisted.
+  Online session sync adds `timeListened` and is not idempotent, so an ambiguous outcome (transport
+  failure or cancellation) of a fresh `/sync` is reconciled before any replay: the session's own server-side `timeListening` is compared against
   the acknowledged total plus this operation's delta. Already included means the request landed and
   is acknowledged; short by the delta means it did not and is replayed; an unreadable ledger retains
   the row. `currentTime` is never the signal — a backward seek makes it non-monotonic.

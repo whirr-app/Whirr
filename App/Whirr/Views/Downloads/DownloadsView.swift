@@ -47,6 +47,11 @@ struct DownloadsView: View {
   let nativeSubscriptionsEnabled: Bool
   let storageCeilingSummaryReading: any StorageCeilingSummaryReading
   let downloadIntents: any DownloadIntents
+  /// The shell's shared presence projection, for the completed rows' offline badges.
+  let downloadStatus: DownloadStatusStore
+  /// The shell's one activity model, also behind the bar indicator: its rows are the
+  /// "Downloading" section, and this screen asks it to sample speed while visible.
+  let downloadActivity: DownloadActivityModel
   let coverClient: any ArtworkServing
   let paletteService: CoverPaletteService
   /// The shared long-press menu's models, as on every other item list.
@@ -65,6 +70,8 @@ struct DownloadsView: View {
     storageCeilingSummaryReading: any StorageCeilingSummaryReading =
       NoOpStorageCeilingSummaryStore(),
     downloadIntents: any DownloadIntents,
+    downloadStatus: DownloadStatusStore,
+    downloadActivity: DownloadActivityModel,
     coverClient: any ArtworkServing,
     paletteService: CoverPaletteService,
     playback: PlaybackModel,
@@ -80,6 +87,8 @@ struct DownloadsView: View {
     self.nativeSubscriptionsEnabled = nativeSubscriptionsEnabled
     self.storageCeilingSummaryReading = storageCeilingSummaryReading
     self.downloadIntents = downloadIntents
+    self.downloadStatus = downloadStatus
+    self.downloadActivity = downloadActivity
     self.coverClient = coverClient
     self.paletteService = paletteService
     self.playback = playback
@@ -145,6 +154,8 @@ struct DownloadsView: View {
         titleDisplayMode: .inline
       )
       .refreshable { await homeModel.refresh() }
+      .onAppear { downloadActivity.beginSampling() }
+      .onDisappear { downloadActivity.endSampling() }
       .task {
         watchCopies?.refreshWatchAvailability()
         await storageModel.refreshLowDiskStatus()

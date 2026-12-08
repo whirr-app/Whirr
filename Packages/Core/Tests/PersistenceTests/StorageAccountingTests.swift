@@ -234,6 +234,71 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
     #expect(afterDeletion.isEmpty)
   }
 
+  @Test("an item's storage row separates the bytes of downloads that have not finished")
+  func downloadedItemsReportUnfinishedBytesSeparately() async throws {
+    let (database, downloadStore) = try makeStore()
+    let (accountId, itemId) = try await insertAccountAndItem(database)
+
+    let ebookId = try enqueue(downloadStore, accountId: accountId, itemId: itemId, expectedBytes: 7)
+    _ = try downloadStore.transition(downloadId: ebookId, to: .downloading)
+    _ = try downloadStore.complete(downloadId: ebookId, finalSizeBytes: 7)
+    let audioId = try enqueue(downloadStore, accountId: accountId, itemId: itemId, expectedBytes: 1260)
+    _ = try downloadStore.transition(downloadId: audioId, to: .downloading)
+    _ = try downloadStore.updateProgress(downloadId: audioId, receivedBytes: 566)
+
+    let row = try #require(database.read { db in try StorageAccounting.downloadedItems(db) }.first)
+    #expect(row.totalBytes == 573, "a partial file still occupies the disk")
+    #expect(row.unfinishedBytes == 566, "the in-flight share is separately visible")
+    #expect(row.completedBytes == 7, "what a finished-download row may claim as its own size")
+
+    _ = try downloadStore.complete(downloadId: audioId, finalSizeBytes: 1260)
+    let finished = try #require(
+      database.read { db in try StorageAccounting.downloadedItems(db) }.first)
+    #expect(finished.unfinishedBytes == 0)
+    #expect(finished.completedBytes == 1267)
+  }
+
+  @Test("an RSS feed row separates the bytes of episodes that have not finished")
+  func downloadedItemsReportRSSFeedUnfinishedBytes() async throws {
+    let (database, _) = try makeStore()
+    let rssStore = try RSSDownloadStore(database: database)
+    let (_, doneEpisodeId) = try await insertRSSEpisode(
+      database, title: "Done", author: "Host", declaredBytes: 400)
+    let done = try #require(try await rssStore.claimOrCreateAsync(episodeId: doneEpisodeId).id)
+    _ = try await rssStore.transitionAsync(downloadId: done, to: .downloading)
+    _ = try await rssStore.completeAsync(downloadId: done, actualBytes: 400)
+    let feed = try #require(database.read { db in try StorageAccounting.downloadedItems(db) }.first)
+    #expect(feed.unfinishedBytes == 0)
+    #expect(feed.completedBytes == 400)
+
+    let feedId = try #require(Int64(feed.itemId.dropFirst("rss:".count)))
+    let episodeStore = RSSEpisodeStore(database: database)
+    _ = try await episodeStore.applyRefresh(
+      feedId: feedId,
+      episodes: [
+        RSSEpisodeUpsert(
+          identityKey: "Done", title: "Done",
+          enclosureURL: URL(string: "https://example.com/done.mp3")!,
+          enclosureType: "audio/mpeg", declaredBytes: 400),
+        RSSEpisodeUpsert(
+          identityKey: "Partial", title: "Partial",
+          enclosureURL: URL(string: "https://example.com/partial.mp3")!,
+          enclosureType: "audio/mpeg", declaredBytes: 900),
+      ])
+    let partialEpisode = try #require(
+      await episodeStore.fetchEpisode(feedId: feedId, identityKey: "Partial"))
+    let partialEpisodeId = try #require(partialEpisode.id)
+    let partial = try #require(
+      try await rssStore.claimOrCreateAsync(episodeId: partialEpisodeId).id)
+    _ = try await rssStore.transitionAsync(downloadId: partial, to: .downloading)
+    _ = try await rssStore.updateProgressAsync(downloadId: partial, actualBytes: 250)
+
+    let row = try #require(database.read { db in try StorageAccounting.downloadedItems(db) }.first)
+    #expect(row.totalBytes == 650)
+    #expect(row.unfinishedBytes == 250)
+    #expect(row.completedBytes == 400)
+  }
+
   @Test("a show's storage row separates the bytes stranded behind a soft-deleted episode")
   func downloadedItemsReportTombstonedEpisodeBytesSeparately() async throws {
     let (database, downloadStore) = try makeStore()

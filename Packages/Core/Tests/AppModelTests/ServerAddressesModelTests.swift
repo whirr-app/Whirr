@@ -59,6 +59,35 @@ import Testing
     #expect(model.addState == .needsCredentials)
   }
 
+  /// The add sheet shares setup's protocol menu. Choosing http:// must reach the probe, and a
+  /// pasted address that already has a scheme must not gain a second one (`https://https://…`).
+  @Test(
+    "the protocol menu and a pasted scheme both reach the probe",
+    arguments: [
+      ("192.168.1.20:13378", ServerAddressScheme.http, "http://192.168.1.20:13378"),
+      ("https://books.example.test", ServerAddressScheme.https, "https://books.example.test"),
+      ("https://books.example.test/library/abc", ServerAddressScheme.http, "https://books.example.test"),
+    ])
+  func menuSchemeAndPastedSchemeReachTheProbe(typed: String, scheme: ServerAddressScheme, expected: String) async {
+    let fake = FakeServerAddressManaging()
+    fake.addResult = .success(Self.record(id: 2, url: expected))
+    let model = ServerAddressesModel(service: fake, activeURL: { nil })
+
+    await model.add(address: typed, scheme: scheme, headers: [:])
+
+    #expect(fake.addedURLs.map(\.absoluteString) == [expected])
+  }
+
+  @Test func unparseableAddressFailsWithoutProbing() async {
+    let fake = FakeServerAddressManaging()
+    let model = ServerAddressesModel(service: fake, activeURL: { nil })
+
+    await model.add(address: "not an address", scheme: .https, headers: [:])
+
+    #expect(fake.addedURLs.isEmpty)
+    #expect(model.addState == .failed(ServerAddressesCopy.malformedURL))
+  }
+
   @Test func everyKnownErrorHasSafeCopy() {
     let endpointErrors: [AccountEndpointError] = [
       .noAccount, .duplicateAddress, .credentialsRequired, .differentServerOrUser,
@@ -70,6 +99,8 @@ import Testing
       .invalidCredentials, .loginRateLimited(retryAfter: 1), .accountMismatch,
       .deviceBoundToDifferentAccount, .notAudiobookshelfServer, .localStateUnreadable,
       .keychainUnavailable, .localPersistenceFailed, .blockedByProxy, .redirected(target: nil),
+      .redirectedToSignIn(target: URL(string: "https://auth.example.test/login")), .notFoundAtPath,
+      .upstreamUnavailable, .serverNotSetUp, .httpsNotSupported,
     ]
 
     for error in endpointErrors {
@@ -138,6 +169,7 @@ private final class FakeServerAddressManaging: ServerAddressManaging, @unchecked
   var addResult: Result<AccountEndpointRecord, Error> = .failure(AccountEndpointError.localPersistenceFailed)
   var removeError: Error?
   var reorderedIDs: [Int64] = []
+  var addedURLs: [URL] = []
 
   init(endpoints: [AccountEndpointRecord] = []) {
     storedEndpoints = endpoints
@@ -146,7 +178,8 @@ private final class FakeServerAddressManaging: ServerAddressManaging, @unchecked
   func endpoints() async throws -> [AccountEndpointRecord] { storedEndpoints }
 
   func add(url: URL, customHeaders: [String: String]) async throws -> AccountEndpointRecord {
-    try addResult.get()
+    addedURLs.append(url)
+    return try addResult.get()
   }
 
   func add(

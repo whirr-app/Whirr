@@ -40,11 +40,11 @@ struct LibraryBrowseEntitiesView: View {
         entityRow(group)
       }
       if model.hasMore {
-        ProgressView()
-          .frame(maxWidth: .infinity)
-          .listRowSeparator(.hidden)
-          .editorialListRow()
-          .onAppear { Task { await model.loadMore() } }
+        LoadMoreIndicator(
+          accessibilityLabel: "Loading more \(entityNoun)"
+        ) { Task { await model.loadMore() } }
+        .listRowSeparator(.hidden)
+        .editorialListRow()
       }
     }
   }
@@ -104,7 +104,8 @@ struct LibraryBrowseEntitiesView: View {
       } label: {
         ItemListRow(
           title: group.name,
-          author: LibraryBrowsePresentation.entitySubtitle(for: group)
+          author: LibraryBrowsePresentation.entitySubtitle(for: group),
+          metrics: .thumbnail
         ) {
           entityCover(group)
         } progress: {
@@ -118,6 +119,7 @@ struct LibraryBrowseEntitiesView: View {
         }
       }
       .accessibilityLabel(LibraryBrowsePresentation.entityAccessibilityLabel(for: group))
+      .listRowInsets(.vertical, ItemListRowMetrics.listVerticalInset)
     }
   }
 
@@ -126,13 +128,14 @@ struct LibraryBrowseEntitiesView: View {
     if group.kind == .series, let coverItemID = group.coverItemID {
       CoverImageView(
         itemID: coverItemID, title: group.name,
-        displaySize: WhirrMetric.minimumTouchTarget, client: coverClient, source: nil,
-        author: group.primaryAuthorName, revision: group.coverRevision)
+        displaySize: WhirrMetric.thumbnailCoverSize, client: coverClient, source: nil,
+        author: group.primaryAuthorName, presentation: .fitTransparent,
+        revision: group.coverRevision)
     } else {
       Image(systemName: LibraryBrowsePresentation.entityPlaceholderSymbol(for: group.kind))
         .font(.title3)
         .foregroundStyle(WhirrColorToken.brandInk.color)
-        .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
+        .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
         .background(
           WhirrColorToken.surfaceSecondary.color,
           in: RoundedRectangle(cornerRadius: WhirrSpacing.small))
@@ -187,7 +190,7 @@ private struct LibraryEntityCoverStack: View {
           CoverImageView(
             itemID: item.serverItemId,
             title: item.title,
-            displaySize: WhirrMetric.minimumTouchTarget,
+            displaySize: WhirrMetric.thumbnailCoverSize,
             client: coverClient,
             source: nil,
             author: item.author,

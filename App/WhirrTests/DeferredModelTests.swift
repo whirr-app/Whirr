@@ -184,6 +184,8 @@ struct DeferredModelTests {
         storageReading: storage,
         nativeSubscriptionsEnabled: false,
         downloadIntents: NoOpDownloadIntents(),
+        downloadStatus: harness.downloadStatus,
+        downloadActivity: harness.downloadActivity,
         coverClient: coverClient,
         paletteService: CoverPaletteService(recordStore: paletteRecordStore, coverClient: coverClient),
         playback: harness.playback,

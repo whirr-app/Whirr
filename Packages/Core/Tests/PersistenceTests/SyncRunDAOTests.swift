@@ -28,6 +28,12 @@ import Testing
     let session = try sessionStore.startSession(
       accountId: accountId, clientSessionId: UUID().uuidString, itemId: itemId,
       startedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    // Only a session that listened leaves a position behind (PSW.9).
+    _ = try sessionStore.recordTick(
+      sessionId: session.id!,
+      tick: PlaybackTick(
+        globalPosition: 30, isFinished: false, deltaSecondsSinceLastTick: 10, localSequence: 1,
+        originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010)))
     _ = try sessionStore.markSessionGone(sessionId: session.id!, now: Date(timeIntervalSince1970: 1_700_000_020))
 
     // markSessionGone leaves the session row behind (state `.gone`), which `isReferenced` would

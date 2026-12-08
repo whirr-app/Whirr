@@ -7,6 +7,8 @@ public enum PlayerQuickActionsSleepTimerMode: Sendable, Equatable {
   case off
   case countdown(configuredSeconds: Double?)
   case endOfChapter
+  /// A chapter timer set to cover more than one chapter.
+  case afterChapters(count: Int)
 
   public var isOff: Bool { self == .off }
 
@@ -14,7 +16,12 @@ public enum PlayerQuickActionsSleepTimerMode: Sendable, Equatable {
     switch state.mode {
     case .off: self = .off
     case .countdown: self = .countdown(configuredSeconds: state.configuredSeconds)
-    case .endOfChapter: self = .endOfChapter
+    case .endOfChapter:
+      if let count = state.chapterCount, count > 1 {
+        self = .afterChapters(count: count)
+      } else {
+        self = .endOfChapter
+      }
     }
   }
 }

@@ -127,7 +127,7 @@ import Testing
 
   // MARK: - Fixture
 
-  private struct Fixture {
+  struct Fixture {
     let coordinator: EpisodeTranscriptCoordinator
     let store: EpisodeTranscriptStore
     let files: AdSkipTranscriptFileStore
@@ -144,9 +144,9 @@ import Testing
     }
   }
 
-  private static let start = Date(timeIntervalSince1970: 1_700_000_000)
+  static let start = Date(timeIntervalSince1970: 1_700_000_000)
 
-  private func fixture(saveInterval: TimeInterval = 1_000) throws -> Fixture {
+  func fixture(saveInterval: TimeInterval = 1_000) throws -> Fixture {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("EpisodeTranscriptCoordinator-\(UUID().uuidString)", isDirectory: true)
     let files = try AdSkipTranscriptFileStore(rootURL: root, fileAttributes: InertFileAttributes())
@@ -165,9 +165,9 @@ import Testing
       fingerprints: fingerprints, sleeper: sleeper, root: root)
   }
 
-  private let print = AdSkipFileFingerprint(byteSize: 1_000, modificationTime: 1_600_000_000)
+  let print = AdSkipFileFingerprint(byteSize: 1_000, modificationTime: 1_600_000_000)
 
-  private func episode(
+  func episode(
     _ id: String, language: String? = "en", in fixture: Fixture
   ) -> AdSkipLocalEpisode {
     let url = URL(fileURLWithPath: "/downloads/\(id).mp3")
@@ -182,19 +182,19 @@ import Testing
       fileByteSize: print.byteSize, fileModificationTime: print.modificationTime)
   }
 
-  private func word(_ text: String, _ start: Double, _ end: Double) -> TranscriptWord {
+  func word(_ text: String, _ start: Double, _ end: Double) -> TranscriptWord {
     TranscriptWord(text: text, start: start, end: end)
   }
 
   /// A coordinator with `episodes` local, conditions allowing and the app in the foreground.
-  private func ready(_ fixture: Fixture, _ episodes: [AdSkipLocalEpisode]) async {
+  func ready(_ fixture: Fixture, _ episodes: [AdSkipLocalEpisode]) async {
     await fixture.coordinator.setAllowed(true)
     await fixture.coordinator.setForeground(true)
     await fixture.coordinator.setLocalEpisodes(episodes)
     await eventually { await fixture.coordinator.hasCompletedFirstCleanup }
   }
 
-  private func eventually(
+  func eventually(
     sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
   ) async {
     _ = await awaitCondition("condition", sourceLocation: sourceLocation, until: condition)
@@ -202,7 +202,7 @@ import Testing
 
   /// A barrier before asserting that nothing more happens: waits for the session and the
   /// coordinator's counts to stop changing.
-  private func settle(_ fixture: Fixture) async {
+  func settle(_ fixture: Fixture) async {
     await awaitQuiescence("the coordinator settling") {
       let counts = await fixture.coordinator.currentCounts()
       return "\(fixture.session.callCount) \(fixture.session.cancelledCount) "
@@ -210,7 +210,7 @@ import Testing
     }
   }
 
-  private func storedWords(_ fixture: Fixture, _ identity: AdSkipEpisodeIdentity) async throws -> [String] {
+  func storedWords(_ fixture: Fixture, _ identity: AdSkipEpisodeIdentity) async throws -> [String] {
     try await fixture.store.transcript(for: identity)?.transcript.words.map(\.text) ?? []
   }
 
@@ -441,6 +441,37 @@ import Testing
 
     await fixture.coordinator.resumeAfterLookBack()
     #expect(try await fixture.session.call(0).start == 0)
+  }
+
+  /// Read-along yields for the whole time it follows; a Read from here inside that must not end
+  /// the yield when it finishes.
+  @Test func overlappingYieldsHoldUntilEachIsResumed() async throws {
+    let fixture = try fixture()
+    defer { fixture.cleanUp() }
+    let one = episode("1", in: fixture)
+    await ready(fixture, [one])
+    await fixture.coordinator.yieldForLookBack()
+    await fixture.coordinator.yieldForLookBack()
+    await fixture.coordinator.request(one.identity)
+
+    await fixture.coordinator.resumeAfterLookBack()
+    await settle(fixture)
+    #expect(fixture.session.callCount == 0)
+
+    await fixture.coordinator.resumeAfterLookBack()
+    #expect(try await fixture.session.call(0).start == 0)
+  }
+
+  @Test func aResumeWithoutAYieldDoesNotLetALaterYieldThrough() async throws {
+    let fixture = try fixture()
+    defer { fixture.cleanUp() }
+    let one = episode("1", in: fixture)
+    await ready(fixture, [one])
+    await fixture.coordinator.resumeAfterLookBack()
+    await fixture.coordinator.yieldForLookBack()
+    await fixture.coordinator.request(one.identity)
+    await settle(fixture)
+    #expect(fixture.session.callCount == 0)
   }
 
   @Test func aSessionWaitingAtTheGateYieldsWithoutStarting() async throws {

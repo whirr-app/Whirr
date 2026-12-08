@@ -175,6 +175,11 @@ struct EpisodeTranscriptSheet: View {
       .equatable()
     }
     .id(paragraph.id)
+    // Any sliver counts: a paragraph taller than the screen is still what the screen shows. The ad
+    // break steps go from here after a hand scroll.
+    .onScrollVisibilityChange(threshold: 0.01) { isVisible in
+      model.paragraphVisibilityChanged(paragraph.id, isVisible: isVisible)
+    }
   }
 
   /// Starts at once on external power, or once the listener has said not to ask; on battery it asks

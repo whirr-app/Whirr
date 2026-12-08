@@ -143,6 +143,59 @@ import Testing
     #expect(BrowseFilterStorage.Screen.search.storageKey != BrowseFilterStorage.Screen.library.storageKey)
   }
 
+  // MARK: - Who turned Downloaded on (Library only)
+
+  @Test("the offline prompt's Downloaded round-trips with its origin")
+  func promptDownloadedRoundTripsAsOfflineOrigin() {
+    let defaults = Self.freshDefaults()
+    let filters = BrowseFilters(categories: [.podcast], downloadedOnly: true, playback: .unfinished)
+
+    BrowseFilterStorage.saveLibrary(filters, origin: .offlinePrompt, to: defaults)
+    let loaded = BrowseFilterStorage.loadLibrary(from: defaults)
+
+    #expect(loaded.filters == filters)
+    #expect(loaded.origin == .offlinePrompt)
+  }
+
+  @Test("a Downloaded filter stored before origins existed reads as the reader's")
+  func readerDownloadedStillDecodesAsReaderOrigin() {
+    let defaults = FakeBrowseFilterDefaults(["library.filters": "downloaded=1"])
+
+    let loaded = BrowseFilterStorage.loadLibrary(from: defaults)
+
+    #expect(loaded.filters == BrowseFilters(downloadedOnly: true))
+    #expect(loaded.origin == .reader)
+  }
+
+  @Test("an unrecognised Downloaded value decodes as off, with no origin")
+  func unknownDownloadedValueDecodesAsOff() {
+    let defaults = FakeBrowseFilterDefaults(["library.filters": "downloaded=sometimes"])
+
+    let loaded = BrowseFilterStorage.loadLibrary(from: defaults)
+
+    #expect(loaded.filters == .unfiltered)
+    #expect(loaded.origin == nil)
+  }
+
+  @Test("an origin without Downloaded on stores nothing for it")
+  func promptOriginIsDroppedWhenDownloadedIsOff() {
+    let defaults = Self.freshDefaults()
+
+    BrowseFilterStorage.saveLibrary(.unfiltered, origin: .offlinePrompt, to: defaults)
+
+    #expect(defaults.isEmpty)
+    #expect(BrowseFilterStorage.loadLibrary(from: defaults).origin == nil)
+  }
+
+  @Test("the shared load still reads the prompt's Downloaded as on, so its callers are unaffected")
+  func sharedLoadStillReturnsBrowseFiltersForOfflineValue() {
+    let defaults = Self.freshDefaults()
+    BrowseFilterStorage.saveLibrary(
+      BrowseFilters(downloadedOnly: true), origin: .offlinePrompt, to: defaults)
+
+    #expect(BrowseFilterStorage.load(.library, from: defaults) == BrowseFilters(downloadedOnly: true))
+  }
+
   // MARK: - Fixtures
 
   private static let allCategoryChoices: [Set<ItemMediaCategory>?] = [

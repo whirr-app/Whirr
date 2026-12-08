@@ -191,6 +191,13 @@ struct ListeningQueueSheetPresentationTests {
     #expect(
       ListeningQueueSheetPresentation.displacedTitle(
         row: book, nowPlaying: episode, displayed: episodeBookmark) == "The Episode")
+    let numberedBookmark = PlaybackBookmark(
+      serverItemId: "show", episodeID: "e", episodeTitle: "593. The Episode",
+      showTitle: "The Show", title: "The Show", author: nil, durationSeconds: 100,
+      positionSeconds: 10, isFinished: false)
+    #expect(
+      ListeningQueueSheetPresentation.displacedTitle(
+        row: book, nowPlaying: episode, displayed: numberedBookmark) == "The Episode")
     #expect(
       ListeningQueueSheetPresentation.displacedTitle(
         row: book, nowPlaying: book, displayed: bookmark) == nil)

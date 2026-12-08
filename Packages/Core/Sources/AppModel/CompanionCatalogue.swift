@@ -195,10 +195,11 @@ public enum CompanionCatalogueBuilder: Sendable {
       feed.episodes.compactMap { episode -> Candidate? in
         guard episode.state == .completed,
           let source = PodcastSourceIdentity.rss(feedId: feed.id),
-          let title = Self.text(episode.title, max: Self.maxTitleCharacters),
+          case let lines = Self.episodeLines(episode.title, show: feed.title),
+          let title = Self.text(lines.title, max: Self.maxTitleCharacters),
           let episodeID = Self.identifier(episode.id)
         else { return nil }
-        let subtitle = Self.text(feed.title, max: Self.maxSubtitleCharacters)
+        let subtitle = Self.text(lines.show, max: Self.maxSubtitleCharacters)
         return Candidate(
           item: CompanionCatalogueItem(
             id: CompanionSelection(source: source, episodeID: episodeID),
@@ -244,6 +245,13 @@ public enum CompanionCatalogueBuilder: Sendable {
     let stableTitle: String
   }
 
+  /// An episode's two Watch lines: the title without its leading number, and the show line led
+  /// by it ("Ep 593 · Show"), as the Watch's own browse rows draw them.
+  private static func episodeLines(_ rawTitle: String, show: String) -> (title: String, show: String) {
+    let numbered = NumberedEpisodeTitle(rawTitle)
+    return (numbered.title, PodcastCopy.numbered(show, episodeNumber: numbered.number))
+  }
+
   private static func item(from home: HomeItem, current: Bool) -> Candidate? {
     // Watch playback is audio-only in this phase; a readable EPUB is not a playable catalogue
     // selection and must not be advertised as one accidentally.
@@ -252,11 +260,12 @@ public enum CompanionCatalogueBuilder: Sendable {
     let episodeID = home.episodeID.flatMap(Self.identifier)
     guard home.episodeID == nil || episodeID != nil else { return nil }
     if case .rss = source.source, episodeID == nil { return nil }
-    let titleValue = home.episodeTitle ?? home.title
+    let episodeLines = home.episodeTitle.map { Self.episodeLines($0, show: home.title) }
+    let titleValue = episodeLines?.title ?? home.title
     guard let title = Self.text(titleValue, max: Self.maxTitleCharacters) else { return nil }
     let subtitleValue: String?
     if home.episodeID != nil {
-      subtitleValue = Self.text(home.title, max: Self.maxSubtitleCharacters)
+      subtitleValue = Self.text(episodeLines?.show ?? home.title, max: Self.maxSubtitleCharacters)
     } else {
       subtitleValue = Self.text(home.author, max: Self.maxSubtitleCharacters)
     }
@@ -283,9 +292,13 @@ public enum CompanionCatalogueBuilder: Sendable {
     guard let source = PodcastSourceIdentity(itemId: bookmark.serverItemId) else { return nil }
     let episodeID = bookmark.episodeID.flatMap(Self.identifier)
     guard bookmark.episodeID == nil || episodeID != nil else { return nil }
-    let titleValue = bookmark.episodeTitle ?? bookmark.title
+    let numbered = bookmark.episodeTitle.map { NumberedEpisodeTitle($0) }
+    let titleValue = numbered?.title ?? bookmark.title
     guard let title = Self.text(titleValue, max: Self.maxTitleCharacters) else { return nil }
-    let subtitleValue = bookmark.episodeID != nil ? bookmark.showTitle : bookmark.author
+    let subtitleValue =
+      bookmark.episodeID != nil
+      ? bookmark.showTitle.map { PodcastCopy.numbered($0, episodeNumber: numbered?.number) }
+      : bookmark.author
     return Candidate(
       item: CompanionCatalogueItem(
         id: CompanionSelection(source: source, episodeID: episodeID),
@@ -306,13 +319,14 @@ public enum CompanionCatalogueBuilder: Sendable {
   private static func item(from episode: HomePodcastEpisode) -> Candidate? {
     guard let source = PodcastSourceIdentity(itemId: episode.itemID),
       let episodeID = Self.identifier(episode.episodeID),
-      let title = Self.text(episode.title, max: Self.maxTitleCharacters)
+      case let lines = Self.episodeLines(episode.title, show: episode.subtitle ?? episode.showTitle),
+      let title = Self.text(lines.title, max: Self.maxTitleCharacters)
     else { return nil }
     return Candidate(
       item: CompanionCatalogueItem(
         id: CompanionSelection(source: source, episodeID: episodeID),
         title: title,
-        subtitle: Self.text(episode.subtitle ?? episode.showTitle, max: Self.maxSubtitleCharacters),
+        subtitle: Self.text(lines.show, max: Self.maxSubtitleCharacters),
         progressSeconds: Self.safeProgress(episode.progressSeconds, duration: episode.durationSeconds),
         durationSeconds: Self.safeDuration(episode.durationSeconds),
         capabilities: CompanionCatalogueCapabilities(

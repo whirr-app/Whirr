@@ -31,6 +31,7 @@ struct LibraryShellDependencies {
   /// Download/storage/resolution boundaries a screen strictly needs, threaded straight through
   /// from `AppEnvironment.dependencies` (`RootView`) and never rewired here.
   let downloadReading: any DownloadReading
+  let downloadActivityReading: any DownloadActivityReading
   let downloadIntents: any DownloadIntents
   let downloadPreferences: any DownloadPreferences
   let serverAccountReading: any ServerAccountReading
@@ -147,6 +148,12 @@ struct LibraryShellView: View {
   /// The episode card's own model, keyed by ref. Composed like `makePodcastShowModel`, over the
   /// same `podcastReading`/`podcastEpisodeIntents` boundaries `RootModel` threads through.
   let makePodcastEpisodeCardModel: (String, String) -> PodcastEpisodeCardModel
+  /// Item detail's listen offer, one per screen. Nil in compositions
+  /// that offer none.
+  let makeListenOffer: ((String) -> ListenOfferModel)?
+  /// Every other Play's listen offer, one at a time over the same factory (format offers plan
+  /// §3.4). Nil when `makeListenOffer` is.
+  @State var listenOfferStarts: ListenOfferStarts?
   /// The shell's recovery indicator, beside connectivity's. `nil` in compositions that have no
   /// account to recover (setup). The credential sheet it opens is presented by `RootView`, one
   /// level above every tab.
@@ -159,6 +166,12 @@ struct LibraryShellView: View {
   @State var followedShowArtworkSources: FollowedShowArtworkSources
   /// The image the playing RSS episode declares, observed once for the bar and the page.
   @State var playerEpisodeArtwork: PlayerEpisodeArtwork
+  /// Downloads in flight, for the bar's indicator. One per shell, so its presence observation
+  /// lives as long as the bar it feeds.
+  @State var downloadActivity: DownloadActivityModel
+  /// The indicator's presence as handed to the bar, which `DownloadActivityPresenceHost` changes
+  /// inside an animation so the system animates the item in and out.
+  @State var showsDownloadActivity = false
   /// Which pushed screens are in multiselect edit mode. The shell owns the bottom accessory, so a
   /// selection screen anywhere in a tab's stack reports through this to take the mini-player down
   /// while its bulk actions hold the bottom bar. See `SelectionChromeModel`.
@@ -203,6 +216,8 @@ struct LibraryShellView: View {
   @State var tabSelectionRelay = LibraryTabSelectionRelay()
   @Environment(\.displayScale) var displayScale
   @Environment(\.smartLists) var smartLists
+  /// Handed to the mini player, whose accessory does not inherit this environment.
+  @Environment(SleepRewindOfferModel.self) var sleepRewind: SleepRewindOfferModel?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   /// The shell decides whether item detail pushes or is raised as a card (ADR 0008), so the
   /// size class is read here, once at the window, not inside item detail. A card's own content
@@ -244,6 +259,7 @@ struct LibraryShellView: View {
     makePodcastShowModel: @escaping (String, PodcastEpisodeFilter) -> PodcastShowModel,
     makeListeningQueueModel: @escaping () -> ListeningQueueModel,
     makePodcastEpisodeCardModel: @escaping (String, String) -> PodcastEpisodeCardModel,
+    makeListenOffer: ((String) -> ListenOfferModel)? = nil,
     authRecoveryPresentation: AuthRecoveryPresentation? = nil,
     onLoggedOut: @escaping () -> Void
   ) {
@@ -285,10 +301,14 @@ struct LibraryShellView: View {
     self.makePodcastShowModel = makePodcastShowModel
     self.makeListeningQueueModel = makeListeningQueueModel
     self.makePodcastEpisodeCardModel = makePodcastEpisodeCardModel
+    self.makeListenOffer = makeListenOffer
+    _listenOfferStarts = State(initialValue: makeListenOffer.map(ListenOfferStarts.init(makeOffer:)))
     self.authRecoveryPresentation = authRecoveryPresentation
     self.onLoggedOut = onLoggedOut
     _playerEpisodeArtwork = State(
       initialValue: PlayerEpisodeArtwork(reading: dependencies.rssEpisodeArtworkReading))
+    _downloadActivity = State(
+      initialValue: DownloadActivityModel(reading: dependencies.downloadActivityReading))
     _followedShowArtworkSources = State(
       initialValue: FollowedShowArtworkSources(
         reading: dependencies.nativePodcastShowsReading,
@@ -373,6 +393,7 @@ struct LibraryShellView: View {
         .modifier(MicrostutterUnderlayAblation(navigation: navigation))
       #endif
       .environment(selectionChrome)
+      .environment(\.listenOfferStarts, listenOfferStarts)
       .modifier(
         BottomAccessoryHost(
           isPresented: showsAccessory
@@ -387,15 +408,24 @@ struct LibraryShellView: View {
             followedShowArtworkSources: followedShowArtworkSources,
             episodeArtwork: playerEpisodeArtwork,
             metadataSeed: expandedPlayerPresentation.state.committed?.metadataSeed,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            sleepRewind: sleepRewind
           )
+          .environment(\.listenOfferStarts, listenOfferStarts)
           .playerMorphAnchor(.bar)
           .playerMorphTarget()
           .environment(\.playerMorphGeometry, morphGeometry)
         }
       )
       .modifier(BottomAccessoryPresenceHost(shell: self, isShown: $showsAccessory))
+      .modifier(DownloadActivityPresenceHost(model: downloadActivity, isShown: $showsDownloadActivity))
       .modifier(ShellPresentationHost(shell: self))
+      // Outside the presentation host, so the expanded player's bridge, a background of that host,
+      // reads it too and forwards it into the player's own hosting controller.
+      .modifier(
+        OfflineAvailabilityHost(
+          connectivityModel: dependencies.connectivityModel, downloadStatus: downloadStatus)
+      )
       .modifier(
         PodcastsRootArrivalWarmup(
           isEnabled: showsPodcastsTab,
@@ -423,7 +453,9 @@ struct LibraryShellView: View {
       .onChange(of: horizontalSizeClass) { _, _ in
         navigation.setItemDetailPresentation(resolvedItemDetailPresentation)
       }
+      .sleepRewindForegroundCheck(model: sleepRewind, nowPlaying: playback.nowPlayingIdentity)
       .onChange(of: playback.nowPlayingIdentity) { _, newValue in
+        listenOfferStarts?.nowPlayingChanged(itemID: newValue?.itemID)
         // Playing ends what the card was opened to do, and the mini-player arriving underneath a
         // standing modal conflicts with it (ADR 0008). Dropping it here catches every entry point
         // (Play, Resume, an episode row) without each knowing about the card.

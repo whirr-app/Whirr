@@ -33,8 +33,6 @@ public protocol PinnedListDownloadRequesting: Sendable {
   func isQueuePausedForLowDisk() async -> Bool
 }
 
-extension DownloadCoordinator: PinnedListDownloadRequesting {}
-
 // MARK: - Reconciler
 
 /// Keeps pinned collections and playlists downloaded. Each pass releases what members that left

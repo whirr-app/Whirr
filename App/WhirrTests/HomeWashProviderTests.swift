@@ -617,6 +617,32 @@ struct HomeWashProviderTests {
     #expect(mutationObserver.count == 2)
   }
 
+  // MARK: - Draw-time memory
+
+  @Test("a new provider draws a remembered wash before it has published anything")
+  func newProviderDrawsRememberedWashBeforePublishing() async {
+    let fixtures = EditorialWashTestFixtures()
+    let service = fixtures.service()
+    await fixtures.records.seed(fixtures.warmRecord(for: fixtures.itemID))
+    let subject = EditorialWashSubject.audiobookshelf(fixtures.itemID, revision: .unversioned)
+    let observer = EditorialWashBatchObserver()
+    let earlier = HomeWashProvider(
+      service: service, displaySize: HomeView.cardCoverSize, displayScale: EditorialWashTestFixtures.cardScale,
+      onBatchResolved: observer.receive)
+    earlier.request([subject], intent: .visible)
+    _ = await observer.nextBatch()
+
+    // The next screen's provider, in the update that first draws its rows.
+    let next = HomeWashProvider(
+      service: service, displaySize: HomeView.cardCoverSize, displayScale: EditorialWashTestFixtures.cardScale)
+
+    #expect(next.washes.isEmpty)
+    #expect(next.wash(for: subject) == fixtures.warmWash)
+    #expect(
+      next.wash(for: .audiobookshelf(fixtures.itemID, revision: ArtworkRevision("other")))
+        == .drainedNeutral)
+  }
+
   // MARK: - Service clear
 
   @Test("a service clear returns a published wash to neutral and re-derives it")

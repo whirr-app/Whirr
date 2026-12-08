@@ -14,6 +14,7 @@ import Persistence
 public final class DownloadStatusStore {
   private var presenceByItemID: [String: ItemDownloadPresence] = [:]
   private var presenceByEpisode: [EpisodeDownloadKey: ItemDownloadPresence] = [:]
+  private var audioPresenceByItemID: [String: ItemDownloadPresence] = [:]
   /// Show IDs with at least one episode download presence row. This is stored separately from the
   /// raw episode map so value-only presence changes do not republish this filter membership.
   public private(set) var downloadedPodcastItemIDs: Set<String> = []
@@ -22,9 +23,26 @@ public final class DownloadStatusStore {
   /// "no downloads" rather than "not read yet". Only a seeding caller needs this; every row
   /// reader already renders the empty map as no-badge and refreshes when it fills.
   public private(set) var hasResolvedPresence = false
+  /// The same for the episode projection, which emits on its own: an episode-keyed caller that
+  /// must not read a queued download as absent waits for this one.
+  public private(set) var hasResolvedEpisodePresence = false
+  private var hasResolvedItemAudioPresence = false
+
+  /// True once `audioPresence` can be trusted for any identity: both the item-audio and the
+  /// episode projections have emitted. Before then an absent key may just be unread.
+  public var hasResolvedAudioPresence: Bool {
+    hasResolvedItemAudioPresence && hasResolvedEpisodePresence
+  }
+
+  /// Whether any item or episode download has completed, the same thing the Library's Downloaded
+  /// filter selects (a show counts through a completed episode). `nil` until both projections
+  /// have emitted. Stored, and written only on change, so a reader of this one answer is not
+  /// invalidated by every presence change.
+  public private(set) var hasCompletedDownload: Bool?
 
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var episodeTask: Task<Void, Never>?
+  @ObservationIgnored private var audioTask: Task<Void, Never>?
 
   public init(downloadReading: any DownloadReading) {
     // Subscribed synchronously in `init`, not inside the `Task` below, so the first emission
@@ -37,6 +55,7 @@ public final class DownloadStatusStore {
         // the map rather than arriving as an explicit `.none`.
         self.presenceByItemID = presence
         if self.hasResolvedPresence == false { self.hasResolvedPresence = true }
+        self.updateHasCompletedDownload()
       }
     }
 
@@ -49,10 +68,23 @@ public final class DownloadStatusStore {
       for await presence in episodeStream {
         guard let self else { return }
         self.presenceByEpisode = presence
+        if self.hasResolvedEpisodePresence == false { self.hasResolvedEpisodePresence = true }
         let downloadedPodcastItemIDs = Set(presence.keys.map(\.itemID))
         if self.downloadedPodcastItemIDs != downloadedPodcastItemIDs {
           self.downloadedPodcastItemIDs = downloadedPodcastItemIDs
         }
+        self.updateHasCompletedDownload()
+      }
+    }
+
+    // A third, audio-only view of the item rows: offline playability turns on audio alone, while
+    // the combined projection above folds ebook rows in for the badge and context menus.
+    let audioStream = downloadReading.observeItemAudioDownloadPresence()
+    audioTask = Task { [weak self] in
+      for await presence in audioStream {
+        guard let self else { return }
+        self.audioPresenceByItemID = presence
+        if self.hasResolvedItemAudioPresence == false { self.hasResolvedItemAudioPresence = true }
       }
     }
   }
@@ -60,12 +92,28 @@ public final class DownloadStatusStore {
   deinit {
     task?.cancel()
     episodeTask?.cancel()
+    audioTask?.cancel()
+  }
+
+  private func updateHasCompletedDownload() {
+    let next: Bool? =
+      hasResolvedPresence && hasResolvedEpisodePresence
+      ? presenceByItemID.values.contains(.completed) || presenceByEpisode.values.contains(.completed)
+      : nil
+    if hasCompletedDownload != next { hasCompletedDownload = next }
   }
 
   /// This item's coarse download summary, or with `episodeID` that one episode's. An identity
   /// absent from its projection has no download rows.
   public func presence(for itemID: String, episodeID: String? = nil) -> ItemDownloadPresence {
     guard let episodeID else { return presenceByItemID[itemID] ?? .none }
+    return presenceByEpisode[EpisodeDownloadKey(itemID: itemID, episodeID: episodeID)] ?? .none
+  }
+
+  /// This item's audio download summary, or with `episodeID` that one episode's. Episode rows are
+  /// audio already, so an episode reads the episode projection.
+  public func audioPresence(for itemID: String, episodeID: String? = nil) -> ItemDownloadPresence {
+    guard let episodeID else { return audioPresenceByItemID[itemID] ?? .none }
     return presenceByEpisode[EpisodeDownloadKey(itemID: itemID, episodeID: episodeID)] ?? .none
   }
 

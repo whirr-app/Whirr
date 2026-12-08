@@ -6,24 +6,54 @@ import SwiftUI
 
 extension ReaderView {
   var appearanceSheet: some View {
-    panelSheet(title: ReaderCopy.appearance, isPresented: $isShowingAppearance) {
+    panelSheet(
+      title: ReaderCopy.appearance, isPresented: $isShowingAppearance, path: $appearancePath
+    ) {
       appearanceControls(level: .essentials)
         // Clear glass is for the half-sheet over the page. At full height there is no page left
-        // to see, and the glass only lenses the blurred page into a stray inset panel.
+        // to see, and the glass only lenses the blurred page into a stray inset panel. The detent
+        // flips as the sheet starts to settle, so the canvas fades over that travel rather than
+        // swapping the sheet's material in one frame.
         .background {
-          if appearanceDetent == .large {
-            palette.groupedBackgroundColor.ignoresSafeArea()
-          }
+          palette.groupedBackgroundColor
+            .opacity(appearanceDetent == .large ? 1 : 0)
+            .ignoresSafeArea()
+            .animation(
+              ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: appearanceDetent)
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { old, new in
+          if new > old { landPendingCustomise() }
         }
         .navigationDestination(for: ReaderAppearanceLevel.self) { level in
           appearanceControls(level: level)
             .navigationTitle(ReaderCopy.customise)
-            // The deeper page is a full list; Books grows its sheet for it too.
-            .onAppear { appearanceDetent = .large }
-            .animation(.smooth, value: appearanceDetent)
+            .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: appearanceDetent)
             .task { sampleText = await (renderer as? ReadiumEPUBRenderer)?.sampleParagraphs() }
         }
     }
+  }
+
+  /// The deeper page is a full list, and Books grows its sheet for it too. UIKit does not resize a
+  /// page that is mid-push, so a page pushed while the sheet grows keeps its half-height frame and
+  /// leaves the lower half bare glass. From half height the push therefore waits for the essentials
+  /// page's own resize. The timeout covers a placement that ignores detents and never resizes.
+  private func openCustomise() {
+    guard appearanceDetent != .large else {
+      appearancePath = [.customise]
+      return
+    }
+    isCustomisePending = true
+    appearanceDetent = .large
+    Task {
+      try? await Task.sleep(for: .milliseconds(500))
+      landPendingCustomise()
+    }
+  }
+
+  private func landPendingCustomise() {
+    guard isCustomisePending else { return }
+    isCustomisePending = false
+    appearancePath = [.customise]
   }
 
   private func appearanceControls(level: ReaderAppearanceLevel) -> some View {
@@ -160,6 +190,7 @@ extension ReaderView {
       brightnessAccessibilityLabel: ReaderCopy.readerBrightness,
       brightnessValue: ReaderCopy.brightnessValue(brightnessLevelForDisplay),
       customiseLabel: ReaderCopy.customise,
+      onCustomise: openCustomise,
       level: level,
       sample: sample,
       resetLabel: ReaderCopy.resetTypography,
@@ -183,6 +214,8 @@ extension ReaderView {
   func beginAppearanceEdit() {
     syncAppearanceDraft(with: model.preferences)
     appearanceDetent = .medium
+    appearancePath = []
+    isCustomisePending = false
     isShowingAppearance = true
   }
 

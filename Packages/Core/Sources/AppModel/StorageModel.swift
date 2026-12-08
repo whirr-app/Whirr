@@ -15,10 +15,14 @@ public final class StorageModel {
     public let title: String
     public internal(set) var author: String?
     public internal(set) var source: DownloadedItemSource
-    public internal(set) var totalBytes: Int64 = 0
-    /// The share of `totalBytes` (not additional to it) stranded behind a podcast episode the
-    /// server no longer lists (`DownloadedItemTotals.tombstonedEpisodeBytes`). Always `0` for a
-    /// book and for any show with no soft-deleted episode.
+    /// The size a finished-download row prints: its completed files only, so it agrees with the
+    /// media its label names. Partial files are left out of the row entirely: they change on
+    /// every progress write, and a row carrying them would republish the whole list each time.
+    /// They still count toward `StorageModel.downloadedItemsTotalBytes`.
+    public internal(set) var completedBytes: Int64 = 0
+    /// The bytes stranded behind a podcast episode the server no longer lists
+    /// (`DownloadedItemTotals.tombstonedEpisodeBytes`). Always `0` for a book and for any show
+    /// with no soft-deleted episode.
     public internal(set) var tombstonedEpisodeBytes: Int64 = 0
     /// True from the moment a purge is confirmed until removal finishes, so a view can show
     /// `StorageCopy.deletingProgress` before the file and row removal completes.
@@ -50,7 +54,15 @@ public final class StorageModel {
   }
 
   public private(set) var accountTotalBytes: Int64 = 0
+  /// Published only when a row's own facts change, never for a transfer's progress, so a list
+  /// built from it is not rebuilt several times a second while something downloads.
   public private(set) var rows: [ItemRow] = []
+  /// Every byte the downloaded-item snapshot behind `rows` holds on disk, partial files included.
+  ///
+  /// Exists alongside `accountTotalBytes` (an independent account observation) so a list can
+  /// render its header and all row sizes from one observation. It moves with every progress write
+  /// while a transfer runs, so a view reads it from its own small subview.
+  public private(set) var downloadedItemsTotalBytes: Int64 = 0
   /// Whether the downloaded-items observation has delivered its first complete snapshot.
   ///
   /// `rows.isEmpty` cannot tell "still loading" from "no downloads". The shared Downloads screen
@@ -114,25 +126,23 @@ public final class StorageModel {
   /// Rebuilds `rows` from an observation update, carrying each surviving row's in-flight
   /// `isDeleting` mark across. A purge's own byte-total updates arrive on this stream mid-removal,
   /// and rebuilding from scratch would flip the row out of its "Removing…" state.
+  ///
+  /// Each property is written only when its value differs: an `@Observable` write invalidates
+  /// its readers even when equal, and this stream fires on every progress write.
   private func apply(downloadedItems: [DownloadedItemTotals]) {
     let deletingItemIds = Set(rows.filter(\.isDeleting).map(\.itemId))
-    rows = downloadedItems.map { item in
+    let nextRows = downloadedItems.map { item in
       var row = ItemRow(
         itemId: item.itemId, title: item.title, author: item.author, source: item.source)
-      row.totalBytes = item.totalBytes
+      row.completedBytes = item.completedBytes
       row.tombstonedEpisodeBytes = item.tombstonedEpisodeBytes
       row.isDeleting = deletingItemIds.contains(item.itemId)
       return row
     }
-    hasLoadedDownloadedItems = true
-  }
-
-  /// The total represented by the same downloaded-item snapshot as `rows`.
-  ///
-  /// Exists alongside `accountTotalBytes` (an independent account observation) so a list can
-  /// render its header and all row sizes from one observation.
-  public var downloadedItemsTotalBytes: Int64 {
-    rows.reduce(into: Int64(0)) { $0 += $1.totalBytes }
+    if rows != nextRows { rows = nextRows }
+    let nextTotal = downloadedItems.reduce(into: Int64(0)) { $0 += $1.totalBytes }
+    if downloadedItemsTotalBytes != nextTotal { downloadedItemsTotalBytes = nextTotal }
+    if hasLoadedDownloadedItems == false { hasLoadedDownloadedItems = true }
   }
 
   deinit {

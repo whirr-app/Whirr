@@ -42,6 +42,9 @@ final class FakeAdapterPlaybackControlling: PlaybackControlling, @unchecked Send
     quickActionsSleepTimerOverride ?? state.sleepTimer
   }
 
+  var sleepTimerTurnOffCount = 0
+  var sleepTimerEnding: SleepTimerEnding?
+
   let progressEvents: AsyncStream<PlaybackProgressEvent>
   private let progressContinuation: AsyncStream<PlaybackProgressEvent>.Continuation
   private(set) var sentIntents: [PlayerIntent] = []

@@ -152,7 +152,7 @@ import Testing
     #expect(snapshot.days.count == ListeningStatsCoordinator.retainedDays)
     #expect(snapshot.days.first?.date == "2024-01-06")
     #expect(snapshot.titles.count == ListeningStatsCoordinator.retainedTitles)
-    #expect(snapshot.titles.first?.serverItemId == "i\(ListeningStatsCoordinator.retainedTitles + 4)")
+    #expect(snapshot.titles.first?.id == "i\(ListeningStatsCoordinator.retainedTitles + 4)")
     // The all-time total is the server's, not the sum of what was kept.
     #expect(snapshot.totalSeconds == 99)
   }

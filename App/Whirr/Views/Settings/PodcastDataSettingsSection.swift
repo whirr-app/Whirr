@@ -9,11 +9,14 @@ struct PodcastDataSettingsSection: View {
   let consentModel: PodcastCloudSyncConsentModel
   /// Fills in the catalogue of shows a restore follows.
   let podcastRefreshing: any PodcastRefreshing
+  /// Clears native listening history; nil leaves the row out.
+  var listeningStatsModel: ListeningStatsModel? = nil
   private let rows = PodcastDataSettingsPresentation.visibleRows(
     iCloudSyncReady: PodcastCloudSyncComposition.destinationReady)
+  @State private var isConfirmingClearListening = false
 
   var body: some View {
-    if rows.isEmpty == false {
+    if rows.isEmpty == false || listeningStatsModel != nil {
       Section {
         ForEach(rows, id: \.self) { row in
           switch row {
@@ -32,16 +35,43 @@ struct PodcastDataSettingsSection: View {
             .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.iCloudSyncRow)
           case .backups:
             NavigationLink(PodcastDataSettingsCopy.backupsRowTitle) {
-              PodcastBackupsSettingsView(syncOn: consentModel.isEnabled, podcastRefreshing: podcastRefreshing)
+              PodcastBackupsSettingsView(
+                syncOn: consentModel.isEnabled, podcastRefreshing: podcastRefreshing,
+                listeningStatsModel: listeningStatsModel)
             }
             .accessibilityIdentifier(PodcastBackupsAccessibilityID.row)
           }
+        }
+        if let listeningStatsModel {
+          clearListeningRow(listeningStatsModel)
         }
       } header: {
         Text(PodcastDataSettingsCopy.sectionHeader)
       } footer: {
         Text(PodcastDataSettingsCopy.sectionFooter)
       }
+    }
+  }
+}
+
+extension PodcastDataSettingsSection {
+  /// Destructive and local-only, so it sits with the other podcast data rather than on the Stats
+  /// screen, behind a confirmation.
+  private func clearListeningRow(_ model: ListeningStatsModel) -> some View {
+    Button(PodcastDataSettingsCopy.clearListeningRowTitle, role: .destructive) {
+      isConfirmingClearListening = true
+    }
+    .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.clearListening)
+    .confirmationDialog(
+      PodcastDataSettingsCopy.clearListeningConfirmTitle,
+      isPresented: $isConfirmingClearListening,
+      titleVisibility: .visible
+    ) {
+      Button(PodcastDataSettingsCopy.clearListeningConfirmAction, role: .destructive) {
+        Task { await model.clearNativeListeningHistory() }
+      }
+    } message: {
+      Text(PodcastDataSettingsCopy.clearListeningConfirmMessage)
     }
   }
 }
@@ -57,6 +87,7 @@ enum PodcastDataSettingsAccessibilityID {
   static let retry = "settings.podcasts.icloud-sync.retry"
   static let recover = "settings.podcasts.icloud-sync.recover"
   static let deleteCloudData = "settings.podcasts.icloud-sync.delete"
+  static let clearListening = "settings.podcasts.data.clear-listening"
 }
 
 /// Settings > Podcasts > iCloud Sync. Status, Try Again, recovery and deletion appear only when the

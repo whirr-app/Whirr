@@ -7,7 +7,8 @@ extension AppEnvironment {
     let extrasAccess: ItemDetailExtrasService
     let ebookDelivery: EbookDeliveryService
     let historyAccess: ListeningHistoryCoordinator
-    let listeningStatsAccess: ListeningStatsCoordinator
+    let listeningStatsAccess: MergedListeningStatsProvider
+    let nativeListeningLedger: NativeListeningLedgerStore
   }
 
   @MainActor
@@ -22,13 +23,18 @@ extension AppEnvironment {
     // Account-keyed and lazily read, so it needs no lifecycle hook beyond construction here.
     let ebookDelivery = EbookDeliveryService(client: client, database: database)
     let historyAccess = ListeningHistoryCoordinator(client: client, database: database)
-    // Account-keyed, on demand, never started from background.
-    let listeningStatsAccess = ListeningStatsCoordinator(client: client, database: database)
+    // Account-keyed, on demand, never started from background. Readers see the server's figures
+    // with this device's native listening added; refreshes reach the server coordinator alone.
+    let nativeListeningLedger = NativeListeningLedgerStore(database: database)
+    let listeningStatsAccess = MergedListeningStatsProvider(
+      server: ListeningStatsCoordinator(client: client, database: database),
+      ledger: nativeListeningLedger)
 
     return ItemDetailServicesComposition(
       extrasAccess: extrasAccess,
       ebookDelivery: ebookDelivery,
       historyAccess: historyAccess,
-      listeningStatsAccess: listeningStatsAccess)
+      listeningStatsAccess: listeningStatsAccess,
+      nativeListeningLedger: nativeListeningLedger)
   }
 }

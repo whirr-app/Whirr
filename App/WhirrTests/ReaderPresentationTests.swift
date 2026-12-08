@@ -103,6 +103,33 @@ struct ReaderPresentationTests {
         == [.contents])
   }
 
+  @Test("Listen from here follows search when the book's audio is on the phone")
+  func readerMenuOffersListenFromHereWithTheAudio() {
+    #expect(
+      ReaderPresentation.menuActions(
+        isSearchable: true, isFinishOfferVisible: false, canListenFromHere: true)
+        == [.contents, .search, .listenFromHere])
+    #expect(
+      ReaderPresentation.menuActions(
+        isSearchable: false, isFinishOfferVisible: true, canListenFromHere: true)
+        == [.contents, .listenFromHere, .appearance])
+  }
+
+  @Test("Read Along follows Listen from here, offered only when the reader can follow the audio")
+  func readerMenuOffersReadAlongAfterListenFromHere() {
+    #expect(
+      ReaderPresentation.menuActions(
+        isSearchable: true, isFinishOfferVisible: false, canListenFromHere: true,
+        canReadAlong: true)
+        == [.contents, .search, .listenFromHere, .readAlong])
+    #expect(
+      ReaderPresentation.menuActions(
+        isSearchable: false, isFinishOfferVisible: true, canListenFromHere: true,
+        canReadAlong: true)
+        == [.contents, .listenFromHere, .readAlong, .appearance])
+    #expect(ReaderMenuAction.readAlong.accessibilityIdentifier == "reader.readAlong")
+  }
+
   @Test("appearance has its own button, folding into the menu while the finish offer takes the room")
   func appearanceFoldsIntoTheMenuForTheFinishOffer() {
     #expect(ReaderPresentation.showsAppearanceButton(isFinishOfferVisible: false))
@@ -182,6 +209,9 @@ struct ReaderPresentationTests {
     #expect(ReaderMenuAction.contents.accessibilityIdentifier == ReaderAccessibilityID.toc)
     #expect(ReaderMenuAction.search.accessibilityIdentifier == ReaderAccessibilityID.search)
     #expect(ReaderMenuAction.appearance.accessibilityIdentifier == ReaderAccessibilityID.appearance)
+    #expect(
+      ReaderMenuAction.listenFromHere.accessibilityIdentifier
+        == ReaderAccessibilityID.listenFromHere)
   }
 
   @Test("closing restores the app theme before dismissing the reader cover")

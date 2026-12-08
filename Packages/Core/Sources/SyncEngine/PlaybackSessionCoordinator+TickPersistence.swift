@@ -67,7 +67,7 @@ extension PlaybackSessionCoordinator {
     switch persistSessionlessTick(
       accountId: rows.accountId, itemID: itemID, episodeID: episodeID, itemRowId: rows.itemRowId,
       episodeRowId: rows.episodeRowId, accountRecord: rows.accountRecord, currentTime: currentTime,
-      isFinished: isFinished)
+      listenedDelta: listenedDelta, isFinished: isFinished)
     {
     case .persisted: return finish(.persisted(.sessionless))
     case .writeFailed:
@@ -77,7 +77,7 @@ extension PlaybackSessionCoordinator {
       switch persistDisplacedTick(
         accountId: rows.accountId, itemID: itemID, episodeID: episodeID, itemRowId: rows.itemRowId,
         episodeRowId: rows.episodeRowId, accountRecord: rows.accountRecord, currentTime: currentTime,
-        isFinished: isFinished)
+        listenedDelta: listenedDelta, isFinished: isFinished)
       {
       case .persisted: return finish(.persisted(.displaced))
       case .writeFailed:
@@ -246,7 +246,7 @@ extension PlaybackSessionCoordinator {
   /// noteworthy and `persistTick` emits the line.
   private func persistSessionlessTick(
     accountId: Int64, itemID: String, episodeID: String?, itemRowId: Int64, episodeRowId: Int64?,
-    accountRecord: AccountRecord, currentTime: Double, isFinished: Bool
+    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool
   ) -> TickBranch {
     let identity = ActivePlaybackItem(
       itemID: itemID, episodeID: episodeID, itemRowId: itemRowId, episodeRowId: episodeRowId,
@@ -295,7 +295,11 @@ extension PlaybackSessionCoordinator {
           localSequence: 0,
           originKey: accountRecord.clientUUID,
           segmentKey: "sessionless",
-          now: clock.now()))) != nil
+          now: clock.now(),
+          // This route writes no listening delta, so a delta gate on the write would silence the
+          // safety net. Activity is audio still playing, or listening the player measured: a
+          // switch straggler arrives after the phase has moved to the new item (PSW.9).
+          isActivity: cadencePhase == .playing || listenedDelta > 0))) != nil
     else { return .writeFailed }
     return .persisted
   }
@@ -306,7 +310,7 @@ extension PlaybackSessionCoordinator {
   /// claiming another item's displaced slot.
   private func persistDisplacedTick(
     accountId: Int64, itemID: String, episodeID: String?, itemRowId: Int64, episodeRowId: Int64?,
-    accountRecord: AccountRecord, currentTime: Double, isFinished: Bool
+    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool
   ) -> DisplacedTickBranch {
     guard let displaced = displacedPlaybackItem, displaced.accountId == accountId,
       displaced.itemID == itemID, displaced.episodeID == episodeID,
@@ -323,7 +327,11 @@ extension PlaybackSessionCoordinator {
           localSequence: 0,
           originKey: accountRecord.clientUUID,
           segmentKey: "sessionless",
-          now: clock.now()))) != nil
+          now: clock.now(),
+          // This route writes no listening delta, so a delta gate on the write would silence the
+          // safety net. Activity is audio still playing, or listening the player measured: a
+          // switch straggler arrives after the phase has moved to the new item (PSW.9).
+          isActivity: cadencePhase == .playing || listenedDelta > 0))) != nil
     else { return .writeFailed }
     return .persisted
   }
@@ -340,24 +348,22 @@ extension PlaybackSessionCoordinator {
     advanceSequenceInStore: Bool = false
   ) -> PlaybackTick {
     let previousFinished = lastFinishedBySessionID[sessionId] ?? isFinished
+    let crossedFinishedLine = previousFinished != isFinished
     var segment = progressSegmentBySessionID[sessionId] ?? 0
-    if isSeek || previousFinished != isFinished {
+    if isSeek || crossedFinishedLine {
       segment += 1
     }
     progressSegmentBySessionID[sessionId] = segment
     lastFinishedBySessionID[sessionId] = isFinished
 
-    let nextLocalSequence: Int64
-    if advanceSequenceInStore {
-      nextLocalSequence = 0
-    } else {
-      let progressSequence =
-        (try? mediaProgressDAO.fetchCurrent(
-          accountId: existing.accountId,
-          identity: Self.progressIdentity(
-            itemRowId: itemRowId, episodeRowId: existing.podcastEpisodeId)))?.localSequence ?? 0
-      nextLocalSequence = max(existing.lastLocalSequence, progressSequence) + 1
-    }
+    let progress = try? mediaProgressDAO.fetchCurrent(
+      accountId: existing.accountId,
+      identity: Self.progressIdentity(itemRowId: itemRowId, episodeRowId: existing.podcastEpisodeId))
+    let nextLocalSequence: Int64 =
+      advanceSequenceInStore ? 0 : max(existing.lastLocalSequence, progress?.localSequence ?? 0) + 1
+    // A seek whose own event still carried the old position lands its destination on the next
+    // tick with nothing listened. Moving away from the saved position is activity too.
+    let moved = progress.map { abs($0.currentTime - currentTime) > Self.activityMoveTolerance } ?? false
 
     return PlaybackTick(
       globalPosition: currentTime,
@@ -366,9 +372,16 @@ extension PlaybackSessionCoordinator {
       localSequence: nextLocalSequence,
       originKey: accountRecord.clientUUID,
       segmentKey: "tick-\(segment)",
-      now: clock.now()
+      now: clock.now(),
+      // Opening the player, a pause or a cadence tick with nothing listened is not activity: it
+      // saves the resume position locally and writes nothing to the server (PSW.9).
+      isActivity: listenedDelta > 0 || isSeek || moved || crossedFinishedLine
     )
   }
+
+  /// Player positions jitter by fractions of a second around a pause or resume, which is not the
+  /// listener moving.
+  static let activityMoveTolerance: Double = 1
 
   static func progressIdentity(
     itemRowId: Int64, episodeRowId: Int64?

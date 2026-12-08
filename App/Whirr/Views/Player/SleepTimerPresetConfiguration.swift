@@ -25,11 +25,27 @@ nonisolated struct SleepTimerPresetConfiguration: Equatable, Sendable {
 
   var isDefault: Bool { minutes == Self.defaults }
 
+  var isFull: Bool { minutes.count >= Self.maximumCount }
+
+  /// The timers with `minutes` sorted in. A full set or a value already present is left as it is,
+  /// since the initializer would otherwise drop the longest timer to stay under the limit.
+  func adding(_ value: Int) -> Self {
+    guard isFull == false, minutes.contains(value) == false else { return self }
+    return Self(minutes: minutes + [value])
+  }
+
+  /// Settings' Add Timer commit: whole minutes clamped to `allowedRange`, since an alert cannot
+  /// grey out its Add button. Nil unless the text is a whole number.
+  static func minutes(fromInput text: String) -> Int? {
+    guard let value = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+    return min(max(value, allowedRange.lowerBound), allowedRange.upperBound)
+  }
+
   /// The reset confirmation's message, naming exactly what the shortcuts become.
   static var resetMessage: String {
     let names = defaults.map(String.init)
     let list = names.dropLast().joined(separator: ", ") + " and " + (names.last ?? "")
-    return "Your timer shortcuts will go back to \(list) minutes."
+    return "Your sleep timers will go back to \(list) minutes."
   }
 
   static func decode(_ encoded: String) -> Self {

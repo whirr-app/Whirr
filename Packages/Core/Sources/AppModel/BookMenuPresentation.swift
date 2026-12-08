@@ -27,6 +27,10 @@ public enum BookMenuPresentation {
     /// The Watch's answer for this book, or `nil` when it cannot take one from this phone. Only a
     /// book with audio gets the pair.
     public var watchCopy: PodcastEpisodeWatchCopy?
+    /// For a title with audio and an ebook, whether each medium has moved from the start. `nil`
+    /// where the surface cannot tell, which offers that medium's reset.
+    public var hasListeningProgress: Bool?
+    public var hasReadingProgress: Bool?
 
     public init(
       capability: ItemMediaCapability,
@@ -39,7 +43,9 @@ public enum BookMenuPresentation {
       canOpenReader: Bool = true,
       hasCreatorOrNarratorLink: Bool = true,
       canSendToEreader: Bool = false,
-      watchCopy: PodcastEpisodeWatchCopy? = nil
+      watchCopy: PodcastEpisodeWatchCopy? = nil,
+      hasListeningProgress: Bool? = nil,
+      hasReadingProgress: Bool? = nil
     ) {
       self.capability = capability
       self.isSaved = isSaved
@@ -52,6 +58,8 @@ public enum BookMenuPresentation {
       self.hasCreatorOrNarratorLink = hasCreatorOrNarratorLink
       self.canSendToEreader = canSendToEreader
       self.watchCopy = watchCopy
+      self.hasListeningProgress = hasListeningProgress
+      self.hasReadingProgress = hasReadingProgress
     }
   }
 
@@ -113,10 +121,12 @@ public enum BookMenuPresentation {
     // Never empty: `MediaProgressActionPolicy.actions` returns at least one entry for every
     // playback status.
     case .progress:
-      return MediaProgressActionPolicy.actions(
-        for: state.playbackStatus, isHidden: state.isHidden,
-        isCurrentlyPlaying: state.isCurrentlyPlaying
-      ).map(MediaItemAction.init)
+      return splitReset(
+        MediaProgressActionPolicy.actions(
+          for: state.playbackStatus, isHidden: state.isHidden,
+          isCurrentlyPlaying: state.isCurrentlyPlaying
+        ).map(MediaItemAction.init),
+        state)
     // A book's server action is Send to E-reader. The server-save pair is a native RSS episode
     // concern and never reaches a book menu.
     case .server:
@@ -124,6 +134,24 @@ public enum BookMenuPresentation {
     case .destructive:
       return state.downloadAction == .download ? [] : [.removeDownload]
     }
+  }
+
+  /// A title with audio and an ebook keeps one position per medium, and the server resets each
+  /// on its own (`ProgressResetMedium`), so its one Reset Progress becomes a reset per medium that
+  /// has moved. Finished is shared and either reset clears it, so a finished title offers both.
+  private static func splitReset(
+    _ actions: [MediaItemAction], _ state: State
+  ) -> [MediaItemAction] {
+    guard state.capability == .audioAndEbook,
+      let index = actions.firstIndex(of: .resetProgress)
+    else { return actions }
+    let isFinished = state.playbackStatus == .finished
+    var resets: [MediaItemAction] = []
+    if isFinished || state.hasListeningProgress != false { resets.append(.resetProgress) }
+    if isFinished || state.hasReadingProgress != false { resets.append(.resetReadingProgress) }
+    var split = actions
+    split.replaceSubrange(index...index, with: resets)
+    return split
   }
 }
 
@@ -140,7 +168,9 @@ extension BookMenuSurface {
     if entries.showsNavigation == false { suppressed.insert(.moreFrom) }
     if entries.showsDownload == false { suppressed.formUnion([.download, .removeDownload]) }
     if entries.showsProgress == false {
-      suppressed.formUnion([.markAsFinished, .resetProgress, .removeFromContinueListening])
+      suppressed.formUnion([
+        .markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening,
+      ])
     }
     if entries.showsSendToEreader == false { suppressed.insert(.sendToEreader) }
     if entries.showsWatch == false { suppressed.formUnion([.sendToWatch, .removeFromWatch]) }

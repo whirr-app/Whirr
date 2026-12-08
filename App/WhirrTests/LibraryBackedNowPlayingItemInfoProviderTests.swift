@@ -74,14 +74,14 @@ struct LibraryBackedNowPlayingItemInfoProviderTests {
     #expect(episode?.artworkRevision == ArtworkRevision("1790000000123"))
   }
 
-  @Test("a podcast episode resolves the episode title with the show as the secondary line")
+  @Test("a podcast episode resolves its numberless title over the numbered show line")
   func episodeResolvesEpisodeTitleAndShow() throws {
     let fixture = try Self.fixture(
       episodes: [(id: "episode-12", title: "12. The Truth About Sam", softDeleted: false)])
 
     let info = fixture.provider.nowPlayingItemInfo(forItemID: "item-1", episodeID: "episode-12")
 
-    #expect(info == NowPlayingItemInfo(title: "12. The Truth About Sam", author: "Deep Cover"))
+    #expect(info == NowPlayingItemInfo(title: "The Truth About Sam", author: "Ep 12 · Deep Cover"))
   }
 
   @Test("two episodes of the same show resolve to different metadata")
@@ -94,8 +94,8 @@ struct LibraryBackedNowPlayingItemInfoProviderTests {
     let twelve = fixture.provider.nowPlayingItemInfo(forItemID: "item-1", episodeID: "episode-12")
     let thirteen = fixture.provider.nowPlayingItemInfo(forItemID: "item-1", episodeID: "episode-13")
 
-    #expect(twelve?.title == "12. The Truth About Sam")
-    #expect(thirteen?.title == "13. The Last Call")
+    #expect(twelve?.title == "The Truth About Sam")
+    #expect(thirteen?.title == "The Last Call")
     #expect(twelve != thirteen)
   }
 

@@ -12,6 +12,8 @@ extension PlaybackSessionStore {
     public let itemServerId: String
     public let episodeServerId: String?
     public let startedAt: Date
+    /// The session's last activity (PSW.9), which the server orders `local-all` uploads by.
+    /// The row's own `updatedAt` for a session from before v113, which has none.
     public let updatedAt: Date
     /// The session's frozen opening position, uploaded as the payload's `startTime` (the server
     /// persists no start of its own for a local session). `nil` for a session opened before the
@@ -54,11 +56,39 @@ extension PlaybackSessionStore {
   /// Acknowledges a successful `local-all` upload for one session: deletes the
   /// `localSessionUpload` outbox row and the session row in one transaction. Once the server has
   /// accepted the whole-session upload, neither row is needed again.
-  public func acknowledgeLocalUpload(operationId: Int64, sessionId: Int64) throws {
+  ///
+  /// `progressNotSynced`: the server kept the listening but already held newer progress (PSW.5).
+  /// This device's unsent automatic claims for the identity are then deleted in the same
+  /// transaction, so the next pull adopts the server's value.
+  public func acknowledgeLocalUpload(
+    operationId: Int64, sessionId: Int64, progressNotSynced: Bool = false
+  ) throws {
     try outbox.acknowledge(operationId: operationId) { db in
       if let session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) {
+        if progressNotSynced {
+          try OutboxStore.deleteSupersededLocalPlayback(
+            db, accountId: session.accountId, itemId: session.itemId,
+            podcastEpisodeId: session.podcastEpisodeId)
+        }
         _ = try session.delete(db)
       }
+    }
+  }
+
+  /// Acknowledges an open local session's in-progress upload (PSW.2): deletes the row and leaves
+  /// the session open. It never touches the session's listening total, which the close upload
+  /// sends again in full. Applies PSW.5 as `acknowledgeLocalUpload` does.
+  public func acknowledgeLocalSessionProgress(
+    operationId: Int64, sessionId: Int64, progressNotSynced: Bool
+  ) async throws {
+    try await database.writeAsync { db in
+      guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else { return }
+      if progressNotSynced, let session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) {
+        try OutboxStore.deleteSupersededLocalPlayback(
+          db, accountId: session.accountId, itemId: session.itemId,
+          podcastEpisodeId: session.podcastEpisodeId)
+      }
+      _ = try operation.delete(db)
     }
   }
 
@@ -157,7 +187,8 @@ extension PlaybackSessionStore {
     let isFinished = try Self.fetchProgress(db, session: session)?.isFinished ?? false
     return LocalSessionUploadMaterial(
       clientSessionId: session.clientSessionId, itemServerId: itemRecord.serverItemId,
-      episodeServerId: episodeServerId, startedAt: session.startedAt, updatedAt: session.updatedAt,
+      episodeServerId: episodeServerId, startedAt: session.startedAt,
+      updatedAt: session.lastActivityAt ?? session.updatedAt,
       startPosition: session.startPosition, isFinished: isFinished, state: session.state)
   }
 
@@ -170,6 +201,7 @@ extension PlaybackSessionStore {
     guard var session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) else { return }
     session.startedAt = clampedStartedAt
     session.updatedAt = clampedUpdatedAt
+    if session.lastActivityAt != nil { session.lastActivityAt = clampedUpdatedAt }
     try session.update(db)
   }
 
@@ -212,8 +244,9 @@ extension PlaybackSessionStore {
       _ = try operation.delete(db)
       return
     }
+    let existing = try Self.fetchProgress(db, session: session)
     var progress =
-      try Self.fetchProgress(db, session: session)
+      existing
       ?? MediaProgressRecord(
         accountId: session.accountId,
         itemId: session.itemId,
@@ -224,6 +257,11 @@ extension PlaybackSessionStore {
         localSequence: 0,
         origin: .server,
         originKey: ProgressOrigin.serverOriginKey)
+    // The server's position is listening done elsewhere, as for a pull.
+    if serverCurrentTime > 0, serverCurrentTime != existing?.currentTime {
+      progress.lastListenedAt = MediaProgressDAO.laterActivity(
+        progress.lastListenedAt, serverUpdatedAt)
+    }
     progress.currentTime = serverCurrentTime
     progress.isFinished = serverIsFinished
     progress.serverUpdatedAt = serverUpdatedAt

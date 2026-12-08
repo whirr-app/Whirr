@@ -21,7 +21,11 @@ import Testing
   /// once was for both Add Bookmark and Save for Later.
   private static let sharedGlyphs: [String: Set<String>] = [
     "play.fill": ["Play", "Play Now"],
-    "trash": ["Remove Download", "Remove Downloads", "Removing Download…", "Remove from Server"],
+    "trash": [
+      "Remove Download", "Remove Downloads", "Remove Audiobook", "Remove eBook",
+      "Removing Download…", "Remove from Server",
+    ],
+    "arrow.counterclockwise": ["Reset Progress", "Reset Listening", "Reset Reading"],
   ]
 
   @Test func noTwoActionsShareAGlyphUnlessListed() {

@@ -183,4 +183,76 @@ import Testing
     #expect(words.map(\.text) == ["Kept."])
     #expect(log.all.isEmpty)
   }
+
+  // MARK: - Forward (Show Later)
+
+  @Test func aForwardRunJoinsAfterTheWordsAndDropsTheNewChunksRepeat() async throws {
+    let gate = TranscriberGate()
+    let transcriber = ScriptedTranscriber { _, window in
+      window.start == 0
+        ? [word("on.", 0.1, 0.5), word("Next", 149.7, 150.2)]
+        : [word("Next", 149.9, 150.4), word("again.", 151, 152)]
+    }
+    let existing = [word("Carried", -2, -1), word("on.", -0.2, 0.3)]
+    let reported = Mutex<[[String]]>([])
+
+    let words = try await coordinator(gate, transcriber).run(
+      [chunk(0, 150, offset: 0), chunk(150, 300, offset: 0)], after: existing
+    ) { event in
+      if case .chunk(_, let words) = event { reported.withLock { $0.append(words.map(\.text)) } }
+    }
+
+    #expect(words.map(\.text) == ["Carried", "on.", "Next", "again."])
+    // The words already reported keep their times: the repeat goes from the new chunk.
+    #expect(words.prefix(2).map(\.start) == [-2, -0.2])
+    #expect(reported.withLock { $0 } == [["Carried", "on.", "Next"], ["Carried", "on.", "Next", "again."]])
+  }
+
+  @Test func aForwardRunTakesTheGateOnce() async throws {
+    let gate = TranscriberGate()
+    let log = Log()
+    let transcriber = ScriptedTranscriber { _, window in
+      log.append("chunk \(Int(window.start))")
+      #expect(await gate.isHeldForTesting)
+      return []
+    }
+    _ = try await coordinator(gate, transcriber, log: log).run(
+      [chunk(0, 150), chunk(150, 300)], after: []
+    ) { _ in }
+    #expect(log.all == ["yield", "chunk 0", "chunk 150", "resume"])
+    #expect(await gate.isHeldForTesting == false)
+  }
+
+  /// Listen from here's probes: each is placed after the last is matched, and no ad-skip call
+  /// runs between them, however long the caller takes to decide.
+  @Test func aSessionHoldsTheGateAcrossSeparateTranscriptions() async throws {
+    let gate = TranscriberGate()
+    let log = Log()
+    let transcriber = ScriptedTranscriber { _, window in
+      log.append("probe \(Int(window.start))")
+      return [word("x", window.start, window.start + 1)]
+    }
+    let adSkip = Mutex<Task<Void, any Error>?>(nil)
+
+    let starts = try await coordinator(gate, transcriber, log: log).session { _ in
+    } body: {
+      transcription in
+      let first = try await transcription.transcribe([chunk(100, 130, offset: 1_000)])
+      let task = Task {
+        try await gate.acquire(for: .adSkip)
+        log.append("adSkip")
+        await gate.release()
+      }
+      adSkip.withLock { $0 = task }
+      _ = await awaitCondition(
+        "ad skip queued", observing: { "\(await gate.waitingCount) waiting" },
+        until: { await gate.waitingCount == 1 })
+      let second = try await transcription.transcribe([chunk(400, 430)])
+      return [first[0].start, second[0].start]
+    }
+    try await adSkip.withLock { $0 }?.value
+    #expect(starts == [1_100, 400])
+    #expect(log.all == ["yield", "probe 100", "probe 400", "resume", "adSkip"])
+    #expect(await gate.isHeldForTesting == false)
+  }
 }

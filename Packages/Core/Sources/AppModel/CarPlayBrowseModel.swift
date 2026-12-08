@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import Persistence
 
-/// A list the car can show. The first four are short and observed; the rest are read a page at
-/// a time through `CarPlayBrowseModel.page(_:after:generation:)`.
+/// A list the car can show. The first four and a smart list are short and observed; the rest are
+/// read a page at a time through `CarPlayBrowseModel.page(_:after:generation:)`.
 public enum CarPlayBrowseRoute: Sendable, Hashable {
   case continueListening
   case upNext
@@ -20,6 +20,9 @@ public enum CarPlayBrowseRoute: Sendable, Hashable {
   case podcastShows
   case showEpisodes(itemID: String)
   case downloads
+  /// A smart list's leading episodes, observed while its screen is open
+  /// (`CarPlayBrowseModel.openSmartList(_:)`).
+  case smartList(id: Int64)
 }
 
 /// Where a row's artwork comes from, without resolving it: ABS covers are addressed by item and
@@ -49,15 +52,22 @@ public struct CarPlayBrowseRow: Sendable, Equatable, Identifiable {
   public let isDownloaded: Bool
   /// False when the audio is neither on the device nor still offered by its origin.
   public let isAvailable: Bool
+  /// The smart list a tap plays from: the tap begins that list's run rather than ending it.
+  public let listID: Int64?
+  /// The row is what is playing now: a smart list whose run is active.
+  public let isPlaying: Bool
 
   public var isPlayable: Bool { identity != nil && isAvailable }
 
   public init(
     id: String, identity: ListeningIdentity?, title: String, subtitle: String?,
     artwork: CarPlayArtworkReference, child: CarPlayBrowseRoute? = nil, isDownloaded: Bool = false,
-    isAvailable: Bool = true, progress: Double? = nil, chapter: ListeningQueueRowChapter? = nil
+    isAvailable: Bool = true, progress: Double? = nil, chapter: ListeningQueueRowChapter? = nil,
+    listID: Int64? = nil, isPlaying: Bool = false
   ) {
     self.id = id
+    self.listID = listID
+    self.isPlaying = isPlaying
     self.identity = identity
     self.chapter = chapter
     self.title = title
@@ -82,11 +92,14 @@ public struct CarPlayBrowseSnapshot: Sendable, Equatable {
   public let generation: Int
   public let route: CarPlayBrowseRoute
   public let content: Content
+  /// More rows exist than were read: the list says so instead of implying it is whole.
+  public let isPartial: Bool
 
-  public init(generation: Int, route: CarPlayBrowseRoute, content: Content) {
+  public init(generation: Int, route: CarPlayBrowseRoute, content: Content, isPartial: Bool = false) {
     self.generation = generation
     self.route = route
     self.content = content
+    self.isPartial = isPartial
   }
 }
 
@@ -170,6 +183,14 @@ public final class CarPlayBrowseModel {
   public private(set) var upNext: CarPlayBrowseSnapshot
   public private(set) var recentBooks: CarPlayBrowseSnapshot
   public private(set) var latestEpisodes: CarPlayBrowseSnapshot
+  /// The Podcasts tab's Smart Lists section, in the listener's order, at most `smartListLimit`.
+  /// Empty while loading, with no lists, and when no smart list source is available.
+  public internal(set) var smartListRows: [CarPlayBrowseRow] = []
+  /// Every list, once the first read arrives; nil before it and with no source available.
+  var smartLists: [SmartList]?
+  /// The open lists' screens, by list id; an entry appears with its first reading.
+  var openSmartListSnapshots: [Int64: CarPlayBrowseSnapshot] = [:]
+  var activeRunListID: Int64?
 
   @ObservationIgnored let currentGeneration: @MainActor () -> Int
   @ObservationIgnored let sources: CarPlayBrowseSources
@@ -190,6 +211,16 @@ public final class CarPlayBrowseModel {
   @ObservationIgnored private var isStarted = false
   @ObservationIgnored private var latestABS: [HomeItem]?
   @ObservationIgnored private var latestRSS: [HomeItem]?
+  @ObservationIgnored let smartListServices: SmartListServices?
+  @ObservationIgnored var smartListSources: SmartListSourceState?
+  @ObservationIgnored var smartListReading: SmartListEpisodesReading?
+  @ObservationIgnored var smartListTasks: [Task<Void, Never>] = []
+  @ObservationIgnored var smartListListsTask: Task<Void, Never>?
+  @ObservationIgnored var smartListSummaryTasks: [Int64: Task<Void, Never>] = [:]
+  @ObservationIgnored var smartListSummaries: [Int64: SmartListSnapshot] = [:]
+  @ObservationIgnored var openSmartListIDs: Set<Int64> = []
+  @ObservationIgnored var openSmartListTasks: [Int64: Task<Void, Never>] = [:]
+  @ObservationIgnored var openSmartListWaiters: [Int64: [CheckedContinuation<Void, Never>]] = [:]
 
   /// `currentGeneration` is the runtime's live generation; a page read is dropped once it no
   /// longer equals `generation`.
@@ -201,10 +232,12 @@ public final class CarPlayBrowseModel {
     nativeLatestEpisodes: any NativeLatestPodcastEpisodesReading,
     nativeSubscriptions: any NativePodcastSubscriptionsReading,
     sources: CarPlayBrowseSources,
+    smartLists: SmartListServices? = nil,
     limit: Int = CarPlayBrowseModel.defaultRowLimit,
     now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.generation = generation
+    smartListServices = smartLists
     self.currentGeneration = currentGeneration
     self.home = home
     self.nativeContinueListening = nativeContinueListening
@@ -219,6 +252,14 @@ public final class CarPlayBrowseModel {
     latestEpisodes = .init(generation: generation, route: .latestEpisodes, content: .loading)
   }
 
+  deinit {
+    smartListListsTask?.cancel()
+    for task in smartListTasks { task.cancel() }
+    for task in smartListSummaryTasks.values { task.cancel() }
+    for task in openSmartListTasks.values { task.cancel() }
+    for waiter in openSmartListWaiters.values.joined() { waiter.resume() }
+  }
+
   /// The observed lists. A paged route has no standing snapshot and answers nil.
   public func snapshot(for route: CarPlayBrowseRoute) -> CarPlayBrowseSnapshot? {
     switch route {
@@ -226,6 +267,7 @@ public final class CarPlayBrowseModel {
     case .upNext: upNext
     case .recentBooks: recentBooks
     case .latestEpisodes: latestEpisodes
+    case .smartList(let id): openSmartListSnapshots[id]
     case .audiobooks, .authors, .series, .authorBooks, .seriesBooks, .podcastShows, .showEpisodes, .downloads:
       nil
     }
@@ -299,6 +341,8 @@ public final class CarPlayBrowseModel {
       self?.latestNativeEnabled = enabled
       self?.publishLatestEpisodes(limit: latestLimit)
     }
+
+    startSmartLists()
   }
 
   private func publishLatestEpisodes(limit: Int) {
@@ -310,7 +354,11 @@ public final class CarPlayBrowseModel {
     set(\.latestEpisodes, route: .latestEpisodes, rows: merged.map { Self.row($0, now: today) })
   }
 
-  private static func row(_ episode: HomePodcastEpisode, now: Date) -> CarPlayBrowseRow {
+  /// An episode row as New Episodes draws it. A smart list's rows pass their own `id` and the
+  /// `listID` a tap plays from.
+  static func row(
+    _ episode: HomePodcastEpisode, now: Date, id: String? = nil, listID: Int64? = nil
+  ) -> CarPlayBrowseRow {
     let artwork: CarPlayArtworkReference =
       episode.artworkURL.map { .feed(itemID: episode.itemID, url: $0, feedURL: episode.artworkFeedURL) }
       ?? .item(id: episode.itemID, updatedAt: episode.showServerUpdatedAt)
@@ -318,12 +366,14 @@ public final class CarPlayBrowseModel {
       publishedAt: episode.publishedAt, durationSeconds: episode.durationSeconds,
       progressSeconds: episode.progressSeconds, isFinished: episode.isFinished, now: now)
     // Across shows the show's name is what tells two rows apart, so it leads.
-    let subtitle = [episode.showTitle, detail.text].compactMap { $0?.isEmpty == false ? $0 : nil }
+    let numbered = NumberedEpisodeTitle(episode.title)
+    let subtitle = [episode.showTitle, Self.numbered(detail.text, numbered.number)]
+      .compactMap { $0?.isEmpty == false ? $0 : nil }
     return CarPlayBrowseRow(
-      id: "latest|\(episode.itemID)|\(episode.episodeID)",
+      id: id ?? "latest|\(episode.itemID)|\(episode.episodeID)",
       identity: ListeningIdentity.resolving(itemID: episode.itemID, episodeID: episode.episodeID),
-      title: episode.title, subtitle: subtitle.isEmpty ? nil : subtitle.joined(separator: " · "),
-      artwork: artwork, progress: detail.progress)
+      title: numbered.title, subtitle: subtitle.isEmpty ? nil : subtitle.joined(separator: " · "),
+      artwork: artwork, progress: detail.progress, listID: listID)
   }
 
   private func publishContinueListening() {
@@ -345,12 +395,15 @@ public final class CarPlayBrowseModel {
     let artwork: CarPlayArtworkReference =
       item.artworkURL.map { .feed(itemID: item.serverItemId, url: $0, feedURL: item.artworkFeedURL) }
       ?? .item(id: item.serverItemId, updatedAt: item.serverUpdatedAt)
+    let numbered = item.episodeTitle.map { NumberedEpisodeTitle($0) }
     return CarPlayBrowseRow(
       id: "\(list)|\(item.serverItemId)|\(item.episodeID ?? "")",
       identity: ListeningIdentity.resolving(itemID: item.serverItemId, episodeID: item.episodeID),
-      title: item.episodeTitle ?? item.title,
-      // An episode row is titled by its episode, so the show's name is the second line.
-      subtitle: item.episodeTitle == nil ? item.author : item.title,
+      title: numbered?.title ?? item.title,
+      // An episode row is titled by its episode, so the show's name is the second line, which also
+      // carries the number: the row has no date line.
+      subtitle: numbered == nil
+        ? item.author : PodcastCopy.numbered(item.title, episodeNumber: numbered?.number),
       artwork: artwork)
   }
 
@@ -364,5 +417,12 @@ public final class CarPlayBrowseModel {
       title: ListeningQueueRowText.primary(item),
       subtitle: ListeningQueueRowText.secondary(item),
       artwork: artwork, chapter: item.rowChapter)
+  }
+
+  /// `detail` led by the episode number; the number alone when the row has no detail.
+  static func numbered(_ detail: String?, _ number: Int?) -> String? {
+    guard let number else { return detail }
+    guard let detail, !detail.isEmpty else { return PodcastCopy.episodeNumber(number) }
+    return PodcastCopy.numbered(detail, episodeNumber: number)
   }
 }

@@ -82,6 +82,25 @@ import Testing
     #expect(recovered?.state == .pending)
   }
 
+  /// A second store on the same live database (a rebuild composing while a drainer has a row in
+  /// flight) must not requeue that row under the drainer, or a `/sync` would be sent twice.
+  @Test func aLaterStoreOnTheSameDatabaseLeavesAnInFlightRowSending() async throws {
+    let database = try AppDatabase.inMemory()
+    let accountId = try await PersistenceFixtures.insertAccount(database)
+    let first = try OutboxStore(database: database)
+    let operationId = try first.enqueueProgress(
+      accountId: accountId, entityKey: "item:1", podcastEpisodeId: nil, coalescingKey: "session-1",
+      localSequence: 1,
+      payload: OutboxProgressPayload(currentTime: 12, isFinished: false, accumulatedDeltaSeconds: 5)
+    ).id!
+    _ = try first.transition(operationId: operationId, to: .sending)
+
+    _ = try OutboxStore(database: database)
+
+    let state = try database.read { db in try OutboxOperationRecord.fetchOne(db, key: operationId)?.state }
+    #expect(state == .sending)
+  }
+
   @Test func launchRecoveryLeavesOtherStatesUntouched() async throws {
     let database = try AppDatabase.inMemory()
     let accountId = try await PersistenceFixtures.insertAccount(database)
@@ -746,8 +765,8 @@ import Testing
       try store.fetchQueued(accountId: accountId, entityKey: "item-1").count == 1,
       "ordinary soft deletion is reversible and must not silently withhold item work")
     #expect(
-      try store.fetchQueued(accountId: accountId, entityKey: "session:quarantined-item-session").count == 2,
-      "ordinary soft deletion is reversible and must not silently withhold session work")
+      try store.fetchQueued(accountId: accountId, entityKey: "session:quarantined-item-session").count == 1,
+      "soft deletion is reversible and must not withhold session work (the upload is the batch drain's)")
     #expect(
       Set(try store.distinctQueuedEntityKeys(accountId: accountId))
         == ["item-1", "session:quarantined-item-session"],

@@ -72,6 +72,8 @@ import Testing
       accountId: accountId, clientSessionId: UUID().uuidString, itemId: itemId,
       startedAt: Date(timeIntervalSince1970: 1_700_000_000))
     _ = try sessionStore.setServerSessionId(sessionId: session.id!, serverSessionId: "server-session-1")
+    // A session that never listened leaves no position behind (PSW.9), so it listens first.
+    _ = try sessionStore.recordTick(sessionId: session.id!, tick: Self.listeningTick)
     _ = try sessionStore.markSessionGone(sessionId: session.id!, now: Date(timeIntervalSince1970: 1_700_000_020))
 
     let queued = try outbox.fetchQueued(accountId: accountId, entityKey: serverItemId)
@@ -196,6 +198,7 @@ import Testing
     let session = try sessionStore.startSession(
       accountId: accountId, clientSessionId: UUID().uuidString, itemId: itemId,
       podcastEpisodeId: episodeId, startedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    _ = try sessionStore.recordTick(sessionId: try #require(session.id), tick: Self.listeningTick)
     _ = try sessionStore.markSessionGone(
       sessionId: try #require(session.id), now: Date(timeIntervalSince1970: 1_700_000_020))
 
@@ -278,7 +281,9 @@ import Testing
     #expect(queued.count == 1)
     #expect(queued.first?.operationKind == OutboxOperationKind.progress.rawValue)
     #expect(queued.first?.payloadCurrentTime == 120)
-    #expect(queued.first?.payloadIsFinished == false)
+    #expect(
+      queued.first?.payloadIsFinished == nil,
+      "keeping an unfinished local value omits isFinished: false would zero the server's currentTime")
   }
 
   @Test func resolveConflictTakingServerAsyncMatchesTheSyncResolution() async throws {
@@ -791,6 +796,10 @@ import Testing
   }
 
   // MARK: - Helpers
+
+  private static let listeningTick = PlaybackTick(
+    globalPosition: 30, isFinished: false, deltaSecondsSinceLastTick: 10, localSequence: 1,
+    originKey: "device-uuid", segmentKey: "seg-1", now: Date(timeIntervalSince1970: 1_700_000_010))
 
   private static func insertAccountAndLibrary(_ database: AppDatabase) async throws -> (
     accountId: Int64, libraryId: Int64

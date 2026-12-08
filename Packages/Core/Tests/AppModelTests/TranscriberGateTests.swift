@@ -208,6 +208,44 @@ import Testing
     #expect(await gate.isHeldForTesting == false)
   }
 
+  /// Read-along ranks below Look Back, which someone is waiting on, and above sessions and ad
+  /// skip, which it would otherwise wait behind for a whole run.
+  @Test func readAlongGoesAfterLookBackAndAheadOfSessionsAndAdSkip() async throws {
+    let gate = TranscriberGate()
+    try await gate.acquire(for: .adSkip)
+    let order = Mutex<[String]>([])
+    func claim(_ claimant: TranscriberGate.Claimant, _ name: String) -> Task<Void, any Error> {
+      Task {
+        try await gate.acquire(for: claimant)
+        order.withLock { $0.append(name) }
+        await gate.release()
+      }
+    }
+    let tasks = [
+      claim(.filler, "filler"), claim(.adSkip, "adSkip"), claim(.session, "session"),
+      claim(.readAlong, "readAlong"), claim(.lookBack, "lookBack"),
+    ]
+    await eventually { await gate.waitingCount == 5 }
+
+    await gate.release()
+    for task in tasks { try await task.value }
+    #expect(
+      order.withLock { $0 } == ["lookBack", "readAlong", "session", "adSkip", "filler"])
+  }
+
+  @Test func aCancelledReadAlongWaiterLeavesTheQueue() async throws {
+    let gate = TranscriberGate()
+    try await gate.acquire(for: .session)
+    let readAlong = Task { try await gate.acquire(for: .readAlong) }
+    await eventually { await gate.waitingCount == 1 }
+
+    readAlong.cancel()
+    await #expect(throws: CancellationError.self) { try await readAlong.value }
+    await eventually { await gate.waitingCount == 0 }
+    await gate.release()
+    #expect(await gate.isHeldForTesting == false)
+  }
+
   @Test func aCancelledLookBackWaiterLeavesTheQueue() async throws {
     let gate = TranscriberGate()
     try await gate.acquire(for: .session)
@@ -216,6 +254,94 @@ import Testing
 
     lookBack.cancel()
     await #expect(throws: CancellationError.self) { try await lookBack.value }
+    #expect(await gate.waitingCount == 0)
+    await gate.release()
+    #expect(await gate.isHeldForTesting == false)
+  }
+
+  // MARK: - Filler (overnight transcription)
+
+  @Test func aFillerWaitsBehindEveryOtherClaimant() async throws {
+    let gate = TranscriberGate()
+    try await gate.acquire(for: .session)
+    let order = Mutex<[String]>([])
+    func claim(_ claimant: TranscriberGate.Claimant, _ name: String) -> Task<Void, any Error> {
+      Task {
+        try await gate.acquire(for: claimant)
+        order.withLock { $0.append(name) }
+        await gate.release()
+      }
+    }
+    let filler = claim(.filler, "filler")
+    await eventually { await gate.waitingCount == 1 }
+    let adSkip = claim(.adSkip, "adSkip")
+    await eventually { await gate.waitingCount == 2 }
+    let session = claim(.session, "session")
+    await eventually { await gate.waitingCount == 3 }
+    let lookBack = claim(.lookBack, "lookBack")
+    await eventually { await gate.waitingCount == 4 }
+
+    await gate.release()
+    for task in [filler, adSkip, session, lookBack] { try await task.value }
+    #expect(order.withLock { $0 } == ["lookBack", "session", "adSkip", "filler"])
+    #expect(await gate.isHeldForTesting == false)
+  }
+
+  @Test func aFillerHolderIsToldOnceWhenAnotherClaimantWaits() async throws {
+    let gate = TranscriberGate()
+    let contentions = Mutex(0)
+    await gate.onFillerContention { contentions.withLock { $0 += 1 } }
+    try await gate.acquire(for: .filler)
+    let adSkip = Task { try await gate.acquire(for: .adSkip) }
+    await eventually { await gate.waitingCount == 1 }
+    let lookBack = Task { try await gate.acquire(for: .lookBack) }
+    await eventually { await gate.waitingCount == 2 }
+    #expect(contentions.withLock { $0 } == 1)
+
+    await gate.release()
+    try await lookBack.value
+    await gate.release()
+    try await adSkip.value
+    await gate.release()
+    #expect(contentions.withLock { $0 } == 1)
+  }
+
+  @Test func aFillerHolderIsToldOfAWaiterAlreadyQueuedWhenItTakesTheGate() async throws {
+    // A filler only takes the gate with nobody else waiting, so contention starts at zero; this
+    // pins that a second filler waiting behind it is not contention.
+    let gate = TranscriberGate()
+    let contentions = Mutex(0)
+    await gate.onFillerContention { contentions.withLock { $0 += 1 } }
+    try await gate.acquire(for: .filler)
+    let second = Task { try await gate.acquire(for: .filler) }
+    await eventually { await gate.waitingCount == 1 }
+    #expect(contentions.withLock { $0 } == 0)
+    await gate.release()
+    try await second.value
+    await gate.release()
+  }
+
+  @Test func otherHoldersAreNeverReportedAsContention() async throws {
+    let gate = TranscriberGate()
+    let contentions = Mutex(0)
+    await gate.onFillerContention { contentions.withLock { $0 += 1 } }
+    try await gate.acquire(for: .session)
+    let adSkip = Task { try await gate.acquire(for: .adSkip) }
+    await eventually { await gate.waitingCount == 1 }
+    await gate.release()
+    try await adSkip.value
+    await gate.release()
+    #expect(contentions.withLock { $0 } == 0)
+  }
+
+  @Test func aCancelledFillerWaiterLeavesTheQueue() async throws {
+    let gate = TranscriberGate()
+    try await gate.acquire(for: .adSkip)
+    let filler = Task { try await gate.acquire(for: .filler) }
+    await eventually { await gate.waitingCount == 1 }
+
+    filler.cancel()
+    await #expect(throws: CancellationError.self) { try await filler.value }
     #expect(await gate.waitingCount == 0)
     await gate.release()
     #expect(await gate.isHeldForTesting == false)

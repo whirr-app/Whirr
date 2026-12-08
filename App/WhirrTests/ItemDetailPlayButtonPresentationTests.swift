@@ -88,6 +88,24 @@ struct ItemDetailPlayButtonPresentationTests {
         == "Play")
   }
 
+  /// Beside Read, the capsule names its medium: two buttons that both resume need telling apart by
+  /// what they open, not by the verb they share.
+  @Test("paired with Read, Play names its medium")
+  func pairedLabelNamesTheMedium() {
+    func paired(isActive: Bool = false, isPlaying: Bool = false, position: Double, finished: Bool)
+      -> String
+    {
+      ItemDetailPlayButtonPresentation.label(
+        isActive: isActive, isPlaying: isPlaying, positionSeconds: position, isFinished: finished,
+        durationSeconds: 6_000, pairedWithRead: true)
+    }
+    #expect(paired(position: 600, finished: false) == "Listen")
+    #expect(paired(position: 0, finished: false) == "Listen")
+    #expect(paired(isActive: true, position: 0, finished: false) == "Listen")
+    #expect(paired(position: 6_000, finished: true) == "Listen Again")
+    #expect(paired(isActive: true, isPlaying: true, position: 600, finished: false) == "Pause")
+  }
+
   @Test("the remainder is stated beside the progress bar instead")
   func remainingLabelCarriesTheTime() {
     #expect(
@@ -220,4 +238,45 @@ struct ItemDetailPlayButtonPresentationTests {
     #expect(ItemDetailPlayButtonPresentation.acceptsTap(phase: .preparing, isActive: false))
   }
 
+  @Test("Play carries the runtime unless Read shares its row")
+  func runtimeDropsBesideRead() {
+    // Beside Read the two capsules split the row, and "Play · 17h 30m" beside "Continue Reading"
+    // truncates both. Stacked, each capsule has the full width.
+    #expect(ItemDetailPlayButtonPresentation.carriesRuntime(in: .horizontal([.chapters, .play])))
+    #expect(
+      ItemDetailPlayButtonPresentation.carriesRuntime(in: .horizontal([.chapters, .play, .read]))
+        == false)
+    #expect(ItemDetailPlayButtonPresentation.carriesRuntime(in: .stacked([.play, .chapters, .read])))
+  }
+
+  @Test("finding the place in the audio names it and ignores taps until it is done")
+  func listenOfferFindingOwnsTheControl() {
+    #expect(
+      ItemDetailPlayButtonPresentation.label(
+        isActive: false, isPlaying: false, positionSeconds: 600, isFinished: false,
+        durationSeconds: 6_000, listenOffer: .finding)
+        == ReaderCopy.listenOfferFinding)
+    #expect(
+      ItemDetailPlayButtonPresentation.acceptsTap(
+        phase: .idle, isActive: false, listenOffer: .finding) == false)
+    // Not found hands the control back: Resume Listening is offered beside it.
+    #expect(
+      ItemDetailPlayButtonPresentation.label(
+        isActive: true, isPlaying: false, positionSeconds: 600, isFinished: false,
+        durationSeconds: 6_000, listenOffer: .notFound)
+        == "Resume")
+    #expect(
+      ItemDetailPlayButtonPresentation.acceptsTap(
+        phase: .idle, isActive: true, listenOffer: .notFound))
+  }
+
+  @Test("a narrow capsule shortens finding to fit, and nothing else")
+  func listenOfferFindingHasANarrowLabel() {
+    #expect(
+      ItemDetailPlayButtonPresentation.narrowLabel(listenOffer: .finding)
+        == ReaderCopy.listenOfferFindingNarrow)
+    #expect(ReaderCopy.listenOfferFindingNarrow.count < ReaderCopy.listenOfferFinding.count)
+    #expect(ItemDetailPlayButtonPresentation.narrowLabel(listenOffer: .notFound) == nil)
+    #expect(ItemDetailPlayButtonPresentation.narrowLabel(listenOffer: nil) == nil)
+  }
 }

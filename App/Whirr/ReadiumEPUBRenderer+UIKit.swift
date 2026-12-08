@@ -8,6 +8,9 @@ final class ReadiumEPUBRendererHostViewController: UIViewController, UIGestureRe
   /// scroll views and only reports the new location later, indistinguishable from a programmatic
   /// move such as a rail seek, so the drag itself is the only reliable "the reader swiped" signal.
   var onPageSwipe: (() -> Void)?
+  /// Called with false as a size or size-class change starts and true once it has finished, so the
+  /// renderer can tell the reflow it causes from a move by the reader.
+  var onLayoutTransition: ((_ finished: Bool) -> Void)?
 
   /// Observes, never claims: it must not cancel or delay the touches the navigator's scroll views
   /// and tap observer depend on.
@@ -57,6 +60,16 @@ final class ReadiumEPUBRendererHostViewController: UIViewController, UIGestureRe
     child.view.removeFromSuperview()
     child.removeFromParent()
     childViewController = nil
+  }
+
+  override func viewWillTransition(
+    to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator
+  ) {
+    super.viewWillTransition(to: size, with: coordinator)
+    onLayoutTransition?(false)
+    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.onLayoutTransition?(true) }
+    }
   }
 
   override func viewDidLayoutSubviews() {

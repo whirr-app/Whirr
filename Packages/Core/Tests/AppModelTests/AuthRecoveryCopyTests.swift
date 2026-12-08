@@ -45,6 +45,18 @@ struct AuthRecoveryCopyTests {
     }
   }
 
+  /// Server identity is settled at setup and never re-validated in recovery, so the setup-only
+  /// address faults fall back to the generic message instead of advice about an address.
+  @Test(
+    "setup-only address faults read as generic in recovery",
+    arguments: [
+      AccountLifecycleError.redirectedToSignIn(target: nil), .notFoundAtPath, .upstreamUnavailable,
+      .serverNotSetUp, .httpsNotSupported,
+    ])
+  func setupOnlyFaultsAreGeneric(error: AccountLifecycleError) {
+    #expect(AuthRecoveryCopy.errorMessage(for: error) == AuthRecoveryCopy.genericRecoveryMessage)
+  }
+
   @Test("every AccountLifecycleError category gets distinct, non-empty recovery copy")
   func errorMessagesAreDistinctPerCategory() {
     let invalidCredentials = AuthRecoveryCopy.errorMessage(for: .invalidCredentials)

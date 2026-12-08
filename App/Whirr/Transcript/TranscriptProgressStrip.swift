@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 import UIKit
 
@@ -7,6 +8,12 @@ struct TranscriptProgressStrip: View {
   let model: EpisodeTranscriptModel
   let accent: TranscriptAccent
   let onTranscribe: () -> Void
+
+  /// The strip is its own glass over the transcript, so the text scrolling beneath shows through
+  /// and system secondary label washed out. Concrete label ink, not hierarchical: the sheet's half
+  /// detent draws a hierarchical style vibrant.
+  static let supportingLabelProminence: WhirrMetadataProminence = .secondary
+  static let supportingLabelInk = Color(uiColor: .label).opacity(supportingLabelProminence.opacity)
 
   static func percent(_ fraction: Double) -> String {
     fraction.formatted(.percent.precision(.fractionLength(0)))
@@ -25,7 +32,7 @@ struct TranscriptProgressStrip: View {
             ForEach(Array(status.labels.enumerated()), id: \.offset) { index, label in
               Text(label)
                 .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(index == 0 ? Color.primary : Color(uiColor: .secondaryLabel))
+                .foregroundStyle(index == 0 ? Color.primary : Self.supportingLabelInk)
             }
           }
           .accessibilityElement(children: .combine)

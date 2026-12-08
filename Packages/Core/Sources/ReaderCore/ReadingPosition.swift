@@ -59,10 +59,6 @@ public struct ReadingPosition: Codable, Comparable, Equatable, Sendable {
   /// The progress fraction sent to Audiobookshelf for this position.
   public var ebookProgress: Double { totalProgression }
 
-  /// A CFI suitable for ABS's `ebookLocation` field, or nil when the optional locator value is
-  /// absent or is not a complete EPUB CFI.
-  public var ebookLocation: String? { validatedEPUBCFI(cfi) }
-
   public static func < (lhs: ReadingPosition, rhs: ReadingPosition) -> Bool {
     if lhs.totalProgression != rhs.totalProgression {
       return lhs.totalProgression < rhs.totalProgression

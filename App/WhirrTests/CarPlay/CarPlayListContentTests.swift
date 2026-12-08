@@ -104,6 +104,110 @@ import Testing
     #expect(nothing.emptyTitle == CarPlayBrowseRoute.podcastShows.emptyMessage)
   }
 
+  // MARK: - Smart lists
+
+  @Test(arguments: [(6, 1, 1), (12, 2, 2), (24, 4, 4)])
+  func listsShareNewEpisodesSlotsSoTheShowsCanStillPage(maximum: Int, lists: Int, episodes: Int) async {
+    let listRows = (1...8).map { CarPlayTestWorld.smartList(Int64($0)) }
+    let episodeRows = (1...10).map { CarPlayTestWorld.episode("\($0)") }
+    // The shows are read a page at a time, sized from what the leading slots leave.
+    let capacity = maximum - CarPlayListContent.latestEpisodeSlots(maximumItemCount: maximum)
+    let pageSize = CarPlayListLayout.pageSize(maximumItemCount: capacity, productLimit: 100)
+    let shows = await Self.shows((1...(pageSize ?? capacity)).map { CarPlayTestWorld.show("\($0)") })
+
+    let content = CarPlayListContent.podcasts(
+      lists: listRows, latest: Self.snapshot(.latestEpisodes, episodeRows), shows: shows, maximumItemCount: maximum)
+
+    #expect(content.sections.map(\.header) == ["Smart Lists", "New Episodes", "Your Shows"])
+    #expect(content.sections.map(\.entries.count) == [lists, episodes, pageSize ?? capacity])
+    // Where the car pages at all, a full page of shows and both controls still fit.
+    if let pageSize { #expect(lists + episodes + pageSize + 2 <= maximum) }
+    #expect((pageSize == nil) == (maximum == 6))
+  }
+
+  @Test func eitherHalfTakesTheWholeBudgetWhenTheOtherIsEmpty() {
+    #expect(CarPlayListContent.smartListSlots(leadingSlots: 4, listCount: 6, episodeCount: 0) == (4, 0))
+    #expect(CarPlayListContent.smartListSlots(leadingSlots: 4, listCount: 0, episodeCount: 6) == (0, 4))
+    #expect(CarPlayListContent.smartListSlots(leadingSlots: 4, listCount: 1, episodeCount: 6) == (1, 3))
+    #expect(CarPlayListContent.smartListSlots(leadingSlots: 4, listCount: 6, episodeCount: 1) == (3, 1))
+    #expect(CarPlayListContent.smartListSlots(leadingSlots: 0, listCount: 6, episodeCount: 6) == (0, 0))
+  }
+
+  @Test func listsWithNothingNewKeepTheShowsHeader() async {
+    let shows = await Self.shows([CarPlayTestWorld.show("s")])
+
+    let content = CarPlayListContent.podcasts(
+      lists: [CarPlayTestWorld.smartList(1)], latest: Self.snapshot(.latestEpisodes, []), shows: shows,
+      maximumItemCount: 12)
+
+    #expect(content.sections.map(\.header) == ["Smart Lists", "Your Shows"])
+  }
+
+  @Test func aListScreenLeadsWithPlayAndSaysWhenThereIsMore() {
+    let rows = (1...20).map { CarPlayTestWorld.listEpisode("\($0)", listID: 7) }
+    let whole = CarPlayBrowseSnapshot(generation: 1, route: .smartList(id: 7), content: .rows(Array(rows.prefix(3))))
+    let partial = CarPlayBrowseSnapshot(
+      generation: 1, route: .smartList(id: 7), content: .rows(Array(rows.prefix(3))), isPartial: true)
+
+    let content = CarPlayListContent.smartList(id: 7, .list(name: "Commute", snapshot: whole), maximumItemCount: 12)
+    let long = CarPlayListContent.smartList(
+      id: 7, .list(name: "Commute", snapshot: .init(generation: 1, route: .smartList(id: 7), content: .rows(rows))),
+      maximumItemCount: 12)
+    let more = CarPlayListContent.smartList(id: 7, .list(name: "Commute", snapshot: partial), maximumItemCount: 12)
+
+    #expect(content.sections.map(\.entries.first) == [.playList(listID: 7, name: "Commute"), .row(rows[0])])
+    #expect(content.sections.map(\.header) == [nil, nil])
+    #expect(long.sections.flatMap(\.entries).count == 12)
+    #expect(long.sections.last?.header == CarPlayListContent.truncatedHeader)
+    #expect(more.sections.last?.header == CarPlayListContent.truncatedHeader)
+  }
+
+  @Test func aListScreenWaitsEmptiesAndLeaves() {
+    let empty = CarPlayBrowseSnapshot(generation: 1, route: .smartList(id: 7), content: .rows([]))
+
+    #expect(CarPlayListContent.smartList(id: 7, .loading, maximumItemCount: 12) == .loading)
+    #expect(CarPlayListContent.smartList(id: 7, .list(name: "C", snapshot: nil), maximumItemCount: 12) == .loading)
+    #expect(
+      CarPlayListContent.smartList(id: 7, .list(name: "C", snapshot: empty), maximumItemCount: 12).emptyTitle
+        == "No episodes")
+    #expect(
+      CarPlayListContent.smartList(id: 7, .gone, maximumItemCount: 12).emptyTitle
+        == "This list is no longer available")
+  }
+
+  @Test(arguments: [6, 12, 24])
+  func upNextLeadsWithTheRunAndItsStopThenTheQueue(maximum: Int) {
+    let run = CarPlayListContent.RunSection(
+      SmartListRunModel.ActiveRun(
+        listID: 7, listName: "Commute",
+        upcoming: (1...3).map { .init(itemID: "show", episodeID: "\($0)", title: "E\($0)", showTitle: "Show") }))
+    let queue = (1...30).map { CarPlayTestWorld.episode("q\($0)") }
+
+    let content = CarPlayListContent.upNext(
+      run: run, queue: Self.snapshot(.upNext, queue), maximumItemCount: maximum)
+
+    #expect(content.sections.first?.header == "Playing from Commute")
+    #expect(content.sections.first?.entries.last == .stopRun(name: "Commute"))
+    #expect(run.rows.map(\.listID) == [7, 7, 7])
+    #expect(run.rows.allSatisfy { $0.id.hasPrefix("run|7|") && $0.identity != nil })
+    #expect(content.sections.flatMap(\.entries).count == maximum)
+    #expect(content.sections.last?.header == CarPlayListContent.truncatedHeader)
+  }
+
+  @Test func upNextWithoutARunIsUnchangedAndWithOnlyARunIsNotEmpty() {
+    let queue = Self.snapshot(.upNext, [CarPlayTestWorld.episode("q")])
+    let run = CarPlayListContent.RunSection(listID: 7, name: "Commute", rows: [])
+
+    #expect(
+      CarPlayListContent.upNext(run: nil, queue: queue, maximumItemCount: 12)
+        == .observed(queue, maximumItemCount: 12))
+    let onlyRun = CarPlayListContent.upNext(run: run, queue: Self.snapshot(.upNext, []), maximumItemCount: 12)
+    #expect(onlyRun.sections.map(\.entries) == [[.stopRun(name: "Commute")]])
+    #expect(onlyRun.emptyTitle == nil)
+    let both = CarPlayListContent.upNext(run: run, queue: queue, maximumItemCount: 12)
+    #expect(both.sections.map(\.header) == ["Playing from Commute", "Up Next"])
+  }
+
   @Test func chaptersBeyondTheLimitKeepAWindowAroundTheCurrentOne() throws {
     let chapters = (0..<20).map {
       PlaybackChapter(title: "C\($0)", start: Double($0) * 10, end: Double($0 + 1) * 10)

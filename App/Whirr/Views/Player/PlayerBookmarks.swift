@@ -59,8 +59,11 @@ final class PlayerBookmarkController {
 
 extension View {
   /// The add confirmation over the bottom of the player, with an Edit action for the title.
-  func playerBookmarkConfirmation(_ controller: PlayerBookmarkController) -> some View {
-    modifier(PlayerBookmarkConfirmationBanner(controller: controller))
+  /// `companion` is another toast drawn above it in the same stack, so the two never overlap.
+  func playerBookmarkConfirmation<Companion: View>(
+    _ controller: PlayerBookmarkController, @ViewBuilder companion: () -> Companion
+  ) -> some View {
+    modifier(PlayerBookmarkConfirmationBanner(controller: controller, companion: companion()))
   }
 
   func audioBookmarkRenameAlert(
@@ -72,8 +75,9 @@ extension View {
 
 /// A banner rather than an alert, like the queue confirmations: the listener meant to save, and an
 /// alert would interrupt them for it. Unlike those it takes touches, because it carries Edit.
-private struct PlayerBookmarkConfirmationBanner: ViewModifier {
+private struct PlayerBookmarkConfirmationBanner<Companion: View>: ViewModifier {
   @Bindable var controller: PlayerBookmarkController
+  let companion: Companion
   @State private var errorMessage: String?
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -83,15 +87,21 @@ private struct PlayerBookmarkConfirmationBanner: ViewModifier {
     let generation = controller.confirmationGeneration
     content
       .overlay(alignment: .bottom) {
-        ZStack {
-          if let confirmation {
-            banner(confirmation)
-              .transition(
-                reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        // One stack for both toasts. The spacing is charged only while this confirmation shows;
+        // an idle companion is zero-height, so a lone toast keeps the same foot position.
+        VStack(spacing: confirmation == nil ? 0 : PlayerToastMetrics.stackSpacing) {
+          companion
+          ZStack {
+            if let confirmation {
+              banner(confirmation)
+                .transition(PlayerMotion.toastTransition(reduceMotion: reduceMotion))
+            }
           }
         }
-        .animation(
-          reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.08), value: confirmation)
+        .padding(.horizontal, WhirrSpacing.medium)
+        .padding(.bottom, WhirrSpacing.large)
+        // On the stack, so a companion that is up eases aside for this one instead of jumping.
+        .animation(PlayerMotion.toastAnimation(reduceMotion: reduceMotion), value: confirmation)
       }
       .sensoryFeedback(trigger: generation) { _, _ in
         guard let confirmation = controller.confirmation else { return nil }
@@ -119,17 +129,10 @@ private struct PlayerBookmarkConfirmationBanner: ViewModifier {
   }
 
   private func banner(_ confirmation: PlayerBookmarkPresentation.Confirmation) -> some View {
-    HStack(spacing: WhirrSpacing.small) {
-      Image(systemName: confirmation.editableBookmark == nil ? "exclamationmark.triangle" : "bookmark.fill")
-        .font(WhirrTypeToken.headline.font)
-        .frame(width: 28, height: 28)
-        .background(.primary.opacity(0.08), in: Circle())
-        .accessibilityHidden(true)
-
-      Text(confirmation.message)
-        .font(WhirrTypeToken.body.font.weight(.semibold))
-        .lineLimit(2)
-
+    PlayerToastBanner(
+      systemImage: confirmation.editableBookmark == nil ? "exclamationmark.triangle" : "bookmark.fill",
+      message: confirmation.message
+    ) {
       if confirmation.editableBookmark != nil {
         Button("Edit") { controller.editConfirmed() }
           .font(WhirrTypeToken.body.font.weight(.semibold))
@@ -137,15 +140,6 @@ private struct PlayerBookmarkConfirmationBanner: ViewModifier {
           .accessibilityHint("Renames this bookmark.")
       }
     }
-    .padding(.horizontal, WhirrSpacing.medium)
-    .padding(.vertical, WhirrSpacing.xSmall)
-    .background(.regularMaterial, in: Capsule())
-    .overlay {
-      Capsule().stroke(.primary.opacity(0.1), lineWidth: 0.5)
-    }
-    .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
-    .padding(.horizontal, WhirrSpacing.medium)
-    .padding(.bottom, WhirrSpacing.large)
   }
 }
 
@@ -195,7 +189,8 @@ struct PlayerBookmarksList: View {
     }
     .listStyle(.plain)
     .overlay {
-      if rows.isEmpty {
+      // Only once the store has answered: before that an empty list means "not read yet".
+      if rows.isEmpty && model.hasLoaded {
         ContentUnavailableView(
           "No Bookmarks",
           systemImage: "bookmark",

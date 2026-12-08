@@ -36,6 +36,13 @@ extension AdSkipCoordinator {
       if deletions.isEmpty == false || insertions.isEmpty == false {
         _ = try await dependencies.signatures.apply(
           AdSignatureStoreChange(deletions: deletions, insertions: insertions))
+        // A deleted ad's print leaves the library now, so the recompute this undo owes plans
+        // without it. Tombstones carry no print.
+        if let creatives = plans.audioLibrary?.creativeKeys.keys,
+          deletions.isDisjoint(with: creatives) == false
+        {
+          plans.invalidateAudioPlans()
+        }
       }
     } catch {
       pendingUndos = undos + pendingUndos

@@ -28,6 +28,7 @@ public struct PlaybackModelHarness {
     bookmarkStore: (any PlaybackBookmarkStoring)? = nil,
     nativePodcastSubscriptions: (any NativePodcastSubscriptionsReading)? = nil,
     listeningQueue: (any ListeningQueueStoring)? = nil,
+    queueReading: (any ListeningQueueReading)? = nil,
     rateCoordinator: PlaybackRateCoordinator? = nil,
     requestReachabilityProbe: (@Sendable () -> Void)? = nil,
     bufferingClock: (any PlaybackBufferingClock)? = nil,
@@ -47,6 +48,7 @@ public struct PlaybackModelHarness {
       nativePodcastSubscriptions: nativePodcastSubscriptions
         ?? NoOpNativePodcastSubscriptionsReading(),
       listeningQueue: listeningQueue ?? NoOpListeningQueueStore(),
+      queueReading: queueReading ?? NoOpListeningQueueStore(),
       rateCoordinator: rateCoordinator,
       requestReachabilityProbe: requestReachabilityProbe ?? {},
       bufferingClock: bufferingClock ?? SystemPlaybackBufferingClock(),

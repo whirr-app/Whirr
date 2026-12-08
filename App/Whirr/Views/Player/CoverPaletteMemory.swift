@@ -6,10 +6,15 @@ import Observation
 ///
 /// Views read it in `body`, so the palettes and the shown identities are observed while recency is
 /// not: a read touches recency, and an observed write there would invalidate the view reading it.
+/// The palettes are observed through `generation`, which every change bumps, so a list of cards
+/// can read them untracked (`untrackedPalette(for:)`) without one resolving cover redrawing them all.
 @MainActor
 @Observable
 final class CoverPaletteMemory {
-  private var palettes: [CoverPaletteIdentity: CoverPalette] = [:]
+  @ObservationIgnored private var palettes: [CoverPaletteIdentity: CoverPalette] = [:] {
+    didSet { generation &+= 1 }
+  }
+  private var generation: UInt64 = 0
   private var shown: [String: CoverPaletteIdentity] = [:]
   @ObservationIgnored private var recencies: [CoverPaletteIdentity: UInt64] = [:]
   @ObservationIgnored private var recency: UInt64 = 0
@@ -23,16 +28,25 @@ final class CoverPaletteMemory {
 
   /// Whether `identity` is resolved, without counting as a use.
   func contains(_ identity: CoverPaletteIdentity) -> Bool {
-    palettes[identity] != nil
+    _ = generation
+    return palettes[identity] != nil
   }
 
   /// `identity`'s palette, without counting as a use.
   func peek(_ identity: CoverPaletteIdentity) -> CoverPalette? {
-    palettes[identity]
+    _ = generation
+    return palettes[identity]
   }
 
   /// `identity`'s palette, counted as a use so it is evicted last.
   func palette(for identity: CoverPaletteIdentity) -> CoverPalette? {
+    _ = generation
+    return untrackedPalette(for: identity)
+  }
+
+  /// `identity`'s palette, counted as a use, without observing the palettes. For a card that has
+  /// another observed source for its colour and only needs this one for its first frame.
+  func untrackedPalette(for identity: CoverPaletteIdentity) -> CoverPalette? {
     guard let palette = palettes[identity] else { return nil }
     recencies[identity] = nextRecency()
     return palette

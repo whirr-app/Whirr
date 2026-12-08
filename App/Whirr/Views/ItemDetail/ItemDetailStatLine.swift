@@ -13,6 +13,9 @@ struct ItemDetailDurationLine: View {
   let item: ItemSummary
   let playback: PlaybackModel
   let isFinished: Bool
+  /// False on a title with both formats, whose capsules carry the progress: the line keeps only
+  /// the remainder.
+  var drawsProgress: Bool = true
   let alignment: HeroColumnAlignment
 
   var body: some View {
@@ -28,41 +31,46 @@ struct ItemDetailDurationLine: View {
         positionSeconds: positionSeconds, durationSeconds: item.durationSeconds,
         isFinished: isFinished)
     {
-      ItemDetailStatLineBody(lead: lead, progressFraction: progressFraction, alignment: alignment)
+      ItemDetailStatLineBody(
+        lead: lead, progressFraction: drawsProgress ? progressFraction : nil,
+        alignment: alignment)
     }
   }
 }
 
 /// The stat line's drawn form: the linear progress bar with its footer, whole-number completion
-/// leading and the remainder trailing, shared by the audio and ebook stats. It owns its padding
-/// from the credits, so drawing nothing leaves no empty band.
+/// leading and the remainder trailing, shared by the audio and ebook stats. Without a fraction it
+/// is the remainder alone, aligned with the column. It owns its padding from the credits, so
+/// drawing nothing leaves no empty band.
 struct ItemDetailStatLineBody: View {
   let lead: String
-  let progressFraction: Double
+  let progressFraction: Double?
   let alignment: HeroColumnAlignment
 
   @Environment(\.ambientProgressFill) private var progressFill
 
   var body: some View {
     VStack(alignment: alignment.stackAlignment, spacing: WhirrSpacing.xSmall) {
-      PlaybackProgressBar(
-        fraction: progressFraction, tint: progressFill ?? PlaybackProgressBar.progressTint
-      )
-      .frame(maxWidth: .infinity)
-      .accessibilityHidden(true)
-      HStack(alignment: .firstTextBaseline, spacing: WhirrSpacing.small) {
-        if let percent = ItemDetailPlayButtonPresentation.progressPercentLabel(
-          fraction: progressFraction)
-        {
-          Text(percent)
-            .foregroundStyle(WhirrMetadataProminence.tertiary.adaptiveStyle)
+      if let progressFraction {
+        PlaybackProgressBar(
+          fraction: progressFraction, tint: progressFill ?? PlaybackProgressBar.progressTint
+        )
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: WhirrSpacing.small) {
+          if let percent = ItemDetailPlayButtonPresentation.progressPercentLabel(
+            fraction: progressFraction)
+          {
+            Text(percent)
+              .foregroundStyle(WhirrMetadataProminence.tertiary.adaptiveStyle)
+          }
+          Spacer(minLength: WhirrSpacing.small)
+          leadText
         }
-        Spacer(minLength: WhirrSpacing.small)
-        Text(lead)
-          .fontWeight(.semibold)
-          .foregroundStyle(WhirrMetadataProminence.heroStatLead.adaptiveStyle)
+        .frame(maxWidth: .infinity)
+      } else {
+        leadText
       }
-      .frame(maxWidth: .infinity)
     }
     .font(WhirrTypeToken.caption.font)
     .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
@@ -72,5 +80,11 @@ struct ItemDetailStatLineBody: View {
     // Two lines for the eye, one utterance for VoiceOver: they are two halves of one fact, and
     // separate elements would put a stop between a remainder and its runtime.
     .accessibilityElement(children: .combine)
+  }
+
+  private var leadText: some View {
+    Text(lead)
+      .fontWeight(.semibold)
+      .foregroundStyle(WhirrMetadataProminence.heroStatLead.adaptiveStyle)
   }
 }

@@ -3,8 +3,8 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// Secondary item actions: view details, listening history, download, the progress submenu, and
-/// the download's removal last, in a native menu. The caller draws the trigger (see
+/// Secondary item actions: the bookmark, the item's text, view details and listening history,
+/// download, the progress submenu, and the download's removal last, in a native menu. The caller draws the trigger (see
 /// `PlayerOverflowMenuPresentation.placement`); beside the title it has no siblings to borrow a
 /// treatment from, so it needs its own container (`MetadataOverflowTrigger`) or reads as stray.
 struct PlayerOverflowMenu<Trigger: View>: View {
@@ -37,6 +37,10 @@ struct PlayerOverflowMenu<Trigger: View>: View {
   var onShowTranscript: (() -> Void)? = nil
   /// Raises the page's Look Back sheet; `nil` hides the entry.
   var onShowLookBack: (() -> Void)? = nil
+  /// Raises the reader at the audio's place; `nil` hides the entry.
+  var onReadFromHere: (() -> Void)? = nil
+  /// Raises the reader following the audio; `nil` hides the entry.
+  var onReadAlong: (() -> Void)? = nil
   @ViewBuilder let trigger: () -> Trigger
 
   var body: some View {
@@ -47,6 +51,8 @@ struct PlayerOverflowMenu<Trigger: View>: View {
       includesAddBookmark: onAddBookmark != nil,
       includesTranscript: onShowTranscript != nil,
       includesLookBack: onShowLookBack != nil,
+      includesReadFromHere: onReadFromHere != nil,
+      includesReadAlong: onReadAlong != nil,
       playbackStatus: playbackStatus)
 
     let sections = PlayerOverflowMenuPresentation.sections(menuActions)
@@ -113,9 +119,23 @@ struct PlayerOverflowMenu<Trigger: View>: View {
       Button {
         onShowLookBack?()
       } label: {
-        Label(LookBackCopy.menuTitle, systemImage: LookBackCopy.menuSymbol)
+        subtitledLabel(LookBackCopy.menuTitle, action, systemImage: LookBackCopy.menuSymbol)
       }
       .accessibilityIdentifier(PlayerAccessibilityID.expandedLookBack)
+    case .readFromHere:
+      Button {
+        onReadFromHere?()
+      } label: {
+        subtitledLabel(ReaderCopy.readFromHere, action, systemImage: "book")
+      }
+      .accessibilityIdentifier(PlayerAccessibilityID.expandedReadFromHere)
+    case .readAlong:
+      Button {
+        onReadAlong?()
+      } label: {
+        subtitledLabel(ReaderCopy.readAlong, action, systemImage: "text.book.closed")
+      }
+      .accessibilityIdentifier(PlayerAccessibilityID.expandedReadAlong)
     case .history:
       Button(action: onShowHistory) {
         Label(MediaActionCopy.listeningHistory.title, systemImage: MediaActionCopy.listeningHistory.systemImage)
@@ -161,6 +181,18 @@ struct PlayerOverflowMenu<Trigger: View>: View {
       } label: {
         Label(presentation.title, systemImage: presentation.systemImage)
       }
+    }
+  }
+
+  /// A menu row with a subtitle. The menu reads a `Text` beside the `Label` as the subtitle; a
+  /// second `Text` inside the label's title is dropped.
+  @ViewBuilder
+  private func subtitledLabel(
+    _ title: String, _ action: PlayerOverflowMenuPresentation.Action, systemImage: String
+  ) -> some View {
+    Label(title, systemImage: systemImage)
+    if let subtitle = PlayerOverflowMenuPresentation.subtitle(action) {
+      Text(subtitle)
     }
   }
 

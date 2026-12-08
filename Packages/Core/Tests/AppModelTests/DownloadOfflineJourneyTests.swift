@@ -103,7 +103,7 @@ struct DownloadOfflineJourneyTests {
 
     // MARK: - Storage visible
     await env.waitUntil(inc.storageModel) { $0.accountTotalBytes == 100 && $0.rows.count == 1 }
-    #expect(inc.storageModel.rows.first?.totalBytes == 100)
+    #expect(inc.storageModel.rows.first?.completedBytes == 100)
     #expect(inc.storageModel.rows.first?.itemId == DownloadJourneyEnvironment.itemID)
     #expect(inc.storageModel.rows.first?.title == "Journey Book", "titled from the item row, not the caller")
 

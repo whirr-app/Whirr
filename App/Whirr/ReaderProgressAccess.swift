@@ -24,23 +24,34 @@ struct DefaultReaderProgressAccess: ReaderProgressAccessing, Sendable {
         accountId: accountID, serverItemId: itemID)
     else { return nil }
 
-    if let positionJSON = progress.readingPositionJSON,
-      let position = try? JSONDecoder().decode(ReadingPosition.self, from: Data(positionJSON.utf8))
-    {
-      return .position(position)
-    }
-    guard let ebookProgress = progress.ebookProgress else { return nil }
-    return .totalProgression(ebookProgress)
+    return ReaderRestoreTarget.choose(
+      readingPositionJSON: progress.readingPositionJSON, ebookProgress: progress.ebookProgress,
+      ebookLocation: progress.ebookLocation)
   }
 
-  func write(position: ReadingPosition, itemID: String) async throws {
+  func write(position: ReadingPosition, ebookLocation: String?, itemID: String) async throws {
     let json = String(
       decoding: try JSONEncoder().encode(position), as: UTF8.self)
     try await coordinator.writeEbookPosition(
       itemID: itemID,
       readingPositionJSON: json,
       ebookProgress: position.ebookProgress,
-      ebookLocation: position.ebookLocation)
+      ebookLocation: ebookLocation)
+  }
+
+  /// Device-only, so straight to the row: no outbox operation, no recency stamp.
+  func write(anchor: ReadingAnchor, itemID: String) async throws {
+    let json = String(decoding: try JSONEncoder().encode(anchor), as: UTF8.self)
+    try await progressDAO.writeReadingAnchorAsync(
+      accountId: accountID, serverItemId: itemID, readingAnchorJSON: json)
+  }
+
+  func fetchAnchor(itemID: String) async throws -> ReadingAnchor? {
+    guard
+      let json = try await progressDAO.fetchCurrentForServerItemAsync(
+        accountId: accountID, serverItemId: itemID)?.readingAnchorJSON
+    else { return nil }
+    return try? JSONDecoder().decode(ReadingAnchor.self, from: Data(json.utf8))
   }
 
   func markEbookAsFinished(itemID: String) async throws {

@@ -195,6 +195,51 @@ struct WidgetPublicationTests {
     #expect(stats.refreshes == 1, "the publisher itself never asks for a fetch")
   }
 
+  @Test("a native-only republish leaves the widget's stats for the next pause; a clear re-reads")
+  func publisherIgnoresNativeRepublishesButFollowsAClear() async throws {
+    let harness = try PublisherHarness()
+    let stats = StubListeningStats(Self.statsSnapshot(fetchedAt: 1_000, total: 3_600))
+    let publisher = try harness.makePublisher(listeningStats: stats)
+    publisher.start()
+    defer { publisher.stop() }
+    #expect(
+      await waitUntil("stats published") { harness.store.readSnapshot()?.stats?.totalSeconds == 3_600 })
+    let model = ListeningStatsModel(stats: stats)
+    publisher.observeStats(model)
+
+    stats.current = Self.statsSnapshot(fetchedAt: 1_000, total: 4_000)
+    await model.republish()
+    await awaitQuiescence("native republish settled") {
+      "\(harness.store.readSnapshot()?.stats?.totalSeconds ?? -1)"
+    }
+    #expect(harness.store.readSnapshot()?.stats?.totalSeconds == 3_600)
+
+    stats.afterClear = Self.statsSnapshot(fetchedAt: 1_000, total: 1_000)
+    #expect(await model.clearNativeListeningHistory())
+    #expect(
+      await waitUntil("cleared stats published") {
+        harness.store.readSnapshot()?.stats?.totalSeconds == 1_000
+      })
+    #expect(stats.refreshes == 0)
+  }
+
+  @Test(
+    "the widget's stats catch up only when playback stops playing",
+    arguments: [
+      (PlaybackModel.Phase?.some(.playing), PlaybackModel.Phase.paused, true),
+      (.some(.playing), .ended, true),
+      (.some(.playing), .buffering, true),
+      (.some(.playing), .playing, false),
+      (.some(.paused), .playing, false),
+      (.some(.paused), .idle, false),
+      (nil, .paused, false),
+    ])
+  func statsCatchUpWhenPlaybackLeavesPlaying(
+    previous: PlaybackModel.Phase?, phase: PlaybackModel.Phase, reloads: Bool
+  ) {
+    #expect(WidgetSnapshotPublisher.leftPlaying(from: previous, to: phase) == reloads)
+  }
+
   // MARK: Runtime
 
   @Test("unbinding signs the widgets out once, removing covers and the token map")
@@ -257,8 +302,28 @@ private nonisolated final class StubListeningStats: ListeningStatsProviding, @un
   private var pending: ListeningStatsSnapshot?
   private var refreshCount = 0
 
+  private var cleared: ListeningStatsSnapshot?
+
   init(_ stored: ListeningStatsSnapshot?) {
     self.stored = stored
+  }
+
+  /// What the provider now reads, as native listening would change it.
+  var current: ListeningStatsSnapshot? {
+    get { lock.withLock { stored } }
+    set { lock.withLock { stored = newValue } }
+  }
+
+  /// What the provider reads after a clear.
+  var afterClear: ListeningStatsSnapshot? {
+    get { lock.withLock { cleared } }
+    set { lock.withLock { cleared = newValue } }
+  }
+
+  func nativeListeningChanges() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+
+  func clearNativeListening() async throws {
+    lock.withLock { stored = cleared }
   }
 
   var next: ListeningStatsSnapshot? {

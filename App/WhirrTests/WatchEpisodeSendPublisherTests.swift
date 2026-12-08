@@ -42,6 +42,23 @@ struct WatchEpisodeSendPublisherTests {
     #expect(try await fixture.copies.copy(episodeId: fixture.episodeID(0))?.state == .wanted)
   }
 
+  @Test func theOfferMovesAnEpisodeNumberFromTheTitleToTheShowLine() {
+    let numbered = WatchEpisodeSendPublisher.offerTitles(
+      episodeTitle: "247. Why It Will Backfire", storedNumber: nil, feedTitle: "The Show")
+    #expect(numbered.title == "Why It Will Backfire")
+    #expect(numbered.showTitle == "Ep 247 · The Show")
+
+    let mismatched = WatchEpisodeSendPublisher.offerTitles(
+      episodeTitle: "10. Things", storedNumber: 3, feedTitle: "The Show")
+    #expect(mismatched.title == "10. Things")
+    #expect(mismatched.showTitle == "The Show")
+
+    let untitled = WatchEpisodeSendPublisher.offerTitles(
+      episodeTitle: nil, storedNumber: nil, feedTitle: nil)
+    #expect(untitled.title == "Episode")
+    #expect(untitled.showTitle == "Podcast")
+  }
+
   @Test func theOfferIsSizedFromThePhonesCopyThenTheFeedThenTheDuration() {
     // The phone's finished copy is measured, so it beats the feed's declared length.
     #expect(

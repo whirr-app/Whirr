@@ -27,6 +27,14 @@ struct QuickActionsControls: View, Equatable {
   let sleepTimerCompletion: SleepTimerMenuPresentation.Completion?
   let encodedRatePresets: String
   let encodedTimerPresets: String
+  /// A cold launch's restored book's stored chapters, nil once it loads or for any other item. In
+  /// `identity` so the chapter row's stop time is worked out again when they arrive.
+  var restoredChapters: PlaybackChapterMap? = nil
+  /// Loads the restored book paused, so an End of Chapter timer has an engine to run on.
+  var loadRestoredBook: () async -> Bool = { false }
+  /// The restored book's saved position. A closure, not a value, so it is read in the refresh
+  /// task rather than in `body`.
+  var restoredPosition: () -> Double = { 0 }
   @Binding var isShowingSleepTimer: Bool
   @Binding var isShowingUpNext: Bool
   /// Pins a preset to this title through the rate coordinator. Never `player.send` directly: a raw
@@ -40,6 +48,12 @@ struct QuickActionsControls: View, Equatable {
   @State private var isShowingSpeedCard = false
   @State private var opensCustomSpeedAfterCard = false
   @State private var customSpeed = CustomSpeedPrompt()
+  /// Counts the listener's own picks, so a timer that ends or a remote rate change is not felt:
+  /// see `ControlHaptics`.
+  @State private var pickTaps = 0
+  /// The sleep-timer rows' stop times, refreshed once a minute by `refreshStopTimes`. View state
+  /// rather than part of `identity`: the playhead it is read from must not gate this subtree.
+  @State private var stopTimes = SleepTimerMenuPresentation.StopTimeSnapshot(now: .now)
 
   /// Everything the visible menus are built from, and nothing else. A separate value so the gate
   /// can be tested without constructing the view (which needs the whole shell's models). It
@@ -55,6 +69,7 @@ struct QuickActionsControls: View, Equatable {
     let sleepTimerCompletion: SleepTimerMenuPresentation.Completion?
     let encodedRatePresets: String
     let encodedTimerPresets: String
+    var restoredChapters: PlaybackChapterMap? = nil
     /// Drives the Up Next action's selected state and spoken name while the queue is inline.
     var isUpNextShown = false
   }
@@ -65,7 +80,7 @@ struct QuickActionsControls: View, Equatable {
       sleepTimerMode: sleepTimerMode, rate: rate, hasRateOverride: hasRateOverride,
       focusRate: focusRate, sleepTimerCompletion: sleepTimerCompletion,
       encodedRatePresets: encodedRatePresets, encodedTimerPresets: encodedTimerPresets,
-      isUpNextShown: isShowingUpNext)
+      restoredChapters: restoredChapters, isUpNextShown: isShowingUpNext)
   }
 
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -76,6 +91,14 @@ struct QuickActionsControls: View, Equatable {
     HStack(spacing: WhirrSpacing.small) {
       sleepTimerMenu(completion: sleepTimerCompletion)
         .accessibilityIdentifier(PlayerAccessibilityID.expandedSleepTimer)
+        // Rate is in the id because it moves every stop time worked out in listening time.
+        .task(
+          id: StopTimesKey(
+            completion: sleepTimerCompletion, itemID: itemID, rate: rate,
+            isRestored: restoredChapters != nil)
+        ) {
+          await refreshStopTimes(completion: sleepTimerCompletion)
+        }
 
       playbackRateMenu(rate: rate)
         .accessibilityLabel("Playback speed")
@@ -107,6 +130,7 @@ struct QuickActionsControls: View, Equatable {
       .accessibilityIdentifier(PlayerAccessibilityID.expandedUpNext)
     }
     .buttonStyle(.plain)
+    .sensoryFeedback(ControlHaptics.pick, trigger: pickTaps)
   }
 
   private func playbackRateMenu(rate: Double) -> some View {
@@ -124,7 +148,10 @@ struct QuickActionsControls: View, Equatable {
         encodedPresets: encodedRatePresets,
         hasRateOverride: hasRateOverride,
         focusRate: focusRate,
-        onSelectRate: onSelectRate,
+        onSelectRate: { rate in
+          pickTaps &+= 1
+          onSelectRate(rate)
+        },
         onClearRateOverride: onClearRateOverride,
         onCustomSpeed: {
           opensCustomSpeedAfterCard = true
@@ -141,55 +168,62 @@ struct QuickActionsControls: View, Equatable {
         customSpeed.open(currentRate: rate)
       }
     }
-    .customSpeedAlert($customSpeed, onSet: onSelectRate)
+    .customSpeedAlert($customSpeed) { rate in
+      pickTaps &+= 1
+      onSelectRate(rate)
+    }
   }
 
   private func sleepTimerMenu(completion: SleepTimerMenuPresentation.Completion?) -> some View {
     let isActive = sleepTimerMode != .off
+    // Read here, in `body`, and handed to the rows. A `Menu` builds its content lazily, outside
+    // this view's dependency tracking, so a read made only inside it never refreshes the rows.
+    let stopTimes = stopTimes
     let options = SleepTimerMenuPresentation.options(
-      encodedPresets: encodedTimerPresets,
-      completion: completion)
+      encodedPresets: encodedTimerPresets, completion: completion)
 
     let selection = SleepTimerMenuPresentation.selectionID(
       mode: sleepTimerMode, completion: completion)
 
     return Menu {
-      // A `Picker`, not a row of buttons: the options are one exclusive setting, and plain buttons
-      // cannot show which is in force. The speed card beside it marks its selection too. Setting
-      // is one-way: `selection` is derived from the player and the write side sends an intent
-      // rather than assigning, so the checkmark follows the timer that is running, not the tap
-      // that asked for it.
-      Picker(
-        "Sleep Timer",
-        selection: Binding(
-          get: { selection },
-          set: { id in
-            guard let option = options.first(where: { $0.id == id }) else { return }
-            player.send(.setSleepTimer(SleepTimerMenuPresentation.duration(for: option)))
-          }
-        )
-      ) {
+      // Buttons, not `Toggle`s: a menu toggle's checkmark takes a leading column of its own, which
+      // shifts every row right the moment a timer is set. The option in force instead swaps its
+      // glyph for a checkmark in the icon column the rows already share. The checkmark follows
+      // the timer that is running (`selection`), not the tap that asked for it.
+      Section {
         ForEach(options) { option in
-          switch option {
-          case .minutes(let minutes):
-            Text("\(minutes) minutes").tag(Optional(option.id))
-          case .endOf(let completion):
-            Text(completion.title).tag(Optional(option.id))
+          Button {
+            pickTaps &+= 1
+            setSleepTimer(option)
+          } label: {
+            sleepTimerRow(option, stopTimes: stopTimes, isSelected: selection == option.id)
+          }
+          .accessibilityAddTraits(selection == option.id ? .isSelected : [])
+        }
+      }
+
+      Section {
+        if SleepTimerMenuPresentation.offersExtension(for: sleepTimerMode) {
+          Button("Add 15 Minutes", systemImage: "plus") {
+            pickTaps &+= 1
+            player.send(.extendSleepTimer(by: SleepTimerMenuPresentation.extensionSeconds))
           }
         }
-      }
-      .pickerStyle(.inline)
 
-      Divider()
-
-      if isActive {
-        Button("Turn Off") {
-          player.send(.setSleepTimer(.off))
+        Button("Custom Timer…", systemImage: "slider.horizontal.3") {
+          isShowingSleepTimer = true
         }
       }
 
-      Button("Custom Timer…") {
-        isShowingSleepTimer = true
+      // Last and on its own, so the one action that ends the timer is never between two that
+      // set it.
+      if isActive {
+        Section {
+          Button("Turn Off", systemImage: "xmark", role: .destructive) {
+            pickTaps &+= 1
+            player.send(.setSleepTimer(.off))
+          }
+        }
       }
     } label: {
       SleepTimerQuickActionLabel(
@@ -197,7 +231,97 @@ struct QuickActionsControls: View, Equatable {
         completion: episodeID == nil ? .chapter : .episode)
     }
     .menuStyle(.button)
+    // Declared order, top to bottom, even when the menu opens upward from the bottom of the
+    // player: the system's default would put the item boundary last, furthest from the thumb.
+    .menuOrder(.fixed)
     .accessibilityLabel("Sleep timer")
+  }
+
+  /// A native menu row: title, subtitle, icon. The menu reads the second `Text` as the subtitle
+  /// only when the three are direct siblings, not wrapped in a `Label`.
+  private func sleepTimerRow(
+    _ option: SleepTimerMenuPresentation.Option,
+    stopTimes: SleepTimerMenuPresentation.StopTimeSnapshot,
+    isSelected: Bool
+  ) -> some View {
+    let stopDate = SleepTimerMenuPresentation.stopDate(for: option, snapshot: stopTimes)
+    let time = stopDate?.formatted(date: .omitted, time: .shortened)
+    let title = SleepTimerMenuPresentation.title(for: option)
+    var subtitle = time.map { "Until \($0)" }
+    if case .endOf = option, let chapter = stopTimes.boundary?.title, chapter.isEmpty == false {
+      subtitle = time.map { "\(chapter) · until \($0)" } ?? chapter
+    }
+    return Group {
+      Text(title)
+      if let subtitle { Text(subtitle) }
+      if isSelected {
+        Image(systemName: "checkmark")
+      } else if let symbol = SleepTimerMenuPresentation.symbol(for: option) {
+        Image(systemName: symbol)
+      } else if let stopDate {
+        SleepTimerClockGlyph.image(at: stopDate)
+      }
+    }
+  }
+
+  /// A boundary timer needs a loaded item to measure from, so a restored book is loaded paused
+  /// first. Once loaded, the row's identity changes and the live chapter map takes over.
+  private func setSleepTimer(_ option: SleepTimerMenuPresentation.Option) {
+    let duration = SleepTimerMenuPresentation.duration(for: option)
+    let isBoundary =
+      switch option {
+      case .endOf: true
+      case .minutes: false
+      }
+    guard isBoundary, restoredChapters != nil else {
+      player.send(.setSleepTimer(duration))
+      return
+    }
+    Task {
+      guard await loadRestoredBook() else { return }
+      player.send(.setSleepTimer(duration))
+    }
+  }
+
+  /// Reads the playhead in a task, never in `body`, then sleeps to the next minute. Observation
+  /// does not track reads made here, so position ticks cannot rebuild the menu.
+  private func refreshStopTimes(completion: SleepTimerMenuPresentation.Completion?) async {
+    while Task.isCancelled == false {
+      let now = Date.now
+      stopTimes = SleepTimerMenuPresentation.StopTimeSnapshot(
+        now: now, boundary: currentBoundary(completion: completion))
+      // A boundary that is offered but not yet describable means the item is still loading:
+      // look again shortly rather than leaving the row without its time for up to a minute.
+      if completion != nil, stopTimes.boundary == nil {
+        try? await Task.sleep(for: .seconds(1))
+        continue
+      }
+      let intoMinute = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
+      try? await Task.sleep(for: .seconds(60 - intoMinute))
+    }
+  }
+}
+
+extension QuickActionsControls {
+  /// The live session's boundary, or, for a restored book not yet loaded, the one its stored
+  /// chapters give at its saved position and this title's rate.
+  func currentBoundary(
+    completion: SleepTimerMenuPresentation.Completion?
+  ) -> SleepTimerMenuPresentation.Boundary? {
+    if let restoredChapters {
+      let position = restoredPosition()
+      return SleepTimerMenuPresentation.boundary(
+        completion: completion, position: position, rate: rate,
+        chapter: SleepTimerMenuPresentation.stoppingChapter(in: restoredChapters, at: position),
+        itemEnd: restoredChapters.chapters.last?.end)
+    }
+    let state = player.state
+    return SleepTimerMenuPresentation.boundary(
+      completion: completion, position: state.globalPosition, rate: state.rate,
+      chapter: state.item.flatMap {
+        SleepTimerMenuPresentation.stoppingChapter(in: $0.chapters, at: state.globalPosition)
+      },
+      itemEnd: state.item?.timeline.totalDuration)
   }
 }
 
@@ -235,6 +359,14 @@ private struct AudioRouteQuickAction: View {
   }
 }
 
+/// What restarts the stop-time refresh: anything that moves every row's time at once.
+private struct StopTimesKey: Equatable {
+  let completion: SleepTimerMenuPresentation.Completion?
+  let itemID: String
+  let rate: Double
+  let isRestored: Bool
+}
+
 /// The only quick-action leaf that reads the live timer value. Its parent menu reads only the
 /// stable timer mode, so countdown ticks update this label without rebuilding native menu sources.
 private struct SleepTimerQuickActionLabel: View {
@@ -244,10 +376,16 @@ private struct SleepTimerQuickActionLabel: View {
   var body: some View {
     let timer = player.quickActionsSleepTimer
     let label = SleepTimerMenuPresentation.activeLabel(for: timer, completion: completion)
-    QuickActionLabel(title: label.compact, systemImage: "moon.zzz")
-      // The spoken form, not the drawn one: without it "13:59" is a number with no unit and no
-      // subject.
-      .accessibilityValue(label.accessible ?? "Off")
+    QuickActionLabel(
+      title: label.compact, systemImage: "moon.zzz",
+      // A boundary timer has no fraction to draw, so its ring is drawn full: the glyph still says
+      // a timer is running before the caption is read. Not the toggled plate, which is wider
+      // than the glyph's line and runs into the caption beneath.
+      progress: timer.fractionRemaining ?? (timer.mode == .off ? nil : 1)
+    )
+    // The spoken form, not the drawn one: without it "13:59" is a number with no unit and no
+    // subject.
+    .accessibilityValue(label.accessible ?? "Off")
   }
 }
 
@@ -258,12 +396,18 @@ private struct QuickActionLabel: View {
   let systemImage: String
   /// A filled plate behind the glyph, for an action that is showing what it toggles.
   let isSelected: Bool
+  /// A ring around the glyph showing how much of something is left, 1 when full; nil for none.
+  let progress: Double?
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(title: String? = nil, systemImage: String, isSelected: Bool = false) {
+  init(
+    title: String? = nil, systemImage: String, isSelected: Bool = false, progress: Double? = nil
+  ) {
     self.title = title
     self.systemImage = systemImage
     self.isSelected = isSelected
+    self.progress = progress
   }
 
   var body: some View {
@@ -277,6 +421,10 @@ private struct QuickActionLabel: View {
             size: PlayerMetric.quickActionSymbolSize,
             weight: PlayerMetric.quickActionSymbolWeight)
         )
+        .contentTransition(PlayerMotion.symbolSwapTransition(reduceMotion: reduceMotion))
+        // Hidden, not removed, under a ring: the glyph keeps setting the line's height, so the
+        // ring sits inside the slot every sibling has and never reaches the caption below.
+        .opacity(progress == nil ? 1 : 0)
         .background {
           // Square on the glyph's longer side, so a wide symbol still sits inside a true circle.
           Circle()
@@ -284,12 +432,35 @@ private struct QuickActionLabel: View {
             .aspectRatio(1, contentMode: .fill)
             .padding(-8)
         }
+        .overlay {
+          if let progress {
+            ProgressRing(fraction: progress)
+              .frame(
+                width: PlayerMetric.quickActionSymbolSize + 4,
+                height: PlayerMetric.quickActionSymbolSize + 4
+              )
+              .overlay {
+                Image(systemName: "moon.fill")
+                  .font(.system(size: PlayerMetric.quickActionSymbolSize * 0.45, weight: .semibold))
+              }
+              .transition(.opacity)
+          }
+        }
         .accessibilityHidden(true)
       quickActionText(
-        title: PlayerQuickActionLayoutValues.labelLine(for: title), layoutValues: layoutValues)
+        title: PlayerQuickActionLayoutValues.labelLine(for: title), layoutValues: layoutValues
+      )
+      .contentTransition(PlayerMotion.numericReadoutTransition(reduceMotion: reduceMotion))
     }
     .frame(maxWidth: .infinity, minHeight: layoutValues.minimumHeight)
     .padding(.horizontal, WhirrSpacing.xSmall)
+    // Scoped to this label. Each slot's glyph and readout are fixed-height lines, so a speed
+    // change, a ticking countdown, a new route, or the Up Next plate never resizes the chrome.
+    .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: title)
+    .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: systemImage)
+    .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: isSelected)
+    .animation(
+      PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: progress == nil)
   }
 
   @ViewBuilder
@@ -315,5 +486,22 @@ private struct QuickActionLabel: View {
       .foregroundStyle(.primary)
       .lineLimit(layoutValues.labelLineLimit)
       .monospacedDigit()
+  }
+}
+
+/// A countdown's remaining share drawn as an arc from twelve o'clock, over a faint full track.
+/// Drawn in primary ink at the selected plate's strength so it reads on any artwork canvas.
+private struct ProgressRing: View {
+  let fraction: Double
+
+  var body: some View {
+    let style = StrokeStyle(lineWidth: 2, lineCap: .round)
+    ZStack {
+      Circle().stroke(.primary.opacity(0.16), style: style)
+      Circle()
+        .trim(from: 0, to: min(1, max(0, fraction)))
+        .stroke(.primary, style: style)
+        .rotationEffect(.degrees(-90))
+    }
   }
 }

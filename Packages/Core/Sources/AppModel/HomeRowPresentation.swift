@@ -60,4 +60,11 @@ public enum HomeRowPresentation {
     case .ebook: return "eBook"
     }
   }
+
+  /// The badge's accessible label for an item that may also carry a readable EPUB. Only an
+  /// audiobook becomes dual-format; the flag is ignored for an ebook or a podcast.
+  public static func badgeLabel(for category: ItemMediaCategory, hasReadableEbook: Bool) -> String {
+    guard category == .audiobook, hasReadableEbook else { return badgeLabel(for: category) }
+    return "\(badgeLabel(for: .audiobook)) and \(badgeLabel(for: .ebook))"
+  }
 }

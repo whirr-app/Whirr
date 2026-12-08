@@ -17,6 +17,8 @@ nonisolated enum ListeningQueueViewPresentation {
     /// player's metadata seed describe the book, not the chapter.
     let itemTitle: String
     let itemAuthor: String
+    /// The number lifted out of an episode row's title, for the player seed; nil otherwise.
+    let itemEpisodeNumber: Int?
     /// The chapter a chapter row plays; nil for a whole book or an episode.
     let chapter: ListeningQueueChapter?
     let category: ItemMediaCategory
@@ -44,11 +46,13 @@ nonisolated enum ListeningQueueViewPresentation {
 
   static func rows(_ items: [ListeningQueueItem]) -> [Row] {
     items.enumerated().map { index, item in
-      Row(
+      let seed = ListeningQueueRowText.playerSeedLines(item)
+      return Row(
         id: item.id, identity: item.identity,
         primaryTitle: ListeningQueueRowText.primary(item),
         secondaryTitle: ListeningQueueRowText.secondary(item) ?? "",
-        itemTitle: item.primaryTitle, itemAuthor: item.secondaryTitle, chapter: item.chapter,
+        itemTitle: seed.title, itemAuthor: seed.author, itemEpisodeNumber: seed.episodeNumber,
+        chapter: item.chapter,
         category: item.category, artworkURL: item.artworkURL,
         artworkFeedURL: item.artworkFeedURL, episodeArtworkURL: item.episodeArtworkURL,
         serverUpdatedAt: item.serverUpdatedAt,

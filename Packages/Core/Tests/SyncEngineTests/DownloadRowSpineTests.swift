@@ -12,7 +12,7 @@ import Testing
 
   // MARK: - ABS
 
-  @Test func absSpineArmsOnlyFailedAutomaticRows() async throws {
+  @Test func absSpineArmsEveryFailedRowAndNothingElse() async throws {
     let fixture = try await ABSRows.make()
     let automatic = try await fixture.failedRow(origin: .automatic, ino: "a")
     let manual = try await fixture.failedRow(origin: .manual, ino: "m")
@@ -21,30 +21,31 @@ import Testing
     let deadline = failedAt.addingTimeInterval(600)
 
     let automaticRow = try #require(await spine.fetch(id: automatic))
-    #expect(spine.isFailedAutomatic(row: automaticRow))
+    #expect(spine.isFailedRetryable(row: automaticRow))
     #expect(automaticRow.autoRetryCount == 0)
     #expect(automaticRow.origin == .automatic)
     #expect(await spine.arm(id: automatic, notBefore: deadline))
     #expect(try await fixture.store.fetchAsync(downloadId: automatic)?.autoRetryNotBefore == deadline)
 
     let manualRow = try #require(await spine.fetch(id: manual))
-    #expect(spine.isFailedAutomatic(row: manualRow) == false)
-    #expect(await spine.arm(id: manual, notBefore: deadline) == false)
-    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == nil)
+    #expect(spine.isFailedRetryable(row: manualRow))
+    #expect(manualRow.origin == .manual)
+    #expect(await spine.arm(id: manual, notBefore: deadline))
+    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == deadline)
 
-    // A row the user promoted to manual while it was failed is left alone.
+    // A row the user promoted to manual while it was failed keeps its place too.
     _ = try await fixture.store.promoteToManualAsync(downloadId: promoted)
     let promotedRow = try #require(await spine.fetch(id: promoted))
-    #expect(spine.isFailedAutomatic(row: promotedRow) == false)
-    #expect(await spine.arm(id: promoted, notBefore: deadline) == false)
-    #expect(try await fixture.store.fetchAsync(downloadId: promoted)?.autoRetryNotBefore == nil)
+    #expect(spine.isFailedRetryable(row: promotedRow))
+    #expect(await spine.arm(id: promoted, notBefore: deadline))
+    #expect(try await fixture.store.fetchAsync(downloadId: promoted)?.autoRetryNotBefore == deadline)
 
     // So is one that has left `.failed` since the failure was written.
     _ = try await fixture.store.transitionAsync(downloadId: automatic, to: .pending)
     #expect(await spine.arm(id: automatic, notBefore: deadline) == false)
   }
 
-  @Test func absSpineListsDueRowsInDeadlineOrderWithinTheLimit() async throws {
+  @Test func absSpineListsDueRowsInDeadlineOrderWithinTheLimitForTheEligibleOrigins() async throws {
     let fixture = try await ABSRows.make()
     let late = try await fixture.failedRow(origin: .automatic, ino: "late")
     let early = try await fixture.failedRow(origin: .automatic, ino: "early")
@@ -55,13 +56,17 @@ import Testing
     _ = await spine.arm(id: early, notBefore: failedAt.addingTimeInterval(100))
     _ = await spine.arm(id: manual, notBefore: failedAt.addingTimeInterval(50))
 
-    #expect(await spine.due(now: failedAt, limit: 5).isEmpty)
-    let due = await spine.due(now: failedAt.addingTimeInterval(1_000), limit: 5)
-    #expect(due.map(\.id) == [early, late])
-    let deadlines = [failedAt.addingTimeInterval(100), failedAt.addingTimeInterval(300)]
+    let both: Set<DownloadOrigin> = [.automatic, .manual]
+    #expect(await spine.due(now: failedAt, limit: 5, eligibleOrigins: both).isEmpty)
+    let later = failedAt.addingTimeInterval(1_000)
+    let due = await spine.due(now: later, limit: 5, eligibleOrigins: both)
+    #expect(due.map(\.id) == [manual, early, late])
+    let deadlines = [50, 100, 300].map { failedAt.addingTimeInterval(TimeInterval($0)) }
     #expect(due.map(\.notBefore) == deadlines)
-    #expect(await spine.due(now: failedAt.addingTimeInterval(1_000), limit: 1).map(\.id) == [early])
-    #expect(due.contains { $0.id == unarmed || $0.id == manual } == false)
+    #expect(await spine.due(now: later, limit: 1, eligibleOrigins: both).map(\.id) == [manual])
+    #expect(await spine.due(now: later, limit: 5, eligibleOrigins: [.automatic]).map(\.id) == [early, late])
+    #expect(await spine.due(now: later, limit: 5, eligibleOrigins: []).isEmpty)
+    #expect(due.contains { $0.id == unarmed } == false)
   }
 
   @Test func absSpineRequeuesADueRowOnceAndClearsTheFailure() async throws {
@@ -87,7 +92,7 @@ import Testing
 
   // MARK: - RSS
 
-  @Test func rssSpineArmsOnlyFailedAutomaticRows() async throws {
+  @Test func rssSpineArmsEveryFailedRowAndNothingElse() async throws {
     let fixture = try await RSSRows.make()
     let automatic = try await fixture.failedRow(origin: .automatic, suffix: "auto")
     let manual = try await fixture.failedRow(origin: .manual, suffix: "manual")
@@ -96,16 +101,16 @@ import Testing
     let deadline = failedAt.addingTimeInterval(600)
 
     let automaticRow = try #require(await spine.fetch(id: automatic))
-    #expect(spine.isFailedAutomatic(row: automaticRow))
+    #expect(spine.isFailedRetryable(row: automaticRow))
     #expect(automaticRow.origin == .automatic)
     #expect(await spine.arm(id: automatic, notBefore: deadline))
     #expect(try await fixture.store.fetchAsync(downloadId: automatic)?.autoRetryNotBefore == deadline)
 
-    #expect(await spine.arm(id: manual, notBefore: deadline) == false)
-    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == nil)
+    #expect(await spine.arm(id: manual, notBefore: deadline))
+    #expect(try await fixture.store.fetchAsync(downloadId: manual)?.autoRetryNotBefore == deadline)
 
     _ = try await fixture.store.promoteToManualAsync(downloadId: promoted, now: failedAt)
-    #expect(await spine.arm(id: promoted, notBefore: deadline) == false)
+    #expect(await spine.arm(id: promoted, notBefore: deadline))
 
     _ = try await fixture.store.transitionAsync(downloadId: automatic, to: .pending)
     #expect(await spine.arm(id: automatic, notBefore: deadline) == false)
@@ -118,8 +123,8 @@ import Testing
     let deadline = failedAt.addingTimeInterval(600)
     _ = await spine.arm(id: id, notBefore: deadline)
 
-    #expect(await spine.due(now: failedAt, limit: 2).isEmpty)
-    #expect(await spine.due(now: deadline, limit: 2).map(\.id) == [id])
+    #expect(await spine.due(now: failedAt, limit: 2, eligibleOrigins: [.automatic]).isEmpty)
+    #expect(await spine.due(now: deadline, limit: 2, eligibleOrigins: [.automatic]).map(\.id) == [id])
 
     #expect(await spine.requeue(id: id, now: failedAt) == nil)
 

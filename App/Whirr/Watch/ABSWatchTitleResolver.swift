@@ -1,4 +1,5 @@
 import ABSApi
+import AppModel
 import Foundation
 import Persistence
 
@@ -50,9 +51,15 @@ struct ABSWatchTitleResolver {
   func facts(_ key: ABSWatchCopyKey) async -> ABSWatchTitleFacts? {
     if let episodeID = key.episodeId {
       guard let context = await episode(key.itemId, episodeID) else { return nil }
+      // Display only: the number leaves the title and leads the show line, as on the Watch's
+      // browse rows.
+      let numbered = NumberedEpisodeTitle(
+        context.episode.title, storedNumberText: context.episode.episodeNumber)
       return ABSWatchTitleFacts(
-        title: Self.nonEmpty(context.episode.title) ?? "Episode",
-        subtitle: Self.nonEmpty(context.showTitle),
+        title: Self.nonEmpty(numbered.title) ?? "Episode",
+        subtitle: Self.nonEmpty(context.showTitle).map {
+          PodcastCopy.numbered($0, episodeNumber: numbered.number)
+        },
         declaredBytes: context.episode.sizeBytes.flatMap(Self.positive))
     }
     return bookFacts(key.itemId)

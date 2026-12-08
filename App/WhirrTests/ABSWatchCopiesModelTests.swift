@@ -13,6 +13,21 @@ struct ABSWatchCopiesModelTests {
 
   // MARK: - Rows
 
+  @Test func anEpisodeIsSentWithItsNumberOnTheShowLine() async throws {
+    let context = PodcastEpisodeContext(
+      episode: PodcastEpisodeSummary(
+        id: "episode-1", title: "593. The Return", subtitle: nil, episodeDescription: nil,
+        seasonNumber: nil, episodeNumber: nil, episodeType: nil, durationSeconds: 60,
+        sizeBytes: nil, publishedAt: nil, progressSeconds: 0, isPlayed: false, isFinished: false,
+        downloadStatus: .notDownloaded, isAvailableOnServer: true),
+      showTitle: "The Show", showAuthor: nil, artworkURL: nil, artworkFeedURL: nil)
+    let resolver = ABSWatchTitleResolver(book: { _ in nil }, episode: { _, _ in context })
+
+    let facts = try #require(await resolver.facts(Fixture.episode))
+    #expect(facts.title == "The Return")
+    #expect(facts.subtitle == "Ep 593 · The Show")
+  }
+
   @Test func phoneRowsComeFirstThenTheWatchsOwnDownloads() {
     let rows = ABSWatchCopiesModel.rows(
       copies: [Self.copy(Fixture.otherBook, .delivered, at: 20), Self.copy(Fixture.book, .wanted, at: 10)],

@@ -31,9 +31,10 @@ final class AudioInterruptionRouteAdapter {
     ) { [weak self] notification in
       let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
       let optionsValue = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+      let reasonValue = notification.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
       guard let self else { return }
       MainActor.assumeIsolated {
-        self.handleInterruption(typeValue: typeValue, optionsValue: optionsValue)
+        self.handleInterruption(typeValue: typeValue, optionsValue: optionsValue, reasonValue: reasonValue)
       }
     }
 
@@ -65,7 +66,7 @@ final class AudioInterruptionRouteAdapter {
     }
   }
 
-  private func handleInterruption(typeValue: UInt?, optionsValue: UInt?) {
+  private func handleInterruption(typeValue: UInt?, optionsValue: UInt?, reasonValue: UInt?) {
     guard let typeValue,
       let type = AVAudioSession.InterruptionType(rawValue: typeValue)
     else { return }
@@ -82,6 +83,9 @@ final class AudioInterruptionRouteAdapter {
     }
 
     apply(interruptionPolicy.handle(event, phase: player.state.phase, itemId: player.state.item?.id))
+    if event == .began, reasonValue.flatMap(AVAudioSession.InterruptionReason.init(rawValue:)) == .routeDisconnected {
+      interruptionPolicy.outputRouteWasLost()
+    }
   }
 
   private func handleRouteChange(reasonValue: UInt?) {
@@ -93,6 +97,7 @@ final class AudioInterruptionRouteAdapter {
     switch reason {
     case .oldDeviceUnavailable:
       event = .oldDeviceUnavailable
+      interruptionPolicy.outputRouteWasLost()
     case .newDeviceAvailable:
       event = .newDeviceAvailable
     case .categoryChange:

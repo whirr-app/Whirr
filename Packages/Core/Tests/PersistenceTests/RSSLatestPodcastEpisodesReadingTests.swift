@@ -56,16 +56,65 @@ struct RSSLatestPodcastEpisodesReadingTests {
     #expect(try #require(await iterator.next()).first?.progressSeconds == 720)
   }
 
+  @Test("carries the episode's own artwork URL, and nil when it declares none")
+  func carriesEpisodeArtworkURL() async throws {
+    let database = try AppDatabase.inMemory()
+    let showArt = URL(string: "https://images.example/show.jpg")!
+    let feed = try await RSSFeedStore(database: database).subscribe(
+      feedURL: URL(string: "https://feeds.example/one.xml")!, title: "One", author: nil,
+      synopsis: nil, artworkURL: showArt, subscribedAt: Date())
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    try await Self.insertEpisode(
+      database, feedID: feed, key: "art", publishedAt: now.addingTimeInterval(-10),
+      generation: 0, artworkURL: "https://images.example/episode.jpg")
+    try await Self.insertEpisode(
+      database, feedID: feed, key: "plain", publishedAt: now.addingTimeInterval(-20),
+      generation: 0)
+
+    var iterator = RSSLatestPodcastEpisodesReading(database: database).observeLatestPodcastEpisodes(
+      cutoff: { now.addingTimeInterval(-100) }, limit: 10
+    ).makeAsyncIterator()
+    let episodes = try #require(await iterator.next())
+
+    #expect(episodes.map(\.episodeArtworkURL) == [URL(string: "https://images.example/episode.jpg"), nil])
+    #expect(episodes.map(\.artworkURL) == [showArt, showArt])
+  }
+
+  @Test("a changed episode artwork URL re-emits")
+  func episodeArtworkChangeReEmits() async throws {
+    let database = try AppDatabase.inMemory()
+    let feed = try await RSSFeedStore(database: database).subscribe(
+      feedURL: URL(string: "https://feeds.example/one.xml")!, title: "One", author: nil,
+      synopsis: nil, artworkURL: nil, subscribedAt: Date())
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let episodeID = try await Self.insertEpisode(
+      database, feedID: feed, key: "art", publishedAt: now.addingTimeInterval(-10), generation: 0)
+    var iterator = RSSLatestPodcastEpisodesReading(database: database).observeLatestPodcastEpisodes(
+      cutoff: { now.addingTimeInterval(-100) }, limit: 10
+    ).makeAsyncIterator()
+    #expect(try #require(await iterator.next()).first?.episodeArtworkURL == nil)
+
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: "UPDATE rssEpisode SET artworkURL = ? WHERE id = ?",
+        arguments: ["https://images.example/new.jpg", episodeID])
+    }
+
+    #expect(
+      try #require(await iterator.next()).first?.episodeArtworkURL
+        == URL(string: "https://images.example/new.jpg"))
+  }
+
   @discardableResult
   private static func insertEpisode(
     _ database: AppDatabase, feedID: Int64, key: String, publishedAt: Date,
-    generation: Int, duration: Double? = 1_800
+    generation: Int, duration: Double? = 1_800, artworkURL: String? = nil
   ) async throws -> Int64 {
     try await database.writeAsync { db in
       var record = RSSEpisodeRecord(
         feedId: feedID, identityKey: key, title: key,
         enclosureURL: "https://audio.example/\(key).mp3", publishedAt: publishedAt,
-        durationSeconds: duration, lastSeenGeneration: generation)
+        durationSeconds: duration, lastSeenGeneration: generation, artworkURL: artworkURL)
       try record.insert(db)
       return try #require(record.id)
     }

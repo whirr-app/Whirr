@@ -26,7 +26,17 @@ extension LibraryShellView {
   /// Where every reader entry point ends up: the detail screen's Read bar, an ebook row's
   /// long-press Read entry, and Home's own rows.
   func presentReader(itemID: String, title: String, category: ItemMediaCategory) {
-    raiseReader(ReaderPresentationItem(itemID: itemID, title: title, category: category))
+    presentReader(itemID: itemID, title: title, category: category, opening: .offeringPickUp)
+  }
+
+  /// Item detail's entry point, which may already have asked about the audio's place.
+  func presentReader(
+    itemID: String, title: String, category: ItemMediaCategory, opening: ReaderOpening
+  ) {
+    raiseReader(
+      ReaderPresentationItem(
+        itemID: itemID, title: title, category: category,
+        mayOfferPickUp: opening == .offeringPickUp, goesToAudio: opening == .goingToAudio))
   }
 
   /// The Contents tab's entry point: same presentation, plus the entry the reader tapped.
@@ -63,7 +73,10 @@ extension LibraryShellView {
   /// Where every "resume this title" tap ends up, the listening counterpart of `presentReader`.
   /// The mini player appearing is the feedback; the card does not expand the player.
   func resumeListening(itemID: String, episodeID: String?) {
-    Task {
+    let playback = playback
+    ListenOfferStarting.start(
+      listenOfferStarts, itemID: itemID, episodeID: episodeID, playback: playback
+    ) {
       await playback.start(itemID: itemID, episodeID: episodeID)
     }
   }
@@ -231,6 +244,7 @@ extension LibraryShellView {
       requestLocalSessionUploadDrain: dependencies.requestLocalSessionUploadDrain,
       downloadStatus: downloadStatus,
       makeAudioBookmarksModel: makeAudioBookmarksModel,
+      makeListenOffer: makeListenOffer,
       readerReading: dependencies.readerStateReading,
       supplementReading: dependencies.supplementReading,
       connectivityModel: dependencies.connectivityModel,

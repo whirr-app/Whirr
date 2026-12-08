@@ -46,6 +46,8 @@ struct PlayerChromeRegion: View {
 
       QuickActionsRow(
         player: player,
+        playback: playback,
+        fallbackChapterMap: fallbackChapterMap,
         itemID: itemID,
         episodeID: episodeID,
         loadedItemID: loadedItemID,

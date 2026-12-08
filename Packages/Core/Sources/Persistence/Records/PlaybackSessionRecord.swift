@@ -63,6 +63,13 @@ public struct PlaybackSessionRecord: Codable, Equatable, Sendable, FetchableReco
   /// The local sequence last accepted for this session (rejects stale background player ticks),
   /// kept in step with the item/episode `MediaProgress` row's own `localSequence`.
   public var lastLocalSequence: Int64
+  /// v113: the last tick with activity (listening, a seek or a finish). The server-bound stamp of
+  /// every write this session makes. `nil` until the session has had activity, and on rows opened
+  /// before the column existed.
+  public var lastActivityAt: Date?
+  /// v113: the `lastActivityAt` the last acknowledged `/sync` carried. A close sends a body only
+  /// when `lastActivityAt` is later.
+  public var acknowledgedActivityAt: Date?
 
   public init(
     id: Int64? = nil,
@@ -81,7 +88,9 @@ public struct PlaybackSessionRecord: Codable, Equatable, Sendable, FetchableReco
     duration: Double? = nil,
     startPosition: Double? = nil,
     state: PlaybackSessionState = .active,
-    lastLocalSequence: Int64 = 0
+    lastLocalSequence: Int64 = 0,
+    lastActivityAt: Date? = nil,
+    acknowledgedActivityAt: Date? = nil
   ) {
     self.id = id
     self.accountId = accountId
@@ -100,6 +109,8 @@ public struct PlaybackSessionRecord: Codable, Equatable, Sendable, FetchableReco
     self.duration = duration
     self.state = state
     self.lastLocalSequence = lastLocalSequence
+    self.lastActivityAt = lastActivityAt
+    self.acknowledgedActivityAt = acknowledgedActivityAt
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

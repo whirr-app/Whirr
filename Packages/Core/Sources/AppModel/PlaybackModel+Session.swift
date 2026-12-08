@@ -73,6 +73,13 @@ extension PlaybackModel {
   ) async {
     guard isQuiescedForLogout == false else { return }
     if let expectedGeneration, playbackGeneration != expectedGeneration { return }
+    // Before anything below: a refusal must leave the current session and relaunch reconciliation
+    // exactly as they were.
+    if refuseStartIfUnplayableOffline(
+      itemID: itemID, episodeID: episodeID, origin: origin, forceFreshSession: forceFreshSession)
+    {
+      return
+    }
     // Anything this process starts itself supersedes the relaunch reconciliation below: from here
     // on, a row is consumed by the start that actually happened, never by the retained projection.
     hasReconciledRetainedIdentity = true
@@ -296,10 +303,14 @@ extension PlaybackModel {
       if ownsGeneration(generation) {
         await sync.notifyPlaybackPhase(.idle)
       }
+      let wasCancelled = Task.isCancelled
+      if wasCancelled == false {
+        await stopDetachedTitleAfterFailedStart(generation: generation, closesSession: true)
+      }
       resetStartIfOwned(
         generation: generation, itemID: itemID, episodeID: episodeID, origin: origin, run: run,
         extent: extent,
-        failureMessage: Task.isCancelled ? nil : PlaybackCopy.startFailureMessage(for: error))
+        failureMessage: wasCancelled ? nil : PlaybackCopy.startFailureMessage(for: error))
       return nil
     }
   }
@@ -322,6 +333,9 @@ extension PlaybackModel {
         await sync.notifyPlaybackPhase(.idle)
       }
       try? await sync.stopSession()
+      if wasCancelled == false {
+        await stopDetachedTitleAfterFailedStart(generation: generation, closesSession: false)
+      }
       resetStartIfOwned(
         generation: generation, itemID: itemID, episodeID: episodeID, origin: origin, run: run,
         extent: extent, failureMessage: wasCancelled ? nil : PlaybackCopy.genericStartFailure)
@@ -380,6 +394,7 @@ extension PlaybackModel {
     // chapter stop across a reload of the same title and drops it for any other. Sent before
     // play, so the stop is armed for the first second played.
     if let extent { sendSegment(for: extent) }
+    sendQueuedChapterStopAfterLoad()
     if playAfterStart {
       player.send(.play)
     }

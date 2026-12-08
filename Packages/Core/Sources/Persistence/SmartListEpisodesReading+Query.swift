@@ -27,6 +27,9 @@ struct SmartListQuery {
   let now: Date
   /// A run plays only unfinished episodes, whatever the Played toggle says.
   let unfinishedOnly: Bool
+  /// The screen's search, as canonical fragments, each of which must be in the episode or show
+  /// title. Only `listStatement` reads it: the run, Play and auto-download never see a search.
+  var searchFragments: [String] = []
 
   /// A native episode is still in its feed's latest fetch. Dropped episodes are kept
   /// (`retained`) for history but fail this.
@@ -44,11 +47,24 @@ struct SmartListQuery {
     let count = withCount ? ", COUNT(*) OVER () AS matchCount" : ""
     let sql = """
       \(candidates)
-      SELECT *\(count) FROM candidates
+      SELECT *\(count) FROM candidates\(searchSQL(&arguments))
       ORDER BY \(orderBySQL)
       LIMIT :limit
       """
     return (sql, StatementArguments(arguments.values))
+  }
+
+  /// An outer `WHERE` over both halves, so `COUNT(*) OVER ()` counts the matches.
+  private func searchSQL(_ arguments: inout Arguments) -> String {
+    guard searchFragments.isEmpty == false else { return "" }
+    let clauses = searchFragments.enumerated().map { index, fragment in
+      arguments["s\(index)"] = SearchLikePattern.contains(fragment)
+      return """
+        (searchCanonical(episodeTitle) LIKE :s\(index) ESCAPE '\\' \
+        OR searchCanonical(showTitle) LIKE :s\(index) ESCAPE '\\')
+        """
+    }
+    return "\nWHERE " + clauses.joined(separator: "\n  AND ")
   }
 
   func countStatement() -> (sql: String, arguments: StatementArguments) {

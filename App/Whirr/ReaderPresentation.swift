@@ -8,12 +8,18 @@ enum ReaderMenuAction: Hashable, CaseIterable {
   case contents
   case search
   case appearance
+  /// Plays the book's audio from the first word on screen.
+  case listenFromHere
+  /// Follows the audio over the page.
+  case readAlong
 
   var systemImage: String {
     switch self {
     case .contents: "list.bullet"
     case .search: "magnifyingglass"
     case .appearance: "textformat.size"
+    case .listenFromHere: "headphones"
+    case .readAlong: "text.book.closed"
     }
   }
 
@@ -22,6 +28,8 @@ enum ReaderMenuAction: Hashable, CaseIterable {
     case .contents: ReaderAccessibilityID.toc
     case .search: ReaderAccessibilityID.search
     case .appearance: ReaderAccessibilityID.appearance
+    case .listenFromHere: ReaderAccessibilityID.listenFromHere
+    case .readAlong: ReaderAccessibilityID.readAlong
     }
   }
 }
@@ -113,8 +121,13 @@ enum ReaderPresentation {
     level == .customise && detent == .large
   }
 
-  static func menuActions(isSearchable: Bool, isFinishOfferVisible: Bool) -> [ReaderMenuAction] {
+  static func menuActions(
+    isSearchable: Bool, isFinishOfferVisible: Bool, canListenFromHere: Bool = false,
+    canReadAlong: Bool = false
+  ) -> [ReaderMenuAction] {
     var actions: [ReaderMenuAction] = isSearchable ? [.contents, .search] : [.contents]
+    if canListenFromHere { actions.append(.listenFromHere) }
+    if canReadAlong { actions.append(.readAlong) }
     if showsAppearanceButton(isFinishOfferVisible: isFinishOfferVisible) == false {
       actions.append(.appearance)
     }
@@ -214,6 +227,13 @@ enum ReaderAccessibilityID {
   static let searchSheet = "reader.searchSheet"
   static let finishOffer = "reader.finishOffer"
   static let returnOffer = "reader.returnOffer"
+  static let listenFromHere = "reader.listenFromHere"
+  static let pickUpBanner = "reader.pickUp"
+  static let readAlong = "reader.readAlong"
+  static let readAlongPill = "reader.readAlong.pill"
+  static let readAlongPlayPause = "reader.readAlong.playPause"
+  static let readAlongResume = "reader.readAlong.resume"
+  static let readAlongClose = "reader.readAlong.close"
   static let previousPage = "reader.previousPage"
   static let nextPage = "reader.nextPage"
 

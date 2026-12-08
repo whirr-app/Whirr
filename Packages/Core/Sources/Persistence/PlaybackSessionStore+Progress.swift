@@ -39,6 +39,10 @@ extension PlaybackSessionStore {
           captured: acceptedTick.localSequence, current: existingProgress.localSequence)
       }
 
+      guard acceptedTick.isActivity else {
+        try Self.saveResumePosition(db, acceptedTick, existing: existingProgress, session: session)
+        return session
+      }
       var progress =
         existingProgress
         ?? MediaProgressRecord(
@@ -57,6 +61,7 @@ extension PlaybackSessionStore {
       session.listenedDeltaSeconds += acceptedTick.deltaSecondsSinceLastTick
       session.lastLocalSequence = acceptedTick.localSequence
       session.updatedAt = acceptedTick.now
+      session.lastActivityAt = acceptedTick.now
       try session.update(db)
 
       _ = try outbox.enqueueSessionSync(
@@ -70,7 +75,8 @@ extension PlaybackSessionStore {
         payload: OutboxSessionPayload(
           currentTime: acceptedTick.globalPosition,
           accumulatedDeltaSeconds: acceptedTick.deltaSecondsSinceLastTick,
-          durationSeconds: session.duration),
+          durationSeconds: session.duration,
+          reachedAt: acceptedTick.now),
         clientOperationId: UUID().uuidString)
 
       if existingProgress?.isFinished != true, acceptedTick.isFinished {
@@ -84,7 +90,8 @@ extension PlaybackSessionStore {
           coalescingKey: "playback-finished:\(acceptedTick.segmentKey)",
           localSequence: acceptedTick.localSequence,
           payload: OutboxProgressPayload(
-            currentTime: acceptedTick.globalPosition, isFinished: true, accumulatedDeltaSeconds: 0))
+            currentTime: acceptedTick.globalPosition, isFinished: true, accumulatedDeltaSeconds: 0,
+            reachedAt: acceptedTick.now))
       }
       return session
     }
@@ -133,9 +140,9 @@ extension PlaybackSessionStore {
   }
 
   /// The local-session analogue of `recordTick`: atomically applies `tick` to `MediaProgress` and
-  /// this session's position/delta/last-local-sequence. Never enqueues a session row (rule 10:
-  /// listening time is reported only by the `local-all` batch enqueued at close) but mirrors
-  /// position through the ordinary progress path (`enqueueLocalProgressMirror`). Duplicates
+  /// this session's position/delta/last-local-sequence. Never enqueues a `/sync` row (rule 10).
+  /// Instead it keeps one in-progress `localSessionProgress` row per session, a `local-all` upload
+  /// of the open session that the server checks newer-wins (rule 11a, PSW.2). Duplicates
   /// `recordTick`'s body to keep the rule-10 guarantee structurally obvious.
   @discardableResult
   public func recordLocalTick(sessionId: Int64, tick: PlaybackTick) throws -> PlaybackSessionRecord {
@@ -148,6 +155,10 @@ extension PlaybackSessionStore {
       if let existingProgress, tick.localSequence < existingProgress.localSequence {
         throw PlaybackSessionStoreError.staleLocalSequence(
           captured: tick.localSequence, current: existingProgress.localSequence)
+      }
+      guard tick.isActivity else {
+        try Self.saveResumePosition(db, tick, existing: existingProgress, session: session)
+        return session
       }
 
       var progress =
@@ -168,36 +179,58 @@ extension PlaybackSessionStore {
       session.listenedDeltaSeconds += tick.deltaSecondsSinceLastTick
       session.lastLocalSequence = tick.localSequence
       session.updatedAt = tick.now
+      session.lastActivityAt = tick.now
       try session.update(db)
 
-      try Self.enqueueLocalProgressMirror(
-        db, session: session, currentTime: tick.globalPosition, localSequence: tick.localSequence)
+      // Rule 11a: a downloaded item plays as a local session even online. Without this row the
+      // server would learn nothing until the close upload. `listenedDeltaSeconds` is the whole
+      // session's listening (a local session never acknowledges a partial send), and a repeated
+      // upload of one session id replaces the server's figure rather than adding to it.
+      if let sessionRowId = session.id {
+        try OutboxStore.enqueueLocalSessionProgress(
+          db,
+          accountId: session.accountId,
+          playbackSessionId: sessionRowId,
+          clientSessionId: session.clientSessionId,
+          localSequence: tick.localSequence,
+          payload: OutboxSessionPayload(
+            currentTime: tick.globalPosition,
+            accumulatedDeltaSeconds: session.listenedDeltaSeconds,
+            durationSeconds: session.duration,
+            reachedAt: tick.now))
+      }
+      // `local-all` cannot carry `isFinished`, so a finish is still asserted by PATCH.
       if existingProgress?.isFinished != true, tick.isFinished {
         try Self.enqueueLocalFinishedAssertion(
           db, session: session, currentTime: tick.globalPosition, localSequence: tick.localSequence,
-          segmentKey: tick.segmentKey)
+          segmentKey: tick.segmentKey, reachedAt: tick.now)
       }
       return session
     }
   }
 
-  /// Rule 11a: a downloaded item plays as a local session even online, and rule 10's `local-all`
-  /// upload happens only at close. Without this mirror the server learns nothing during a listen,
-  /// and an episode played to its end never asserts `isFinished` (which `/sync`, `/close` and
-  /// `local-all` cannot carry). One coalescing key per identity overwrites an unsent mirror. The
-  /// flag is `nil` so the PATCH omits `isFinished` and cannot un-finish a row finished elsewhere.
-  private static func enqueueLocalProgressMirror(
-    _ db: Database, session: PlaybackSessionRecord, currentTime: Double, localSequence: Int64
+  /// A tick with no activity (PSW.9): keeps this device's resume position and nothing else. No
+  /// origin change, no session update and no outbox row, so a pull is free to replace it.
+  private static func saveResumePosition(
+    _ db: Database, _ tick: PlaybackTick, existing: MediaProgressRecord?,
+    session: PlaybackSessionRecord
   ) throws {
-    _ = try OutboxStore.enqueueProgress(
-      db,
-      accountId: session.accountId,
-      entityKey: try serverItemID(db, session: session),
-      podcastEpisodeId: session.podcastEpisodeId,
-      coalescingKey: OutboxStore.localSessionProgressCoalescingKey,
-      localSequence: localSequence,
-      payload: OutboxProgressPayload(
-        currentTime: currentTime, isFinished: nil, accumulatedDeltaSeconds: 0))
+    guard var progress = existing else {
+      var created = MediaProgressRecord(
+        accountId: session.accountId,
+        itemId: session.itemId,
+        podcastEpisodeId: session.podcastEpisodeId,
+        currentTime: tick.globalPosition,
+        isFinished: tick.isFinished,
+        localSequence: tick.localSequence,
+        origin: .local,
+        originKey: tick.originKey)
+      try created.save(db)
+      return
+    }
+    progress.currentTime = tick.globalPosition
+    progress.localSequence = max(progress.localSequence, tick.localSequence)
+    try progress.save(db)
   }
 
   /// The local-session twin of `recordTick`'s finished branch: the distinct segment-keyed prefix
@@ -205,7 +238,7 @@ extension PlaybackSessionStore {
   /// overwrites (or repeats) it.
   private static func enqueueLocalFinishedAssertion(
     _ db: Database, session: PlaybackSessionRecord, currentTime: Double, localSequence: Int64,
-    segmentKey: String
+    segmentKey: String, reachedAt: Date
   ) throws {
     _ = try OutboxStore.enqueueProgress(
       db,
@@ -215,7 +248,8 @@ extension PlaybackSessionStore {
       coalescingKey: "\(OutboxStore.playbackFinishedCoalescingKeyPrefix)\(segmentKey)",
       localSequence: localSequence,
       payload: OutboxProgressPayload(
-        currentTime: currentTime, isFinished: true, accumulatedDeltaSeconds: 0))
+        currentTime: currentTime, isFinished: true, accumulatedDeltaSeconds: 0,
+        reachedAt: reachedAt))
   }
 
   /// The sessionless safety net: applies `tick` to `MediaProgress` alone, for audio still playing
@@ -236,6 +270,19 @@ extension PlaybackSessionStore {
         db, accountId: accountId, itemId: itemId, podcastEpisodeId: podcastEpisodeId)
       var acceptedTick = tick
       acceptedTick.localSequence = (existingProgress?.localSequence ?? 0) + 1
+      if !acceptedTick.isActivity {
+        var progress =
+          existingProgress
+          ?? MediaProgressRecord(
+            accountId: accountId, itemId: itemId, podcastEpisodeId: podcastEpisodeId,
+            currentTime: acceptedTick.globalPosition, isFinished: acceptedTick.isFinished,
+            localSequence: acceptedTick.localSequence, origin: .local,
+            originKey: acceptedTick.originKey)
+        progress.currentTime = acceptedTick.globalPosition
+        progress.localSequence = acceptedTick.localSequence
+        try progress.save(db)
+        return progress
+      }
 
       var progress =
         existingProgress
@@ -256,11 +303,13 @@ extension PlaybackSessionStore {
         accountId: accountId,
         entityKey: serverItemId,
         podcastEpisodeId: podcastEpisodeId,
-        coalescingKey: "sessionless-progress",
+        coalescingKey: OutboxStore.sessionlessProgressCoalescingKey,
         localSequence: acceptedTick.localSequence,
+        // An unfinished row omits the flag (PSW.7): `isFinished: false` zeroes the server's
+        // position, so a late send could otherwise rewind a row finished elsewhere.
         payload: OutboxProgressPayload(
-          currentTime: acceptedTick.globalPosition, isFinished: acceptedTick.isFinished,
-          accumulatedDeltaSeconds: 0))
+          currentTime: acceptedTick.globalPosition, isFinished: acceptedTick.isFinished ? true : nil,
+          accumulatedDeltaSeconds: 0, reachedAt: acceptedTick.now))
 
       return progress
     }
@@ -342,6 +391,7 @@ extension PlaybackSessionStore {
     session.listenedDeltaSeconds += tick.deltaSecondsSinceLastSend
     session.closePending = true
     session.updatedAt = tick.now
+    if tick.deltaSecondsSinceLastSend > 0 { session.lastActivityAt = tick.now }
     try session.update(db)
 
     var operation = OutboxOperationRecord(
@@ -357,7 +407,8 @@ extension PlaybackSessionStore {
       payloadCurrentTime: tick.globalPosition,
       payloadAccumulatedDeltaSeconds: tick.deltaSecondsSinceLastSend,
       payloadDurationSeconds: snapshot.duration,
-      playbackSessionId: sessionId)
+      playbackSessionId: sessionId,
+      reachedAt: session.lastActivityAt)
     try OutboxStore.insertRespectingItemQuarantine(db, record: &operation)
   }
 
@@ -375,7 +426,10 @@ extension PlaybackSessionStore {
     session.listenedDeltaSeconds += tick.deltaSecondsSinceLastSend
     session.state = .closedAwaitingUpload
     session.updatedAt = tick.now
+    if tick.deltaSecondsSinceLastSend > 0 { session.lastActivityAt = tick.now }
     try session.update(db)
+    // The close upload supersedes the in-progress one (rule 10: one upload per session at a time).
+    try OutboxStore.deleteUnsentLocalSessionProgress(db, playbackSessionId: sessionId)
 
     var operation = OutboxOperationRecord(
       accountId: snapshot.accountId,
@@ -390,14 +444,9 @@ extension PlaybackSessionStore {
       payloadCurrentTime: tick.globalPosition,
       payloadAccumulatedDeltaSeconds: snapshot.listenedDeltaSeconds + tick.deltaSecondsSinceLastSend,
       payloadDurationSeconds: snapshot.duration,
-      playbackSessionId: sessionId)
+      playbackSessionId: sessionId,
+      reachedAt: session.lastActivityAt)
     try OutboxStore.insertRespectingItemQuarantine(db, record: &operation)
-
-    // The close position is up to a whole tick interval ahead of the last mirrored one, and the
-    // `local-all` upload it sits beside may be held for skew confirmation or retried for a long
-    // time (rule 11a).
-    try enqueueLocalProgressMirror(
-      db, session: session, currentTime: tick.globalPosition, localSequence: tick.localSequence)
   }
 
   private static func entityKey(clientSessionId: String) -> String {
@@ -414,6 +463,10 @@ extension PlaybackSessionStore {
     progress.hideFromContinueListening = false
     progress.localSequence = tick.localSequence
     progress.lastActivityAt = tick.now
+    // A pause, seek, finish or promotion tick listened nothing, so it is not listening.
+    if tick.deltaSecondsSinceLastTick > 0 {
+      progress.lastListenedAt = tick.now
+    }
     progress.origin = .local
     progress.originKey = tick.originKey
   }

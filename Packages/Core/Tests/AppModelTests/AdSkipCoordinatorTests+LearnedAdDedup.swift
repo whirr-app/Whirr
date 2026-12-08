@@ -122,8 +122,9 @@ extension AdSkipCoordinatorTests {
     #expect(library.creativeKeys == [ids[0]: []])
   }
 
-  @Test func undoingAnAdOneEpisodeTaughtDeletesIt() async throws {
-    let harness = try Harness()
+  /// a and b teach the ad; then a leaves and the ad is restored from a backup that could not name
+  /// its teachers, so b alone hears it. Returns b.
+  func adOneEpisodeTaught(_ harness: Harness) async throws -> AdSkipLocalEpisode {
     let a = harness.episode("a", transcript: Self.withAd("a"))
     let b = harness.episode("b", transcript: Self.withAd("b"))
     await harness.run([a, b])
@@ -142,6 +143,12 @@ extension AdSkipCoordinatorTests {
         ]))
     await harness.coordinator.learnedAdsRestored()
     await harness.coordinator.waitUntilIdle()
+    return b
+  }
+
+  @Test func undoingAnAdOneEpisodeTaughtDeletesIt() async throws {
+    let harness = try Harness()
+    let b = try await adOneEpisodeTaught(harness)
     let skipped = try #require(await harness.coordinator.skipRanges(for: Self.request(b)).first)
     #expect(try await harness.signatures.allCreatives().map(\.teachers.count) == [1])
 
@@ -149,5 +156,21 @@ extension AdSkipCoordinatorTests {
     await harness.coordinator.waitUntilIdle()
     #expect(try await harness.ranges("b").isEmpty)
     #expect(try await harness.signatures.allCreatives().map(\.kind) == [.tombstone])
+  }
+
+  /// The deleted ad's print leaves the library before the recompute the undo owes, not one
+  /// recompute later. That recompute plans b's print alone; a library still holding the ad's print
+  /// would be dropped at its end, leaving no size to report.
+  @Test func undoingAnAdOneEpisodeTaughtDropsItsPrintBeforeTheNextRecompute() async throws {
+    let measurement = RecordingMeasurement()
+    let harness = try Harness(measurement: measurement)
+    let b = try await adOneEpisodeTaught(harness)
+    let skipped = try #require(await harness.coordinator.skipRanges(for: Self.request(b)).first)
+    #expect(try await harness.coordinator.loadedAudioLibrary().references.count == 2)
+
+    await harness.coordinator.undoSkip(skipped, for: Self.request(b))
+    await harness.coordinator.waitUntilIdle()
+
+    #expect(measurement.recomputes.last?.librarySize == 1)
   }
 }

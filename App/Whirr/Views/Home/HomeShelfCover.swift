@@ -13,6 +13,8 @@ struct HomeShelfCover: View {
   let source: ArtworkSource?
   let revision: ArtworkRevision
   let layout: HomeViewPresentation.ShelfLayout
+  /// Faded while offline when this title can't play; the card owns the decision and its label.
+  var isDimmed = false
 
   var body: some View {
     let frame = HomeViewPresentation.coverFrame(forWidth: layout.drawnCoverWidth)
@@ -29,6 +31,7 @@ struct HomeShelfCover: View {
       role: .homeCard,
       presentation: presentation,
       artworkGlow: true,
+      isDimmed: isDimmed,
       // `HomeCardView` leaves its cover unclipped so the glow can reach the card, so the cover
       // rounds itself at the card slot's radius.
       cornerRadius: WhirrSpacing.xSmall,

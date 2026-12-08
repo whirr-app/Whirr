@@ -41,6 +41,10 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
   var onShowTranscript: (() -> Void)? = nil
   /// Raises Look Back; the metadata section decides whether the book offers it.
   var onShowLookBack: (() -> Void)? = nil
+  /// Raises the reader at the audio's place; nil hides the entry.
+  var onReadFromHere: (() -> Void)? = nil
+  /// Raises the reader following the audio; `nil` hides the entry.
+  var onReadAlong: (() -> Void)? = nil
   @Binding var isShowingChapters: Bool
   let fallbackTotalDuration: Double?
   let timelineReadoutStyle: CoverAmbientPalette.TimelineReadoutStyle
@@ -65,6 +69,11 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
   let isAccessibilitySize: Bool
   @Binding var upperContentHeight: CGFloat
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// The two halves of `upperContentHeight`, measured apart so a status banner arriving or leaving
+  /// can resize the cover in the same motion as the banner, while every other change (the first
+  /// layout, an item change, the chapter row) lands as it always has.
+  @State private var measuredMetadataHeight: CGFloat?
+  @State private var measuredStatusHeight: CGFloat?
 
   /// The cover's flight into the header and back. Reduce Motion swaps the modes without travel.
   private var queueModeAnimation: Animation? {
@@ -316,18 +325,42 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
         onAddBookmark: onAddBookmark,
         onShowTranscript: onShowTranscript,
         onShowLookBack: onShowLookBack,
+        onReadFromHere: onReadFromHere,
+        onReadAlong: onReadAlong,
         isShowingChapters: $isShowingChapters
       )
       .playerLayoutProbed(.metadata)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.height
+      } action: {
+        measuredMetadataHeight = $0
+        publishUpperContentHeight(animated: false)
+      }
 
       // In the layout flow, not floating: the banner's own conditional padding is included only
       // when it draws, so idle players are not charged for a banner they do not show.
       StatusBannerSection(playback: playback, connectivityModel: connectivityModel)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: { newHeight in
+          let animates = PlayerMotion.animatesStatusBannerResize(
+            oldHeight: measuredStatusHeight, newHeight: newHeight)
+          measuredStatusHeight = newHeight
+          publishUpperContentHeight(animated: animates)
+        }
     }
-    .onGeometryChange(for: CGFloat.self) {
-      $0.size.height
-    } action: {
-      upperContentHeight = $0
+  }
+
+  /// The band the cover is sized from: metadata plus status, as one stack with no spacing.
+  /// Only a banner arriving or leaving animates; the chrome is a sibling of this band, so the
+  /// transaction moves the cover and upper content but never the scrubber or transport.
+  private func publishUpperContentHeight(animated: Bool) {
+    let height = (measuredMetadataHeight ?? 0) + (measuredStatusHeight ?? 0)
+    guard height != upperContentHeight else { return }
+    if animated, let animation = PlayerMotion.coverResizeAnimation(reduceMotion: reduceMotion) {
+      withAnimation(animation) { upperContentHeight = height }
+    } else {
+      upperContentHeight = height
     }
   }
 

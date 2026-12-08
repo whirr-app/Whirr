@@ -16,6 +16,10 @@ final class EnginePositionObserver {
     /// The generation whose load-time positioning seek has not yet been confirmed.
     let pendingPositioningGeneration: () -> Int?
     let currentGeneration: () -> Int
+    /// The item-clock time that wait's seek is heading for.
+    let pendingPositioningTarget: () -> Double?
+    /// Ends the wait for `generation` because a tick has read at its target.
+    let positioningLanded: (Int) -> Void
     /// The map the current item's composition was cut by. Item clocks run in played time, and
     /// everything the observer reports or arms is source time.
     let trim: () -> PlayerTrimMap?
@@ -104,17 +108,71 @@ final class EnginePositionObserver {
     boundaryObserverToken = nil
   }
 
+  /// How far a tick may read from a positioning target and still count as its landing: a little
+  /// before (the seek's own rounding), and up to a slow foreground or background cadence after.
+  static let positioningLandingWindow: ClosedRange<Double> = -0.5...15
+
   private func handlePeriodicTime(_ time: CMTime) {
-    guard context.isPlaybackRequested(), context.hasCurrentItem(), time.isValid,
-      !time.isIndefinite
-    else { return }
+    guard time.isValid, !time.isIndefinite else { return }
+    if let reason = withheldReason(at: time) {
+      noteWithheld(reason, at: time)
+      return
+    }
+    noteReported()
+    let sourceOffset = context.trim()?.sourceTime(forPlayed: time.seconds) ?? time.seconds
+    context.emit(
+      .positionUpdated(generation: context.currentGeneration(), localOffset: sourceOffset))
+  }
+
+  /// The gate a tick fails, if any. A tick that ends a positioning wait (see
+  /// `positioningLandingWindow`) passes.
+  private func withheldReason(at time: CMTime) -> PlaybackEngineLog.WithheldReason? {
+    guard context.isPlaybackRequested() else { return .notRequested }
+    guard context.hasCurrentItem() else { return .noItem }
     // Until this load's own seek lands, every tick carries the fresh item's clock rather than the
     // position the listener is resuming from. Reporting it would move the playhead to the start of
     // the book for as long as the seek takes (on a cold Resume the progress bar would withdraw,
     // the play capsule would jump, and a position of zero would go to sync as progress).
-    guard context.pendingPositioningGeneration() != context.currentGeneration() else { return }
-    let sourceOffset = context.trim()?.sourceTime(forPlayed: time.seconds) ?? time.seconds
-    context.emit(
-      .positionUpdated(generation: context.currentGeneration(), localOffset: sourceOffset))
+    guard context.pendingPositioningGeneration() == context.currentGeneration() else { return nil }
+    // A tick at the target is the landing, whether or not the seek's completion ever arrives.
+    guard let target = context.pendingPositioningTarget(),
+      Self.positioningLandingWindow.contains(time.seconds - target)
+    else { return .positioning }
+    PlaybackEngineLog.positioningLanded(generation: context.currentGeneration(), playerTime: time.seconds)
+    context.positioningLanded(context.currentGeneration())
+    return nil
+  }
+
+  // MARK: - Withheld-tick logging
+
+  /// How long ticks may be withheld while the player is audibly running before it is logged.
+  static let withheldLogThreshold: Double = 10
+
+  /// The current run of withheld ticks while the player's rate is non-zero: a playhead that is not
+  /// moving while audio plays. Paused ticks are expected and not counted.
+  private var withheldRun: (since: Double, logged: Bool)?
+
+  private func noteWithheld(_ reason: PlaybackEngineLog.WithheldReason, at time: CMTime) {
+    guard queuePlayer.rate != 0 else {
+      withheldRun = nil
+      return
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard let run = withheldRun else {
+      withheldRun = (now, false)
+      return
+    }
+    guard run.logged == false, now - run.since >= Self.withheldLogThreshold else { return }
+    withheldRun = (run.since, true)
+    PlaybackEngineLog.ticksWithheld(
+      reason, generation: context.currentGeneration(), seconds: now - run.since, playerTime: time.seconds)
+  }
+
+  private func noteReported() {
+    if let run = withheldRun, run.logged {
+      PlaybackEngineLog.ticksResumed(
+        generation: context.currentGeneration(), afterSeconds: ProcessInfo.processInfo.systemUptime - run.since)
+    }
+    withheldRun = nil
   }
 }

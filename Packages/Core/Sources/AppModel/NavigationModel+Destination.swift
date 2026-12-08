@@ -117,6 +117,9 @@ extension NavigationModel {
         case Route.podcastSettingsToken:
           path.append(.podcastSettings)
           components.removeFirst(1)
+        case Route.playbackSettingsToken:
+          path.append(.playbackSettings)
+          components.removeFirst(1)
         case Route.podcastShowSettingsPrefix:
           guard components.count >= 2 else { return nil }
           let escaped = components[1]

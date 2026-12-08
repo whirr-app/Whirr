@@ -61,7 +61,7 @@ import Testing
         [.saveForLater],
         [.moreFrom],
         [.download],
-        [.markAsFinished, .resetProgress, .removeFromContinueListening],
+        [.markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening],
         [.sendToEreader],
       ])
   }
@@ -135,9 +135,48 @@ import Testing
       playbackStatus: .inProgress, canSendToEreader: true)
     #expect(
       Self.actions(state, on: .itemDetail) == [
-        .playNext, .addToUpNext, .markAsFinished, .resetProgress, .removeFromContinueListening,
-        .sendToEreader,
+        .playNext, .addToUpNext, .markAsFinished, .resetProgress, .resetReadingProgress,
+        .removeFromContinueListening, .sendToEreader,
       ])
+  }
+
+  /// A title with audio and an ebook keeps one position per medium, and the server resets each
+  /// on its own, so the menu offers each reset where that medium has moved. A surface that cannot
+  /// tell (`nil`) offers both.
+  @Test func mixedFormatResetsEachMediumSeparately() {
+    func progress(_ state: State) -> [MediaItemAction] {
+      BookMenuPresentation.actionSections(state, surface: .browse)
+        .first { $0.kind == .progress }?.actions ?? []
+    }
+    #expect(
+      progress(State(capability: .audioAndEbook, playbackStatus: .inProgress)) == [
+        .markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening,
+      ])
+    #expect(
+      progress(
+        State(
+          capability: .audioAndEbook, playbackStatus: .inProgress, hasListeningProgress: true,
+          hasReadingProgress: false))
+        == [.markAsFinished, .resetProgress, .removeFromContinueListening])
+    #expect(
+      progress(
+        State(
+          capability: .audioAndEbook, playbackStatus: .inProgress, hasListeningProgress: false,
+          hasReadingProgress: true))
+        == [.markAsFinished, .resetReadingProgress, .removeFromContinueListening])
+    // Finished is shared by both media, and either reset clears it.
+    #expect(
+      progress(
+        State(
+          capability: .audioAndEbook, playbackStatus: .finished, hasListeningProgress: false,
+          hasReadingProgress: false))
+        == [.resetProgress, .resetReadingProgress])
+    // A single-format title has one position and keeps its one reset.
+    for capability in [ItemMediaCapability.audio, .ebook] {
+      #expect(
+        progress(State(capability: capability, playbackStatus: .inProgress)).contains(
+          .resetReadingProgress) == false)
+    }
   }
 
   /// The Watch pair follows the device download, as an episode's does, and only a book

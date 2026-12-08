@@ -14,6 +14,25 @@ nonisolated enum ListeningStatsChartsPresentation {
     case other
   }
 
+  /// Native listening is always a podcast followed in Whirr, whether or not it is still followed.
+  static func kind(of title: ListeningStatsSnapshot.Title, item: ItemSummary?) -> MediaKind {
+    if case .native = title.source { return .podcasts }
+    return kind(of: item)
+  }
+
+  /// The row a title resolves to: a server title through the catalogue, a native one through the
+  /// shows still followed. Neither lookup ever sees the other's identifier.
+  static func item(
+    for title: ListeningStatsSnapshot.Title,
+    catalogued: (String) -> ItemSummary?,
+    followedShow: (String) -> ItemSummary?
+  ) -> ItemSummary? {
+    switch title.source {
+    case .server(let itemId): catalogued(itemId)
+    case .native(let feedFingerprint): followedShow(feedFingerprint)
+    }
+  }
+
   static func kind(of item: ItemSummary?) -> MediaKind {
     guard let item else { return .other }
     switch item.category {
@@ -40,7 +59,9 @@ nonisolated enum ListeningStatsChartsPresentation {
   ) -> [MediaShare] {
     var secondsByKind: [MediaKind: Double] = [:]
     for title in titles {
-      secondsByKind[kind(of: catalogued(title.serverItemId)), default: 0] += title.seconds
+      let item: ItemSummary? =
+        if case .server(let itemId) = title.source { catalogued(itemId) } else { nil }
+      secondsByKind[kind(of: title, item: item), default: 0] += title.seconds
     }
     let total = secondsByKind.values.reduce(0, +)
     guard total > 0, total.isFinite else { return [] }

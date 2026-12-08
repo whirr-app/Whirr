@@ -6,23 +6,39 @@ struct TranscriptTimestampButton: View {
   let start: Double
   /// Look Back's playhead: the time is then drawn counting back from it, as "−12:30".
   var countingBackFrom: Double? = nil
+  /// The clock time the paragraph played at, as "11:38 pm"; drawn in place of either form above.
+  var clockTime: Date? = nil
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
-      Text(
-        countingBackFrom.map { TranscriptTimestamp.text(before: $0, start: start) } ?? TranscriptTimestamp.text(start)
-      )
-      .font(.caption.monospacedDigit().weight(.medium))
-      // Concrete, not `.secondary`: over the half detent's glass a hierarchical style is drawn
-      // vibrant, so the timestamps changed weight as the sheet grew opaque.
-      .foregroundStyle(Color(uiColor: .secondaryLabel))
+      Text(Self.text(start: start, countingBackFrom: countingBackFrom, clockTime: clockTime))
+        .font(.caption.monospacedDigit().weight(.medium))
+        // Concrete, not `.secondary`: over the half detent's glass a hierarchical style is drawn
+        // vibrant, so the timestamps changed weight as the sheet grew opaque.
+        .foregroundStyle(Color(uiColor: .secondaryLabel))
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(accessibilityLabel)
+    .accessibilityLabel(
+      Self.accessibilityLabel(start: start, countingBackFrom: countingBackFrom, clockTime: clockTime))
   }
 
-  private var accessibilityLabel: String {
+  static func text(
+    start: Double, countingBackFrom: Double?, clockTime: Date?, timeZone: TimeZone = .current,
+    locale: Locale = .current
+  ) -> String {
+    if let clockTime { return TranscriptTimestamp.clockText(clockTime, timeZone: timeZone, locale: locale) }
+    return countingBackFrom.map { TranscriptTimestamp.text(before: $0, start: start) }
+      ?? TranscriptTimestamp.text(start)
+  }
+
+  static func accessibilityLabel(
+    start: Double, countingBackFrom: Double?, clockTime: Date?, timeZone: TimeZone = .current,
+    locale: Locale = .current
+  ) -> String {
+    if let clockTime {
+      return "Play from \(TranscriptTimestamp.clockText(clockTime, timeZone: timeZone, locale: locale))"
+    }
     guard let playhead = countingBackFrom else {
       return "Play from \(Duration.seconds(max(0, start.rounded(.down))).formatted(.units(width: .wide)))"
     }
@@ -32,7 +48,7 @@ struct TranscriptTimestampButton: View {
 }
 
 /// Clock text for a transcript position: minutes and seconds, with hours once there are any.
-enum TranscriptTimestamp {
+nonisolated enum TranscriptTimestamp {
   static func text(_ seconds: Double) -> String {
     let total = Int(max(0, seconds.rounded(.down)))
     let (hours, minutes, secs) = (total / 3600, total / 60 % 60, total % 60)
@@ -45,6 +61,16 @@ enum TranscriptTimestamp {
   /// as nearer than it is.
   static func secondsBefore(_ playhead: Double, start: Double) -> Int {
     Int(max(0, playhead - start).rounded(.up))
+  }
+
+  /// A time of day, "11:38 pm", in the locale's short time style.
+  static func clockText(_ date: Date, timeZone: TimeZone = .current, locale: Locale = .current)
+    -> String
+  {
+    var style = Date.FormatStyle(date: .omitted, time: .shortened)
+    style.timeZone = timeZone
+    style.locale = locale
+    return date.formatted(style)
   }
 
   /// `start` counted back from `playhead`, with a true minus sign: "−12:30".

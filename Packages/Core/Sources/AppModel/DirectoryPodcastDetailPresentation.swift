@@ -20,7 +20,8 @@ public struct DirectoryPodcastDetailDisplay: Sendable, Equatable {
   public let largeArtworkURL: URL?
   /// The same image at full-bleed size; the hero falls back to `largeArtworkURL` without it.
   public let heroArtworkURL: URL?
-  public let episodeCountText: String?
+  /// Genre and episode count; the count is the feed's once it has loaded.
+  public let metadataText: String?
   public let content: Content
 
   init(result: PodcastDirectoryResult, phase: AddFeedModel.DirectoryDetailPhase) {
@@ -46,7 +47,8 @@ public struct DirectoryPodcastDetailDisplay: Sendable, Equatable {
     default:
       content = .loading
     }
-    episodeCountText = episodeCount.map(AddFeedSheetPresentation.episodeCountText)
+    metadataText = AddFeedSheetPresentation.directoryMetadataText(
+      genre: result.genre, episodeCount: episodeCount)
   }
 }
 

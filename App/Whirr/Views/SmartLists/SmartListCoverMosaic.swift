@@ -7,7 +7,7 @@ import SwiftUI
 /// The picture that stands for a list: the covers of its leading shows in a two-by-two grid, one
 /// cover when fewer than four shows are in it, and a plain tile while it matches nothing.
 struct SmartListCoverMosaic: View {
-  static let rowSize: CGFloat = 56
+  static let rowSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   let episodes: [SmartListEpisode]
   let client: any ArtworkServing

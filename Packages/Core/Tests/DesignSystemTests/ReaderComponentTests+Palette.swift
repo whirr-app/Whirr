@@ -18,6 +18,18 @@ extension ReaderComponentTests {
         == .smooth(duration: ReaderChromeMotion.duration))
   }
 
+  @Test("reader readouts roll their digits briefly, and stay still under Reduce Motion")
+  func readerReadoutMotionFollowsReduceMotion() {
+    #expect(ReaderChromeMotion.readoutAnimation(reduceMotion: true) == nil)
+    #expect(
+      ReaderChromeMotion.readoutAnimation(reduceMotion: false)
+        == .easeOut(duration: ReaderChromeMotion.readoutDuration))
+    // Shorter than the chrome, so a scrub's readout keeps up with the thumb.
+    #expect(ReaderChromeMotion.readoutDuration < ReaderChromeMotion.duration)
+    #expect(ReaderChromeMotion.readoutTransition(reduceMotion: true) == .identity)
+    #expect(ReaderChromeMotion.readoutTransition(reduceMotion: false) == .numericText())
+  }
+
   @Test("reader chrome glass follows Reduce Transparency and Reduce Motion")
   func readerChromeGlassFollowsAccessibilityPreferences() {
     #expect(

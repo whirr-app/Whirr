@@ -38,6 +38,9 @@ public struct RSSDownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
   /// `DownloadRecord.autoRetryCount` and `autoRetryNotBefore`.
   public var autoRetryCount: Int
   public var autoRetryNotBefore: Date?
+  /// Which automatic requester created this row, under the rules of
+  /// `DownloadRecord.requestSource`.
+  public var requestSource: DownloadRequestSource?
 
   public init(
     id: Int64? = nil, episodeId: Int64, state: DownloadState = .pending,
@@ -45,7 +48,7 @@ public struct RSSDownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
     origin: DownloadOrigin = .manual, decidedStamp: Date, holdReason: RSSDownloadHoldReason? = nil,
     errorCode: DownloadErrorCategory? = nil, chaptersExtractedAt: Date? = nil,
     createdAt: Date, updatedAt: Date, autoRetryCount: Int = 0, autoRetryNotBefore: Date? = nil,
-    measuredDurationSeconds: Double? = nil
+    measuredDurationSeconds: Double? = nil, requestSource: DownloadRequestSource? = nil
   ) {
     self.id = id
     self.episodeId = episodeId
@@ -63,6 +66,7 @@ public struct RSSDownloadRecord: Codable, Equatable, Sendable, FetchableRecord,
     self.updatedAt = updatedAt
     self.autoRetryCount = autoRetryCount
     self.autoRetryNotBefore = autoRetryNotBefore
+    self.requestSource = requestSource
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

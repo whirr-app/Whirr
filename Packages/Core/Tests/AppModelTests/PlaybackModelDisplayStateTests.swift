@@ -26,8 +26,31 @@ extension PlaybackModelTests {
     PhaseFixture(
       playerPhase: .failed(AudioEngineFailure(isRecoverable: true, message: "transient")),
       displayPhase: .recoverableError, copy: "Playback hit a snag. Tap to retry."),
+    PhaseFixture(
+      playerPhase: .failed(AudioEngineFailure(isRecoverable: false, message: "fatal")),
+      displayPhase: .unrecoverableError, copy: "This title can't be played right now."),
     PhaseFixture(playerPhase: .ended, displayPhase: .ended, copy: "Finished"),
   ]
+
+  /// The ways an active streaming session is torn down.
+  enum StreamingTeardown: Sendable, CaseIterable {
+    case stop, prepareForLogout, complete
+
+    @MainActor
+    func run(model: PlaybackModel, player: FakePlaybackControlling, sync: FakePlaybackSyncing) async {
+      switch self {
+      case .stop:
+        await model.stop()
+      case .prepareForLogout:
+        await model.prepareForLogout()
+      case .complete:
+        player.pushProgress(
+          PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .ended, currentTime: 100, listenedDelta: 0))
+        await sync.waitForCalls { $0.contains(.stopSession) }
+        await PlaybackModelTests.waitForDisplayState(model) { $0.phase == .idle }
+      }
+    }
+  }
 
   @Test(arguments: PlaybackModelTests.requiredPhaseFixtures)
   func everyRequiredPhaseMapsToItsExactDisplayPhaseAndCopy(fixture: PhaseFixture) async {
@@ -44,19 +67,10 @@ extension PlaybackModelTests {
     #expect(model.phase.copyText == fixture.copy)
   }
 
-  @Test func anUnrecoverableFailureMapsToItsOwnDistinctPhase() async {
+  /// The `.stalled` phase and copy are pinned by the table above; this pins its cadence mapping.
+  @Test func aStalledPhaseReportsBufferingCadence() async {
     let (model, player, sync, _, _) = await Self.makeStartedModel()
-    player.pushProgress(
-      PlaybackProgressEvent(
-        sequence: 1, itemId: "item-1", phase: .failed(AudioEngineFailure(isRecoverable: false, message: "fatal")),
-        currentTime: 1, listenedDelta: 0))
-
-    await sync.waitForCalls { Self.tickCalls($0).isEmpty == false }
-    #expect(model.phase == .unrecoverableError)
-  }
-
-  @Test func aStalledPhaseUsesBufferingCadenceWithoutBufferingCopy() async {
-    let (model, player, sync, _, _) = await Self.makeStartedModel()
+    _ = model
     let phaseCallsBefore = sync.notifyPlaybackPhaseCalls
     player.pushProgress(
       PlaybackProgressEvent(
@@ -66,8 +80,6 @@ extension PlaybackModelTests {
       Self.cadencePhaseCalls($0).count > phaseCallsBefore.count
     }
 
-    #expect(model.phase == .stalled)
-    #expect(model.phase.copyText == "Playback stopped")
     #expect(Array(sync.notifyPlaybackPhaseCalls.dropFirst(phaseCallsBefore.count)) == [.buffering])
   }
 
@@ -154,10 +166,7 @@ extension PlaybackModelTests {
         sequence: 1, itemId: "item-1", phase: .stalled, currentTime: 12, listenedDelta: 0))
     await sync.waitForCalls { Self.tickCalls($0).contains { $0.currentTime == 12 } }
 
-    let startsBefore = sync.calls.filter {
-      if case .startSession = $0 { return true }
-      return false
-    }.count
+    let startsBefore = Self.startSessionCount(sync.calls)
     let intentsBefore = player.intents
     let monitor = Self.makeReachabilityMonitor()
     let connectivity = ConnectivityModel(monitor: monitor)
@@ -173,12 +182,11 @@ extension PlaybackModelTests {
 
     #expect(model.phase == .stalled)
     #expect(
-      sync.calls.filter {
-        if case .startSession = $0 { return true }
-        return false
-      }.count == startsBefore)
+      Self.startSessionCount(sync.calls) == startsBefore)
     #expect(player.intents == intentsBefore)
   }
+
+  // MARK: - Source projection and makePlayerItem
 
   @Test func makePlayerItemMapsStreamingAndLocalPreparedSources() async throws {
     let (streamingModel, streamingPlayer, streamingSync, _, _) = Self.makeModel()
@@ -243,37 +251,13 @@ extension PlaybackModelTests {
     #expect(model.isStreamingSource == false)
   }
 
-  @Test func stoppingPlaybackClearsTheStreamingSourceProjection() async {
-    let (model, _, sync, _, _) = Self.makeModel()
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0, source: .streaming)))
-    await model.start(itemID: "item-1")
-
-    await model.stop()
-
-    #expect(model.loadedItemID == nil)
-    #expect(model.isStreamingSource == false)
-  }
-
-  @Test func preparingForLogoutClearsTheStreamingSourceProjection() async {
-    let (model, _, sync, _, _) = Self.makeModel()
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0, source: .streaming)))
-    await model.start(itemID: "item-1")
-
-    await model.prepareForLogout()
-
-    #expect(model.loadedItemID == nil)
-    #expect(model.isStreamingSource == false)
-  }
-
-  @Test func completingPlaybackClearsTheStreamingSourceProjection() async {
+  @Test(arguments: StreamingTeardown.allCases)
+  func tearingDownPlaybackClearsTheStreamingSourceProjection(teardown: StreamingTeardown) async {
     let (model, player, sync, _, _) = Self.makeModel()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0, source: .streaming)))
     await model.start(itemID: "item-1")
 
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .ended, currentTime: 100, listenedDelta: 0))
-    await sync.waitForCalls { $0.contains(.stopSession) }
-    await Self.waitForDisplayState(model) { $0.phase == .idle }
+    await teardown.run(model: model, player: player, sync: sync)
 
     #expect(model.loadedItemID == nil)
     #expect(model.isStreamingSource == false)
@@ -322,7 +306,8 @@ extension PlaybackModelTests {
     #expect(probe.count == 0)
   }
 
-  @Test func bufferingProbeIsCancelledWhenBufferingResolves() async {
+  @Test(arguments: [PlayerPhase.playing, .paused])
+  func bufferingProbeIsCancelledWhenBufferingResolves(resolvedPhase: PlayerPhase) async {
     let clock = FakePlaybackBufferingClock()
     let probe = ReachabilityProbeCounter()
     let (model, player, sync, _, _) = Self.makeModel(
@@ -334,40 +319,17 @@ extension PlaybackModelTests {
       PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .buffering, currentTime: 10, listenedDelta: 0))
     await waitUntil { model.phase == .buffering && clock.pendingSleepCount == 1 }
     player.pushProgress(
-      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .playing, currentTime: 10, listenedDelta: 0))
+      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: resolvedPhase, currentTime: 10, listenedDelta: 0))
     await sync.waitForCalls { Self.tickCalls($0).count >= 2 }
-    await waitUntil { model.phase == .playing && clock.pendingSleepCount == 0 }
+    let resolvedDisplayPhase: PlaybackModel.Phase = resolvedPhase == .playing ? .playing : .paused
+    await waitUntil { model.phase == resolvedDisplayPhase && clock.pendingSleepCount == 0 }
 
     player.pushProgress(
       PlaybackProgressEvent(sequence: 3, itemId: "item-1", phase: .buffering, currentTime: 10, listenedDelta: 0))
     await waitUntil { model.phase == .buffering && clock.pendingSleepCount == 1 }
     await clock.advance()
     await waitUntil { probe.count == 1 }
-    #expect(probe.count == 1, "the resolved episode's canceled task must not also probe")
-  }
-
-  @Test func bufferingProbeIsCancelledWhenPlaybackIsPaused() async {
-    let clock = FakePlaybackBufferingClock()
-    let probe = ReachabilityProbeCounter()
-    let (model, player, sync, _, _) = Self.makeModel(
-      { probe.fire() }, bufferingClock: clock)
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0, source: .streaming)))
-    await model.start(itemID: "item-1")
-
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 1, itemId: "item-1", phase: .buffering, currentTime: 10, listenedDelta: 0))
-    await waitUntil { model.phase == .buffering && clock.pendingSleepCount == 1 }
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .paused, currentTime: 10, listenedDelta: 0))
-    await sync.waitForCalls { Self.tickCalls($0).count >= 2 }
-    await waitUntil { model.phase == .paused && clock.pendingSleepCount == 0 }
-
-    player.pushProgress(
-      PlaybackProgressEvent(sequence: 3, itemId: "item-1", phase: .buffering, currentTime: 10, listenedDelta: 0))
-    await waitUntil { model.phase == .buffering && clock.pendingSleepCount == 1 }
-    await clock.advance()
-    await waitUntil { probe.count == 1 }
-    #expect(probe.count == 1, "the paused episode's canceled task must not also probe")
+    #expect(probe.count == 1, "a buffering episode ended by \(resolvedPhase) must not also probe")
   }
 
   @Test func bufferingProbeIsCancelledWhenTheLoadedItemChanges() async {
@@ -409,6 +371,8 @@ extension PlaybackModelTests {
     #expect(model.isQuiescedForLogout)
     #expect(clock.pendingSleepCount == 0)
 
+    clock.resumePending()
+    await awaitQuiescence("the cancelled buffering probe to settle", of: { "\(probe.count)" })
     #expect(probe.count == 0, "a pre-logout buffering token must never request a probe")
   }
 }

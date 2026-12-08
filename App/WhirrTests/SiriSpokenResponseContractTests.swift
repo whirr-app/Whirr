@@ -18,22 +18,28 @@ struct SiriSpokenResponseContractTests {
   /// spoken string through the audit.
   private func exhaustivenessGuard(_ response: SiriPlaybackIntentResponse) -> Bool {
     switch response {
-    case .resuming, .paused, .skippedForward, .skippedBack, .sleepTimerSet, .sleepTimerCancelled,
+    case .resuming, .paused, .skippedForward, .skippedBack, .sleepTimerSet, .sleepTimerSetMinutes,
+      .sleepTimerCancelled,
       .sleepTimerExtended, .accountUnavailable, .noBookmark, .noActivePlayback, .noChapters,
-      .startFailed, .itemUnavailable, .noSleepTimer:
+      .startFailed, .itemUnavailable, .noSleepTimer, .movedToNextChapter, .movedToPreviousChapter,
+      .bookmarkAdded, .noNextChapter, .notBookmarkable, .alreadyBookmarked, .bookmarkFailed:
       true
     }
   }
 
-  /// Every response Siri can produce, including one per sleep-timer duration. `sleepTimerSet` is
-  /// the only case carrying a value, and it is a finite `AppEnum`, so the vocabulary stays closed.
+  /// Every response Siri can produce, including one per sleep-timer duration. `sleepTimerSet`
+  /// carries a finite `AppEnum`; `sleepTimerSetMinutes` carries only a number of minutes, so its
+  /// one format string is the reviewed phrase and the vocabulary stays closed.
   private var everySpokenResponse: [SiriPlaybackIntentResponse] {
     let fixed: [SiriPlaybackIntentResponse] = [
       .resuming, .paused, .skippedForward, .skippedBack, .sleepTimerCancelled, .sleepTimerExtended,
       .accountUnavailable, .noBookmark, .noActivePlayback, .noChapters, .startFailed,
-      .itemUnavailable, .noSleepTimer,
+      .itemUnavailable, .noSleepTimer, .movedToNextChapter, .movedToPreviousChapter, .bookmarkAdded,
+      .noNextChapter, .notBookmarkable, .alreadyBookmarked, .bookmarkFailed,
     ]
-    return fixed + SiriSleepTimerDuration.allCases.map { .sleepTimerSet($0) }
+    return fixed + SiriSleepTimerDuration.allCases.map { .sleepTimerSet($0) } + [
+      .sleepTimerSetMinutes(20)
+    ]
   }
 
   @Test("the spoken vocabulary is closed, and every phrase in it is payload-free")
@@ -58,6 +64,10 @@ struct SiriSpokenResponseContractTests {
       "Sleep timer set for 45 minutes.",
       "Sleep timer set for 60 minutes.",
       "Playback will stop at the end of the chapter.",
+      "Playback will stop at the end of the episode or book.",
+      "Playback will stop after 2 chapters.",
+      "Playback will stop after 3 chapters.",
+      "Sleep timer set for %lld minutes.",
       "Sleep timer extended by 15 minutes.",
       "Sign in to Whirr, then try again.",
       "There’s no recent playback yet.",
@@ -66,6 +76,13 @@ struct SiriSpokenResponseContractTests {
       "Playback couldn’t start. Check your connection and try again.",
       "That title isn’t available.",
       "No sleep timer is running.",
+      "Moved to the next chapter.",
+      "Moved to the previous chapter.",
+      "Bookmark added.",
+      "This is the last chapter.",
+      "Only audiobooks can be bookmarked.",
+      "There’s already a bookmark here.",
+      "Couldn’t save the bookmark.",
     ]
 
     #expect(
@@ -86,6 +103,12 @@ struct SiriSpokenResponseContractTests {
     // `sleepTimerSet` varies by case, not by interpolation, so it stays finite.
     for response in everySpokenResponse {
       let key = String(describing: response.localizedStringResource.key)
+      if case .sleepTimerSetMinutes = response {
+        // The one reviewed format: the whole minutes the listener typed into Shortcuts, which
+        // names nothing about what is playing.
+        #expect(key == "Sleep timer set for %lld minutes.")
+        continue
+      }
       #expect(key.contains("%") == false, "\(key) interpolates a runtime value")
       #expect(key.contains("://") == false, "\(key) contains a URL")
       #expect(key.contains("@") == false, "\(key) contains an address or format specifier")
@@ -114,7 +137,8 @@ struct SiriIntentOutcomeContractTests {
 
   private static let everyReason: [VoicePlaybackActionUnavailabilityReason] = [
     .accountUnavailable, .noBookmark, .noActivePlayback, .noChapters, .startFailed,
-    .itemUnavailable, .noSleepTimer,
+    .itemUnavailable, .noSleepTimer, .noNextChapter, .notBookmarkable, .alreadyBookmarked,
+    .bookmarkFailed,
   ]
 
   /// The success response each intent asks `make(for:success:)` for, mirroring its `perform()`.
@@ -125,12 +149,16 @@ struct SiriIntentOutcomeContractTests {
     ("SkipBackIntent", .skippedBack),
     ("SetSleepTimerIntent(.off)", .sleepTimerCancelled),
     ("SetSleepTimerIntent(.thirtyMinutes)", .sleepTimerSet(.thirtyMinutes)),
+    ("SetSleepTimerIntent(minutes: 20)", .sleepTimerSetMinutes(20)),
     ("StartSleepTimerIntent(.fifteenMinutes)", .sleepTimerSet(.fifteenMinutes)),
     ("ExtendSleepTimerIntent", .sleepTimerExtended),
     ("CancelSleepTimerIntent", .sleepTimerCancelled),
     ("PlayWidgetItemIntent", .resuming),
     ("SetPlayingIntent(true)", .resuming),
     ("SetPlayingIntent(false)", .paused),
+    ("NextChapterIntent", .movedToNextChapter),
+    ("PreviousChapterIntent", .movedToPreviousChapter),
+    ("AddBookmarkIntent", .bookmarkAdded),
   ]
 
   @Test("a performed result returns each intent's own success response and never throws")

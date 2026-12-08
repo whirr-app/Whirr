@@ -21,6 +21,49 @@ enum SetupFlowMotion {
   nonisolated static func focusScrollAnimation(reduceMotion: Bool) -> Animation? {
     reduceMotion ? nil : .smooth(duration: 0.3)
   }
+
+  /// The fade between setup steps. A fade carries no movement, so Reduce Motion keeps a short one
+  /// rather than a cut.
+  nonisolated static func stepAnimation(reduceMotion: Bool) -> Animation {
+    reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)
+  }
+
+  nonisolated static func bouncesSuccessSymbol(reduceMotion: Bool) -> Bool {
+    reduceMotion == false
+  }
+
+  /// How long "You're all set" stays before the shell replaces it: long enough to read and for
+  /// the checkmark's bounce to finish.
+  nonisolated static let successHold: Duration = .milliseconds(700)
+}
+
+/// What the form's step section shows, coarser than `SetupFlowModel.State`. A failed check stays
+/// on the step that failed, so its fields keep their identity, focus and typed text instead of
+/// being faded out and rebuilt; only a real change of step transitions.
+nonisolated enum SetupFlowStep: Hashable {
+  case serverEntry
+  case checkingServer
+  case credentials
+  case signingIn
+  case findingLibraries
+  case choosingLibraries
+  case savingLibraries
+  case discoveryFailed
+  case success
+
+  init(_ state: SetupFlowModel.State) {
+    switch state {
+    case .idle, .serverValidationFailed: self = .serverEntry
+    case .validatingServer: self = .checkingServer
+    case .needsCredentials, .loginFailed: self = .credentials
+    case .loggingIn: self = .signingIn
+    case .loadingLibraries: self = .findingLibraries
+    case .choosingLibraries: self = .choosingLibraries
+    case .savingLibrarySelection: self = .savingLibraries
+    case .libraryDiscoveryFailed: self = .discoveryFailed
+    case .authenticated: self = .success
+    }
+  }
 }
 
 enum SetupFlowLayout {

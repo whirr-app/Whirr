@@ -7,18 +7,29 @@ import WidgetProtocol
 // defined per target: the app's runs the account router; the extension's refuses, as the system
 // performs these intents in the app process. Unlike a launch-time hook, it cannot be missing.
 
-/// What an intent asks the app to do. Payload-free apart from the finite sleep-timer choice.
+/// What an intent asks the app to do. Payload-free apart from the finite sleep-timer choice, the
+/// widget tokens, and a bookmark title the listener supplied.
 nonisolated enum SiriPlaybackIntentAction: Sendable, Equatable {
   case resume
   case pause
   case skipForward
   case skipBack
   case setSleepTimer(SiriSleepTimerDuration)
+  /// A length of the listener's own from Shortcuts, in whole minutes; always positive.
+  case setSleepTimerMinutes(Int)
   case extendSleepTimer
+  /// The ended sleep-timer activity's Resume: the timer that stopped playback, then play.
+  case resumeEndedSleepTimer
+  /// The ended sleep-timer activity's Dismiss.
+  case dismissEndedSleepTimer
   /// A widget row's opaque token, resolved by the app's own token map, never a server ID.
   case playWidgetItem(token: String)
   /// A smart list widget row's token: starts that list's run from the row's episode.
   case playSmartListItem(token: String)
+  case nextChapter
+  case previousChapter
+  /// A nil title takes the player's default, the current chapter's name.
+  case addBookmark(title: String?)
 }
 
 /// Payload-free App Intents copy. Core returns only these finite availability states, so no
@@ -29,6 +40,7 @@ nonisolated enum SiriPlaybackIntentResponse: Equatable {
   case skippedForward
   case skippedBack
   case sleepTimerSet(SiriSleepTimerDuration)
+  case sleepTimerSetMinutes(Int)
   case sleepTimerCancelled
   case sleepTimerExtended
   case accountUnavailable
@@ -38,6 +50,13 @@ nonisolated enum SiriPlaybackIntentResponse: Equatable {
   case startFailed
   case itemUnavailable
   case noSleepTimer
+  case movedToNextChapter
+  case movedToPreviousChapter
+  case bookmarkAdded
+  case noNextChapter
+  case notBookmarkable
+  case alreadyBookmarked
+  case bookmarkFailed
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
@@ -53,7 +72,11 @@ nonisolated enum SiriPlaybackIntentResponse: Equatable {
       case .fortyFiveMinutes: "Sleep timer set for 45 minutes."
       case .sixtyMinutes: "Sleep timer set for 60 minutes."
       case .endOfChapter: "Playback will stop at the end of the chapter."
+      case .endOfEpisode: "Playback will stop at the end of the episode or book."
+      case .afterTwoChapters: "Playback will stop after 2 chapters."
+      case .afterThreeChapters: "Playback will stop after 3 chapters."
       }
+    case .sleepTimerSetMinutes(let minutes): "Sleep timer set for \(minutes) minutes."
     case .sleepTimerCancelled: "Sleep timer cancelled."
     case .sleepTimerExtended: "Sleep timer extended by 15 minutes."
     case .accountUnavailable: "Sign in to Whirr, then try again."
@@ -63,16 +86,26 @@ nonisolated enum SiriPlaybackIntentResponse: Equatable {
     case .startFailed: "Playback couldn’t start. Check your connection and try again."
     case .itemUnavailable: "That title isn’t available."
     case .noSleepTimer: "No sleep timer is running."
+    case .movedToNextChapter: "Moved to the next chapter."
+    case .movedToPreviousChapter: "Moved to the previous chapter."
+    // No position or title: the confirmation may be spoken aloud on a locked device.
+    case .bookmarkAdded: "Bookmark added."
+    case .noNextChapter: "This is the last chapter."
+    case .notBookmarkable: "Only audiobooks can be bookmarked."
+    case .alreadyBookmarked: "There’s already a bookmark here."
+    case .bookmarkFailed: "Couldn’t save the bookmark."
     }
   }
 
   func throwIfUnavailable() throws {
     switch self {
     case .resuming, .paused, .skippedForward, .skippedBack, .sleepTimerSet(_),
-      .sleepTimerCancelled, .sleepTimerExtended:
+      .sleepTimerSetMinutes(_), .sleepTimerCancelled, .sleepTimerExtended, .movedToNextChapter, .movedToPreviousChapter,
+      .bookmarkAdded:
       return
     case .accountUnavailable, .noBookmark, .noActivePlayback, .noChapters, .startFailed,
-      .itemUnavailable, .noSleepTimer:
+      .itemUnavailable, .noSleepTimer, .noNextChapter, .notBookmarkable, .alreadyBookmarked,
+      .bookmarkFailed:
       throw SiriPlaybackIntentError(response: self)
     }
   }
@@ -145,6 +178,67 @@ struct SkipBackIntent: AudioPlaybackIntent {
   }
 }
 
+struct NextChapterIntent: AudioPlaybackIntent {
+  static let persistentIdentifier = "next-chapter"
+  static let title: LocalizedStringResource = "Next Chapter"
+  static let description = IntentDescription("Skip to the start of the next chapter.")
+  nonisolated static var supportedModes: IntentModes { .background }
+  nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+
+  func perform() async throws -> some IntentResult {
+    try await SiriPlaybackIntentPerformer.perform(.nextChapter).throwIfUnavailable()
+    return .result()
+  }
+}
+
+/// Behaves as the player's button: more than a few seconds into a chapter, it restarts it.
+struct PreviousChapterIntent: AudioPlaybackIntent {
+  static let persistentIdentifier = "previous-chapter"
+  static let title: LocalizedStringResource = "Previous Chapter"
+  static let description = IntentDescription(
+    "Go back to the start of this chapter, or to the previous one if this one has just begun.")
+  nonisolated static var supportedModes: IntentModes { .background }
+  nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+
+  func perform() async throws -> some IntentResult {
+    try await SiriPlaybackIntentPerformer.perform(.previousChapter).throwIfUnavailable()
+    return .result()
+  }
+}
+
+/// Saves an Audiobookshelf bookmark at the playhead, as the player's Add Bookmark does. An
+/// `AudioPlaybackIntent` so asking mid-chapter never interrupts the audio it marks. The title is
+/// the listener's own; neither it nor the position is spoken back.
+struct AddBookmarkIntent: AudioPlaybackIntent {
+  static let persistentIdentifier = "add-bookmark"
+  static let title: LocalizedStringResource = "Add Bookmark"
+  static let description = IntentDescription(
+    "Bookmark the current position in the audiobook that’s playing in Whirr.")
+  nonisolated static var supportedModes: IntentModes { .background }
+  nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+
+  @Parameter(
+    title: "Title",
+    description: "The bookmark’s name. Leave empty to use the current chapter’s name.")
+  var title: String?
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Add a bookmark titled \(\.$title)")
+  }
+
+  init() {}
+
+  init(title: String?) {
+    self.title = title
+  }
+
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    let response = await SiriPlaybackIntentPerformer.perform(.addBookmark(title: title))
+    try response.throwIfUnavailable()
+    return .result(dialog: IntentDialog(response.localizedStringResource))
+  }
+}
+
 enum SiriSleepTimerDuration: String, AppEnum, CaseIterable {
   case off
   case fifteenMinutes = "15-minutes"
@@ -152,6 +246,10 @@ enum SiriSleepTimerDuration: String, AppEnum, CaseIterable {
   case fortyFiveMinutes = "45-minutes"
   case sixtyMinutes = "60-minutes"
   case endOfChapter = "end-of-chapter"
+  // Raw values are what saved shortcuts and controls store: never change one.
+  case endOfEpisode = "end-of-episode"
+  case afterTwoChapters = "after-2-chapters"
+  case afterThreeChapters = "after-3-chapters"
 
   static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Sleep Timer Duration")
   static let caseDisplayRepresentations: [SiriSleepTimerDuration: DisplayRepresentation] = [
@@ -167,6 +265,12 @@ enum SiriSleepTimerDuration: String, AppEnum, CaseIterable {
       title: "60 minutes", synonyms: ["Sixty minutes", "One hour"]),
     .endOfChapter: DisplayRepresentation(
       title: "End of Chapter", synonyms: ["The end of this chapter"]),
+    .endOfEpisode: DisplayRepresentation(
+      title: "End of Episode", synonyms: ["The end of this episode", "End of book"]),
+    .afterTwoChapters: DisplayRepresentation(
+      title: "After 2 Chapters", synonyms: ["Two chapters"]),
+    .afterThreeChapters: DisplayRepresentation(
+      title: "After 3 Chapters", synonyms: ["Three chapters"]),
   ]
 
   /// The response for a performed request: the duration actually set, or the cancellation.
@@ -190,12 +294,28 @@ struct SetSleepTimerIntent: AudioPlaybackIntent {
   )
   var duration: SiriSleepTimerDuration
 
+  /// A length of the listener's own, for Shortcuts; no spoken phrase asks for it.
+  @Parameter(
+    title: "Minutes",
+    description: "Stop after this many minutes of listening instead of the duration above."
+  )
+  var minutes: Int?
+
   static var parameterSummary: some ParameterSummary {
-    Summary("Set the sleep timer to \(\.$duration)")
+    Summary("Set the sleep timer to \(\.$duration)") {
+      \.$minutes
+    }
+  }
+
+  /// Minutes win when given: a shortcut that fills them in means them.
+  static func action(duration: SiriSleepTimerDuration, minutes: Int?) -> SiriPlaybackIntentAction {
+    guard let minutes, minutes > 0 else { return .setSleepTimer(duration) }
+    return .setSleepTimerMinutes(minutes)
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    let response = await SiriPlaybackIntentPerformer.perform(.setSleepTimer(duration))
+    let response = await SiriPlaybackIntentPerformer.perform(
+      Self.action(duration: duration, minutes: minutes))
     try response.throwIfUnavailable()
     return .result(dialog: IntentDialog(response.localizedStringResource))
   }
@@ -232,7 +352,8 @@ struct ExtendSleepTimerIntent: LiveActivityIntent {
   nonisolated static var supportedModes: IntentModes { .background }
   nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
 
-  /// Matches the "Sleep timer extended by 15 minutes." confirmation.
+  /// Matches the "Sleep timer extended by 15 minutes." confirmation. The one extension amount:
+  /// the player menu's Add 15 Minutes reads it too.
   static let extensionSeconds: Double = 15 * 60
 
   func perform() async throws -> some IntentResult {
@@ -241,15 +362,46 @@ struct ExtendSleepTimerIntent: LiveActivityIntent {
   }
 }
 
-/// The sleep-timer Live Activity's Cancel button.
+/// The sleep-timer Live Activity's Cancel button, and the Cancel Sleep Timer App Shortcut. A
+/// `LiveActivityIntent` so it can end the activity from the background; discoverable for Siri.
+/// It keeps the default, type-name persistent identifier that running activities already hold.
 struct CancelSleepTimerIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Cancel Sleep Timer"
+  static let description = IntentDescription("Turn off Whirr’s playback sleep timer.")
+  nonisolated static var supportedModes: IntentModes { .background }
+  nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    let response = await SiriPlaybackIntentPerformer.perform(.setSleepTimer(.off))
+    try response.throwIfUnavailable()
+    return .result(dialog: IntentDialog(response.localizedStringResource))
+  }
+}
+
+/// The ended sleep-timer Live Activity's Resume button: plays again with the timer that stopped
+/// playback. Also an `AudioPlaybackIntent`, so the system may start audio for it while the app is
+/// suspended, as it does for `SetPlayingIntent`.
+struct ResumeSleepTimerIntent: LiveActivityIntent, AudioPlaybackIntent {
+  static let title: LocalizedStringResource = "Resume with Sleep Timer"
   static let isDiscoverable = false
   nonisolated static var supportedModes: IntentModes { .background }
   nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
 
   func perform() async throws -> some IntentResult {
-    try await SiriPlaybackIntentPerformer.perform(.setSleepTimer(.off)).throwIfUnavailable()
+    try await SiriPlaybackIntentPerformer.perform(.resumeEndedSleepTimer).throwIfUnavailable()
+    return .result()
+  }
+}
+
+/// The ended sleep-timer Live Activity's Dismiss button.
+struct DismissSleepTimerIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Dismiss Sleep Timer"
+  static let isDiscoverable = false
+  nonisolated static var supportedModes: IntentModes { .background }
+  nonisolated static var authenticationPolicy: IntentAuthenticationPolicy { .alwaysAllowed }
+
+  func perform() async throws -> some IntentResult {
+    _ = await SiriPlaybackIntentPerformer.perform(.dismissEndedSleepTimer)
     return .result()
   }
 }

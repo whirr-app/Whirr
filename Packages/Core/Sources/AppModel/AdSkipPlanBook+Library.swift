@@ -49,18 +49,8 @@ extension AdSkipPlanBook {
     let plan: StageOnePlan
     // A stored plan is what this exact library planned last time; one that cannot be read is
     // planned again.
-    if let rowId = row.id,
-      let stored = try? await dependencies.episodes.stageOnePlan(
-        forEpisodeId: rowId, libraryKey: library.key)
-    {
-      plan = StageOnePlan(
-        windows: stored.windows.map { TimeSpan(start: $0.start, end: $0.end) },
-        audioEdges: stored.audioEdges.map { TimeSpan(start: $0.start, end: $0.end) },
-        crossShow: stored.crossShow.map {
-          CrossShowAlignment(
-            span: TimeSpan(start: $0.start, end: $0.end), episode: EpisodeKey($0.episodeKey))
-        },
-        sameShowEdges: stored.sameShowEdges.map { TimeSpan(start: $0.start, end: $0.end) })
+    if let stored = await storedPlan(of: row, in: library, on: coordinator) {
+      plan = stored
     } else {
       if let carried = carriedStageOnePlans.removeValue(forKey: row.identity) {
         plan = carried
@@ -82,15 +72,39 @@ extension AdSkipPlanBook {
           forEpisodeId: rowId, libraryKey: library.key)
       }
     }
-    // A stored plan updates the stage-2 state as a query does.
-    stageOnePlans[row.identity] = plan
-    if lastStageOne[row.identity] != plan.windows {
-      // A different plan is a new start for stage 2.
-      lastStageOne[row.identity] = plan.windows
-      stageTwoRounds[row.identity] = nil
-      stageTwoAwaiting.remove(row.identity)
-    }
+    adopt(plan, for: row.identity)
     return plan
+  }
+
+  /// The row's plan as stored under `library`'s key; nil when none was, or it cannot be read.
+  func storedPlan(
+    of row: AdSkipEpisodeRecord, in library: AudioLibrary,
+    on coordinator: isolated AdSkipCoordinator
+  ) async -> StageOnePlan? {
+    guard let rowId = row.id,
+      let stored = try? await dependencies.episodes.stageOnePlan(
+        forEpisodeId: rowId, libraryKey: library.key)
+    else { return nil }
+    return StageOnePlan(
+      windows: stored.windows.map { TimeSpan(start: $0.start, end: $0.end) },
+      audioEdges: stored.audioEdges.map { TimeSpan(start: $0.start, end: $0.end) },
+      crossShow: stored.crossShow.map {
+        CrossShowAlignment(
+          span: TimeSpan(start: $0.start, end: $0.end), episode: EpisodeKey($0.episodeKey))
+      },
+      sameShowEdges: stored.sameShowEdges.map { TimeSpan(start: $0.start, end: $0.end) })
+  }
+
+  /// Takes `plan` as the episode's current one. A stored or carried plan updates the stage-2 state
+  /// as a query does.
+  func adopt(_ plan: StageOnePlan, for identity: AdSkipEpisodeIdentity) {
+    stageOnePlans[identity] = plan
+    if lastStageOne[identity] != plan.windows {
+      // A different plan is a new start for stage 2.
+      lastStageOne[identity] = plan.windows
+      stageTwoRounds[identity] = nil
+      stageTwoAwaiting.remove(identity)
+    }
   }
 
   /// One stage-1 query: the library's alignments with `library.references[query]`, off the actor.

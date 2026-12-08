@@ -16,6 +16,10 @@ public final class FakeDownloadPreferences: DownloadPreferences, @unchecked Send
   public var savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy {
     savedShelfAutoDownloadPolicyBox.value
   }
+  private let seriesAutoDownloadPolicyBox: Locked<SeriesAutoDownloadPolicy>
+  public var seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy {
+    seriesAutoDownloadPolicyBox.value
+  }
   private let storageCeilingBytesBox: Locked<Int64?>
   public var storageCeilingBytes: Int64? { storageCeilingBytesBox.value }
   private let storageCeilingSetCallCountBox = Locked(0)
@@ -31,6 +35,8 @@ public final class FakeDownloadPreferences: DownloadPreferences, @unchecked Send
   private var queueAutoDownloadPolicySubscribers: [UUID: AsyncStream<QueueAutoDownloadPolicy>.Continuation] = [:]
   private var savedShelfAutoDownloadPolicySubscribers: [UUID: AsyncStream<SavedShelfAutoDownloadPolicy>.Continuation] =
     [:]
+  private var seriesAutoDownloadPolicySubscribers: [UUID: AsyncStream<SeriesAutoDownloadPolicy>.Continuation] =
+    [:]
   private var storageCeilingBytesSubscribers: [UUID: AsyncStream<Int64?>.Continuation] = [:]
 
   public init(
@@ -38,12 +44,14 @@ public final class FakeDownloadPreferences: DownloadPreferences, @unchecked Send
     deleteWhenFinished: Bool = false,
     queueAutoDownloadPolicy: QueueAutoDownloadPolicy = .never,
     savedShelfAutoDownloadPolicy: SavedShelfAutoDownloadPolicy = .never,
+    seriesAutoDownloadPolicy: SeriesAutoDownloadPolicy = .wifiOnly,
     storageCeilingBytes: Int64? = nil
   ) {
     allowCellularBox = Locked(allowCellular)
     deleteWhenFinishedBox = Locked(deleteWhenFinished)
     queueAutoDownloadPolicyBox = Locked(queueAutoDownloadPolicy)
     savedShelfAutoDownloadPolicyBox = Locked(savedShelfAutoDownloadPolicy)
+    seriesAutoDownloadPolicyBox = Locked(seriesAutoDownloadPolicy)
     storageCeilingBytesBox = Locked(storageCeilingBytes)
   }
 
@@ -128,6 +136,26 @@ public final class FakeDownloadPreferences: DownloadPreferences, @unchecked Send
     }
   }
 
+  public func setSeriesAutoDownloadPolicy(_ policy: SeriesAutoDownloadPolicy) async {
+    seriesAutoDownloadPolicyBox.value = policy
+    for continuation in currentSeriesAutoDownloadPolicySubscribers() {
+      continuation.yield(policy)
+    }
+  }
+
+  public var seriesAutoDownloadPolicyChanges: AsyncStream<SeriesAutoDownloadPolicy> {
+    let id = UUID()
+    return AsyncStream { [weak self] continuation in
+      guard let self else { return }
+      changesLock.lock()
+      seriesAutoDownloadPolicySubscribers[id] = continuation
+      changesLock.unlock()
+      continuation.onTermination = { [weak self] _ in
+        self?.removeSeriesAutoDownloadPolicySubscriber(id)
+      }
+    }
+  }
+
   public func setStorageCeilingBytes(_ ceiling: Int64?) async {
     storageCeilingSetCallCountBox.withValue { $0 += 1 }
     storageCeilingBytesBox.value = ceiling
@@ -199,6 +227,20 @@ public final class FakeDownloadPreferences: DownloadPreferences, @unchecked Send
     changesLock.lock()
     defer { changesLock.unlock() }
     return Array(savedShelfAutoDownloadPolicySubscribers.values)
+  }
+
+  private func removeSeriesAutoDownloadPolicySubscriber(_ id: UUID) {
+    changesLock.lock()
+    seriesAutoDownloadPolicySubscribers.removeValue(forKey: id)
+    changesLock.unlock()
+  }
+
+  private func currentSeriesAutoDownloadPolicySubscribers()
+    -> [AsyncStream<SeriesAutoDownloadPolicy>.Continuation]
+  {
+    changesLock.lock()
+    defer { changesLock.unlock() }
+    return Array(seriesAutoDownloadPolicySubscribers.values)
   }
 
   private func removeStorageCeilingBytesSubscriber(_ id: UUID) {

@@ -1,6 +1,5 @@
 import Foundation
 import GRDB
-import Persistence
 import ReaderCore
 import SyncEngine
 import TestSupport
@@ -8,6 +7,7 @@ import Testing
 
 @testable import ABSApi
 @testable import AppModel
+@testable import Persistence
 
 /// Deterministic reader journeys. The only renderer in this package is the Foundation-only
 /// FakeEPUBRendering; publication-server behaviour, real EPUB parsing, and DRM detection are out
@@ -96,6 +96,13 @@ struct ReaderJourneyTests {
     let latest = ReadingPosition(
       href: "Text/chapter.xhtml", progression: 0.77, totalProgression: 0.77,
       position: 12, cfi: "epubcfi(/6/4!/4/2/13:0)")
+    // The CFI sent is the anchor's block, never the position's own locator CFI.
+    let blockCFI = "epubcfi(/6/4!/4/2/14)"
+    renderer.readingAnchors = [
+      try #require(
+        ReadingAnchor(
+          position: latest, href: latest.href, cssSelector: "p:nth-child(7)", cfi: blockCFI))
+    ]
     renderer.emit(latest)
     await waitUntil { reader.currentPosition == latest }
     await reader.close()
@@ -103,13 +110,13 @@ struct ReaderJourneyTests {
 
     let operation = try #require(try env.queuedEbookOperations().first)
     #expect(operation.payloadEbookProgress == latest.ebookProgress)
-    #expect(operation.payloadEbookLocation == latest.ebookLocation)
+    #expect(operation.payloadEbookLocation == blockCFI)
     env.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))
     await env.drainer.drainOutbox(now: env.now, randomUnit: { 1 })
     let request = try #require(env.http.requests.last { $0.method == .patch })
     let body = try #require(request.body).jsonObject()
     #expect(body["ebookProgress"] as? Double == 0.77)
-    #expect(body["ebookLocation"] as? String == latest.ebookLocation)
+    #expect(body["ebookLocation"] as? String == blockCFI)
     #expect(body["currentTime"] == nil)
     #expect(body["id"] == nil, "API-CONVENTIONS rule 11")
     #expect(try env.queuedEbookOperations().isEmpty)
@@ -237,7 +244,7 @@ struct ReaderCrashMatrixTests {
     for fraction in [0.25, 0.50] {
       try await access.write(
         position: ReadingPosition(href: "Text/recovery.xhtml", progression: fraction, totalProgression: fraction),
-        itemID: env.itemID)
+        ebookLocation: nil, itemID: env.itemID)
       let reopened = try OutboxStore(database: env.database)
       let rows = try reopened.fetchQueued(accountId: env.accountID, entityKey: env.itemID)
       #expect(rows.count == 1)
@@ -258,11 +265,15 @@ struct ReaderCrashMatrixTests {
       serverItemID: env.itemID)
     try await access.write(
       position: ReadingPosition(href: "Text/ack.xhtml", progression: 0.33, totalProgression: 0.33),
-      itemID: env.itemID)
+      ebookLocation: nil, itemID: env.itemID)
     let store = try OutboxStore(database: env.database)
     let operation = try #require(try env.queuedEbookOperations().first)
     _ = try store.transition(operationId: try #require(operation.id), to: .sending)
     for _ in 0..<2 {
+      // A crash ends the process, and the relaunch opens a new `AppDatabase`, whose first store
+      // recovers stale `sending` rows. This in-memory database cannot be reopened, so forget that
+      // this instance already recovered; a second store on a live database must not recover.
+      env.database.outboxSendingRowsRecovered.withLock { $0 = false }
       let reopened = try OutboxStore(database: env.database)
       let queued = try reopened.fetchQueued(accountId: env.accountID, entityKey: env.itemID)
       if queued.isEmpty == false {
@@ -360,7 +371,7 @@ struct ReaderPrivacyCanaryTests {
     let position = ReadingPosition(
       href: "Text/chapter.xhtml", progression: 0.42, totalProgression: 0.42,
       cfi: "epubcfi(/6/4!/4/2/8:0)")
-    try await access.write(position: position, itemID: env.itemID)
+    try await access.write(position: position, ebookLocation: position.cfi, itemID: env.itemID)
 
     let diagnostics = DiagnosticsStore(
       database: env.database, now: { Date(timeIntervalSince1970: 1_700_000_200) })
@@ -615,18 +626,15 @@ private actor DatabaseReaderProgressAccess: ReaderProgressAccessing {
     guard let record = try await dao.fetchCurrentAsync(accountId: accountID, identity: .item(itemId: itemRowID)) else {
       return nil
     }
-    if let json = record.readingPositionJSON,
-      let position = try? JSONDecoder().decode(ReadingPosition.self, from: Data(json.utf8))
-    {
-      return .position(position)
-    }
-    return record.ebookProgress.map(ReaderRestoreTarget.totalProgression)
+    return ReaderRestoreTarget.choose(
+      readingPositionJSON: record.readingPositionJSON, ebookProgress: record.ebookProgress,
+      ebookLocation: record.ebookLocation)
   }
-  func write(position: ReadingPosition, itemID: String) async throws {
+  func write(position: ReadingPosition, ebookLocation: String?, itemID: String) async throws {
     let json = String(decoding: try JSONEncoder().encode(position), as: UTF8.self)
     _ = try await dao.writeEbookPositionAndEnqueueAsync(
       accountId: accountID, identity: .item(itemId: itemRowID), entityKey: serverItemID, readingPositionJSON: json,
-      ebookProgress: position.ebookProgress, ebookLocation: position.ebookLocation, originKey: "reader-client")
+      ebookProgress: position.ebookProgress, ebookLocation: ebookLocation, originKey: "reader-client")
   }
   func markEbookAsFinished(itemID: String) async throws {
     _ = try await dao.markEbookAsFinishedAndEnqueueAsync(

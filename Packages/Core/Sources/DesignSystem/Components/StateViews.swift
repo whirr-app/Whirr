@@ -23,6 +23,64 @@ public struct LoadingStateView: View {
   }
 }
 
+/// A static prompt for a state where nothing is loading and nothing has failed, such as a query
+/// too short to search. No spinner, so it never reads as a hang.
+public struct HintStateView: View {
+  let message: String
+  let systemImage: String?
+
+  public init(message: String, systemImage: String? = nil) {
+    self.message = message
+    self.systemImage = systemImage
+  }
+
+  public var body: some View {
+    VStack(spacing: WhirrSpacing.small) {
+      if let systemImage {
+        Image(systemName: systemImage)
+          .font(WhirrTypeToken.title.font)
+          .foregroundStyle(WhirrColorToken.textSecondary.color)
+          .accessibilityHidden(true)
+      }
+      Text(message)
+        .font(WhirrTypeToken.body.font)
+        .foregroundStyle(WhirrColorToken.textSecondary.color)
+        .multilineTextAlignment(.center)
+    }
+    .padding(WhirrSpacing.large)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+}
+
+/// The footer of a paged list while another page is coming. It always takes one touch target's
+/// height, so rows above it never shift as it comes and goes, and it fades in rather than popping.
+/// `onAppear` is the caller's page request, made as the footer scrolls into view.
+public struct LoadMoreIndicator: View {
+  let accessibilityLabel: String
+  let onAppear: () -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var isShown = false
+
+  public init(accessibilityLabel: String, onAppear: @escaping () -> Void) {
+    self.accessibilityLabel = accessibilityLabel
+    self.onAppear = onAppear
+  }
+
+  public static let height = WhirrMetric.minimumTouchTarget
+
+  public var body: some View {
+    ProgressView()
+      .opacity(isShown ? 1 : 0)
+      .frame(maxWidth: .infinity, minHeight: Self.height)
+      .accessibilityLabel(accessibilityLabel)
+      .onAppear {
+        withAnimation(StateMotion.crossfade(reduceMotion: reduceMotion)) { isShown = true }
+        onAppear()
+      }
+  }
+}
+
 /// Shown when a screen or section has nothing to display.
 public struct EmptyStateView: View {
   let title: String

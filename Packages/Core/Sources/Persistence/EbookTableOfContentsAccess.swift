@@ -50,21 +50,26 @@ public struct DefaultEbookTableOfContentsAccess: EbookTableOfContentsAccess, Sen
       guard let item = try Self.item(db, serverItemId: itemId), let localId = item.id else {
         return []
       }
-      return
-        try EbookTOCEntryRecord
-        .filter(Column("accountId") == item.accountId)
-        .filter(Column("itemId") == localId)
-        .order(Column("position"))
-        .fetchAll(db)
-        .map {
-          StoredEbookTOCEntry(
-            position: $0.position,
-            title: $0.title,
-            href: $0.href,
-            depth: $0.depth,
-            startProgression: $0.startProgression)
-        }
+      return try Self.fetch(db, accountId: item.accountId, itemId: localId)
     }
+  }
+
+  static func fetch(_ db: Database, accountId: Int64, itemId: Int64) throws
+    -> [StoredEbookTOCEntry]
+  {
+    try EbookTOCEntryRecord
+      .filter(Column("accountId") == accountId)
+      .filter(Column("itemId") == itemId)
+      .order(Column("position"))
+      .fetchAll(db)
+      .map {
+        StoredEbookTOCEntry(
+          position: $0.position,
+          title: $0.title,
+          href: $0.href,
+          depth: $0.depth,
+          startProgression: $0.startProgression)
+      }
   }
 
   /// Replaces the item's complete snapshot atomically. An empty list clears it, so a re-parse that

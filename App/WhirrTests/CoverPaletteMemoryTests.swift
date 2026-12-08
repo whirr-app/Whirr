@@ -1,6 +1,7 @@
 import ABSApi
 import DesignSystem
 import Foundation
+import TestSupport
 import Testing
 
 @testable import Whirr
@@ -97,5 +98,37 @@ struct CoverPaletteMemoryTests {
     #expect(memory.palette(forItem: "item") == nil)
     memory.insert(Self.palette, for: Self.identity("item"))
     #expect(memory.palette(forItem: "item") == Self.palette)
+  }
+
+  @Test("An untracked read finds the palette, counts as a use, and is not observed")
+  func untrackedReadIsNotObserved() {
+    let memory = CoverPaletteMemory(limit: 2)
+    memory.insert(Self.palette, for: Self.identity("a"))
+    memory.insert(Self.palette, for: Self.identity("b"))
+    let invalidations = Locked(0)
+    withObservationTracking {
+      #expect(memory.untrackedPalette(for: Self.identity("a")) == Self.palette)
+    } onChange: {
+      invalidations.withValue { $0 += 1 }
+    }
+    memory.insert(Self.palette, for: Self.identity("c"))
+
+    #expect(invalidations.withValue { $0 } == 0)
+    #expect(memory.contains(Self.identity("a")))
+    #expect(memory.contains(Self.identity("b")) == false)
+  }
+
+  @Test("A tracked read is still invalidated by any insert or clear")
+  func trackedReadIsObserved() {
+    let memory = CoverPaletteMemory(limit: 4)
+    let invalidations = Locked(0)
+    withObservationTracking {
+      _ = memory.palette(for: Self.identity("a"))
+    } onChange: {
+      invalidations.withValue { $0 += 1 }
+    }
+    memory.insert(Self.palette, for: Self.identity("other"))
+
+    #expect(invalidations.withValue { $0 } == 1)
   }
 }

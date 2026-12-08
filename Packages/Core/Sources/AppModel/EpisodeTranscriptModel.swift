@@ -182,6 +182,11 @@ public final class EpisodeTranscriptModel {
   /// A time inside the break the last step went to, kept across range changes so the break in
   /// view stays the current one as a mark widens it.
   @ObservationIgnored private var adBreakAnchor: Double?
+  /// The paragraphs on screen, by id, as the sheet reports them.
+  @ObservationIgnored private var visibleParagraphIDs: Set<Int> = []
+  /// Whether the listener has scrolled by hand since the last step, so the next step goes from
+  /// what is on screen rather than the break stepped to or the playhead.
+  @ObservationIgnored private var scrolledSinceStep = false
 
   public init(source: Source, seek: @escaping @MainActor (Double) -> Void) {
     self.source = source
@@ -408,8 +413,18 @@ public final class EpisodeTranscriptModel {
     refreshCurrentSentence()
   }
 
+  /// A hand scroll: following stops, and the next ad-break step goes from what is on screen.
   public func stopFollowing() {
     isFollowing = false
+    scrolledSinceStep = true
+  }
+
+  public func paragraphVisibilityChanged(_ id: Int, isVisible: Bool) {
+    if isVisible {
+      visibleParagraphIDs.insert(id)
+    } else {
+      visibleParagraphIDs.remove(id)
+    }
   }
 
   public func resumeFollowing() {
@@ -438,36 +453,55 @@ public final class EpisodeTranscriptModel {
 
   // MARK: - Ad breaks
 
-  /// The next break: after the one in view, or after the playhead before any step.
+  /// The next break: after the one stepped to while it is still on screen, else the first below
+  /// the top of the screen after a hand scroll, else the first after the playhead.
   public func nextAdBreak() {
     guard adBreaks.isEmpty == false else { return }
     let index: Int
-    if let currentAdBreak {
+    if let currentAdBreak = steppedBreakInView {
       index = (currentAdBreak + 1) % adBreaks.count
     } else {
-      let from = adBreakAnchor ?? playhead ?? -.infinity
+      let from = scrolledSpan?.lowerBound ?? adBreakAnchor ?? playhead ?? -.infinity
       index = adBreaks.firstIndex { $0.start > from } ?? 0
     }
     goToAdBreak(index)
   }
 
-  /// The previous break: before the one in view, or before the playhead before any step.
+  /// The previous break: before the one stepped to while it is still on screen, else the last
+  /// above the top of the screen after a hand scroll, else the last before the playhead.
   public func previousAdBreak() {
     guard adBreaks.isEmpty == false else { return }
     let index: Int
-    if let currentAdBreak {
+    if let currentAdBreak = steppedBreakInView {
       index = (currentAdBreak - 1 + adBreaks.count) % adBreaks.count
     } else {
-      let from = adBreakAnchor ?? playhead ?? .infinity
+      let from = scrolledSpan?.lowerBound ?? adBreakAnchor ?? playhead ?? .infinity
       index = adBreaks.lastIndex { $0.end < from } ?? adBreaks.count - 1
     }
     goToAdBreak(index)
+  }
+
+  /// The break the last step went to, unless a hand scroll has since taken it off screen.
+  private var steppedBreakInView: Int? {
+    guard let currentAdBreak else { return nil }
+    guard let span = scrolledSpan else { return currentAdBreak }
+    let adBreak = adBreaks[currentAdBreak]
+    return adBreak.start <= span.upperBound && adBreak.end >= span.lowerBound ? currentAdBreak : nil
+  }
+
+  /// The time the screen shows, top to bottom, once the listener has scrolled by hand.
+  private var scrolledSpan: ClosedRange<Double>? {
+    guard scrolledSinceStep else { return nil }
+    let visible = transcript.paragraphs.filter { visibleParagraphIDs.contains($0.id) }
+    guard let first = visible.first, let last = visible.last else { return nil }
+    return first.start...max(first.start, last.sentences.last?.end ?? last.start)
   }
 
   private func goToAdBreak(_ index: Int) {
     let adBreak = adBreaks[index]
     adBreakAnchor = adBreak.start
     currentAdBreak = index
+    scrolledSinceStep = false
     isFollowing = false
     let paragraphs = transcript.paragraphs
     guard

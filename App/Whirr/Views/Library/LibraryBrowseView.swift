@@ -35,7 +35,9 @@ struct LibraryBrowseRootView: View {
   let onSelectCollection: (LibraryCollectionKey) -> Void
   /// Bumped by the shell on every Library tab reselect. See `LibraryReselectRequests`.
   let scrollToTopRequest: Int
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// `nil` where no graph exists to offer it, as in the UI harness.
+  let offlinePrompt: OfflineDownloadedPromptModel?
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State private var authorsModel: AuthorSeriesBrowseModel?
   @State private var seriesModel: AuthorSeriesBrowseModel?
   @State private var collectionsModel: LibraryCollectionsBrowseModel?
@@ -78,7 +80,8 @@ struct LibraryBrowseRootView: View {
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void,
     onSearch: @escaping (String) -> Void,
     onSelectCollection: @escaping (LibraryCollectionKey) -> Void,
-    scrollToTopRequest: Int
+    scrollToTopRequest: Int,
+    offlinePrompt: OfflineDownloadedPromptModel? = nil
   ) {
     _mode = mode
     self.selectionEntry = selectionEntry
@@ -96,6 +99,7 @@ struct LibraryBrowseRootView: View {
     self.onSearch = onSearch
     self.onSelectCollection = onSelectCollection
     self.scrollToTopRequest = scrollToTopRequest
+    self.offlinePrompt = offlinePrompt
     _scrollActivity = State(initialValue: LibraryScrollActivity())
   }
 
@@ -259,6 +263,10 @@ struct LibraryBrowseRootView: View {
         .selectionDisabled()
         .plainListRow(top: WhirrSpacing.medium, bottom: WhirrSpacing.small)
 
+      offlinePromptRow
+        .selectionDisabled()
+        .plainListRow(bottom: WhirrSpacing.small)
+
       // Applied per row, since each mode contributes a group of rows rather than one view.
       // Podcasts fades `filterContent` the same way.
       modeRows
@@ -302,8 +310,18 @@ struct LibraryBrowseRootView: View {
       scrollPosition: $scrollPosition,
       onRefresh: { await refreshCurrentMode() },
       onScrollPhaseChange: handleScrollPhase,
-      modePicker: { modePicker }
+      modePicker: { modePicker },
+      offlinePrompt: { offlinePromptRow }
     )
+  }
+
+  @ViewBuilder
+  private var offlinePromptRow: some View {
+    if let offlinePrompt {
+      LibraryOfflinePrompt(
+        prompt: offlinePrompt, mode: mode, isSelecting: selectionEntry.editMode.isEditing,
+        downloadStatus: downloadStatus)
+    }
   }
 
   @ViewBuilder

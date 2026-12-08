@@ -1,4 +1,5 @@
 import ABSApi
+import AppModel
 import Foundation
 import GRDB
 import Persistence
@@ -37,9 +38,12 @@ final class LibraryBackedNowPlayingItemInfoProvider: NowPlayingItemInfoProviding
       return NowPlayingItemInfo(
         title: item.title, author: item.author, artworkRevision: Self.revision(of: item))
     }
-    let displayTitle = EpisodeDisplayTitle(episodeTitle: episode.title, showTitle: item.title)
+    let displayTitle = EpisodeDisplayTitle(
+      episodeTitle: episode.title, showTitle: item.title,
+      storedEpisodeNumberText: episode.episodeNumber)
     return NowPlayingItemInfo(
-      title: displayTitle.primary, author: displayTitle.secondary,
+      title: displayTitle.primary,
+      author: PodcastCopy.numbered(displayTitle.secondary, episodeNumber: displayTitle.episodeNumber),
       artworkRevision: Self.revision(of: item))
   }
 
@@ -87,11 +91,19 @@ final class RSSBackedNowPlayingItemInfoProvider: NowPlayingItemInfoProviding {
       let episodeSource = makeEpisodeArtworkSource(
         itemID: itemID, episodeArtworkURL: episode.artworkURL.flatMap(URL.init(string:)),
         artworkFeedURL: URL(string: feed.feedURL))
+      // The same rule as the ABS projection, over the RSS row's own number, so one episode reads
+      // alike on either source. A missing episode title falls back to the show's, unnumbered.
+      let displayTitle = EpisodeDisplayTitle(
+        episodeTitle: episode.title, showTitle: showTitle,
+        storedEpisodeNumber: episode.episodeNumber)
+      let showLine =
+        showTitle.isEmpty
+        ? feed.author : PodcastCopy.numbered(showTitle, episodeNumber: displayTitle.episodeNumber)
       return NowPlayingItemInfo(
-        title: episode.title ?? showTitle,
+        title: displayTitle.primary,
         // Match the ABS episode projection: the episode occupies the title slot and the show
         // occupies the secondary slot. If a feed has no title, its author remains useful metadata.
-        author: showTitle.isEmpty ? feed.author : showTitle,
+        author: showLine,
         artworkSource: episodeSource ?? artworkSource,
         fallbackArtworkSource: episodeSource == nil ? nil : artworkSource)
     }

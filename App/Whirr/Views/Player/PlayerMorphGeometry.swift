@@ -50,7 +50,7 @@ final class PlayerMorphGeometry {
     var barCornerRadius: CGFloat { bar.height / 2 }
 
     /// Whether the two covers draw the same image, so a flight from one to the other cannot
-    /// visibly change picture. The variants always differ (a 44 pt thumbnail against the page's
+    /// visibly change picture. The variants always differ (a 56 pt thumbnail against the page's
     /// high-fidelity rung), so whole keys are never compared; a provisional or older cover on
     /// either side differs in source or revision.
     var coversMatch: Bool {

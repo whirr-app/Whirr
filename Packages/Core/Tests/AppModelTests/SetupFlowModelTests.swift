@@ -243,6 +243,11 @@ import Testing
         .keychainUnavailable,
         .blockedByProxy,
         .redirected(target: nil),
+        .redirectedToSignIn(target: URL(string: "https://auth.example.test/login")),
+        .notFoundAtPath,
+        .upstreamUnavailable,
+        .serverNotSetUp,
+        .httpsNotSupported,
       ] + SingleSignOnFailure.allCases.map { .singleSignOnFailed($0) }
 
     var messages: [String] = []
@@ -412,6 +417,18 @@ import Testing
     #expect(!message.text.isEmpty)
   }
 
+  /// A gateway's sign-in page is named as a page, never offered as the address to use.
+  @Test func gatewayRedirectCopyNamesTheSignInHostButNotAsAnAddress() throws {
+    let target = try #require(URL(string: "https://auth.example.test/login?rd=secret"))
+    let text = SetupFlowCopy.recoveryMessage(for: .redirectedToSignIn(target: target)).text
+    #expect(text.contains("auth.example.test"))
+    #expect(text.contains("Advanced"))
+    #expect(text.contains("use that address") == false)
+    #expect(text.contains("secret") == false)
+    let anonymous = SetupFlowCopy.recoveryMessage(for: .redirectedToSignIn(target: nil)).text
+    #expect(anonymous.contains("sign-in page"))
+  }
+
   @Test func unreachableServerMessagePointsAtAdvancedProxyHeaders() {
     let text = SetupFlowCopy.recoveryMessage(for: .unreachable).text.lowercased()
 
@@ -516,6 +533,40 @@ import Testing
       return
     }
     #expect(validated == server)
+  }
+
+  /// Continue on text that is not an address used to do nothing at all.
+  @Test func unreadableAddressShowsTheMalformedMessageWithoutCallingTheServer() async {
+    let fake = FakeAccountLifecycle()
+    let model = SetupFlowModel(accountLifecycle: fake)
+
+    model.rejectServerAddress(customHeaders: ["X-Token": "t"])
+
+    #expect(
+      model.state
+        == .serverValidationFailed(
+          url: nil, customHeaders: ["X-Token": "t"],
+          message: SetupFlowCopy.recoveryMessage(for: .malformedURL)))
+    #expect(model.state.copyText == SetupFlowCopy.recoveryMessage(for: .malformedURL).text)
+    await model.retry()
+    #expect(model.state == .idle)
+  }
+
+  @Test func rejectingAnAddressMidValidationDoesNothing() async {
+    let server = makeValidatedServer()
+    let fake = FakeAccountLifecycle()
+    fake.stubValidateServer(.success(server))
+    fake.validateServerGate.hold()
+    let model = SetupFlowModel(accountLifecycle: fake)
+    let submission = Task { await model.submitServerURL(server.serverURL) }
+    await waitUntil { model.state == .validatingServer }
+
+    model.rejectServerAddress()
+
+    #expect(model.state == .validatingServer)
+    fake.validateServerGate.release()
+    await submission.value
+    #expect(model.state == .needsCredentials(server: server))
   }
 
   // MARK: - Cancel / retry return to a sane state

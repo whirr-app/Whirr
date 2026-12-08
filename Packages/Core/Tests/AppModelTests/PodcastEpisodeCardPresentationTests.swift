@@ -293,6 +293,14 @@ import Testing
     #expect(unknown.deviceDownloadStatus == .downloading(progressFraction: 0))
   }
 
+  @Test func aScheduledRetryReadsAsAutomaticOnTheCard() {
+    let status = ItemDownloadStatus.failed(category: .transport, retryScheduled: true)
+    let presentation = Self.presentation(status: status)
+    #expect(presentation.deviceDownloadText == "Download failed. It will retry automatically.")
+    #expect(presentation.deviceDownloadStatus == status)
+    #expect(presentation.primaryDeviceAction == .resumeDownload)
+  }
+
   /// The canonical menu's `.moreFromCreator` entry needs the show's creator name, a per-episode
   /// fact the row/menu adapters carry from outside the episode.
   @Test func showAuthorCarriesTheShowsCreator() {
@@ -410,6 +418,55 @@ import Testing
     #expect(finished.isFinished)
     #expect(finished.contextActions.contains(.markAsFinished) == false)
     #expect(finished.contextActions.contains(.resetProgress))
+  }
+
+  @Test("a numbered title is stripped and its number trails the metadata")
+  func numberedTitleMovesToMetadata() {
+    let card = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: nil)
+    #expect(card.title == "Why It Will Backfire")
+    #expect(card.metadataText == "Jan 1, 2024 · 30 min · Ep 247")
+    #expect(card.metadataAccessibilityLabel == "Jan 1, 2024 · 30 min, Episode 247")
+  }
+
+  @Test("an un-numbered title and its metadata are left alone")
+  func unnumberedTitleIsUnchanged() {
+    let card = Self.numberedPresentation(title: "10 Things I Learned", stored: nil)
+    #expect(card.title == "10 Things I Learned")
+    #expect(card.metadataText == "Jan 1, 2024 · 30 min")
+  }
+
+  @Test("a stored number that conflicts with the prefix leaves the title whole")
+  func conflictingStoredNumberKeepsTheTitle() {
+    let conflicting = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: "12")
+    #expect(conflicting.title == "247. Why It Will Backfire")
+    #expect(conflicting.metadataText == "Jan 1, 2024 · 30 min")
+
+    let matching = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: "247")
+    #expect(matching.title == "Why It Will Backfire")
+    #expect(matching.metadataText == "Jan 1, 2024 · 30 min · Ep 247")
+  }
+
+  @Test("remaining sits with the duration, before the trailing number")
+  func remainingFollowsNumberedMetadata() {
+    let card = Self.numberedPresentation(title: "247. Why", stored: nil, progress: 1_080)
+    #expect(card.metadataLine == "Jan 1, 2024 · 30 min · 12 min left · Ep 247")
+    #expect(card.metadataAccessibilityLabel.hasSuffix(", Episode 247"))
+  }
+
+  private static func numberedPresentation(
+    title: String, stored: String?, progress: Double = 0
+  ) -> PodcastEpisodeCardPresentation {
+    PodcastEpisodeCardPresentation(
+      context: PodcastEpisodeContext(
+        episode: PodcastEpisodeSummary(
+          id: "episode", title: title, subtitle: nil, episodeDescription: nil,
+          seasonNumber: nil, episodeNumber: stored, episodeType: nil,
+          durationSeconds: 1_800, sizeBytes: nil,
+          publishedAt: Date(timeIntervalSince1970: 1_704_067_200),
+          progressSeconds: progress, isPlayed: false, isFinished: false,
+          downloadStatus: .notDownloaded, isAvailableOnServer: true),
+        showTitle: "The Rest Is Politics: US", showAuthor: nil,
+        artworkURL: nil, artworkFeedURL: nil))
   }
 
   private static func presentation(

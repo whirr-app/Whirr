@@ -94,6 +94,141 @@ struct PlaybackLookBackTests {
     #expect(sync.calls.filter { if case .startSession = $0 { true } else { false } }.count == 1)
   }
 
+  /// Listen from here on a book that is not the one playing loads it paused, replacing what was
+  /// playing, and starts nothing.
+  @Test func anotherDownloadedBookLoadsPausedForPickUp() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "playing", source: .local))
+    let playsBefore = harness.player.intents.filter { if case .play = $0 { true } else { false } }
+      .count
+
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .local)))
+    #expect(await harness.model.loadPausedForPickUp(itemID: "book"))
+
+    #expect(harness.model.loadedLookBack?.itemID == "book")
+    #expect(
+      harness.player.intents.filter { if case .play = $0 { true } else { false } }.count
+        == playsBefore)
+    // Already loaded: no second start.
+    #expect(await harness.model.loadPausedForPickUp(itemID: "book"))
+    #expect(
+      harness.sync.calls.filter { if case .startSession = $0 { true } else { false } }.count == 2)
+  }
+
+  @Test func aStreamedBookCannotBeProbedForPickUp() async {
+    let harness = makeHarness()
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .streaming)))
+    #expect(await harness.model.loadPausedForPickUp(itemID: "book") == false)
+  }
+
+  /// Read from here pauses the book and hands the reader its files and playhead.
+  @Test func readFromHerePausesAndTakesThePlayhead() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .local))
+    harness.player.isPlaybackIntended = true
+
+    let request = await harness.model.readFromHereRequest(itemID: "book")
+
+    #expect(request?.source == harness.model.loadedLookBack)
+    #expect(request?.playhead == harness.model.currentTime)
+    #expect(harness.player.intents.last == .pause)
+  }
+
+  /// A cold launch's restored book is loaded paused first, as Look Back loads it.
+  @Test func readFromHereLoadsARestoredBook() async {
+    let bookmarks = FakePlaybackBookmarkStoring()
+    let playback = PlaybackModelHarness(bookmarkStore: bookmarks)
+    bookmarks.push(
+      PlaybackBookmark(
+        serverItemId: "book", title: "Book", author: nil,
+        durationSeconds: 1_200, positionSeconds: 700, isFinished: false))
+    await waitUntil { playback.model.displayedItem?.serverItemId == "book" }
+    playback.sync.stubStartSession(.success(prepared(itemID: "book", source: .local)))
+
+    let request = await playback.model.readFromHereRequest(itemID: "book")
+
+    #expect(request?.source.itemID == "book")
+    #expect(playback.player.intents.contains { if case .play = $0 { true } else { false } } == false)
+  }
+
+  @Test func aStreamedBookHasNoReadFromHere() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .streaming))
+    #expect(await harness.model.readFromHereRequest(itemID: "book") == nil)
+    #expect(await harness.model.readFromHereRequest(itemID: "other") == nil)
+  }
+
+  /// Go There on the pick-up offer replaces another playing book with this one, loaded and
+  /// paused, and hands the reader its files and playhead.
+  @Test func pickUpRequestReplacesAnotherPlayingBook() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "playing", source: .local))
+    harness.player.isPlaybackIntended = true
+    let playsBefore = harness.player.intents.filter { if case .play = $0 { true } else { false } }
+      .count
+
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .local)))
+    let request = await harness.model.pickUpRequest(itemID: "book")
+
+    #expect(request?.source.itemID == "book")
+    #expect(request?.playhead == harness.model.currentTime)
+    #expect(harness.model.loadedLookBack?.itemID == "book")
+    #expect(
+      harness.player.intents.filter { if case .play = $0 { true } else { false } }.count
+        == playsBefore)
+  }
+
+  @Test func pickUpRequestPausesTheLoadedBook() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .local))
+    harness.player.isPlaybackIntended = true
+
+    let request = await harness.model.pickUpRequest(itemID: "book")
+
+    #expect(request?.source == harness.model.loadedLookBack)
+    #expect(harness.player.intents.last == .pause)
+  }
+
+  @Test func aStreamedBookHasNoPickUpRequest() async {
+    let harness = makeHarness()
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .streaming)))
+    #expect(await harness.model.pickUpRequest(itemID: "book") == nil)
+  }
+
+  /// The offer's inputs come from this phone's stamps and whether the audio is downloaded.
+  @Test func pickUpAudioReadsTheOfferInputs() async {
+    let harness = makeHarness()
+    let library = FakeLibraryReading()
+    let audio = PlaybackPickUpAudio(
+      playback: harness.model, downloads: harness.downloadReading, library: library)
+    #expect(await audio.offerInputs(itemID: "book") == nil)
+
+    library.stubFormatRecency(
+      StoredFormatRecency(
+        lastListenedAt: Date(timeIntervalSince1970: 2_000), lastReadAt: nil, audioPosition: 600,
+        durationSeconds: 1_200, ebookProgress: 0.1),
+      itemId: "book")
+    let inputs = await audio.offerInputs(itemID: "book")
+    #expect(inputs?.audioFraction == 0.5)
+    #expect(inputs?.isAudioDownloaded == (await audio.isAudioDownloaded(itemID: "book")))
+  }
+
+  /// Listen from here's audio loads the book paused, then plays only that book.
+  @Test func pickUpAudioLoadsThenPlaysTheBook() async {
+    let harness = makeHarness()
+    let audio = PlaybackPickUpAudio(
+      playback: harness.model, downloads: harness.downloadReading, library: FakeLibraryReading())
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .local)))
+
+    let source = await audio.loadedSource(itemID: "book")
+    #expect(source?.itemID == "book")
+    harness.player.isPlaybackIntended = false
+    audio.play(itemID: "other", from: 50)
+    #expect(harness.player.intents.contains(.seek(toGlobalOffset: 50)) == false)
+    audio.play(itemID: "book", from: 321)
+    #expect(Array(harness.player.intents.suffix(2)) == [.seek(toGlobalOffset: 321), .play])
+  }
+
   /// A finished book is retained for its metadata but no longer shown, so Look Back is not offered
   /// for it and `loadForLookBack` must not load it on demand.
   @Test func aFinishedRestoredBookIsNotOfferedLookBack() async {
@@ -217,5 +352,33 @@ struct PlaybackLookBackTests {
     harness.player.isPlaybackIntended = true
     harness.model.play(fromGlobalOffset: 100)
     #expect(harness.player.intents.last == .seek(toGlobalOffset: 100))
+  }
+
+  /// After a sleep timer closes the session, the next play reopens one, which loads at the saved
+  /// position: Listen from here and Read Along must still play from the offset they found.
+  @Test func playFromAnOffsetAfterASleepTimerReopensAtTheOffset() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .local))
+    harness.player.isPlaybackIntended = false
+    harness.player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: 1, itemId: "book", episodeID: nil, phase: .paused, currentTime: 10,
+        listenedDelta: 0, sleepTimerExpiry: .expired))
+    await waitUntil { harness.model.nextPlayStartsFresh(itemID: "book", episodeID: nil) }
+    harness.sync.stubStartSession(.success(prepared(itemID: "book", source: .local)))
+    let before = harness.player.intents.count
+
+    harness.model.play(fromGlobalOffset: 900)
+
+    await waitUntil {
+      harness.player.intents.dropFirst(before).contains { intent in
+        if case .load = intent { true } else { false }
+      }
+    }
+    let loads = harness.player.intents.dropFirst(before).compactMap { intent -> Double? in
+      if case .load(_, let position, _, _) = intent { position } else { nil }
+    }
+    #expect(loads == [900])
+    #expect(harness.player.intents.last == .play)
   }
 }

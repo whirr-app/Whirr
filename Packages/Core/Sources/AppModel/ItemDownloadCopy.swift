@@ -6,6 +6,8 @@ import SyncEngine
 /// `ItemDownloadStatus` case has one distinct message here.
 public enum ItemDownloadCopy {
   public static let notDownloaded = "Not downloaded"
+  /// Spoken with a cover dimmed because the device is offline and the title's audio isn't on disk.
+  public static let unavailableOffline = "Not downloaded, unavailable offline"
   /// The cellular-opt-in explanation: says why the download is held and where to change that
   /// default. The toggle itself belongs to `SettingsModel`.
   public static let waitingForWiFi =
@@ -20,14 +22,16 @@ public enum ItemDownloadCopy {
 
   /// The three explicit format choices' menu titles, shared by the detail screen's download bubble
   /// and the row long-press menu's download submenu so the two surfaces name each intent the same.
+  /// Both draw them under a "Download" header or parent row, so the titles omit the verb, which also
+  /// keeps the longest on one line at large text sizes.
   ///
   /// "eBook" matches the spelling of every other media label (`HomeRowPresentation.badgeLabel`,
   /// `MediaFilterCopy`).
   public static func formatLabel(for format: ItemDownloadFormat) -> String {
     switch format {
-    case .audio: return "Download Audiobook"
-    case .ebook: return "Download eBook"
-    case .both: return "Download Both"
+    case .audio: return "Audiobook"
+    case .ebook: return "eBook"
+    case .both: return "Both"
     }
   }
 
@@ -46,10 +50,28 @@ public enum ItemDownloadCopy {
     "\(failedTitle). \(failureReason(category: category))"
   }
 
+  /// The reason for a failed download whose every failed file has an automatic retry scheduled.
+  /// It shows no time, which would go stale while the retry waits.
+  public static let retryScheduledReason = "It will retry automatically."
+
+  /// The full sentence for a failed download that will retry by itself. Try Again stays offered.
+  public static let failedRetryScheduled = "\(failedTitle). \(retryScheduledReason)"
+
+  /// The reason line for a failed status: the retry promise when one is scheduled, else the
+  /// per-category reason.
+  public static func failureReason(category: DownloadErrorCategory, retryScheduled: Bool) -> String {
+    retryScheduled ? retryScheduledReason : failureReason(category: category)
+  }
+
+  /// The full failed sentence: title plus `failureReason(category:retryScheduled:)`.
+  public static func failed(category: DownloadErrorCategory, retryScheduled: Bool) -> String {
+    "\(failedTitle). \(failureReason(category: category, retryScheduled: retryScheduled))"
+  }
+
   /// The reason alone, for a surface that has already said "Download failed" in its title.
   ///
   /// `.validation` names no specific cause: it covers a non-success status, a non-audio response,
-  /// an empty, oversized or truncated file, and an unsafe path, and the user can only try again.
+  /// a file truncated on disk, and an unsafe path, and the user can only try again.
   public static func failureReason(category: DownloadErrorCategory) -> String {
     switch category {
     case .transport:
@@ -58,6 +80,10 @@ public enum ItemDownloadCopy {
       return "Sign in again to continue."
     case .validation:
       return "The server didn't send a valid file. Try again later."
+    case .sizeMismatch:
+      return
+        "The file on your server doesn't match its library record. "
+        + "Re-scan this title on your server, then try again."
     case .storage:
       return "The file couldn't be saved. Try again."
     case .lowDisk:
@@ -133,11 +159,14 @@ public enum ItemDownloadCopy {
   public static let shortInterrupted = "Retrying"
   public static let shortDeleting = "Removing"
 
+  public static let shortRetryScheduled = "Failed, will retry"
+
   public static func shortFailed(category: DownloadErrorCategory) -> String {
     switch category {
     case .transport: return "Failed, no connection"
     case .auth: return "Failed, sign in"
     case .validation: return "Failed, invalid file"
+    case .sizeMismatch: return "Failed, re-scan server"
     case .storage: return "Failed, not saved"
     case .lowDisk: return "Failed, no space"
     case .unknown: return "Download failed"
@@ -157,7 +186,8 @@ public enum ItemDownloadCopy {
     case .pausedAuth: return shortPausedAuth
     case .interrupted: return shortInterrupted
     case .deleting: return shortDeleting
-    case .failed(let category): return shortFailed(category: category)
+    case .failed(let category, let retryScheduled):
+      return retryScheduled ? shortRetryScheduled : shortFailed(category: category)
     case .completed: return completed
     }
   }
@@ -175,7 +205,8 @@ public enum ItemDownloadCopy {
     case .pausedAuth: return pausedAuth
     case .interrupted: return interrupted
     case .deleting: return deleting
-    case .failed(let category): return failed(category: category)
+    case .failed(let category, let retryScheduled):
+      return failed(category: category, retryScheduled: retryScheduled)
     case .completed: return completed
     }
   }
