@@ -53,7 +53,6 @@ extension WatchPlaybackController {
   func runRenew(selection: WatchSelection, id: Attempt) async {
     await attempt(id) {
       do {
-        guard let coordinator else { throw WatchLibraryError.notAuthenticated }
         // The machine bounds renewals; the coordinator loads the renewed files itself.
         _ = try await coordinator.renewIndependent(
           selection: selection, position: audio.position, rate: audio.selectedRate)
@@ -75,7 +74,6 @@ extension WatchPlaybackController {
   func runPlayAudio(id: Attempt) async {
     await attempt(id) {
       do {
-        guard let coordinator else { throw WatchLibraryError.notAuthenticated }
         try await coordinator.play()
         await complete(.audioStarted(id))
       } catch {
@@ -87,7 +85,6 @@ extension WatchPlaybackController {
   func runSeek(target: Double, id: Attempt) async {
     await attempt(id) {
       do {
-        guard let coordinator else { throw WatchLibraryError.notAuthenticated }
         try await coordinator.seek(to: target)
         await complete(.seekFinished(id))
       } catch {

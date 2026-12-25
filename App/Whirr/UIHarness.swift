@@ -12,6 +12,14 @@
   import UIKit
   import os
 
+  /// Fails every request at once with the error a real transport throws when the device has no
+  /// connection, so a harness session that must stay off the network is deterministic.
+  private struct OfflineHTTPClient: HTTPClienting {
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+      throw URLError(.notConnectedToInternet)
+    }
+  }
+
   /// Debug-only UI harness (`WHIRR_UI_HARNESS=1` in the scheme/launch environment): presents the
   /// expanded player over fake playback dependencies so player UI can be exercised in a simulator
   /// with no server, no login, and no real audio. The real `PlayerController`/`PlayerReducer`
@@ -351,6 +359,13 @@
     let player: PlayerController
     let playback: PlaybackModel
     let playbackRate: PlaybackRateCoordinator
+    /// The simulated hardware, kept so a manual-tick test can `step()` it.
+    @ObservationIgnored let engine: HarnessAudioEngine
+    /// Set in manual-tick mode: the clock the controller reads, advanced by `engine.step()`.
+    @ObservationIgnored let manualClock: HarnessPlaybackClock?
+    /// Set in manual-tick mode: a live time-saved store over a throwaway defaults suite, recorded
+    /// into by `playback` and read by screens through `\.timeSaved`.
+    @ObservationIgnored let timeSaved: UserDefaultsTimeSaved?
     /// The app's one palette service for this process, over the composition's isolated record
     /// store, as production composes one per account. Not a second writer over a separate store.
     var paletteService: CoverPaletteService { composition.environment.paletteService }
@@ -362,10 +377,15 @@
     /// The harness's own screen-scoped item-action model.
     let actions: ItemActionsModel
 
-    init() {
-      // A local catch-all image server (if one is running on 9977) makes cover fetches succeed so
-      // the cover-driven ambient background is exercised; with nothing listening, fetches fail
-      // fast and the placeholder renders instead.
+    /// `manualTicks` builds a session for render-budget tests: the engine ticks only on
+    /// `engine.step()`, the controller reads a clock that step advances, time saved is recorded to
+    /// a live store, and preferences go to a throwaway suite instead of `UserDefaults.standard`.
+    init(manualTicks: Bool = false) {
+      // Manual-tick sessions never touch the network: every cover fetch fails at once, so the
+      // placeholder renders and a render-budget run does not depend on what listens on 9977.
+      // Other sessions keep the real client, where a local catch-all image server on 9977 makes
+      // cover fetches succeed so the cover-driven ambient background is exercised; with nothing
+      // listening, fetches fail fast and the placeholder renders instead.
       #if PERF_INVESTIGATION
         if MicrostutterAblation.coldArtwork {
           // A memory-only client and its own scope isolate this fixture process. The live
@@ -378,18 +398,28 @@
             server: try! ABSServerConfig(url: URL(string: "http://127.0.0.1:9977")!))
         }
       #else
-        coverClient = CoverImageClient(
-          server: try! ABSServerConfig(url: URL(string: "http://127.0.0.1:9977")!))
+        let coverServer = try! ABSServerConfig(url: URL(string: "http://127.0.0.1:9977")!)
+        coverClient =
+          manualTicks
+          ? CoverImageClient(server: coverServer, httpClient: OfflineHTTPClient())
+          : CoverImageClient(server: coverServer)
       #endif
       // The app's shared admission, so the probes measure the extraction queue the app runs.
-      let engine = HarnessAudioEngine()
-      player = PlayerController(engine: engine, clock: SystemPlaybackClock())
+      let manualClock = manualTicks ? HarnessPlaybackClock() : nil
+      let engine = HarnessAudioEngine(manualClock: manualClock)
+      self.engine = engine
+      self.manualClock = manualClock
+      player = PlayerController(engine: engine, clock: manualClock ?? SystemPlaybackClock())
+      let isolatedDefaults = manualTicks ? Self.makeIsolatedDefaults() : nil
+      let timeSaved = isolatedDefaults.map { UserDefaultsTimeSaved(defaults: $0) }
+      self.timeSaved = timeSaved
       // Serverless like the rest of the harness: no account database, so the no-op access reports
       // no overrides and every title resolves to the default.
       let playbackRate = PlaybackRateCoordinator(
         reading: NoOpItemPlaybackSettingsAccess(),
         writing: NoOpItemPlaybackSettingsAccess(),
-        preferences: UserDefaultsPlaybackPreferences(),
+        preferences: isolatedDefaults.map { UserDefaultsPlaybackPreferences(defaults: $0) }
+          ?? UserDefaultsPlaybackPreferences(),
         player: player)
       self.playbackRate = playbackRate
       playback = PlaybackModel(
@@ -397,7 +427,8 @@
         player: player,
         account: HarnessAccountLifecycle(),
         appLifecycle: HarnessAppLifecycle(),
-        rateCoordinator: playbackRate
+        rateCoordinator: playbackRate,
+        timeSaved: timeSaved
       )
       let readerScenario = UIHarnessReaderScenario.current
       readerRenderer = UIHarnessFakeEPUBRendering(scenario: readerScenario)
@@ -412,6 +443,14 @@
         downloadIntents: downloadIntents,
         progressIntents: NoOpItemProgressIntents(),
         extrasAccess: extrasAccess)
+    }
+
+    /// A defaults suite of its own per session, so parallel suites never share a rate or a total.
+    private static func makeIsolatedDefaults() -> UserDefaults {
+      let suiteName = "whirr.harness.session.\(UUID().uuidString)"
+      let defaults = UserDefaults(suiteName: suiteName)!
+      defaults.removePersistentDomain(forName: suiteName)
+      return defaults
     }
 
     /// The app's own factory, from the initializer `AppRuntime`'s `makeComposition` calls, with the

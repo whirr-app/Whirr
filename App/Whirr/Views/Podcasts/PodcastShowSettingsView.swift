@@ -301,6 +301,10 @@ struct PodcastShowSettingsView: View {
         }
       }
 
+      if let store = showPlaybackEffects?.podcastCutStore {
+        PodcastCutSettingsSection(itemID: itemID, store: store)
+      }
+
       if let editor = model.serverSettingsEditor {
         serverEditorSection(editor)
       } else if let serverSettings = model.serverSettings {

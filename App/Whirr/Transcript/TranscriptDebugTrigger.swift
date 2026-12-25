@@ -17,10 +17,18 @@ import CoreSupport
   /// and a `session` line when the transcript is complete, fails or stops, to
   /// `AdSkipMeasurements/measurements.jsonl` in mode `T`: counts, seconds and device readings,
   /// never an episode, name or text. The transcript itself is saved as a listener's would be.
+  ///
+  /// With `-com.remoteconcern.whirr.transcriptFeedOnly 1` as well, it instead reads the episode
+  /// through the speech feed with no analyser (the performance plan's run G) and logs one `feed`
+  /// line; nothing is requested or saved. `-com.remoteconcern.whirr.transcriptVariant <name>`
+  /// applies one `TranscriptBenchmark.Variant` (e.g. `utility`, `lead120`) for the launch and
+  /// names it on every line.
   @MainActor
   enum TranscriptDebugTrigger {
     static let key = "com.remoteconcern.whirr.transcriptRequest"
     static let mode = "T"
+    static let feedOnlyKey = "com.remoteconcern.whirr.transcriptFeedOnly"
+    static let variantKey = "com.remoteconcern.whirr.transcriptVariant"
     static let sampleInterval: Duration = .seconds(10)
 
     private static let log = CoreLogging.logger(category: "Transcript")
@@ -32,6 +40,16 @@ import CoreSupport
     /// From the launch argument only, so a Home Screen relaunch is unarmed.
     static func isArmed(in defaults: UserDefaults = .standard) -> Bool {
       defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] != nil
+    }
+
+    /// The variant the launch argument names, if it names one.
+    static func variant(in defaults: UserDefaults = .standard) -> TranscriptBenchmark.Variant? {
+      (defaults.volatileDomain(forName: UserDefaults.argumentDomain)[variantKey] as? String)
+        .flatMap(TranscriptBenchmark.Variant.init(named:))
+    }
+
+    static func isFeedOnly(in defaults: UserDefaults = .standard) -> Bool {
+      defaults.volatileDomain(forName: UserDefaults.argumentDomain)[feedOnlyKey] != nil
     }
 
     /// The player's skip-range source, watched for the loaded file when armed.
@@ -51,6 +69,7 @@ import CoreSupport
     /// once when unarmed.
     static func runIfArmed() async {
       guard isStarted == false, isArmed() else { return }
+      TranscriptBenchmark.variant = variant()
       log.notice("Transcript request armed")
       while Task.isCancelled == false {
         if let file = loadedFile, let coordinator = TranscriptComposition.coordinator,
@@ -59,7 +78,11 @@ import CoreSupport
             .localEpisodes().first(where: { $0.fileURL.standardizedFileURL == file.standardizedFileURL })
         {
           isStarted = true
-          await measure(episode.identity, coordinator: coordinator)
+          if isFeedOnly() {
+            await measureFeedOnly(fileAt: episode.fileURL)
+          } else {
+            await measure(episode.identity, coordinator: coordinator)
+          }
           return
         }
         try? await Task.sleep(for: .seconds(2))
@@ -89,6 +112,7 @@ import CoreSupport
       }
 
       let changes = await coordinator.statusChanges(of: identity)
+      TranscriptBenchmark.arm()
       await coordinator.request(identity)
       log.notice("Transcript request made")
       let latest = LatestStatus()
@@ -117,6 +141,7 @@ import CoreSupport
       }
       sampler.cancel()
 
+      let benchmark = TranscriptBenchmark.disarm()
       let counts = await coordinator.currentCounts()
       let words = (try? await coordinator.transcript(for: identity))?.words.count
       let end = ProcessMeter.read()
@@ -133,8 +158,58 @@ import CoreSupport
       event.checkpoints = counts.checkpoints - countsBefore.checkpoints
       event.joinRepeats = counts.joinRepeatsDropped - countsBefore.joinRepeatsDropped
       event.thermalStateBefore = before.thermalState
+      event.variant = TranscriptBenchmark.variant?.name
+      event.finalResults = counts.finalResults - countsBefore.finalResults
+      event.saves = counts.saves - countsBefore.saves
+      event.saveSeconds = counts.saveSeconds - countsBefore.saveSeconds
+      event.maxSaveSeconds = counts.maxSaveSeconds
+      if let benchmark { apply(benchmark, to: &event) }
       recorder.log.append(event)
       log.notice("Transcript request finished: \(outcome, privacy: .public)")
+    }
+
+    /// Run G: the loaded file through the feed alone, from its start, logged as one `feed` line.
+    private static func measureFeedOnly(fileAt url: URL) async {
+      let recorder = AdSkipMeasurement.Recorder(
+        log: .standard(), mode: mode,
+        readDevice: { await AdSkipMeasurement.DeviceReading.current() })
+      let before = await recorder.readDevice()
+      let startMeter = ProcessMeter.read()
+      let started = ContinuousClock.now
+      var outcome = "ok"
+      var counters: TranscriptBenchmark.Counters?
+      do {
+        counters = try await TranscriptBenchmark.feedOnly(fileAt: url, from: 0)
+      } catch {
+        outcome = error is CancellationError ? "cancelled" : "failed"
+      }
+      let end = ProcessMeter.read()
+      let audioSeconds = try? await SpeechAudioFeed.duration(ofFileAt: url)
+      var event = recorder.event(
+        kind: "feed", outcome: outcome, detail: AdSkipMeasurement.Detail(audioSeconds: audioSeconds),
+        wall: TranscriptBenchmark.seconds(ContinuousClock.now - started),
+        cpu: end.cpuSeconds - startMeter.cpuSeconds, meter: end, before: before,
+        after: await recorder.readDevice())
+      event.thermalStateBefore = before.thermalState
+      if let counters { apply(counters, to: &event) }
+      recorder.log.append(event)
+      log.notice("Transcript feed run finished: \(outcome, privacy: .public)")
+    }
+
+    private static func apply(_ counters: TranscriptBenchmark.Counters, to event: inout AdSkipMeasurement.Event) {
+      event.feedReads = counters.reads
+      event.feedInputs = counters.inputs
+      event.feedFrames = counters.frames
+      event.feedReadSeconds = counters.readSeconds
+      event.readySeconds = counters.readySeconds
+      event.firstInputSeconds = counters.firstInputSeconds
+      event.firstFinalSeconds = counters.firstFinalSeconds
+      event.feedEndSeconds = counters.feedEndSeconds
+      event.drainSeconds = counters.drainSeconds
+      event.analyzerFormat = counters.target
+      if counters.finals > 0 { event.finals = counters.finals }
+      if let stalls = counters.stalls { event.stalls = stalls }
+      if let maxLead = counters.maxLeadSeconds { event.maxLeadSeconds = maxLead }
     }
 
     /// The last status seen, for the sampler.
@@ -147,6 +222,8 @@ import CoreSupport
     nonisolated struct LoadedFileObserver: PlaybackSkipRangeSource {
       let base: any PlaybackSkipRangeSource
       let loaded: @Sendable (URL) -> Void
+
+      var isReadyForSkipRanges: Bool { get async { await base.isReadyForSkipRanges } }
 
       func skipRanges(for request: PlaybackSkipRangeRequest) async -> [PlayerSkipRange] {
         if request.episodeID != nil, request.fileURL.isFileURL { loaded(request.fileURL) }

@@ -52,13 +52,15 @@ extension PlayerReducer {
   /// uses it directly. The `.pause` effect is required here, unlike a natural end: the engine
   /// still has live audio because the item's real extent is being cut short.
   mutating func completeItem(
-    now: Double, endBehavior: PlaybackProgressEvent.EndBehavior
+    now: Double, endBehavior: PlaybackProgressEvent.EndBehavior, expiresTimer: Bool = false,
+    carryCountdown: Bool = false
   ) -> PlayerStepResult {
     guard let item = state.item else { return .none }
     state.isPlaybackIntended = false
     state.pausedAt = nil
     outstandingSeekTarget = nil
-    state.sleepTimer = .off
+    // An outro follows a natural finish. Carry a countdown into the next episode.
+    state.sleepTimer = carryCountdown ? sleepTimerSurvivingLoad(sameItem: false) : .off
     segment = nil
     // The timeline, not the engine, is authoritative at the end (same snap as `.trackFinished`
     // on its last track).
@@ -73,7 +75,7 @@ extension PlayerReducer {
           phase: .ended, currentTime: event.currentTime, listenedDelta: event.listenedDelta,
           trimmedDelta: event.trimmedDelta,
           speedSavedDelta: event.speedSavedDelta, trimmedSourceDelta: event.trimmedSourceDelta,
-          endBehavior: endBehavior)
+          endBehavior: endBehavior, sleepTimerExpiry: expiresTimer ? .expired : .none)
       ])
   }
 }

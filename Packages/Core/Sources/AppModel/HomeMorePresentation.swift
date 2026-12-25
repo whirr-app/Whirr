@@ -12,6 +12,8 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
   /// reserving its height.
   public let subtitle: String?
   public let metadataText: String
+  /// `metadataText` with its length read as words.
+  let spokenMetadataText: String
   /// The countdown line ("25% · 9h 0m left" or "Finished"), for progress-bearing sections only.
   public let progressText: String?
   /// `progressText` as VoiceOver reads it: "Episode 593", not the letters of "Ep".
@@ -41,6 +43,7 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
       for: text.badgeCategory, hasReadableEbook: text.badgeHasReadableEbook)
 
     let metadata: String
+    var spokenMetadata: String? = nil
     if section.showsProgress {
       metadata = badge
       let status: String?
@@ -80,6 +83,9 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
         : ItemDetailDurationPresentation.durationText(
           category: item.category, durationSeconds: item.durationSeconds)
       metadata = [downloadedBadge, duration].compactMap { $0 }.joined(separator: " · ")
+      let spokenDuration =
+        duration == nil ? nil : PodcastCopy.spokenDuration(seconds: item.durationSeconds)
+      spokenMetadata = [downloadedBadge, spokenDuration].compactMap { $0 }.joined(separator: " · ")
       progressText = nil
       spokenProgressText = nil
     }
@@ -88,6 +94,9 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
       itemID: item.serverItemId, category: item.category,
       surfaceMixesSources: surfaceMixesSources)
     metadataText = [metadata, sourceMark?.accessibilityLabel]
+      .compactMap { $0 }
+      .joined(separator: " · ")
+    spokenMetadataText = [spokenMetadata ?? metadata, sourceMark?.accessibilityLabel]
       .compactMap { $0 }
       .joined(separator: " · ")
   }
@@ -116,22 +125,24 @@ public struct HomeMoreItemRowPresentation: Sendable, Equatable {
   }
 
   public var accessibilityLabel: String {
-    [title, subtitle, metadataText, spokenProgressText].compactMap { $0 }.joined(separator: ", ")
+    [title, subtitle, spokenMetadataText, spokenProgressText].compactMap { $0 }
+      .joined(separator: ", ")
   }
 }
 
 public struct HomePodcastEpisodePresentation: Sendable, Equatable {
-  /// The title without its leading episode number; the number is on `dateText`.
+  /// The title without its leading episode number. Rows in these mixed-show lists drop the
+  /// number; only `numberedDateText`, the Home card's lone caption, keeps it.
   public let title: String
   public let showTitle: String
   public let subtitle: String?
-  /// The published date alone; the number, when there is one, is `episodeNumberText`.
+  /// The published date alone.
   public let dateText: String
   /// The number lifted out of the title; nil when the title had none.
   public let episodeNumber: Int?
-  /// "Ep 247", or nil. A card ends its time line with it.
-  public let episodeNumberText: String?
   public let durationText: String
+  /// `durationText` as VoiceOver reads it.
+  private let spokenDurationText: String
   public let listening: PodcastEpisodeListeningState
   /// The card row's one time fact once the episode is started ("37 min left", or "Played").
   /// `nil` while unplayed, when the row shows the duration instead.
@@ -150,8 +161,8 @@ public struct HomePodcastEpisodePresentation: Sendable, Equatable {
     episodeNumber = numbered.number
     let published = PodcastCopy.podcastPublishedDate(episode.publishedAt)
     dateText = published
-    episodeNumberText = numbered.number.map(PodcastCopy.episodeNumber)
     durationText = PodcastCopy.duration(seconds: episode.durationSeconds)
+    spokenDurationText = PodcastCopy.spokenDuration(seconds: episode.durationSeconds)
     let position = progressSeconds ?? episode.progressSeconds
     listening = PodcastEpisodeListeningState(
       progressSeconds: position,
@@ -170,7 +181,7 @@ public struct HomePodcastEpisodePresentation: Sendable, Equatable {
       {
         PodcastCopy.spokenRemaining(seconds: duration - position, playbackRate: playbackRate)
       } else {
-        listening.startedProgressText
+        listening.startedSpokenProgressText
       }
   }
 
@@ -186,8 +197,7 @@ public struct HomePodcastEpisodePresentation: Sendable, Equatable {
 
   public var accessibilityLabel: String {
     [
-      title, showTitle, subtitle, dateText, durationText,
-      episodeNumber.map(PodcastCopy.spokenEpisodeNumber), startedTimeAccessibilityText,
+      title, showTitle, subtitle, dateText, spokenDurationText, startedTimeAccessibilityText,
     ]
     .compactMap { $0 }.joined(separator: ", ")
   }

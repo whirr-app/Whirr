@@ -17,6 +17,20 @@ public enum DurationText {
     return "\(max(1, minutes)) min"
   }
 
+  /// `long`'s figure in letters, "1h 5m", "2h", "12m", for row and caption text where width is
+  /// short. Truncating with a minute floor, as `long` is, so a length never changes value between
+  /// the two. Spoken labels and sentences keep `long`: VoiceOver can read "12m" as metres.
+  public static func short(_ seconds: Double) -> String {
+    guard seconds.isFinite else { return "0m" }
+    let totalMinutes = Int(min(max(seconds, 0), 1e9)) / 60
+    let hours = totalMinutes / 60
+    let minutes = totalMinutes % 60
+    if hours > 0, minutes > 0 { return "\(hours)h \(minutes)m" }
+    if hours > 0 { return "\(hours)h" }
+    guard seconds > 0 else { return "0m" }
+    return "\(max(1, minutes))m"
+  }
+
   /// "1h 5m", "2h", "12m", "<1m"; zero reads "0m". Rounded to the nearest minute, so every
   /// compact remainder agrees with the player's.
   public static func compact(_ seconds: Double) -> String {

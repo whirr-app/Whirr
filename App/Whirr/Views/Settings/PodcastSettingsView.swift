@@ -9,6 +9,9 @@ import UIKit
 /// and anything that is one row stays a row on this screen. Each toggle owns its own footer, since
 /// a shared footer made episode alerts read as a condition on following feeds directly.
 struct PodcastSettingsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   private let reading: any PodcastSettingsReading
   private let writing: any PodcastSettingsWriting
   private let nativeSettingsAccess: (any (PodcastSettingsReading & PodcastSettingsWriting))?
@@ -25,6 +28,8 @@ struct PodcastSettingsView: View {
   /// Passed straight down to `PodcastShowSettingsView` (ADR 0017).
   private let serverMutationCapability: any ServerPodcastMutationCapabilityReading
   private let automationSettingsWriting: any ServerPodcastAutomationSettingsWriting
+  /// Podcasts-only holds native subscriptions on, so its one switch is not offered.
+  private let mode: SettingsMode
   @Bindable private var notificationModel: PodcastNotificationSettingsModel
   @Bindable private var subscriptionOPMLModel: PodcastSubscriptionOPMLModel
   private let cloudSyncConsent: PodcastCloudSyncConsentStore
@@ -63,10 +68,12 @@ struct PodcastSettingsView: View {
       NoOpServerPodcastMutationCapabilityReading(),
     automationSettingsWriting: any ServerPodcastAutomationSettingsWriting =
       NoOpServerPodcastAutomationSettingsWriting(),
+    mode: SettingsMode = .connected,
     cloudSyncConsent: PodcastCloudSyncConsentStore = PodcastCloudSyncComposition.consentStore
   ) {
     self.serverMutationCapability = serverMutationCapability
     self.automationSettingsWriting = automationSettingsWriting
+    self.mode = mode
     self.reading = reading
     self.writing = writing
     self.nativeSettingsAccess = nativeSettingsAccess
@@ -85,20 +92,28 @@ struct PodcastSettingsView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PodcastSettingsView")
+    #endif
     Form {
-      nativeSubscriptionsSection
+      if SettingsViewPresentation.isShown(.nativeSubscriptionsToggle, mode: mode) {
+        nativeSubscriptionsSection
+      }
       if nativeSubscriptionsEnabled { notificationSection }
       Section {
         NavigationLink("Downloads") { downloadSettings }
         NavigationLink("Show Settings") { showSettings }
-        NavigationLink(PodcastsViewPresentation.sectionsEntryTitle) { PodcastsSettingsView() }
-          .accessibilityIdentifier(PodcastsViewPresentation.sectionsEntryAccessibilityID)
+        NavigationLink(PodcastsViewPresentation.sectionsEntryTitle) {
+          PodcastsSettingsView(scope: mode.rootSectionScope)
+        }
+        .accessibilityIdentifier(PodcastsViewPresentation.sectionsEntryAccessibilityID)
       }
       // Retained data can still be managed with direct subscriptions disabled.
       PodcastDataSettingsSection(
         consentModel: deferredCloudSyncConsent.resolve {
           PodcastCloudSyncConsentModel(store: cloudSyncConsent)
-        }, podcastRefreshing: podcastRefreshing, listeningStatsModel: listeningStatsModel)
+        }, podcastRefreshing: podcastRefreshing, listeningStatsModel: listeningStatsModel,
+        isPodcastsOnly: mode == .podcastsOnly)
       // Two buttons: a row's worth of content, so it stays on this screen rather
       // than behind a disclosure leading to a form holding only itself.
       if nativeSubscriptionsEnabled { subscriptionTransferSection }

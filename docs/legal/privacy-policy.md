@@ -1,6 +1,6 @@
 # Whirr — Privacy Policy
 
-**Last updated:** 1 December 2026
+**Last updated:** 8 December 2026
 
 Whirr is an iOS client for [Audiobookshelf](https://www.audiobookshelf.org), a self-hosted media
 server. This policy describes what Whirr does with your information.
@@ -22,15 +22,27 @@ be checked directly.
 
 ## There is no developer-operated service
 
-Whirr does not have a backend. When you set up the app you enter the address of **your own**
-Audiobookshelf server. Signing in, browsing your server library, streaming, server-hosted downloads,
-artwork, and listening-progress sync go to that server. In a build where you enable native RSS
-subscriptions, Whirr also contacts the subscribed feed and the allowed enclosure/artwork hosts needed
-to provide that subscription. It never sends your Audiobookshelf credentials to those RSS origins.
+Whirr does not have a backend. You can use it with **your own** Audiobookshelf server, whose address
+you enter during setup, or for podcasts alone with no server at all: **Use for Podcasts Only** on
+the setup screen enters a podcasts-only mode, and you can connect an Audiobookshelf server later
+from Settings. When you use a server, signing in, browsing your server library, streaming,
+server-hosted downloads, artwork, and listening-progress sync go to that server. In a build where
+you enable native RSS subscriptions, Whirr also contacts the subscribed feed and the allowed
+enclosure/artwork hosts needed to provide that subscription. It never sends your Audiobookshelf
+credentials to those RSS origins.
 
 The developer has no access to that server, its contents, or any traffic between it and your
 device. Your relationship with that server is governed by whoever runs it, which in the ordinary
 case is you.
+
+## Podcast search
+
+The Add Podcast sheet searches Apple's podcast directory. When you search for a podcast by name or
+browse by genre, Whirr sends your search terms and your device's region to Apple's iTunes Search API,
+which returns matching shows and episodes. Apple receives that request, not the developer, and
+Apple's privacy policy governs it. Nothing is sent to Apple unless you search or browse: the sheet
+makes no directory request when it opens, when the app launches, or in the background. Results are
+held in memory only and are not stored on your device.
 
 ## iCloud Sync for podcasts
 

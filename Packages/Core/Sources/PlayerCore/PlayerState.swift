@@ -29,6 +29,7 @@ public struct PlayerItem: Sendable, Equatable {
   /// Whether this item depends on a remote server while it plays. The conservative default keeps
   /// a forgotten call site from treating a complete local download as a network stall.
   public let isStreaming: Bool
+  public var podcastCuts = PodcastCuts()
   public let timeline: PlaybackTimeline
   public let chapters: PlaybackChapterMap
 
@@ -226,6 +227,7 @@ public enum PlayerEffect: Sendable, Equatable {
   case loadEngine(
     track: PlaybackTrack, localOffset: Double, rate: Double, generation: Int, trim: PlayerTrimMap? = nil)
   case seekEngine(localOffset: Double)
+  case positionAfterIntro(localOffset: Double, generation: Int)
   case play
   /// The heartbeat's ask of a silent engine (`AudioEngine.resumeIfRunning`).
   case resumeIfRunning

@@ -34,6 +34,11 @@ nonisolated enum ListeningQueueViewPresentation {
     let isSelectable: Bool
     let canMoveEarlier: Bool
     let canMoveLater: Bool
+    /// The title's length, stored position and finished flag (`ListeningQueueItem`); a chapter
+    /// row's are its book's.
+    var durationSeconds: Double? = nil
+    var progressSeconds: Double? = nil
+    var isFinished = false
 
     var mediaKind: MediaKindBadge { ListeningQueueViewPresentation.mediaKind(for: category) }
     /// Spoken after the two lines, so a chapter row reads as a chapter of its book.
@@ -59,7 +64,9 @@ nonisolated enum ListeningQueueViewPresentation {
         position: item.position,
         isNext: index == 0,
         isSelectable: item.isTombstone == false,
-        canMoveEarlier: index > 0, canMoveLater: index < items.count - 1)
+        canMoveEarlier: index > 0, canMoveLater: index < items.count - 1,
+        durationSeconds: item.durationSeconds, progressSeconds: item.progressSeconds,
+        isFinished: item.isFinished)
     }
   }
 

@@ -13,6 +13,70 @@ import Testing
 /// composite policy even though it has no audio `currentTime`.
 @Suite("EbookProgressPullTests")
 struct EbookProgressPullTests {
+  @Test(arguments: [true, false])
+  func newerAudioPullPreservesExactReadingPlaceUntilEbookMoves(hasLocation: Bool) async throws {
+    let harness = try await makePullHarness()
+    let position = #"{"href":"chapter.xhtml","progression":0.65,"totalProgression":0.35,"position":100}"#
+    let anchor = #"{"cssSelector":"p:nth-child(12)"}"#
+    var row = Self.ebookRow(progress: 0.35, lastUpdateMilliseconds: 1_700_000_100_000)
+    if !hasLocation { row.removeValue(forKey: "ebookLocation") }
+    let local = try await harness.dao.writeEbookPositionAndEnqueueAsync(
+      accountId: harness.accountId, identity: .item(itemId: harness.itemRowID),
+      entityKey: PullHarness.serverItemID, readingPositionJSON: position, ebookProgress: 0.35,
+      ebookLocation: row["ebookLocation"] as? String, originKey: "fixture-client")
+    try await harness.dao.writeReadingAnchorAsync(
+      accountId: harness.accountId, serverItemId: PullHarness.serverItemID, readingAnchorJSON: anchor)
+    try await harness.dao.acknowledgeEbookOutboxOperationAsync(
+      operationId: try #require(local.operation.id),
+      acknowledgedAt: Date(timeIntervalSince1970: 1_700_000_000))
+
+    row["currentTime"] = 120
+    harness.enqueuePull(progressRows: [row])
+    await harness.engine.refresh()
+    let echo = try #require(await harness.fetchProgress())
+    #expect(echo.currentTime == 120)
+    #expect(echo.readingPositionJSON == position)
+    #expect(echo.readingAnchorJSON == anchor)
+
+    // A different CFI can identify a new place even at the same fraction.
+    row["lastUpdate"] = 1_700_000_200_000
+    row["ebookLocation"] = "epubcfi(/6/4!/4/8/1:0)"
+    harness.enqueuePull(progressRows: [row])
+    await harness.engine.refresh()
+    let moved = try #require(await harness.fetchProgress())
+    #expect(moved.ebookLocation == "epubcfi(/6/4!/4/8/1:0)")
+    #expect(moved.readingPositionJSON == nil)
+    #expect(moved.readingAnchorJSON == nil)
+  }
+
+  @Test func identicalServerEchoFillsAnUndatedExistingFinish() async throws {
+    let harness = try await makePullHarness()
+    var row = Self.ebookRow(progress: 1, lastUpdateMilliseconds: 1_700_000_000_000)
+    row["isFinished"] = true
+    row["id"] = "entry"
+    harness.enqueuePull(progressRows: [row])
+    await harness.engine.refresh()
+    let before = try #require(await harness.fetchProgress())
+    #expect(before.isFinished && before.finishedAt == nil)
+    row["finishedAt"] = 1_699_900_000_000
+    harness.enqueuePull(progressRows: [row])
+    await harness.engine.refresh()
+    var expected = before
+    expected.finishedAt = Date(timeIntervalSince1970: 1_699_900_000)
+    #expect(try await harness.fetchProgress() == expected)
+  }
+
+  @Test func remoteFinishUsesCompletionRatherThanSyncTime() async throws {
+    let harness = try await makePullHarness()
+    var row = Self.ebookRow(progress: 1, lastUpdateMilliseconds: 1_700_000_000_000)
+    row["isFinished"] = true
+    row["finishedAt"] = 1_699_900_000_000
+    harness.enqueuePull(progressRows: [row])
+    await harness.engine.refresh()
+    let progress = try #require(await harness.fetchProgress())
+    #expect(progress.isFinished)
+    #expect(progress.finishedAt == Date(timeIntervalSince1970: 1_699_900_000))
+  }
 
   @Test("nil currentTime ebook-only server row is ingested")
   func nilCurrentTimeEbookOnlyServerRowIsIngested() async throws {

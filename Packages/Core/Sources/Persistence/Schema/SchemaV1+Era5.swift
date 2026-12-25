@@ -1,10 +1,10 @@
 import GRDB
 
 extension SchemaV1 {
-  /// Registers migrations `v81`–`v105`, called in order from `migrator()`.
+  /// Registers migrations `v81`–`v120`, called in order from `migrator()`.
   ///
   /// Migrations `v81`–`v102` are verbatim from the original `SchemaV1.swift`.
-  /// New migrations append here, after `v105`: add a `v106` registration at the end of this
+  /// New migrations append here, after `v120`: add a `v121` registration at the end of this
   /// function. Never renumber, reorder or edit an existing body.
   static func registerEra5(
     on migrator: inout DatabaseMigrator
@@ -174,6 +174,68 @@ extension SchemaV1 {
     // The successors the next-in-series download has requested, so each is requested once.
     migrator.registerMigration("v114") { db in
       try SeriesSuccessorDownloadClaimMigration.migrate(db)
+    }
+    // What a feed declares (show type, episode type, website and episode links) and the show
+    // page's per-show episode sort.
+    migrator.registerMigration("v115") { db in
+      try RSSShowTypeAndLinkMigration.migrate(db)
+    }
+    // The FTS5 index behind the podcasts-only mode's episode search.
+    migrator.registerMigration("v116") { db in
+      try RSSEpisodeSearchMigration.migrate(db)
+    }
+    // How often ad-skip analysis has failed on an episode, so a failure is retried a few times.
+    migrator.registerMigration("v117") { db in
+      try AdSkipFailureCountMigration.migrate(db)
+    }
+    migrator.registerMigration("v118") { db in
+      for table in ["rssFeedSettings", "podcastShowSettings"] {
+        for column in ["introSeconds", "outroSeconds"] {
+          try db.execute(
+            sql: """
+              ALTER TABLE \(table) ADD COLUMN \(column) INTEGER NOT NULL DEFAULT 0
+              CHECK (typeof(\(column)) = 'integer' AND \(column) BETWEEN 0 AND 600)
+              """)
+        }
+      }
+    }
+    migrator.registerMigration("v119") { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE rssEpisodeArchive (
+            episodeId INTEGER PRIMARY KEY REFERENCES rssEpisode(id) ON DELETE CASCADE,
+            archivedAt DATETIME,
+            revision TEXT NOT NULL
+          );
+          CREATE INDEX rssEpisodeArchiveByDate ON rssEpisodeArchive(archivedAt DESC, episodeId DESC);
+          """)
+    }
+    migrator.registerMigration("v120") { db in
+      try RecentlyPlayedMigration.migrate(db)
+    }
+    migrator.registerMigration("v121") { db in
+      try db.execute(
+        sql: """
+          ALTER TABLE mediaProgress ADD COLUMN finishedAt DATETIME;
+          ALTER TABLE rssEpisodeState ADD COLUMN finishedAt DATETIME;
+          ALTER TABLE progressConflict ADD COLUMN serverFinishedAt DATETIME;
+          CREATE INDEX mediaProgressByFinish ON mediaProgress(accountId, finishedAt DESC, id DESC)
+            WHERE isFinished = 1 AND finishedAt IS NOT NULL;
+          CREATE INDEX rssStateByFinish ON rssEpisodeState(finishedAt DESC, episodeId DESC)
+            WHERE finished = 1 AND finishedAt IS NOT NULL;
+          """)
+    }
+    // Recently Played was replaced by Recently Finished before any release carried v120.
+    migrator.registerMigration("v122") { db in
+      try db.execute(
+        sql: """
+          DROP TABLE IF EXISTS rssRecentlyPlayed;
+          DROP TABLE IF EXISTS podcastRecentlyPlayed;
+          """)
+    }
+    // Whether an analysed episode still has windows to transcribe, kept across launches.
+    migrator.registerMigration("v123") { db in
+      try AdSkipRefreshPendingMigration.migrate(db)
     }
   }
 }

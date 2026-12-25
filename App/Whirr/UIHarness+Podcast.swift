@@ -155,6 +155,8 @@
   struct HarnessPodcastsScreen: View {
     let session: UIHarnessSession
     var showsNotificationOffer = false
+    /// Shows the podcasts-only Listening Stats card; nil leaves it off.
+    var listeningStats: ListeningStatsModel? = nil
 
     @State private var models = HarnessPodcastModels()
 
@@ -210,7 +212,10 @@
             onOpenShows: {},
             onAddFeed: {},
             onSearch: { _ in },
-            introduction: AlreadySeenPodcastIntroduction()
+            introduction: AlreadySeenPodcastIntroduction(),
+            listeningStats: listeningStats.map {
+              PodcastsListeningStats(model: $0, catalogued: { _ in nil }, onOpen: {})
+            }
           )
         }
       }
@@ -424,6 +429,16 @@
         } else if let episodes = HarnessPodcastFixtures.episodes(for: scenario) {
           continuation.yield(episodes)
         }
+      }
+    }
+
+    /// The first in-progress episode, as Home's rule would pick from one in-progress episode.
+    /// Without it the render budget never mounts the Continue slot.
+    func observeContinueEpisodeID(itemId: String) -> AsyncStream<String?> {
+      AsyncStream { continuation in
+        let episodes = HarnessPodcastFixtures.episodes(for: scenario) ?? []
+        continuation.yield(
+          episodes.first { $0.progressSeconds > 0 && $0.isFinished == false }?.id)
       }
     }
 

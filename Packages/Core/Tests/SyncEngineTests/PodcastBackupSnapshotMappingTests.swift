@@ -20,6 +20,7 @@ import Testing
     #expect(subscription.feedSettings?.autoDownload == "enabled")
     #expect(subscription.feedSettings?.trimSilencesOverride == "off")
     #expect(subscription.feedSettings?.voiceBoostOverride == "off")
+    #expect(subscription.feedSettings?.episodeSortOrder == "oldestFirst")
     #expect(subscription.customOrder?.value == 2)
 
     let byKey = Dictionary(uniqueKeysWithValues: snapshot.episodes.map { ($0.identityKey, $0) })
@@ -143,6 +144,21 @@ import Testing
     #expect(contents.feeds.map(\.feedURL) == ["https://example.com/feed"])
     #expect(Set(contents.episodes.map(\.identityKey)) == ["finished", "saved"])
     #expect(contents.bookmark?.identityKey == "saved")
+    #expect(contents.feeds.first?.settings?.introSeconds == 45)
+    #expect(contents.feeds.first?.settings?.outroSeconds == 90)
+    #expect(contents.feeds.first?.settings?.episodeSortOrder == "oldestFirst")
+  }
+
+  /// No stored choice travels as the explicit default and comes back as none; a snapshot from a
+  /// build before the sort (nil) restores as none too.
+  @Test func theDefaultSortSurvivesTheMappingBothWays() throws {
+    var feed = Self.feed("https://example.com/feed")
+    feed.settings?.episodeSortOrder = nil
+    var contents = Self.contents()
+    contents.feeds = [feed]
+    let snapshot = try PodcastBackupSnapshotMapping.snapshot(from: contents, exportedAt: Self.date(900)).snapshot
+    #expect(snapshot.subscriptions.first?.feedSettings?.episodeSortOrder == "default")
+    #expect(PodcastBackupSnapshotMapping.contents(from: snapshot).feeds.first?.settings?.episodeSortOrder == nil)
   }
 
   static func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
@@ -152,7 +168,8 @@ import Testing
       feedURL: url, title: "Feed", author: "Author", subscribedAt: date(100), customSortIndex: 2,
       settings: NativePodcastBackupContents.FeedSettings(
         autoDownload: "enabled", keepLatest: 5, deleteAfterPlayed: nil, rateStep: nil, includeInLatest: true,
-        notificationOverride: "inherit", trimSilencesOverride: "off", voiceBoostOverride: "off"))
+        notificationOverride: "inherit", trimSilencesOverride: "off", voiceBoostOverride: "off",
+        episodeSortOrder: "oldestFirst", introSeconds: 45, outroSeconds: 90))
   }
 
   static func episode(

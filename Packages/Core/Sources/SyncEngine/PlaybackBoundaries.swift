@@ -229,6 +229,17 @@ public protocol PlaybackSyncing: Sendable {
   /// stale header, which latches the transport and raises recovery.
   func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization?
 
+  /// A stream credential for a reader that is not the player: streamed Look Back reads a window of
+  /// the loaded session's tracks. Gated on the account, not the session, since the track URLs stay
+  /// valid after the session closes. `renewing: false` stamps the cached token with no network
+  /// call, and throws `APIError.unauthorized` once the account has latched; `true` forces one
+  /// single-flight refresh. `nil` with no Audiobookshelf account, or on a route with no
+  /// credential (RSS, placeholders).
+  ///
+  /// A renewal keeps the player's cached preparation in step, as `renewStreamAuthorization()`
+  /// does, but reconfigures nothing. No protocol default, for the reason above.
+  func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization?
+
   /// Stops the locally active session, if any: freezes its final position and durably persists
   /// `closePending` before any network close (API-CONVENTIONS.md rule 9). A failed network attempt
   /// is not an error; the outbox row left behind is drained later.

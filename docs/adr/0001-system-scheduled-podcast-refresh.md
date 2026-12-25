@@ -4,6 +4,7 @@
 - Date: 2026-07-27
 - Amended: 2026-08-07 to describe the implemented recent-episodes path
 - Amended: 2026-08-13; ADR 0004 narrows the blanket RSS-origin prohibition
+- Amended: 2026-12-08; in ADR 0009's opt-in podcasts-only mode the task runs with no account
 
 ## Decision
 
@@ -77,3 +78,12 @@ history.
 
 PBR.3 through PBR.5 describe the resumable catalogue crawl and no longer correspond to code; see
 "Superseded approach" above.
+
+## Podcasts-only amendment (2026-12-08)
+
+ADR 0009's podcasts-only amendment adds a mode with no Audiobookshelf account. In that mode the same
+task, under the same `com.remoteconcern.whirr.podcast-refresh` identifier and the same
+system-scheduled request, runs only the native RSS leg that ADR 0004 governs: there is no account,
+so the recent-episodes pass above does not run. The network and power rule that a system-scheduled
+wake never spends cellular data or runs in low power mode applies to that leg too. With an account
+the task is unchanged. Until the mode is built, the task still requires an account row.

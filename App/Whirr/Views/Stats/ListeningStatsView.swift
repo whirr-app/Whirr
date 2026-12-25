@@ -14,6 +14,9 @@ import SyncEngine
 /// Every card is the neutral editorial card. Fetches once per visit; returning from a pushed item
 /// detail does not fetch again.
 struct ListeningStatsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let model: ListeningStatsModel
   let nativePodcastsEnabled: Bool
   let coverClient: any ArtworkServing
@@ -69,6 +72,9 @@ struct ListeningStatsView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ListeningStatsView")
+    #endif
     content
       .navigationTitle(ListeningStatsCopy.title)
       .navigationBarTitleDisplayMode(.inline)

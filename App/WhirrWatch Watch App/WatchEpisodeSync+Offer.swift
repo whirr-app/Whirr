@@ -8,7 +8,7 @@ import WatchProtocol
 extension WatchEpisodeSync {
   /// Launch: remove what the replaced file transport left in the inbox, then apply any pending
   /// offer and reconcile the downloads. All of it is safe before the account is restored, and a
-  /// no-op until a store exists.
+  /// no-op until the device stores open once it has.
   func prepareForLaunch() {
     guard !didPurgeInbox else { return }
     didPurgeInbox = true
@@ -101,7 +101,8 @@ extension WatchEpisodeSync {
       await previous?.value
       guard let self else { return }
       if !Task.isCancelled {
-        // The store may already hold copies when the account is restored or the app relaunches.
+        // The store may already hold copies when the restore settles or the app relaunches.
+        await self.ensureDeviceStores()
         await self.refreshReadyCopies()
         await self.applyPendingOffer()
         self.rssDownloads.scheduleReconcile()

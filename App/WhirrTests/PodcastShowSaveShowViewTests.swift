@@ -12,8 +12,7 @@ import Testing
     isNativeFeed: Bool = true, offersSaveShow: Bool = false
   ) -> [PodcastShowViewPresentation.ShowMenuItem] {
     PodcastShowViewPresentation.showMenu(
-      filter: .all, unplayedCount: 1, playedCount: 1, downloadableCount: 1, removableCount: 1,
-      isNativeFeed: isNativeFeed, offersSaveShow: offersSaveShow)
+      removableCount: 1, isNativeFeed: isNativeFeed, offersSaveShow: offersSaveShow)
   }
 
   @Test func theRowIsOfferedOnlyWhenTheParameterSaysSo() {
@@ -22,8 +21,7 @@ import Testing
     #expect(Self.menu(offersSaveShow: true).contains { $0.id == id })
     // The default is off, so every existing call site is unchanged.
     let defaulted = PodcastShowViewPresentation.showMenu(
-      filter: .all, unplayedCount: 1, playedCount: 1, downloadableCount: 1, removableCount: 1,
-      isNativeFeed: true)
+      removableCount: 1, isNativeFeed: true)
     #expect(defaulted.contains { $0.id == id } == false)
   }
 
@@ -32,11 +30,11 @@ import Testing
     let settings = try #require(
       items.firstIndex { $0.id == PodcastShowMenuAction.openSettings.rawValue })
     let save = try #require(items.firstIndex { $0.id == PodcastShowMenuAction.saveShow.rawValue })
-    #expect(save == settings + 1)
+    #expect(save + 1 == settings)
     #expect(items[save].group == items[settings].group)
     #expect(items.last?.id == PodcastShowMenuAction.unsubscribe.rawValue)
     #expect(items.filter { $0.group == items.last?.group }.count == 1)
-    #expect(items[save].label == "Save Show to Server\u{2026}")
+    #expect(items[save].label == "Save to Server\u{2026}")
     #expect(items[save].isEnabled)
     #expect(items[save].isDestructive == false)
   }

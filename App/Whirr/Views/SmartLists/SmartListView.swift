@@ -33,6 +33,9 @@ struct SmartListView: View {
   @State var pendingDownloadAll: SmartListModel.DownloadAllCandidates?
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.accessibilityReduceMotion) var reduceMotion
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
 
   init(
     listID: Int64,
@@ -73,6 +76,9 @@ struct SmartListView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SmartListView")
+    #endif
     let model = deferred.resolve { access.makeListModel(listID: listID) }
     let screen = content(model)
       .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
@@ -282,7 +288,8 @@ struct SmartListView: View {
         },
         onStart: { Task { _ = await model.play(episode) } },
         onOpenShow: { onOpenShow(home.showSummary) },
-        onSearch: onSearch),
+        onSearch: onSearch,
+        showsSeparator: episode.id != model.episodes.last?.id),
       cardWidth: PodcastsViewPresentation.episodeSingleColumnCardWidth(columnWidth: columnWidth),
       horizontalInset: inset,
       onHide: { Task { await model.hide(episode) } },

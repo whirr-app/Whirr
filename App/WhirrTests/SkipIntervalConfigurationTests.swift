@@ -5,6 +5,19 @@ import Testing
 @Suite("Skip interval configuration")
 struct SkipIntervalConfigurationTests {
 
+  @Test func adSkipReplacesTheNumberAndSpokenIntervalTogether() {
+    let ad = SkipIntervalConfiguration.forwardButton(seconds: 45, skipsAd: true)
+    #expect(ad.image == "goforward")
+    #expect(ad.badge == "AD")
+    #expect(ad.label == "Skip ad")
+    #expect(ad.hint == "Moves playback to the end of the ad break.")
+
+    let ordinary = SkipIntervalConfiguration.forwardButton(seconds: 45, skipsAd: false)
+    #expect(ordinary.image == "goforward.45")
+    #expect(ordinary.badge == nil)
+    #expect(ordinary.label == "Skip forward 45 seconds")
+  }
+
   @Test("unset or unsupported storage resolves to the directional defaults")
   func unsupportedStorageUsesDirectionalDefault() {
     #expect(SkipIntervalConfiguration.resolvedSeconds(0, forward: true) == 30)

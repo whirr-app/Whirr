@@ -1,5 +1,6 @@
 import AppModel
 import DesignSystem
+import Foundation
 import Persistence
 
 nonisolated extension PodcastShowViewPresentation {
@@ -10,9 +11,10 @@ nonisolated extension PodcastShowViewPresentation {
     let dateText: String
     let durationText: String
     let progressText: String
-    let playbackProgressFraction: Double?
     let playbackStatus: PodcastEpisodePlaybackStatus
     let playbackStatusText: String
+    /// The row's play control, resolved from the status, the position and the player's control.
+    let playPill: PlayPill
     let serverAvailability: PodcastServerAudioAvailability
     let serverAvailabilityText: String
     let deviceStatus: PodcastEpisodeDeviceDownloadStatus
@@ -32,6 +34,7 @@ nonisolated extension PodcastShowViewPresentation {
   /// `queueAvailability` is resolved once per list, as this runs at row-body time on the scroll
   /// path (see `contextAction`'s `.playPause` note). `progressSeconds` comes from
   /// `PlaybackModel.displayedPositionSeconds`; default is the persisted position.
+  /// `playControl` is what the player would do with this episode, which the pill's tap follows.
   /// `offersTranscript` is whether the app can open transcripts at all; the menu also needs the
   /// download.
   static func episode(
@@ -41,11 +44,13 @@ nonisolated extension PodcastShowViewPresentation {
     isSaved: Bool? = nil,
     queueAvailability: ListeningQueueActionAvailability,
     isCurrentlyPlaying: Bool = false,
+    playControl: PodcastEpisodeCardPlayControl = .start,
     isHidden: Bool = false,
     serverSave: NativeEpisodeServerSaveAvailability = .hidden,
     serverRemove: NativeEpisodeServerSaveAvailability = .hidden,
     offersTranscript: Bool = false,
-    watchCopy: PodcastEpisodeWatchCopy? = nil
+    watchCopy: PodcastEpisodeWatchCopy? = nil,
+    shareURL: URL? = nil
   ) -> Episode {
     let policy = PodcastShowPresentation.episode(
       episode, surface: PodcastMenuBearingSurface.podcastShowEpisodeRow.menuSurface, isSaved: isSaved,
@@ -55,6 +60,10 @@ nonisolated extension PodcastShowViewPresentation {
       progressSeconds: progressSeconds ?? episode.progressSeconds,
       durationSeconds: episode.durationSeconds, isFinished: episode.isFinished)
     let playbackStatus = Self.playbackStatus(for: listening.playbackStatus)
+    let playPill = Self.playPill(
+      status: playbackStatus, control: playControl,
+      positionSeconds: progressSeconds ?? episode.progressSeconds,
+      durationSeconds: episode.durationSeconds, progressFraction: listening.progressFraction)
     let playbackStatusText =
       switch playbackStatus {
       case .played: PodcastCopy.played
@@ -63,7 +72,7 @@ nonisolated extension PodcastShowViewPresentation {
       }
     let serverAvailability: PodcastServerAudioAvailability =
       policy.serverAvailability == .available ? .available : .unavailable
-    let actionSections = PodcastShowPresentation.episodeActionSections(
+    var actionSections = PodcastShowPresentation.episodeActionSections(
       status: episode.downloadStatus,
       isAvailableOnServer: episode.isAvailableOnServer,
       surface: PodcastMenuBearingSurface.podcastShowEpisodeRow.menuSurface,
@@ -92,16 +101,26 @@ nonisolated extension PodcastShowViewPresentation {
       return actions.isEmpty ? nil : actions
     }
 
+    if let shareAction = shareEpisodeAction(url: shareURL) {
+      actionSections.append([shareAction])
+    }
+
+    let numbered = NumberedEpisodeTitle(episode.title, storedNumberText: episode.episodeNumber)
+    let caption = numberCaption(
+      season: episode.seasonNumber,
+      episode: trimmedNumber(episode.episodeNumber) ?? numbered.number.map(String.init))
     return Episode(
       id: episode.id,
-      title: episode.title.isEmpty ? PodcastCopy.untitledEpisode : episode.title,
+      title: numbered.title.isEmpty ? PodcastCopy.untitledEpisode : numbered.title,
       synopsis: policy.synopsis,
-      dateText: policy.episode.dateText,
+      dateText: [policy.episode.dateText, caption, episodeTypeLabel(episode.episodeType)]
+        .compactMap { $0 }
+        .filter { $0.isEmpty == false }.joined(separator: " · "),
       durationText: policy.episode.durationText,
       progressText: listening.progressText,
-      playbackProgressFraction: listening.progressFraction,
       playbackStatus: playbackStatus,
       playbackStatusText: playbackStatusText,
+      playPill: playPill,
       serverAvailability: serverAvailability,
       serverAvailabilityText: policy.serverAvailabilityText,
       deviceStatus: deviceStatus(
@@ -109,6 +128,36 @@ nonisolated extension PodcastShowViewPresentation {
       downloadAction: PodcastDownloadFailurePresentation.control(for: episode.downloadStatus)
         ?? policy.primaryDeviceAction.flatMap { contextAction($0, creator: creator) },
       actionSections: actionSections)
+  }
+
+  /// "Trailer" or "Bonus" for an episode the feed declares as such (`itunes:episodeType`); nothing
+  /// for a full episode or an unstated or unknown type.
+  static func episodeTypeLabel(_ episodeType: String?) -> String? {
+    switch episodeType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "trailer": "Trailer"
+    case "bonus": "Bonus"
+    default: nil
+    }
+  }
+
+  static let allSeasonsLabel = "All Seasons"
+  static let seasonPickerTitle = "Season"
+
+  static func seasonLabel(_ season: String) -> String { "Season \(season)" }
+
+  /// "S2 · E5" from the stored season and episode numbers, "E5" with no season, "S2" with no
+  /// episode, `nil` with neither. Blank text counts as absent.
+  static func numberCaption(season: String?, episode: String?) -> String? {
+    let parts = [
+      trimmedNumber(season).map { "S\($0)" }, trimmedNumber(episode).map { "E\($0)" },
+    ].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+
+  private static func trimmedNumber(_ text: String?) -> String? {
+    guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), text.isEmpty == false
+    else { return nil }
+    return text
   }
 
   /// The row tap presents the episode card rather than playing it. Quick play stays in the

@@ -294,4 +294,94 @@ struct ItemDetailDownloadBubblePresentationTests {
         for: .downloading, status: .downloading(progressFraction: 0.4),
         formatStatus: formatStatus, category: .audiobook, hasReadableEbook: true) == .menu)
   }
+
+  // MARK: - A partial pair names the missing format
+
+  @Test("a partial pair draws the missing format's glyph with a download badge, never the bin")
+  func partialPairDrawsTheMissingFormat() throws {
+    let ebookLocal = try #require(
+      ItemDetailDownloadBubblePresentation.partialPair(for: .completed, options: [.audio]))
+    #expect(ebookLocal.missing == .audio)
+    #expect(ebookLocal.mediaSymbol == "headphones")
+    #expect(ebookLocal.badgeSymbol == "arrow.down")
+    #expect(ebookLocal.accessibilityLabel == "eBook downloaded. Download Audiobook")
+    #expect(ebookLocal.accessibilityHint == "Also offers to remove the eBook.")
+
+    let audioLocal = try #require(
+      ItemDetailDownloadBubblePresentation.partialPair(for: .completed, options: [.ebook]))
+    #expect(audioLocal.missing == .ebook)
+    #expect(audioLocal.mediaSymbol == "book")
+    #expect(audioLocal.accessibilityLabel == "Audiobook downloaded. Download eBook")
+    #expect(audioLocal.accessibilityHint == "Also offers to remove the audiobook.")
+
+    // The two partial states differ by shape, not by fill or colour.
+    #expect(ebookLocal.mediaSymbol != audioLocal.mediaSymbol)
+    for glyph in [ebookLocal.mediaSymbol, ebookLocal.badgeSymbol, audioLocal.mediaSymbol] {
+      #expect(ItemDetailDownloadBubblePresentation.isEnclosed(glyph) == false)
+    }
+  }
+
+  @Test("neither, both and in-flight states are not a partial pair")
+  func onlyTheRestingPartialStatesArePartialPairs() {
+    #expect(
+      ItemDetailDownloadBubblePresentation.partialPair(
+        for: .notDownloaded, options: [.audio, .ebook, .both]) == nil)
+    #expect(ItemDetailDownloadBubblePresentation.partialPair(for: .completed, options: []) == nil)
+    #expect(
+      ItemDetailDownloadBubblePresentation.partialPair(for: .downloading, options: []) == nil)
+  }
+
+  @Test("a mixed item's bubble waits for its format status; a single-format item does not")
+  func theBubbleWaitsForFormatStatusOnlyWhenItPicksAGlyphFromIt() {
+    typealias P = ItemDetailDownloadBubblePresentation
+    #expect(
+      P.isReadyToShow(
+        hasResolvedStatus: true, hasResolvedFormatStatus: false, category: .audiobook,
+        hasReadableEbook: true) == false)
+    #expect(
+      P.isReadyToShow(
+        hasResolvedStatus: true, hasResolvedFormatStatus: true, category: .audiobook,
+        hasReadableEbook: true))
+    #expect(
+      P.isReadyToShow(
+        hasResolvedStatus: true, hasResolvedFormatStatus: false, category: .audiobook,
+        hasReadableEbook: false))
+    #expect(
+      P.isReadyToShow(
+        hasResolvedStatus: false, hasResolvedFormatStatus: true, category: .audiobook,
+        hasReadableEbook: true) == false)
+  }
+
+  @Test("a transfer beside a completed format names that format in its actions and status")
+  func scopedTransferNamesItsFormat() {
+    typealias P = ItemDetailDownloadBubblePresentation
+    #expect(P.primaryActionLabel(for: .queued, removalFormat: .audio) == "Cancel Audiobook")
+    #expect(P.primaryActionLabel(for: .waitingForWiFi, removalFormat: .ebook) == "Cancel eBook")
+    #expect(P.primaryActionLabel(for: .downloading, removalFormat: .audio) == "Pause")
+    #expect(P.secondaryActionLabel(for: .downloading, removalFormat: .audio) == "Remove Audiobook")
+    #expect(P.secondaryActionLabel(for: .failed, removalFormat: .ebook) == "Remove eBook")
+    #expect(P.failureTitle(removalFormat: .audio) == "Audiobook download failed")
+    #expect(
+      P.accessibilityLabel(statusText: "Waiting for Wi-Fi", removalFormat: .audio)
+        == "Audiobook. Waiting for Wi-Fi")
+
+    // Without a completed sibling the item-level copy is unchanged.
+    #expect(P.primaryActionLabel(for: .queued, removalFormat: nil) == "Cancel")
+    #expect(P.secondaryActionLabel(for: .downloading, removalFormat: nil) == "Remove")
+    #expect(P.failureTitle(removalFormat: nil) == ItemDownloadCopy.failedTitle)
+    #expect(P.accessibilityLabel(statusText: "Queued", removalFormat: nil) == "Queued")
+  }
+
+  @Test("only both formats complete retire the switching tip")
+  func onlyACompletedPairRetiresTheTip() {
+    #expect(
+      SwitchFormatsTipPolicy.completesPair(
+        ItemFormatDownloadStatus(audio: .completed, ebook: .completed)))
+    #expect(
+      SwitchFormatsTipPolicy.completesPair(
+        ItemFormatDownloadStatus(audio: .queued, ebook: .completed)) == false)
+    #expect(
+      SwitchFormatsTipPolicy.completesPair(
+        ItemFormatDownloadStatus(audio: .completed, ebook: .notDownloaded)) == false)
+  }
 }

@@ -24,6 +24,9 @@ public final class StorageModel {
     /// (`DownloadedItemTotals.tombstonedEpisodeBytes`). Always `0` for a book and for any show
     /// with no soft-deleted episode.
     public internal(set) var tombstonedEpisodeBytes: Int64 = 0
+    /// The show's completed episode downloads, as its downloaded-episode list shows them
+    /// (`DownloadedItemTotals.completedEpisodeCount`). Always `0` for a book.
+    public internal(set) var completedEpisodeCount: Int = 0
     /// True from the moment a purge is confirmed until removal finishes, so a view can show
     /// `StorageCopy.deletingProgress` before the file and row removal completes.
     public internal(set) var isDeleting: Bool = false
@@ -136,6 +139,7 @@ public final class StorageModel {
         itemId: item.itemId, title: item.title, author: item.author, source: item.source)
       row.completedBytes = item.completedBytes
       row.tombstonedEpisodeBytes = item.tombstonedEpisodeBytes
+      row.completedEpisodeCount = item.completedEpisodeCount
       row.isDeleting = deletingItemIds.contains(item.itemId)
       return row
     }

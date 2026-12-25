@@ -46,17 +46,23 @@ public final class SetupFlowModel {
   private let libraryDiscovery: any LibrarySelectionDiscovering
   private let librarySelectionWriting: any LibrarySelectionWriting
   private let notificationLifecycle: any RSSNotificationLifecycleHandling
+  /// The logout confirmation's message. With the podcasts-only flag set it promises the return to
+  /// the podcasts, so every logout this graph offers (setup's library-discovery sign-out and
+  /// Settings' Log Out) asks in the same words.
+  public let logoutMessage: String
 
   public init(
     accountLifecycle: any AccountLifecycle,
     libraryDiscovery: any LibrarySelectionDiscovering = NoOpLibrarySelectionDiscovery(),
     librarySelectionWriting: any LibrarySelectionWriting = NoOpLibrarySelectionStore(),
-    notificationLifecycle: any RSSNotificationLifecycleHandling = NoOpRSSNotificationLifecycle()
+    notificationLifecycle: any RSSNotificationLifecycleHandling = NoOpRSSNotificationLifecycle(),
+    returnsToPodcastsAfterLogout: Bool = false
   ) {
     self.accountLifecycle = accountLifecycle
     self.libraryDiscovery = libraryDiscovery
     self.librarySelectionWriting = librarySelectionWriting
     self.notificationLifecycle = notificationLifecycle
+    logoutMessage = SettingsCopy.logoutMessage(returnsToPodcasts: returnsToPodcastsAfterLogout)
   }
 
   /// (idle | serverValidationFailed) → validatingServer → (needsCredentials |
@@ -236,6 +242,25 @@ public final class SetupFlowModel {
     do {
       try await accountLifecycle.logout()
       cancel()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// Removes an account row whose token did not survive (a restore keeps the row but not the
+  /// device-only Keychain item) before setup leaves for podcasts-only. The composition never
+  /// applies the mode beside such a row, so without this the link would recompose straight back
+  /// into setup. With no token, logout makes no server call. Returns false when the removal
+  /// failed, so the caller stays in setup; true when there was nothing to remove.
+  public func clearStaleAccountForPodcastsOnly() async -> Bool {
+    // A second scene can have submitted the form since Welcome appeared.
+    guard case .idle = state, !isSigningOut, !accountLifecycle.isAuthenticated else { return false }
+    guard accountLifecycle.storedServerDisplayString != nil else { return true }
+    isSigningOut = true
+    defer { isSigningOut = false }
+    do {
+      try await accountLifecycle.logout()
       return true
     } catch {
       return false

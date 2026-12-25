@@ -3,6 +3,7 @@ import Foundation
 /// One locally-cached podcast episode for AppModel. The database row, GRDB types, authenticated
 /// content URL, and stored-audio file identity stay inside Persistence.
 public struct PodcastEpisodeSummary: Sendable, Equatable, Identifiable {
+  public let isArchived: Bool
   public let id: String
   public let title: String
   public let subtitle: String?
@@ -25,6 +26,8 @@ public struct PodcastEpisodeSummary: Sendable, Equatable, Identifiable {
   /// determinate progress indicator. This is presentation metadata, not a transport byte total.
   public let isDownloadSizeKnown: Bool
   public let isAvailableOnServer: Bool
+  /// The RSS item's own `<link>`; nil for Audiobookshelf and for items that declare none.
+  public let linkURL: URL?
 
   public init(
     id: String,
@@ -43,8 +46,10 @@ public struct PodcastEpisodeSummary: Sendable, Equatable, Identifiable {
     downloadStatus: ItemDownloadStatus,
     isAvailableOnServer: Bool,
     isDownloadSizeKnown: Bool = true,
-    synopsisLine: String? = nil
+    synopsisLine: String? = nil,
+    linkURL: URL? = nil, isArchived: Bool = false
   ) {
+    self.isArchived = isArchived
     self.id = id
     self.title = title
     self.subtitle = subtitle
@@ -62,6 +67,7 @@ public struct PodcastEpisodeSummary: Sendable, Equatable, Identifiable {
     self.isDownloadSizeKnown = isDownloadSizeKnown
     self.isAvailableOnServer = isAvailableOnServer
     self.synopsisLine = synopsisLine
+    self.linkURL = linkURL
   }
 }
 

@@ -19,6 +19,8 @@ public struct PlaybackSkipRangeRequest: Sendable, Equatable {
 /// Where `PlaybackModel` gets ranges to skip. The ad-skip coordinator is the production source;
 /// it answers empty for a file it has not analysed or whose fingerprint no longer matches.
 public protocol PlaybackSkipRangeSource: Sendable {
+  /// False during startup until an empty answer is meaningful. Signal a change when ready.
+  var isReadyForSkipRanges: Bool { get async }
   func skipRanges(for request: PlaybackSkipRangeRequest) async -> [PlayerSkipRange]
   /// Yields whenever stored ranges may have changed.
   func skipRangeChanges() -> AsyncStream<Void>
@@ -33,6 +35,8 @@ public protocol PlaybackSkipRangeSource: Sendable {
 }
 
 extension PlaybackSkipRangeSource {
+  public var isReadyForSkipRanges: Bool { true }
+
   public func analysisStatus(for request: PlaybackSkipRangeRequest) async -> PlaybackAdAnalysisStatus {
     .none
   }
@@ -45,7 +49,7 @@ extension PlaybackSkipRangeSource {
 }
 
 /// What the expanded player says about the loaded episode's ad analysis, shown only while the
-/// episode is not ready, and whether ad skip is off for a file it would cover.
+/// episode has outstanding work, and whether ad skip is off for a file it would cover.
 public enum PlaybackAdAnalysisStatus: Sendable, Equatable {
   /// Nothing to say: the setting is not known yet, the file is not one analysis covers, or it is
   /// analysed.
@@ -81,6 +85,11 @@ public struct PlaybackSkipReceipt: Sendable, Equatable {
 
 extension PlaybackModel {
 
+  public func skipsAd(itemID: String, episodeID: String?, forwardSeconds: Int) -> Bool {
+    episodeID != nil && isLoaded(itemID: itemID, episodeID: episodeID)
+      && player.skipsAd(forwardSeconds: forwardSeconds)
+  }
+
   /// Asks for the loaded file's ranges and hands them to the player. Only a single-file local
   /// preparation qualifies: a stream can carry different dynamic ads from the analysed download.
   internal func loadSkipRanges(for prepared: PreparedPlayback, generation: Int) {
@@ -88,12 +97,14 @@ extension PlaybackModel {
     skipRangeTask = nil
     loadedSkipRequest = nil
     clearAnalysisStatus()
+    clearAdBreaks()
     guard let skipRanges, prepared.source == .local, prepared.tracks.count == 1,
       let track = prepared.tracks.first, track.url.isFileURL
     else { return }
     let request = PlaybackSkipRangeRequest(
       itemID: prepared.itemID, episodeID: prepared.episodeID, fileURL: track.url)
     loadedSkipRequest = request
+    isAwaitingAdBreaks = true
     observeSkipRangeChanges(from: skipRanges)
     observeAnalysisStatusChanges(from: skipRanges)
     sendSkipRanges(for: request, from: skipRanges, generation: generation)
@@ -120,6 +131,7 @@ extension PlaybackModel {
     skipRangeTask = nil
     loadedSkipRequest = nil
     clearAnalysisStatus()
+    clearAdBreaks()
     if isUnload == false || lastSkip?.canUndo == true { lastSkip = nil }
   }
 
@@ -130,6 +142,7 @@ extension PlaybackModel {
     lastSkip = nil
     timeSaved?.add(-adSeconds(of: receipt.range), to: .ads)
     player.send(.undoSkip(receipt.range))
+    hideUndoneBreak(receipt.range)
     guard let skipRanges, let request = loadedSkipRequest else { return }
     Task { await skipRanges.undoSkip(receipt.range, for: request) }
   }
@@ -150,6 +163,7 @@ extension PlaybackModel {
     lastSkip = nil
     timeSaved?.add(-adSeconds(of: receipt.range), to: .ads)
     player.send(.undoSkip(receipt.range))
+    hideUndoneBreak(receipt.range)
   }
 
   internal func noteSkip(in event: PlaybackProgressEvent) {
@@ -163,6 +177,11 @@ extension PlaybackModel {
   ) {
     skipRangeTask?.cancel()
     skipRangeTask = Task { [weak self] in
+      // The change observer is already subscribed. Preserve the first delivery for
+      // stored pre-rolls while the coordinator is still loading its inputs.
+      if request.episodeID != nil {
+        guard await source.isReadyForSkipRanges, !Task.isCancelled else { return }
+      }
       let ranges = await source.skipRanges(for: request)
       guard Task.isCancelled == false, let self, self.loadedSkipRequest == request,
         self.loadedPlaybackGeneration == generation
@@ -170,7 +189,39 @@ extension PlaybackModel {
       // The reducer also ignores ranges for any item but the loaded one.
       self.player.send(
         .setSkipRanges(itemID: request.itemID, episodeID: request.episodeID, ranges: ranges))
+      self.servedSkipRanges = ranges
+      self.publishAdBreaks()
+      self.isAwaitingAdBreaks = false
     }
+  }
+
+  // MARK: - Published breaks
+
+  private func clearAdBreaks() {
+    isAwaitingAdBreaks = false
+    servedSkipRanges = []
+    undoneSkipRanges = []
+    if adBreaks != nil { adBreaks = nil }
+  }
+
+  /// The reducer plays an undone range for the rest of the load, and the source keeps serving it
+  /// until its worker tombstones the ad, so the undo is remembered here until the next load.
+  private func hideUndoneBreak(_ range: PlayerSkipRange) {
+    undoneSkipRanges.append(range)
+    publishAdBreaks()
+  }
+
+  /// Builds `adBreaks` from the served ranges, leaving out any that overlap an undone one, as the
+  /// reducer's `isConsumed` does. Filtering before the join keeps the parts of a joined break that
+  /// an undone skip did not cover, which the reducer still skips.
+  private func publishAdBreaks() {
+    let undone = undoneSkipRanges
+    let skippable = servedSkipRanges.filter { range in
+      undone.contains { range.start < $0.end && $0.start < range.end } == false
+    }
+    let breaks = AdSkipBreaks(skipRanges: skippable)
+    let published = breaks.count == 0 ? nil : breaks
+    if adBreaks != published { adBreaks = published }
   }
 
   /// One observation for the model's lifetime, opened on the first local load.

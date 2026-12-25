@@ -248,6 +248,8 @@ public struct RSSFeedStore: Sendable {
     synopsis: String?,
     language: String?,
     artworkURL: URL?,
+    showType: String? = nil,
+    websiteURL: URL? = nil,
     refreshedAt: Date
   ) async throws {
     try await database.writeAsync { db in
@@ -256,12 +258,14 @@ public struct RSSFeedStore: Sendable {
       try db.execute(
         sql: """
           UPDATE rssFeed
-          SET title = ?, author = ?, synopsis = ?, language = ?, artworkURL = ?, lastRefreshedAt = ?
+          SET title = ?, author = ?, synopsis = ?, language = ?, artworkURL = ?,
+              showType = ?, websiteURL = ?, lastRefreshedAt = ?
           WHERE id = ?
           """,
         arguments: [
           title, author, synopsis, language,
           Self.credentialFreeArtworkURL(artworkURL)?.absoluteString,
+          showType, Self.credentialFreeArtworkURL(websiteURL)?.absoluteString,
           refreshedAt, feedId,
         ])
     }

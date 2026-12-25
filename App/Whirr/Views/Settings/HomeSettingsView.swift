@@ -13,6 +13,9 @@ import SwiftUI
 /// The checkmark is drawn, not `List(selection:)`: a selection binding takes the long press, so
 /// `.contextMenu` never fires (verified on iOS 26.5, edit mode on or off).
 struct HomeSettingsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   @AppStorage(HomeSectionVisibility.storageKey) private var hiddenSections = ""
   @AppStorage(HomeSectionOrder.storageKey) private var sectionOrder = ""
   @AppStorage(HomeSectionVisibility.continueCardOpenOnTapStorageKey)
@@ -22,6 +25,9 @@ struct HomeSettingsView: View {
   private var sections: [HomeMoreSection] { HomeSectionOrder.ordered(in: sectionOrder) }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomeSettingsView")
+    #endif
     List {
       Section {
         ForEach(sections, id: \.self) { section in

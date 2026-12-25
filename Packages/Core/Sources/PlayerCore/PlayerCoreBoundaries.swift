@@ -20,6 +20,8 @@ public protocol PlaybackControlling: Sendable {
   /// `@Observable` conformance lets a play/pause control depend on this alone and rebuild once
   /// per tap instead of twice a second. Anything needing the position keeps reading `state`.
   var isPlaybackIntended: Bool { get }
+  /// Whether the requested interval will carry playback past an ad.
+  @MainActor func skipsAd(forwardSeconds: Int) -> Bool
   /// How many times the listener has turned the sleep timer off since launch. A timer running out
   /// or dropped by a load does not count, so a reader comparing it across plays can tell the
   /// listener's Turn Off from a timer that ended on its own.
@@ -42,6 +44,8 @@ extension PlaybackControlling {
   /// The answer for conformances with nothing finer to offer: test doubles and forwarding views
   /// that wrap another controller. `PlayerController` overrides it with its own tracked property.
   public var isPlaybackIntended: Bool { state.isPlaybackIntended }
+
+  @MainActor public func skipsAd(forwardSeconds: Int) -> Bool { false }
 
   /// Never turned off, for conformances that do not track it.
   public var sleepTimerTurnOffCount: Int { 0 }

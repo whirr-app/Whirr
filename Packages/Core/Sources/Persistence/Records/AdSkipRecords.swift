@@ -13,8 +13,9 @@ public enum AdSkipAnalysisState: String, Codable, Sendable, DatabaseValueConvert
   /// Its first planned windows, stage 2 included, are transcribed, even when there were none. A
   /// later arrival can grow its windows without leaving this state.
   case analysed
-  /// Analysis gave up on this file (for example, it could not be decoded). Not retried until the
-  /// file's fingerprint or the transcriber revision changes.
+  /// The last attempt on this file failed (for example, it could not be decoded). Retried after a
+  /// back-off a few times under one transcriber (`FailureRetry`, counted by `failureCount`), then
+  /// not until the file's fingerprint or the transcriber revision changes.
   case failed
 }
 
@@ -41,12 +42,22 @@ public struct AdSkipEpisodeRecord: Codable, Equatable, Sendable, FetchableRecord
   /// The episode's audio print file, in the transcript root. Nil for an episode analysed before
   /// audio gating and not yet decoded again, and for a failed one.
   public var audioPrintFileName: String?
+  /// Failures recorded under `transcriberRevision` since a transcription last succeeded. Carried
+  /// through the decode a retry repeats, so a file whose transcription keeps failing still reaches
+  /// the cap. `analysedAt` is the last failure's time while the row is `.failed`, and on an
+  /// `.analysed` row whose refresh failed, which keeps its ranges while it waits.
+  public var failureCount: Int
+  /// An `.analysed` episode with wanted windows not yet transcribed: ones that grew after it was
+  /// analysed, or stage-2 and tail windows still owed when it settled. Its ranges are still served. Every recompute sets it from the wanted windows;
+  /// the worker raises it as soon as it finds a gap, and it outlives a relaunch.
+  public var refreshPending: Bool
 
   public init(
     id: Int64? = nil, source: AdSkipEpisodeSource, accountId: Int64?, itemID: String,
     episodeID: String, fileByteSize: Int64, fileModificationTime: Double,
     transcriberRevision: String, rulesRevision: Int, state: AdSkipAnalysisState,
-    transcriptFileName: String?, analysedAt: Date, audioPrintFileName: String? = nil
+    transcriptFileName: String?, analysedAt: Date, audioPrintFileName: String? = nil,
+    failureCount: Int = 0, refreshPending: Bool = false
   ) {
     self.id = id
     self.source = source
@@ -61,6 +72,8 @@ public struct AdSkipEpisodeRecord: Codable, Equatable, Sendable, FetchableRecord
     self.transcriptFileName = transcriptFileName
     self.analysedAt = analysedAt
     self.audioPrintFileName = audioPrintFileName
+    self.failureCount = failureCount
+    self.refreshPending = refreshPending
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

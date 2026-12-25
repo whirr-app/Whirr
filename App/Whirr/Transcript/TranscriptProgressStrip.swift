@@ -75,7 +75,11 @@ struct TranscriptProgressStrip: View {
         isWorking: true)
     case .held(.queued, let fraction):
       Status(labels: ["Waiting to start"], symbol: "hourglass", fraction: fraction)
-    case .held(.paused, let fraction):
+    case .held(.paused(.checking), let fraction):
+      Status(labels: ["Checking conditions"], symbol: "hourglass", fraction: fraction)
+    case .held(.paused(.lowPowerMode), let fraction):
+      Status(labels: ["Paused for Low Power Mode"], symbol: "battery.25percent", fraction: fraction)
+    case .held(.paused(.thermal), let fraction):
       Status(labels: ["Paused while the iPhone cools"], symbol: "pause.circle", fraction: fraction)
     case .needsAsset(let fraction):
       Status(labels: ["Getting ready"], symbol: "arrow.down.circle", fraction: fraction)

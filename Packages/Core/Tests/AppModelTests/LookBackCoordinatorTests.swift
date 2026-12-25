@@ -40,7 +40,7 @@ import Testing
   }
 
   private func chunk(_ start: Double, _ end: Double, offset: Double = 0) -> LookBackSegment {
-    LookBackSegment(fileURL: url, localWindow: TimeSpan(start: start, end: end), startOffset: offset)
+    LookBackSegment(audio: .file(url), localWindow: TimeSpan(start: start, end: end), startOffset: offset)
   }
 
   private func coordinator(

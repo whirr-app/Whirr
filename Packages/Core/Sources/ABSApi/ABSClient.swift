@@ -175,6 +175,13 @@ public actor ABSClient {
     return client
   }
 
+  /// Whether the account's live transport has latched (rule 4a). False with no live transport: a
+  /// relaunch gets one fresh attempt, as the latch itself does.
+  func isReauthenticationRequired(for account: TokenAccount) async -> Bool {
+    guard let client = authenticatedClients[account] else { return false }
+    return await client.isReauthenticationRequired
+  }
+
   /// Applies an already-persisted replacement pair to a live client without creating a new cache
   /// entry solely for lifecycle bookkeeping.
   func replaceTokensInCachedClient(_ tokens: TokenPair, for account: TokenAccount) async {

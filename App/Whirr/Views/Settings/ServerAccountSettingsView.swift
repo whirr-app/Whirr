@@ -13,6 +13,8 @@ struct ServerAccountSettingsView: View {
   /// owns the post-logout handoff, but the alerts live on this screen: UIKit drops an alert
   /// attached to the covered root of a `NavigationStack`.
   var onLogout: (() async -> Bool)? = nil
+  /// The confirmation's message, owned by the graph's `SetupFlowModel`.
+  var logoutMessage = SettingsCopy.logoutMessage(returnsToPodcasts: false)
 
   @State private var isConfirmingLogout = false
   @State private var isShowingLogoutFailure = false
@@ -30,7 +32,7 @@ struct ServerAccountSettingsView: View {
         Task { await attemptLogout() }
       }
     } message: {
-      Text(SettingsCopy.logoutMessage)
+      Text(logoutMessage)
     }
     .alert(SettingsCopy.logoutFailedTitle, isPresented: $isShowingLogoutFailure) {
       Button(SettingsCopy.cancel, role: .cancel) {}

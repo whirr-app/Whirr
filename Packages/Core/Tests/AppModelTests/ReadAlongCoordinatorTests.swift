@@ -28,7 +28,7 @@ import Testing
     _ name: String, _ start: Double, _ end: Double, offset: Double = 0
   ) -> LookBackSegment {
     LookBackSegment(
-      fileURL: URL(fileURLWithPath: "/\(name)"), localWindow: TimeSpan(start: start, end: end),
+      audio: .file(URL(fileURLWithPath: "/\(name)")), localWindow: TimeSpan(start: start, end: end),
       startOffset: offset)
   }
 

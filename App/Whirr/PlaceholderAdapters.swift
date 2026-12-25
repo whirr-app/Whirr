@@ -3,8 +3,9 @@ import Foundation
 import PlayerCore
 import SyncEngine
 
-/// Setup needs only `AccountLifecycle`; these inert boundaries keep launch from constructing the
-/// authenticated sync, playback-session, network-monitor, and download graphs before login.
+/// Setup and the podcasts-only graph need no authenticated sync, playback session, network monitor
+/// or download graph; these inert boundaries keep launch from constructing them before login (or
+/// without a server at all).
 nonisolated struct SetupSyncCoordinator: SyncCoordinating {
   func refresh() async {}
   func search(libraryIDs: [String]?, query: String, limit: Int) async throws -> SearchFanOutResult {
@@ -12,7 +13,7 @@ nonisolated struct SetupSyncCoordinator: SyncCoordinating {
   }
 }
 
-nonisolated struct SetupPlaybackSync: PlaybackSyncing {
+nonisolated struct InertPlaybackSync: PlaybackSyncing {
   private struct Unavailable: Error {}
 
   func startSession(itemID: String, episodeID: String?) async throws -> PreparedPlayback {
@@ -24,6 +25,7 @@ nonisolated struct SetupPlaybackSync: PlaybackSyncing {
   func stopSession() async throws {}
   /// No session exists before setup completes, so there is nothing to renew.
   func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? { nil }
+  func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? { nil }
   func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {}
   func willStartPlayback(itemID: String) {}
   func notifyImmediateSyncTrigger(_ trigger: PlaybackImmediateSyncTrigger) async {}

@@ -43,6 +43,7 @@ extension WatchLibraryModel {
     try await aPhoneHandoffPausesAndKeepsTheTitle()
     try await aNativeCopyPlaysWithoutAServerRead()
     try await aNativeCopyMissingSaysToSendIt()
+    try await aSignedOutWatchKeepsAndPlaysItsNativeCopy()
     try await aNativePauseRequestPausesOnlyItsOwnTitle()
     try await aDroppedNativeCopyStopsPlayback()
     try await aFinishedNativeEpisodeLosesItsCopy()
@@ -516,6 +517,33 @@ extension WatchLibraryModel {
     await model.stopPlayback()
   }
 
+  /// A received copy is the Watch's own (ADR 0022): sign-out keeps it, and with no account it plays
+  /// through the accountless coordinator, reported and bookmarked under the install's stamp.
+  @MainActor
+  private static func aSignedOutWatchKeepsAndPlaysItsNativeCopy() async throws {
+    let host = try await NativeCopyHost()
+    defer { host.tearDown() }
+    let model = host.model
+    await model.logout()
+    precondition(model.session.context == nil && model.message == nil, "logout did not sign out")
+    await model.episodes.refreshReadyCopies()
+    precondition(model.episodes.hasReadyCopy(host.selection), "sign-out removed a received copy")
+    let started = await model.play(host.selection)
+    precondition(started, "a signed-out Watch did not play its copy: \(model.message ?? "no message")")
+    precondition(model.audio.isPlaying && model.audio.position == 120)
+    let report = host.playingReport()
+    precondition(report?.nativeSelection == host.native && report?.playing == true)
+    precondition(report?.accountStamp == model.episodes.deviceStamp, "the report carried no install stamp")
+    await model.setRate(1.5)
+    precondition(model.audio.selectedRate == 1.5, "a signed-out Watch ignored a speed change")
+    await model.stopPlayback()
+    let bookmark = model.playback.savedBookmark()
+    precondition(bookmark?.selection == host.selection, "no bookmark without an account")
+    precondition(bookmark?.accountStamp == model.episodes.deviceStamp, "the bookmark carried no install stamp")
+    let book = await model.play(.audiobookshelf(itemID: "book", episodeID: nil))
+    precondition(!book, "a signed-out Watch started an Audiobookshelf title")
+  }
+
   /// A native-feed episode the Watch holds no copy of still says to send it from the iPhone.
   @MainActor
   private static func aNativeCopyMissingSaysToSendIt() async throws {
@@ -862,8 +890,10 @@ private final class HostPlayback {
         account: record, authenticatedStamp: stamp, epoch: model.session.epoch,
         libraryClient: libraryClient,
         service: ABSWatchLibraryService(server: server, tokenStore: tokens), coordinator: coordinator,
-        downloadStore: downloadStore, progressStore: progressStore, downloadManager: manager,
-        receivedEpisodes: receivedEpisodes, nativeJournal: nativeJournal))
+        downloadStore: downloadStore, progressStore: progressStore, downloadManager: manager))
+    if let receivedEpisodes, let nativeJournal {
+      model.episodes.adoptDeviceStores(store: receivedEpisodes, journal: nativeJournal)
+    }
   }
 
   func rows() async -> [WatchOfflineProgressSession] { await progressStore.allSessions() }

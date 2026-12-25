@@ -23,7 +23,7 @@ public enum PickUpFirstGuess {
   }
 
   /// Pairs of (book chapter index, audio chapter index), by normalised title only. Never by order:
-  /// an EPUB and a recording can have the same number of entries by coincidence (PU.0). A title
+  /// an EPUB and a recording can have the same number of entries by coincidence. A title
   /// that pairs with more than one entry on the other side pairs with none, and pairs out of order
   /// on either side are dropped.
   public static func pairs(

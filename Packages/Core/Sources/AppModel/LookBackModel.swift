@@ -13,7 +13,7 @@ import Persistence
 @Observable
 public final class LookBackModel {
   public enum Unavailable: Sendable, Equatable {
-    /// The book streams: Look Back reads downloaded files only.
+    /// The book has neither a downloaded file nor a stream Look Back can read.
     case notDownloaded
     /// The device has no English recogniser to download.
     case noRecogniser
@@ -24,6 +24,16 @@ public final class LookBackModel {
     case unreadable
     /// Stopped at critical thermal state.
     case tooHot
+    /// A streamed book's audio could not be reached: offline, or signed out.
+    case unreachable
+    /// A streamed book's audio is held back by Low Data Mode.
+    case lowDataMode
+    /// A streamed book whose stream cannot be timed (an MP3 with no Xing header): only its
+    /// download can be read. Trying again would refuse it again.
+    case needsDownload
+
+    /// Whether Try Again can do anything.
+    public var isRetryable: Bool { self != .needsDownload }
   }
 
   public enum State: Sendable, Equatable {
@@ -240,7 +250,7 @@ public final class LookBackModel {
 
   /// Runs the chunks a failure left undone, keeping what landed before it.
   public func retry() {
-    guard case .failed = state else { return }
+    guard case .failed(let failure) = state, failure.isRetryable else { return }
     startRun()
   }
 
@@ -379,6 +389,14 @@ public final class LookBackModel {
       state = .needsAsset
     case is LookBackTooHot:
       state = .failed(.tooHot)
+    case let unreachable as TranscriptionAudioUnreachable:
+      switch unreachable.reason {
+      case .lowDataMode: state = .failed(.lowDataMode)
+      // Signed out: the latch has already raised the sign-in sheet.
+      case .offline, .signedOut: state = .failed(.unreachable)
+      }
+    case is TranscriptionStreamRefused:
+      state = .failed(.needsDownload)
     default:
       state = .failed(.unreadable)
     }

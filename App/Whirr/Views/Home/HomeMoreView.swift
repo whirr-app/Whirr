@@ -23,6 +23,7 @@ struct HomeMoreView: View {
   static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
   @State private var deferredModel = DeferredModel<HomeMoreModel>()
+  @Environment(\.episodeArchive) var archive
   @State var selectionEditMode: EditMode = .inactive
   @State var selection = BatchSelectionController<String, HomeMoreSelectionAction>()
   @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -94,12 +95,13 @@ struct HomeMoreView: View {
   }
 
   private var offersSelection: Bool {
-    HomeMoreSelectionPolicy.offersSelection(section: section)
+    HomeMoreSelectionPolicy.offersSelection(section: model.section)
   }
 
   var body: some View {
     content
-      .disabled(offersSelection && selection.isPerforming)
+      .disabled(offersSelection && (selection.isPerforming || archive?.isWorking == true))
+      .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
       .selectionChrome(
         isSelecting: offersSelection && selectionEditMode.isEditing,
         selectionTitle: selectionTitle,
@@ -121,6 +123,7 @@ struct HomeMoreView: View {
       }
       .onChange(of: visibleItemIDs) { _, ids in
         if offersSelection { selection.selected.formIntersection(ids) }
+        if model.section == .newEpisodes && ids.isEmpty { selectionEditMode = .inactive }
       }
       .refreshable {
         if !offersSelection || !selectionEditMode.isEditing {
@@ -239,8 +242,11 @@ struct HomeMoreView: View {
     // Resolved once for the page, like a shelf resolves it for its strip.
     let mixesSources = HomeViewPresentation.shelfMixesPodcastSources(items: model.items)
     let nowPlaying = playback.nowPlayingIdentity
+    let lastID = model.items.last?.id
     ForEach(model.items) { item in
-      itemRow(item, surfaceMixesSources: mixesSources, nowPlaying: nowPlaying)
+      itemRow(
+        item, surfaceMixesSources: mixesSources, nowPlaying: nowPlaying,
+        showsSeparator: item.id != lastID)
     }
   }
 
@@ -275,7 +281,8 @@ struct HomeMoreView: View {
   /// (so it wraps twice, not five times), and the progress bar sits under the text instead of
   /// competing with it for horizontal space.
   private func itemRow(
-    _ item: HomeItem, surfaceMixesSources: Bool, nowPlaying: ListeningIdentity?
+    _ item: HomeItem, surfaceMixesSources: Bool, nowPlaying: ListeningIdentity?,
+    showsSeparator: Bool
   ) -> some View {
     let isSelecting = offersSelection && selectionEditMode.isEditing
     let presentation = HomeMoreItemRowPresentation(
@@ -295,6 +302,7 @@ struct HomeMoreView: View {
         .compactMap { $0 }
         .joined(separator: ", "),
       eyebrow: rowText.eyebrow,
+      showsSeparator: showsSeparator,
       // Continue Reading opens the reader, so missing audio never dims it.
       offlineTitle: section == .continueReading
         ? nil : OfflineTitle(itemID: item.serverItemId, category: item.category),
@@ -430,11 +438,26 @@ struct HomeMoreView: View {
     let nowPlaying = playback.nowPlayingIdentity
     let isPlaybackActive = playback.isPlaybackIntended
     return Group {
-      listCaption(HomeCopy.moreRecentWindow)
+      if selectionEditMode.isEditing {
+        listCaption("Only followed RSS episodes can be archived. Progress and downloads stay unchanged.")
+      } else {
+        listCaption(HomeCopy.moreRecentWindow)
+      }
 
+      let lastID = model.podcastEpisodes.last?.id
       ForEach(model.podcastEpisodes) { episode in
-        podcastRow(
-          episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive)
+        if selectionEditMode.isEditing {
+          VStack(alignment: .leading) {
+            Text(episode.showTitle).font(.caption).foregroundStyle(.secondary)
+            Text(episode.title)
+          }
+          .tag(episode.id)
+          .selectionDisabled(ListeningIdentity.archivable(episode.itemID, episode.episodeID) == nil)
+        } else {
+          podcastRow(
+            episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+            showsSeparator: episode.id != lastID)
+        }
       }
     }
   }
@@ -442,7 +465,8 @@ struct HomeMoreView: View {
   private func podcastRow(
     _ episode: HomePodcastEpisode,
     nowPlaying: ListeningIdentity?,
-    isPlaybackActive: Bool
+    isPlaybackActive: Bool,
+    showsSeparator: Bool
   ) -> some View {
     let isPlaying = PodcastsViewPresentation.isPlaying(
       episode: episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive)
@@ -454,6 +478,7 @@ struct HomeMoreView: View {
       playback: playback,
       isPlaying: isPlaying,
       dimsWhenUnavailableOffline: true,
+      showsSeparator: showsSeparator,
       onSelect: {
         // This row's tap opens the episode itself, not the show.
         onSelectEpisode(episode.itemID, episode.episodeID)

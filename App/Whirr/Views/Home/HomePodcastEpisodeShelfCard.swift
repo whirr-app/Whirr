@@ -5,6 +5,9 @@ import Persistence
 import SwiftUI
 
 struct HomePodcastEpisodeShelfCard: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let episode: HomePodcastEpisode
   /// Whether this card's shelf mixes server podcasts with followed feeds, and so wants its server
   /// ones marked. Resolved once per shelf by `HomeShelfView`, never per card.
@@ -17,6 +20,9 @@ struct HomePodcastEpisodeShelfCard: View {
 
   @ViewBuilder
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomePodcastEpisodeShelfCard")
+    #endif
     #if PERF_INVESTIGATION
       if MicrostutterAblation.staticCards {
         staticCard

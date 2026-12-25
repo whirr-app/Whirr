@@ -59,6 +59,7 @@ The Add Podcast and OPML import sheets open large through the shared adaptive po
 detent or drag indicator opens them at half height and then grows."""
 files = [
   "App/Whirr/**/AddFeedSheetView.swift",
+  "App/Whirr/**/PodcastDirectoryHost.swift",
   "App/Whirr/**/PodcastSettingsView.swift",
   "App/Whirr/**/OPMLImportPreviewView.swift",
 ]
@@ -81,6 +82,7 @@ Inside the form the commit control scrolled with the rows, and a status line per
 pushed it off the sheet part-way through an import. Both import commits sit in a pinned bar."""
 files = [
   "App/Whirr/**/AddFeedSheetView.swift",
+  "App/Whirr/**/PodcastDirectoryHost.swift",
   "App/Whirr/**/OPMLImportPreviewView.swift",
 ]
 forbid = 'Section\s*\{\s*followButton\s*\}'
@@ -102,6 +104,7 @@ The import sheets dismiss as a close, claiming neither an undo nor a confirmatio
 item uses the confirmation placement."""
 files = [
   "App/Whirr/**/AddFeedSheetView.swift",
+  "App/Whirr/**/PodcastDirectoryHost.swift",
   "App/Whirr/**/OPMLImportPreviewView.swift",
 ]
 forbid = 'placement: \.confirmationAction'
@@ -239,11 +242,13 @@ example = 'MediaItemSummaryRow(item: item)'
 [[rule]]
 id = "rss-downloads-feeds-are-passed-in"
 why = """\
-`RSSDownloadsView` draws the feeds the screen hands it (`ForEach(feeds)`). Reading `model.feeds` \
-would bypass the screen's animated membership mirror."""
+`RSSDownloadsView` draws the feeds the screen hands it (`ForEach(feeds)`). Taking membership from \
+`model.feeds` would bypass the screen's animated membership mirror. Live values may come from the \
+model: the mirror changes only with membership, so it holds stale byte counts."""
 files = ["App/Whirr/**/RSSDownloadsView.swift"]
-forbid = 'model\.feeds'
+forbid = 'ForEach\(model\.feeds'
 example = 'ForEach(model.feeds) { feed in Text(feed.title) }'
+ok = ['let live = Dictionary(model.feeds.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })']
 
 [[rule]]
 id = "rss-downloads-confirmations-are-hosted-by-the-screen"
@@ -297,10 +302,33 @@ forbid = 'AdSkipSettingsModel'
 example = '@State private var model = AdSkipSettingsModel.live'
 
 [[rule]]
+id = "ad-skip-receipt-pill-draws-only-between-the-clocks"
+why = """The expanded player's receipt is a pill between the elapsed and remaining clocks, which hide their centre line while it draws and reserve room for it. A second host, such as the floating status overlay, would show the receipt twice or over the transport controls."""
+files = ["App/Whirr/**/*.swift"]
+forbid = 'AdSkipReceiptCapsule\('
+allow = ["App/Whirr/Views/Player/PlaybackTimelineSection.swift"]
+example = 'AdSkipReceiptCapsule(receipt: receipt, onUndo: {}, onDismiss: {})'
+ok = ['struct AdSkipReceiptCapsule: View {']
+
+[[rule]]
+id = "ad-skip-setup-sheet-is-hosted-by-the-player"
+why = """\
+The offer slot is removed the moment Turn On writes the setting, so a sheet presented from the \
+offer or the receipt overlay is torn down before its done state. The expanded player hosts it \
+(`adSkipSetupSheet`), raised through `presentAdSkipSetup`."""
+files = [
+  "App/Whirr/**/AdSkipReceipt.swift",
+  "App/Whirr/**/AdSkipOffer.swift",
+]
+forbid = '\.sheet\('
+example = '.sheet(isPresented: $isShowingSetup) { AdSkipSetupSheet() }'
+
+[[rule]]
 id = "ad-skip-settings-and-offer-share-one-download-prompt"
 why = """\
-Settings and the offer present the shared `adSkipDownloadConfirmation` prompt. A confirmation \
-dialog declared in either is a second prompt that drifts."""
+Settings presents the shared `adSkipDownloadConfirmation` prompt, and the offer hands consent to \
+the setup sheet's footnote. A confirmation dialog declared in either is a second prompt that \
+drifts."""
 files = [
   "App/Whirr/**/AdSkipSettingsView.swift",
   "App/Whirr/**/AdSkipOffer.swift",

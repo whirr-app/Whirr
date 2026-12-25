@@ -1,11 +1,15 @@
 import AppModel
 import DesignSystem
+import Persistence
 import PlayerCore
 import SwiftUI
 
 /// The scrubber and its elapsed/remaining clocks. Owns the in-flight `scrubPreview` (used nowhere
 /// else on the page) and reads the per-tick playhead, so only this block redraws each tick.
 struct PlaybackTimelineSection: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let playback: PlaybackModel
   let itemID: String
@@ -25,12 +29,16 @@ struct PlaybackTimelineSection: View {
   /// time-derived readout here follows this while it is set: without it the listener drags a bar
   /// across ten hours with the clock still frozen on where they started.
   @State private var scrubPreview: ScrubPreview?
+  @State private var preview: (identity: ListeningIdentity, model: AdSkipCardStatusModel)?
   @State private var scrubberWidth: CGFloat = 0
   @State private var bubbleSize: CGSize = .zero
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.ambientProgressFill) private var progressFill
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PlaybackTimelineSection")
+    #endif
     let state = player.state
     let liveItem = ExpandedPlayerPresentation.livePlayerItem(
       itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
@@ -52,6 +60,11 @@ struct PlaybackTimelineSection: View {
     let effectiveRate = liveItem == nil ? playback.effectiveRate(for: itemID) : state.rate
     let chapterClocks = PlayerTimeFormatting.scopedChapterClocks(
       currentTime: displayedTime, start: scope.start, end: scope.end)
+    let previewID = playback.adBreakPreviewIdentity
+    let adBreaks = timelineBreaks(previewID: previewID)
+    let breakSituation = AdBreakTimelinePresentation.situation(
+      breaks: adBreaks, time: displayedTime, isScrubbing: isScrubbing, scopeStart: scope.start,
+      scopeEnd: scope.end)
 
     return VStack(spacing: WhirrSpacing.xxSmall) {
       PlaybackScrubber(
@@ -61,7 +74,8 @@ struct PlaybackTimelineSection: View {
         accessibilityLabel: "Playback position",
         accessibilityValue: PlayerTimeFormatting.scopedAccessibilityValue(
           currentTime: displayedTime, start: scope.start, end: scope.end, totalDuration: total,
-          playbackRate: effectiveRate),
+          playbackRate: effectiveRate,
+          adBreakClause: breakSituation.flatMap(AdBreakTimelinePresentation.accessibilityClause)),
         onAdjust: { direction in
           // Routed through targeted `skip`, not a raw player seek: it prepares a session on
           // demand for a retained-but-inactive item, as the transport row does.
@@ -88,7 +102,9 @@ struct PlaybackTimelineSection: View {
           }
           scrubPreview = preview
         },
-        fillColor: progressFill
+        fillColor: progressFill,
+        marks: AdBreakTimelinePresentation.marks(
+          breaks: adBreaks, scopeStart: scope.start, scopeEnd: scope.end)
       )
       .disabled(isEnabled == false)
       .accessibilityIdentifier(PlayerAccessibilityID.expandedScrubber)
@@ -128,46 +144,47 @@ struct PlaybackTimelineSection: View {
         PlayerMotion.seekFeedbackAnimation(reduceMotion: reduceMotion),
         value: feedbackContent != nil)
 
-      ZStack {
-        HStack {
-          Text(chapterClocks.elapsed)
-          Spacer()
-          Text(chapterClocks.remaining)
-        }
-
-        // Centred under the bar: the precision label while a scrub is in flight, otherwise the
-        // overall time left in the whole book, which chapter scoping would otherwise hide.
-        // Shown only when a chapter narrows the scope, so a chapterless book (whose bar already
-        // spans the book) never renders the same remainder twice.
-        VStack(spacing: 1) {
-          if let precisionLabel = scrubPreview.flatMap({ ExpandedPlayerView.precisionLabel($0.speed) }) {
-            Text(precisionLabel)
-              .transition(
-                .opacity.animation(PlayerMotion.timelineReadoutAnimation(reduceMotion: reduceMotion)))
-          } else if scope.isChapter,
-            let bookRemaining = PlayerTimeFormatting.bookRemainingLabel(
-              currentTime: displayedTime, totalDuration: total,
-              playbackRate: effectiveRate, isEpisode: episodeID != nil)
-          {
-            Text(bookRemaining)
-              .transition(
-                .opacity.animation(PlayerMotion.timelineReadoutAnimation(reduceMotion: reduceMotion)))
-          }
-        }
-        .font(.caption2.weight(.semibold))
-        .foregroundStyle(timelineReadoutStyle.ink.opacity(timelineReadoutStyle.centeredOpacity))
-      }
-      .font(.caption.monospacedDigit().weight(.medium))
-      .foregroundStyle(
-        timelineReadoutStyle.ink.opacity(
-          isScrubbing
-            ? timelineReadoutStyle.scrubbingOpacity : timelineReadoutStyle.regularOpacity)
-      )
-      .animation(
-        PlayerMotion.timelineScrubbingAnimation(reduceMotion: reduceMotion), value: isScrubbing
-      )
-      .accessibilityHidden(true)
+      PlaybackTimelineReadout(
+        playback: playback,
+        elapsed: chapterClocks.elapsed,
+        remaining: chapterClocks.remaining,
+        centre: centre(
+          breakSituation: breakSituation, isChapter: scope.isChapter, displayedTime: displayedTime,
+          totalDuration: total, playbackRate: effectiveRate),
+        isScrubbing: isScrubbing,
+        style: timelineReadoutStyle)
     }
+    .task(id: previewID) {
+      preview = nil
+      guard let previewID, let episodeID = previewID.episodeID else { return }
+      let model = AdSkipCardStatusModel(
+        itemID: previewID.itemID, episodeID: episodeID, source: .live)
+      preview = (previewID, model)
+      await model.follow()
+    }
+  }
+
+  private func timelineBreaks(previewID: ListeningIdentity?) -> AdSkipBreaks? {
+    // A task can outlive the render that requested it. Never lend its marks to another episode.
+    if let previewID, previewID.itemID == itemID, previewID.episodeID == episodeID,
+      preview?.identity == previewID
+    {
+      return preview?.model.breaks
+    }
+    guard playback.loadedItemID == itemID, playback.loadedEpisodeID == episodeID else { return nil }
+    return playback.adBreaks
+  }
+
+  private func centre(
+    breakSituation: AdBreakTimelinePresentation.Situation?, isChapter: Bool, displayedTime: Double,
+    totalDuration: Double?, playbackRate: Double
+  ) -> AdBreakTimelinePresentation.Centre? {
+    AdBreakTimelinePresentation.centre(
+      precisionLabel: scrubPreview.flatMap { ExpandedPlayerView.precisionLabel($0.speed) },
+      situation: breakSituation, isChapter: isChapter,
+      remainingLabel: PlayerTimeFormatting.bookRemainingLabel(
+        currentTime: displayedTime, totalDuration: totalDuration, playbackRate: playbackRate,
+        isEpisode: episodeID != nil))
   }
 
   /// The chapter window the scrubber spans: the chapter that owns the live or metadata-backed
@@ -216,4 +233,149 @@ private struct PlaybackScope {
   let start: Double
   let end: Double
   let isChapter: Bool
+}
+
+/// The elapsed and remaining clocks, with the slot centred between them, which an ad skip receipt
+/// takes over while it shows. The clocks and centre line come from `PlaybackTimelineSection`, which
+/// stays the one per-tick reader of the playhead; `playback` is read only for the receipt.
+private struct PlaybackTimelineReadout: View {
+  typealias Centre = AdBreakTimelinePresentation.Centre
+
+  let playback: PlaybackModel
+  let elapsed: String
+  let remaining: String
+  let centre: Centre?
+  let isScrubbing: Bool
+  let style: CoverAmbientPalette.TimelineReadoutStyle
+
+  @State private var receipt: PlaybackSkipReceipt?
+  @State private var rowWidth: CGFloat = 0
+  @State private var elapsedWidth: CGFloat = 0
+  @State private var remainingWidth: CGFloat = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  /// The slot may use the row's middle out to whichever clock is wider, less a clear margin each
+  /// side, so a centred line never touches either clock.
+  private var slotWidth: CGFloat {
+    max(0, rowWidth - 2 * (max(elapsedWidth, remainingWidth) + WhirrSpacing.xSmall))
+  }
+
+  private var drawsReceipt: Bool {
+    PlaybackTimelineReadoutLayout.drawsReceipt(
+      hasReceipt: receipt != nil, isScrubbing: isScrubbing, slotWidth: slotWidth)
+  }
+
+  private var clockLimit: CGFloat? {
+    PlaybackTimelineReadoutLayout.clockLimit(
+      rowWidth: rowWidth, reservesReceipt: receipt != nil && !isScrubbing)
+  }
+
+  var body: some View {
+    ZStack {
+      HStack {
+        Text(elapsed)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+          } action: {
+            elapsedWidth = $0
+          }
+          .frame(maxWidth: clockLimit, alignment: .leading)
+        Spacer(minLength: 0)
+        Text(remaining)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+          } action: {
+            remainingWidth = $0
+          }
+          .frame(maxWidth: clockLimit, alignment: .trailing)
+      }
+      // Shrinks the clocks only while they are capped for a receipt.
+      .lineLimit(clockLimit == nil ? nil : 1)
+      .minimumScaleFactor(clockLimit == nil ? 1 : 0.6)
+
+      centreLine
+        .opacity(
+          PlaybackTimelineReadoutLayout.hidesCentreLine(
+            hasReceipt: receipt != nil, isScrubbing: isScrubbing, slotWidth: slotWidth) ? 0 : 1
+        )
+        .lineLimit(1)
+        .frame(width: slotWidth)
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(style.ink.opacity(style.centeredOpacity))
+    }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      rowWidth = $0
+    }
+    .font(.caption.monospacedDigit().weight(.medium))
+    .foregroundStyle(
+      style.ink.opacity(isScrubbing ? style.scrubbingOpacity : style.regularOpacity)
+    )
+    .animation(
+      PlayerMotion.timelineScrubbingAnimation(reduceMotion: reduceMotion), value: isScrubbing
+    )
+    .accessibilityHidden(true)
+    .frame(minHeight: 30)
+    // Only the clocks are redundant to VoiceOver. The pill extends its hit area down
+    // into the transport spacing, never up into the scrubber's drag target.
+    .overlay(alignment: .top) {
+      if let receipt, drawsReceipt {
+        AdSkipReceiptCapsule(
+          receipt: receipt,
+          onUndo: {
+            self.receipt = nil
+            playback.undoLastSkip()
+          },
+          onDismiss: { self.receipt = nil }
+        )
+        .frame(maxWidth: slotWidth)
+        .transition(.opacity)
+      }
+    }
+    .animation(PlayerMotion.timelineReadoutAnimation(reduceMotion: reduceMotion), value: receipt)
+    .tracksAdSkipReceipt(playback, visible: $receipt, extendsForVoiceOver: true)
+  }
+
+  @ViewBuilder private var centreLine: some View {
+    let transition = AnyTransition.opacity.animation(
+      PlayerMotion.timelineReadoutAnimation(reduceMotion: reduceMotion))
+    switch centre {
+    case .precision(let label):
+      Text(label).transition(transition)
+    case .adBreak(let line):
+      // The short form when the full one would reach a clock; nothing when neither fits, which
+      // VoiceOver still carries in the scrubber's value.
+      ViewThatFits(in: .horizontal) {
+        Text(line.full)
+        Text(line.short)
+        Color.clear.frame(width: 0, height: 0)
+      }
+      .transition(transition)
+    case .remaining(let label):
+      Text(label).transition(transition)
+    case nil:
+      EmptyView()
+    }
+  }
+}
+
+/// Where the ad skip receipt shares the readout row with the clocks.
+enum PlaybackTimelineReadoutLayout {
+  /// The pill draws only in a slot it can be tapped in, and never over a scrub.
+  static func drawsReceipt(hasReceipt: Bool, isScrubbing: Bool, slotWidth: CGFloat) -> Bool {
+    hasReceipt && !isScrubbing && slotWidth >= WhirrMetric.minimumTouchTarget
+  }
+
+  /// The centre line gives way to the pill.
+  static func hidesCentreLine(hasReceipt: Bool, isScrubbing: Bool, slotWidth: CGFloat) -> Bool {
+    drawsReceipt(hasReceipt: hasReceipt, isScrubbing: isScrubbing, slotWidth: slotWidth)
+  }
+
+  /// The widest each clock may draw: unlimited, except that with a receipt to show each gives up
+  /// enough of the row for an Undo-only pill even with hour-long clocks at large type sizes.
+  static func clockLimit(rowWidth: CGFloat, reservesReceipt: Bool) -> CGFloat? {
+    guard reservesReceipt, rowWidth > 0 else { return nil }
+    return max(0, (rowWidth - AdSkipReceiptCapsule.undoOnlyWidth) / 2 - WhirrSpacing.xSmall)
+  }
 }

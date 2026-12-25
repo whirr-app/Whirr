@@ -22,15 +22,24 @@ import SyncEngine
 struct DownloadSettingsView<
   ManageDownloadsDestination: View, ResolutionCenterDestination: View
 >: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let model: SettingsModel
   let resolution: ResolutionCenterModel
   let artworkCache: ArtworkCacheModel
   @ViewBuilder let manageDownloadsDestination: () -> ManageDownloadsDestination
   @ViewBuilder let resolutionCenterDestination: () -> ResolutionCenterDestination
+  /// Next in Series is book-only and the Resolution Center is Audiobookshelf-server-only, so
+  /// podcasts-only draws neither.
+  let mode: SettingsMode
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("DownloadSettingsView")
+    #endif
     // Read the flag outside a `Binding` getter so a button-triggered transition invalidates this
     // body and hands the alert its new presentation value.
     let isConfirmingClear = artworkCache.isConfirmingClearArtwork
@@ -39,7 +48,9 @@ struct DownloadSettingsView<
       networkSection
       automaticDownloadSection
       storageSection
-      resolutionSection
+      if SettingsViewPresentation.isShown(.resolutionCenter, mode: mode) {
+        resolutionSection
+      }
     }
     .formStyle(.grouped)
     .scrollContentBackground(.hidden)
@@ -126,20 +137,22 @@ struct DownloadSettingsView<
       .pickerStyle(.menu)
       .accessibilityIdentifier(ScreenAccessibilityID.settingsSavedShelfAutoDownloadPicker)
 
-      Picker(
-        SettingsCopy.seriesAutoDownloadTitle,
-        selection: Binding(
-          get: { model.seriesAutoDownloadPolicy },
-          set: { policy in Task { await model.setSeriesAutoDownloadPolicy(policy) } }
-        )
-      ) {
-        ForEach(SeriesAutoDownloadPolicy.allCases, id: \.rawValue) { policy in
-          Text(SettingsCopy.seriesAutoDownloadLabel(policy))
-            .tag(policy)
+      if SettingsViewPresentation.isShown(.downloadNextInSeries, mode: mode) {
+        Picker(
+          SettingsCopy.seriesAutoDownloadTitle,
+          selection: Binding(
+            get: { model.seriesAutoDownloadPolicy },
+            set: { policy in Task { await model.setSeriesAutoDownloadPolicy(policy) } }
+          )
+        ) {
+          ForEach(SeriesAutoDownloadPolicy.allCases, id: \.rawValue) { policy in
+            Text(SettingsCopy.seriesAutoDownloadLabel(policy))
+              .tag(policy)
+          }
         }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier(ScreenAccessibilityID.settingsSeriesAutoDownloadPicker)
       }
-      .pickerStyle(.menu)
-      .accessibilityIdentifier(ScreenAccessibilityID.settingsSeriesAutoDownloadPicker)
 
       Toggle(
         SettingsCopy.deleteWhenFinishedToggleTitle,

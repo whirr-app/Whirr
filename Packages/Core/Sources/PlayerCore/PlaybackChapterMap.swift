@@ -64,7 +64,7 @@ public struct PlaybackChapterMap: Sendable, Equatable {
   /// covered by any chapter (a gap, or before the first/after the last chapter), this is the
   /// closest chapter that starts at or before `position`.
   public func previousChapter(before position: Double) -> PlaybackChapter? {
-    if let index = currentIndex(at: position) {
+    if let index = currentChapterIndex(at: position) {
       return index > 0 ? chapters[index - 1] : nil
     }
     return chapters.last { $0.start <= position }
@@ -74,7 +74,7 @@ public struct PlaybackChapterMap: Sendable, Equatable {
   /// covered by any chapter (a gap, or before the first/after the last chapter), this is the
   /// closest upcoming chapter that starts after `position`.
   public func nextChapter(after position: Double) -> PlaybackChapter? {
-    if let index = currentIndex(at: position) {
+    if let index = currentChapterIndex(at: position) {
       return index < chapters.count - 1 ? chapters[index + 1] : nil
     }
     return chapters.first { $0.start > position }
@@ -112,12 +112,13 @@ public struct PlaybackChapterMap: Sendable, Equatable {
   }
 
   private func firstCountedIndex(from position: Double) -> Int? {
-    guard let index = currentIndex(at: position) else { return nil }
+    guard let index = currentChapterIndex(at: position) else { return nil }
     let isAlmostOver = chapters[index].end - position < Self.sleepCountMinimumSeconds
     return isAlmostOver && index + 1 < chapters.count ? index + 1 : index
   }
 
-  private func currentIndex(at position: Double) -> Int? {
+  /// The index in `chapters` of `currentChapter(at:)`, found in one pass.
+  public func currentChapterIndex(at position: Double) -> Int? {
     var result: Int?
     for (index, chapter) in chapters.enumerated()
     where chapter.start <= position && position <= chapter.end {

@@ -13,30 +13,13 @@ struct ReaderProgressReadoutTests {
       chapterTimeRemainingText: chapterTime, bookTimeRemainingText: "About 3 hr left in book")
   }
 
-  @Test("the widest line comes first, then the page shortens before the estimate is dropped")
-  func linesNarrowInOrder() {
+  @Test("the resting rail shows only the compact position, even when estimates exist")
+  func compactPositionOnly() {
     let readout = ReaderProgressReadout.make(
-      progress: progress(page: 112, pageCount: 402, chapterTime: "14 min left in chapter"))
+      progress: progress(page: 112, pageCount: 402, chapterTime: "1 min left in chapter"))
 
-    #expect(
-      readout.lines == [
-        .init(position: "Page 112 of 402 · 28%", trailing: "14 min left in chapter"),
-        .init(position: "112 of 402 · 28%", trailing: "14 min left in chapter"),
-        .init(position: "Page 112 of 402 · 28%", trailing: nil),
-        .init(position: "112 of 402 · 28%", trailing: nil),
-      ])
-  }
-
-  @Test("without a chapter estimate the readout is the position alone")
-  func noEstimateGivesThePositionAlone() {
-    let readout = ReaderProgressReadout.make(
-      progress: progress(page: 112, pageCount: 402, chapterTime: nil))
-
-    #expect(
-      readout.lines == [
-        .init(position: "Page 112 of 402 · 28%", trailing: nil),
-        .init(position: "112 of 402 · 28%", trailing: nil),
-      ])
+    #expect(!readout.isScrubbing)
+    #expect(readout.lines == [.init(position: "112 of 402 · 28%", trailing: nil)])
   }
 
   @Test("without pages the readout is the percentage, offered once")
@@ -45,14 +28,6 @@ struct ReaderProgressReadoutTests {
       progress: progress(page: nil, pageCount: nil, chapterTime: nil))
 
     #expect(readout.lines == [.init(position: "28%", trailing: nil)])
-  }
-
-  @Test("the book estimate never stands in for the chapter's")
-  func bookEstimateIsNotShown() {
-    let readout = ReaderProgressReadout.make(
-      progress: progress(page: 112, pageCount: 402, chapterTime: nil))
-
-    #expect(readout.lines.allSatisfy { $0.trailing == nil })
   }
 
   @Test("a scrub names the target page with its chapter, never the current estimate")

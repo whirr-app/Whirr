@@ -17,6 +17,7 @@ public struct ProgressConflictRecord: Codable, Equatable, Sendable, FetchableRec
   public var podcastEpisodeId: Int64?
   public var serverCurrentTime: Double
   public var serverIsFinished: Bool
+  public var serverFinishedAt: Date?
   public var serverUpdatedAt: Date?
   public var detectedAt: Date
   /// The server's ebook fraction when the ebook position is part of the conflict. `nil` for an

@@ -173,6 +173,9 @@ private struct AudioBookmarkRenameAlert: ViewModifier {
 /// The chapter sheet's Bookmarks side: tap plays from the bookmark, swipe deletes, and the context
 /// menu renames, each with a VoiceOver action.
 struct PlayerBookmarksList: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let model: AudioBookmarksModel
   let chapters: [PlaybackChapter]
   let onSelect: (AudioBookmark) -> Void
@@ -181,6 +184,9 @@ struct PlayerBookmarksList: View {
   @State private var errorMessage: String?
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PlayerBookmarksList")
+    #endif
     let rows = PlayerBookmarkPresentation.rows(bookmarks: model.bookmarks, chapters: chapters)
     List {
       ForEach(rows) { row in

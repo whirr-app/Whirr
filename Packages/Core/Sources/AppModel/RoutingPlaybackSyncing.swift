@@ -20,7 +20,8 @@ public final class RoutingPlaybackSyncing: PlaybackSyncing, @unchecked Sendable 
     case rss
   }
 
-  private let absSyncing: any PlaybackSyncing
+  private var accountBackend: any PlaybackSyncing
+  private var absSyncing: any PlaybackSyncing { lock.withLock { accountBackend } }
   private let rssSyncing: any PlaybackSyncing
 
   /// Which child owns the session in progress, `nil` when none does. Snapshot reads use a lock
@@ -33,8 +34,14 @@ public final class RoutingPlaybackSyncing: PlaybackSyncing, @unchecked Sendable 
   private var transitionTail: Task<Void, Never>?
 
   public init(abs: any PlaybackSyncing, rss: any PlaybackSyncing) {
-    self.absSyncing = abs
+    accountBackend = abs
     self.rssSyncing = rss
+  }
+
+  /// Connecting from podcasts-only installs the first real account without disturbing a
+  /// pending or active native session. Account replacement always builds a separate router.
+  public func connectAccount(_ backend: any PlaybackSyncing) {
+    lock.withLock { accountBackend = backend }
   }
 
   // MARK: - Keyed by item identity
@@ -98,6 +105,12 @@ public final class RoutingPlaybackSyncing: PlaybackSyncing, @unchecked Sendable 
   /// the transport and raises the recovery sheet.
   public func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? {
     try await child(currentRoute() ?? .abs).renewStreamAuthorization()
+  }
+
+  /// Always the ABS child: Look Back reads only a book, and a book stream is always on the
+  /// account. Not the session in progress, since the book's session may have closed.
+  public func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    try await absSyncing.streamAuthorization(renewing: renewing)
   }
 
   /// Cadence notifications follow the session in progress, or the announced session when none is

@@ -32,8 +32,19 @@ public final class FakePlaybackBookmarkStoring: PlaybackBookmarkStoring, @unchec
   public var setBookmarkIdentityCalls: [SetBookmarkCall] { setBookmarkCallsBox.value }
   private let setBookmarkErrorBox = Locked<Error?>(nil)
 
+  private let clearBookmarkCallCountBox = Locked(0)
+  public var clearBookmarkCallCount: Int { clearBookmarkCallCountBox.value }
+  private let clearBookmarkErrorBox = Locked<Error?>(nil)
+  /// Held, a clear has already taken effect but its caller has not yet resumed: the window in
+  /// which a real write has committed and the awaiting task is still suspended.
+  public let clearBookmarkGate = TestGate<Void>(label: "FakePlaybackBookmarkStoring.clearBookmark")
+
   public func stubSetBookmark(throwing error: Error?) {
     setBookmarkErrorBox.value = error
+  }
+
+  public func stubClearBookmark(throwing error: Error?) {
+    clearBookmarkErrorBox.value = error
   }
 
   public func observeBookmark() -> AsyncStream<PlaybackBookmark?> {
@@ -59,6 +70,17 @@ public final class FakePlaybackBookmarkStoring: PlaybackBookmarkStoring, @unchec
   public func setBookmark(itemID: String, episodeID: String?) async throws {
     setBookmarkCallsBox.withValue { $0.append(SetBookmarkCall(itemID: itemID, episodeID: episodeID)) }
     if let error = setBookmarkErrorBox.value { throw error }
+  }
+
+  /// Like the real store's clear: the one-shot read answers `nil` afterwards and every open stream
+  /// emits `nil`. A stubbed error is thrown before anything changes; otherwise the call parks on
+  /// `clearBookmarkGate` after the clear has taken effect.
+  public func clearBookmark() async throws {
+    clearBookmarkCallCountBox.withValue { $0 += 1 }
+    if let error = clearBookmarkErrorBox.value { throw error }
+    fetchBookmarkResultBox.value = nil
+    for continuation in subs.value { continuation.yield(nil) }
+    await clearBookmarkGate.pass()
   }
 
   /// Test-only: simulates the subscription at `index` (creation order; defaults to the most

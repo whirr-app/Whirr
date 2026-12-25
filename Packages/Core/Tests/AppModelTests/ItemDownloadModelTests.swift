@@ -345,6 +345,78 @@ import Testing
       intents.calls == [.purgeItemDownload(itemID: Self.itemID, source: .itemDetail)])
   }
 
+  // MARK: - A partial pair's removal keeps the completed format
+
+  @Test(
+    "cancelling the audiobook beside a downloaded ebook purges only the audio",
+    arguments: [
+      ItemDownloadStatus.queued, .waitingForWiFi, .downloading(progressFraction: 0.4), .paused,
+      .failed(category: .transport, retryScheduled: false),
+    ])
+  func removalBesideACompletedEbookPurgesOnlyAudio(audio: ItemDownloadStatus) async {
+    let (model, reading, intents) = makeModel()
+    let formats = ItemFormatDownloadStatus(audio: audio, ebook: .completed)
+    reading.pushFormatStatus(formats, itemId: Self.itemID)
+    await waitUntil { model.formatStatus == formats }
+
+    await model.remove()
+
+    #expect(intents.calls == [.purgeItemAudioDownload(itemID: Self.itemID, source: .itemDetail)])
+  }
+
+  @Test("cancelling the ebook beside downloaded audio purges only the ebook")
+  func removalBesideCompletedAudioPurgesOnlyTheEbook() async {
+    let (model, reading, intents) = makeModel()
+    let formats = ItemFormatDownloadStatus(audio: .completed, ebook: .queued)
+    reading.pushFormatStatus(formats, itemId: Self.itemID)
+    await waitUntil { model.formatStatus == formats }
+
+    await model.remove()
+
+    #expect(intents.calls == [.purgeEbookDownload(itemID: Self.itemID, source: .itemDetail)])
+  }
+
+  @Test(
+    "removal stays item-wide unless one format is complete and the other has its own row",
+    arguments: [
+      ItemFormatDownloadStatus(audio: .completed, ebook: .completed),
+      ItemFormatDownloadStatus(audio: .completed, ebook: .notDownloaded),
+      ItemFormatDownloadStatus(audio: .notDownloaded, ebook: .completed),
+      ItemFormatDownloadStatus(audio: .queued, ebook: .downloading(progressFraction: 0.2)),
+      ItemFormatDownloadStatus(audio: .queued, ebook: .notDownloaded),
+      ItemFormatDownloadStatus(),
+    ])
+  func removalScopeIsItemWideOtherwise(formats: ItemFormatDownloadStatus) {
+    #expect(ItemDownloadModel.removalScope(for: formats) == .both)
+  }
+
+  // MARK: - Format status resolution
+
+  @Test("the format status is unresolved until its own read returns")
+  func formatStatusResolvesOnlyFromItsOwnRead() async {
+    let reading = FakeDownloadReading()
+    reading.stubCurrentFormatStatus(
+      ItemFormatDownloadStatus(audio: .notDownloaded, ebook: .completed), itemId: Self.itemID)
+    let model = ItemDownloadModel(
+      itemID: Self.itemID, initialStatus: .completed, downloadReading: reading,
+      downloadIntents: FakeDownloadIntents())
+
+    // The aggregate seed resolves at once; the placeholder formats ("neither") must not.
+    #expect(model.hasResolvedInitialStatus)
+    #expect(model.hasResolvedFormatStatus == false)
+    #expect(await waitUntil { model.hasResolvedFormatStatus })
+    #expect(model.formatStatus.ebook == .completed)
+  }
+
+  @Test("a seeded format status is resolved at construction")
+  func aSeededFormatStatusIsResolved() {
+    let model = ItemDownloadModel(
+      itemID: Self.itemID, initialFormatStatus: ItemFormatDownloadStatus(),
+      downloadReading: FakeDownloadReading(), downloadIntents: FakeDownloadIntents())
+
+    #expect(model.hasResolvedFormatStatus)
+  }
+
   // MARK: - Failed intents are never silent
 
   @Test func aRejectedDownloadPlanSurfacesItsOwnActionableMessage() async {

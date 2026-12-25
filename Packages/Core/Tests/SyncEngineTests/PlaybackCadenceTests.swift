@@ -14,6 +14,25 @@ import Testing
 /// Request bodies, response classification and acknowledgement are asserted elsewhere.
 @Suite struct PlaybackCadenceTests {
 
+  @Test func sameAccountRebuildKeepsCadenceAndUsesNewEndpoint() async throws {
+    let harness = try await CadenceHarness()
+    await harness.coordinator.notifyPlaybackPhase(.playing)
+    let client = ABSClient(
+      server: try ABSServerConfig(url: #require(URL(string: "https://alternate.example.test"))),
+      httpClient: FakeHTTPClient(), tokenStore: InMemoryTokenStore())
+    let drains = Locked(0)
+    let rebound = PlaybackSessionCoordinator.make(
+      continuing: harness.coordinator, client: client, database: harness.database,
+      outbox: harness.outbox, networkConditions: harness.networkConditions,
+      requestDrain: { drains.withValue { $0 += 1 } })
+    #expect(rebound === harness.coordinator)
+    #expect(await rebound.client === client)
+    try #require(await harness.scheduler.fire())
+    #expect(drains.value == 1)
+    #expect(harness.drainCalls == 0)
+    #expect(harness.scheduler.pendingInterval == 15)
+  }
+
   // MARK: - Exact 15/60 s boundaries (rule 7)
 
   @Test func playingSchedulesFifteenSecondsUnderNormalConditions() async throws {

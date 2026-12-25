@@ -120,10 +120,11 @@ nonisolated enum PlayerTimeFormatting {
 
   /// The chapter-scoped scrubber accessibility value: the three facts the visible labels carry,
   /// spoken as one phrase. The chapter values are raw media coordinates; the book clause names
-  /// approximate listening time and the rate used to estimate it.
+  /// approximate listening time and the rate used to estimate it. `adBreakClause` is what the
+  /// slot under the bar says about the episode's ad breaks (`AdBreakTimelinePresentation`).
   static func scopedAccessibilityValue(
     currentTime: Double, start: Double, end: Double, totalDuration: Double?,
-    playbackRate: Double = 1.0
+    playbackRate: Double = 1.0, adBreakClause: String? = nil
   ) -> String {
     let chapterClocks = scopedChapterClocks(currentTime: currentTime, start: start, end: end)
     let leftInChapter = String(chapterClocks.remaining.dropFirst())
@@ -135,6 +136,7 @@ nonisolated enum PlayerTimeFormatting {
       phrase +=
         ", \(accessibleListeningDuration(remaining)) at \(accessibleRate(normalizedRate))"
     }
+    if let adBreakClause { phrase += ", \(adBreakClause)" }
     return phrase
   }
 

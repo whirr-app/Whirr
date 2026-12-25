@@ -16,6 +16,10 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
   public let coverSize: CGFloat
   public let wash: CoverWash?
   public let eyebrow: String?
+  public let style: ArtworkLedRowStyle
+  /// Whether a plain row draws the hairline below it. False for the last row of a group. The card
+  /// style ignores it.
+  public let showsSeparator: Bool
   public let cover: Cover
   public let inlineContent: InlineContent
   public let trailingContent: TrailingContent
@@ -28,6 +32,8 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
     coverSize: CGFloat,
     wash: CoverWash? = nil,
     eyebrow: String? = nil,
+    style: ArtworkLedRowStyle = .card,
+    showsSeparator: Bool = true,
     @ViewBuilder cover: () -> Cover,
     @ViewBuilder inlineContent: () -> InlineContent,
     @ViewBuilder trailingContent: () -> TrailingContent
@@ -39,6 +45,8 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
     self.coverSize = coverSize
     self.wash = wash
     self.eyebrow = eyebrow
+    self.style = style
+    self.showsSeparator = showsSeparator
     self.cover = cover()
     self.inlineContent = inlineContent()
     self.trailingContent = trailingContent()
@@ -54,7 +62,20 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
   }
 
   public var showsEyebrow: Bool {
-    wash != nil && !(eyebrow?.isEmpty ?? true)
+    style == .card && wash != nil && !(eyebrow?.isEmpty ?? true)
+  }
+
+  /// A plain row has no line above its title, so the eyebrow (a creator, a publisher) leads the
+  /// metadata line instead, where it truncates before the metadata does.
+  public var metadataLead: String? {
+    guard style == .plain, let eyebrow, !eyebrow.isEmpty else { return nil }
+    return eyebrow
+  }
+
+  /// A plain row pads its own top and bottom, inside the caller's button, so the whole row is the
+  /// target. A card's padding is its chrome's.
+  public var verticalPadding: CGFloat {
+    style == .plain ? ArtworkLedRowMetrics.plainVerticalPadding : 0
   }
 
   /// This row never fills its own card. See `PodcastEpisodeCardRow.paintsCardBackground` and
@@ -94,7 +115,7 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
     if showsEyebrow, let eyebrow {
       text.append(eyebrow)
     }
-    text.append(contentsOf: [title, subtitle, metadata].compactMap { $0 })
+    text.append(contentsOf: [title, subtitle, metadataLead, metadata].compactMap { $0 })
     return text
   }
 
@@ -121,7 +142,9 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
       // preserving the compact line caps would truncate the information used to choose a row.
       .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
     }
+    .padding(.vertical, verticalPadding)
     .contentShape(Rectangle())
+    .plainRowSeparator(isShown: style == .plain && showsSeparator)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(accessibilityLabel)
   }
@@ -148,6 +171,28 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
     .accessibilityHidden(true)
   }
 
+  /// The metadata, led by the eyebrow on a plain row. At standard sizes two texts on one line, so
+  /// the eyebrow truncates first; at accessibility sizes one text, so the line wraps as prose
+  /// rather than as two side-by-side columns.
+  @ViewBuilder private var metadataLine: some View {
+    if let metadataLead {
+      if dynamicTypeSize.isAccessibilitySize {
+        Text(metadataLead + " · " + metadata)
+      } else {
+        HStack(spacing: 0) {
+          Text(metadataLead + " · ")
+            .lineLimit(1)
+          Text(metadata)
+            .lineLimit(1)
+            .layoutPriority(1)
+        }
+      }
+    } else {
+      Text(metadata)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+    }
+  }
+
   private var copyColumn: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
       if showsEyebrow, let eyebrow {
@@ -172,10 +217,9 @@ public struct MediaItemSummaryRow<Cover: View, InlineContent: View, TrailingCont
       }
 
       HStack(spacing: WhirrSpacing.xSmall) {
-        Text(metadata)
+        metadataLine
           .font(WhirrTypeToken.caption.font)
           .foregroundStyle(WashInk.secondary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
         inlineContent
 

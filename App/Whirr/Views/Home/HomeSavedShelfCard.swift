@@ -5,7 +5,11 @@ import Persistence
 import SwiftUI
 
 struct HomeSavedShelfCard: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let entry: SavedShelfItem
+  var finishedCaption: String? = nil
   let occurrence: String
   /// Whether this card's shelf mixes server podcasts with followed feeds, and so wants its server
   /// ones marked. Resolved once per shelf by `HomeShelfView`, never per card.
@@ -19,6 +23,9 @@ struct HomeSavedShelfCard: View {
 
   @ViewBuilder
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomeSavedShelfCard")
+    #endif
     #if PERF_INVESTIGATION
       if MicrostutterAblation.staticCards {
         staticCard
@@ -36,14 +43,7 @@ struct HomeSavedShelfCard: View {
         layout: layout,
         accessibilityIdentifier: accessibilityIdentifier,
         accessibilityLabel: entry.episode?.title ?? entry.subjectTitle,
-        onSelect: {
-          guard entry.isUnavailable == false else { return }
-          if let episode = entry.episode {
-            context.callbacks.onSelectEpisode(episode.itemID, episode.episodeID)
-          } else if let summary = entry.itemSummary {
-            selectItem(summary)
-          }
-        })
+        onSelect: selectEntry)
     }
 
   #endif
@@ -54,20 +54,54 @@ struct HomeSavedShelfCard: View {
       let _ = MicrostutterAblation.logViewChanges ? Self._logChanges() : ()
       let _ = MicrostutterProbe.shared.note("HomeSavedShelfCard.body")
     #endif
-    // Only an episode prints listening progress. Read below the context menu, so a tick redraws
-    // the card and not an open menu; see `DisplayedPositionReader`.
-    let card = DisplayedPositionReader(
-      playback: context.playback, itemID: entry.episode?.itemID ?? entry.identity.itemID,
-      episodeID: entry.episode?.episodeID, persisted: entry.episode?.progressSeconds
-    ) { progressSeconds in
-      savedCard(progressSeconds: progressSeconds)
+    let presentation = HomeViewPresentation.savedCard(
+      for: entry, surfaceMixesSources: surfaceMixesSources)
+    if let finishedCaption {
+      savedCardWithMenu(
+        finishedRow(presentation, caption: finishedCaption), presentation: presentation)
+    } else {
+      // Keep playback ticks below the menu. Finished rows never display progress.
+      let card = DisplayedPositionReader(
+        playback: context.playback, itemID: entry.episode?.itemID ?? entry.identity.itemID,
+        episodeID: entry.episode?.episodeID, persisted: entry.episode?.progressSeconds
+      ) { progressSeconds in
+        savedCard(progressSeconds: progressSeconds)
+      }
+      savedCardWithMenu(card, presentation: presentation)
     }
+  }
 
-    // The menu's title and availability do not depend on the position.
-    savedCardWithMenu(
-      card,
-      presentation: HomeViewPresentation.savedCard(
-        for: entry, surfaceMixesSources: surfaceMixesSources))
+  private func finishedRow(_ presentation: HomeViewPresentation.Card, caption: String) -> some View {
+    let credit = HomeViewPresentation.finishedCredit(for: entry)
+    let label = [
+      entry.episode?.title ?? presentation.title, credit, presentation.badgeLabel,
+      presentation.sourceMark?.accessibilityLabel, caption,
+    ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    return WideCompactCard(
+      item: entry.washSubject, provider: context.washProvider, coverClient: context.coverClient,
+      title: presentation.title, subtitle: nil, metadata: credit, accessibilityLabel: label,
+      showsSeparator: false,
+      offlineTitle: OfflineTitle(
+        itemID: entry.identity.itemID, episodeID: entry.identity.episodeID, category: entry.category),
+      coverTitle: entry.contextTitle ?? entry.subjectTitle,
+      coverAuthor: entry.episode?.showAuthor ?? entry.itemSummary?.author,
+      inlineContent: { EmptyView() }, trailingContent: { EmptyView() },
+      bookZoomSource: entry.itemSummary.flatMap {
+        bookZoomTransition?.source(item: $0, occurrence: occurrence)
+      }
+    ) { row in
+      Button(action: selectEntry) { row }.buttonStyle(.plain)
+    }
+    .accessibilityIdentifier(accessibilityIdentifier)
+  }
+
+  private func selectEntry() {
+    guard entry.isUnavailable == false else { return }
+    if let episode = entry.episode {
+      context.callbacks.onSelectEpisode(episode.itemID, episode.episodeID)
+    } else if let summary = entry.itemSummary {
+      selectItem(summary)
+    }
   }
 
   /// The drawn card at `progressSeconds`, which `DisplayedPositionReader` resolves in its own body.
@@ -111,14 +145,7 @@ struct HomeSavedShelfCard: View {
             bookZoomTransition?.source(item: $0, occurrence: occurrence)
           })
       },
-      onSelect: {
-        guard entry.isUnavailable == false else { return }
-        if let episode = entry.episode {
-          context.callbacks.onSelectEpisode(episode.itemID, episode.episodeID)
-        } else if let summary = entry.itemSummary {
-          selectItem(summary)
-        }
-      }
+      onSelect: selectEntry
     )
     .unavailableOfflineAccessibility(isUnplayableOffline)
     .frame(width: layout.cardWidth)
@@ -151,6 +178,7 @@ struct HomeSavedShelfCard: View {
               summary: summary,
               title: presentation.title,
               category: entry.category,
+              playbackStatus: { finishedCaption == nil ? nil : .finished },
               coverClient: context.coverClient,
               source: summary.providerArtworkSource,
               revision: summary.artworkRevision,
@@ -193,8 +221,8 @@ struct HomeSavedShelfCard: View {
 
   private func selectItem(_ summary: ItemSummary) {
     if bookZoomTransition?.selectBook(
-      summary, occurrence: occurrence, artworkRole: .homeCard,
-      displaySize: HomeView.cardCoverSize) != true
+      summary, occurrence: occurrence, artworkRole: finishedCaption == nil ? .homeCard : .libraryThumbnail,
+      displaySize: finishedCaption == nil ? HomeView.cardCoverSize : WhirrMetric.thumbnailCoverSize) != true
     {
       context.callbacks.onSelectItem(summary)
     }

@@ -92,6 +92,9 @@ public enum PodcastCloudRecordLayout {
         // Added after schema version 1 shipped: optional, so older readers ignore them.
         Field(name: "trimSilencesOverride", kind: .string, isEncrypted: true),
         Field(name: "voiceBoostOverride", kind: .string, isEncrypted: true),
+        Field(name: "introSeconds", kind: .integer, isEncrypted: true),
+        Field(name: "outroSeconds", kind: .integer, isEncrypted: true),
+        Field(name: "episodeSortOrder", kind: .string, isEncrypted: true),
       ] + stamp("write"))
 
   /// Mirrors `EpisodeSnapshot` metadata and `PodcastCloudEpisodeState`.

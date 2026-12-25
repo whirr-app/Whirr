@@ -136,6 +136,24 @@ struct PodcastsViewPresentationTests {
     }
   }
 
+  @Test("only the podcasts-only empty Home offers Browse by Genre")
+  func browseGenresIsTheModesSecondAction() {
+    let mode = PodcastsViewPresentation.emptyState(
+      for: .all, nativeSubscriptionsEnabled: true, isPodcastsOnly: true)
+    let connected = PodcastsViewPresentation.emptyState(
+      for: .all, nativeSubscriptionsEnabled: true)
+    let modeShows = PodcastsViewPresentation.emptyState(
+      for: .yourShows, nativeSubscriptionsEnabled: true, isPodcastsOnly: true)
+
+    #expect(mode.secondaryActionLabel == PodcastsViewPresentation.browseGenresActionLabel)
+    // The mode's primary action reopens Bring Your Shows, so it is named for that sheet, not for
+    // the toolbar's Add Podcast sheet.
+    #expect(mode.actionLabel == PodcastsViewPresentation.bringYourShowsActionLabel)
+    #expect(connected.actionLabel == PodcastsViewPresentation.addPodcastActionLabel)
+    #expect(connected.secondaryActionLabel == nil)
+    #expect(modeShows.secondaryActionLabel == nil)
+  }
+
   @Test("downloads never offer Add Podcast")
   func downloadedEmptyStateOffersNoNativeAction() {
     for enabled in [false, true] {
@@ -949,6 +967,31 @@ struct PodcastsViewPresentationTests {
         == PodcastsViewPresentation.serverProvenanceLabel)
   }
 
+  /// Downloads opens a show's downloaded episodes only, so no row there states a whole-feed
+  /// count; a server row is always recent-only, because its local episode list is incomplete.
+  @Test("a List row states totals only for a followed show outside Downloads")
+  func showRowIsRecentOnlyFollowsSourceAndFilter() throws {
+    let native = try #require(PodcastSourceIdentity.rss(feedId: 1)).itemId
+    for filter in [PodcastsViewPresentation.Filter.all, .yourShows] {
+      #expect(PodcastsViewPresentation.showRowIsRecentOnly(itemID: native, filter: filter) == false)
+      #expect(PodcastsViewPresentation.showRowIsRecentOnly(itemID: "abs-show", filter: filter))
+    }
+    #expect(PodcastsViewPresentation.showRowIsRecentOnly(itemID: native, filter: .downloaded))
+    #expect(PodcastsViewPresentation.showRowIsRecentOnly(itemID: "abs-show", filter: .downloaded))
+  }
+
+  /// Followed totals are a whole-feed count, read only where a row states them.
+  @Test("the root reads followed totals only for List rows outside Downloads")
+  func showRowsReadLibraryActivityOnlyWhereTheyStateTotals() {
+    #expect(PodcastsViewPresentation.showRowsReadLibraryActivity(density: .list, filter: .all))
+    #expect(PodcastsViewPresentation.showRowsReadLibraryActivity(density: .list, filter: .yourShows))
+    #expect(
+      PodcastsViewPresentation.showRowsReadLibraryActivity(density: .list, filter: .downloaded) == false)
+    for density in [PodcastShowGridDensity.standard, .compact] {
+      #expect(PodcastsViewPresentation.showRowsReadLibraryActivity(density: density, filter: .all) == false)
+    }
+  }
+
   // MARK: - Loading
 
   @Test("the screen is loading only while every one of the three models is still loading")
@@ -990,9 +1033,9 @@ struct PodcastsViewPresentationTests {
 
       #expect(placeholder != nil)
       if shows == .error {
-        #expect(placeholder?.allowsHitTesting == true)
+        #expect(placeholder?.allowsHitTesting(emptyStateHasActions: false) == true)
       } else {
-        #expect(placeholder?.allowsHitTesting == false)
+        #expect(placeholder?.allowsHitTesting(emptyStateHasActions: false) == false)
       }
     }
 
@@ -1005,6 +1048,63 @@ struct PodcastsViewPresentationTests {
       PodcastsViewPresentation.placeholder(
         continueListening: .loaded, latestEpisodes: .loaded, shows: .error, hasContent: true)
         == nil)
+  }
+
+  /// A placeholder that ignores hits disables every button inside it, so an empty state that
+  /// offers actions must take hits; its clear space still passes pulls to the scroll host.
+  @Test("an empty state with actions takes taps, and loading never does")
+  func emptyStateWithActionsTakesTaps() {
+    let empty = PodcastsViewPresentation.Placeholder.empty
+    let loading = PodcastsViewPresentation.Placeholder.loading
+
+    #expect(empty.allowsHitTesting(emptyStateHasActions: true))
+    #expect(empty.allowsHitTesting(emptyStateHasActions: false) == false)
+    #expect(loading.allowsHitTesting(emptyStateHasActions: true) == false)
+  }
+
+  // MARK: - Pull to refresh
+
+  @Test("a connected pull refreshes followed feeds as well as the server")
+  func connectedPullRefreshesFollowedFeeds() {
+    let connected = PodcastsViewPresentation.pullToRefreshSources(
+      isPodcastsOnly: false, nativeSubscriptionsEnabled: true)
+    #expect(connected == .init(server: true, feeds: true))
+  }
+
+  @Test("a pull refreshes only the sources the page has")
+  func pullRefreshesOnlyTheSourcesThePageHas() {
+    let serverOnly = PodcastsViewPresentation.pullToRefreshSources(
+      isPodcastsOnly: false, nativeSubscriptionsEnabled: false)
+    let podcastsOnly = PodcastsViewPresentation.pullToRefreshSources(
+      isPodcastsOnly: true, nativeSubscriptionsEnabled: true)
+    #expect(serverOnly == .init(server: true, feeds: false))
+    #expect(podcastsOnly == .init(server: false, feeds: true))
+  }
+
+  @Test("connected mode reports a failed feed check only after a pull")
+  func connectedFeedFailureFollowsThePull() {
+    func failure(pulled: Bool, root: Bool, hasShows: Bool = true) -> PodcastsViewPresentation.FeedFailure? {
+      PodcastsViewPresentation.feedFailure(
+        isPodcastsOnly: false, rootRefreshFailed: root, pulledRefreshFailed: pulled,
+        hasFollowedShows: hasShows, hasEpisodes: true)
+    }
+    #expect(failure(pulled: true, root: true) == .inline)
+    // The automatic pass on opening the app also fails on a network that blocks feed hosts; it
+    // must not put a notice on the page at every open.
+    #expect(failure(pulled: false, root: true) == nil)
+    #expect(failure(pulled: true, root: true, hasShows: false) == nil)
+  }
+
+  @Test("podcasts-only mode keeps its page-wide failure for an empty page")
+  func podcastsOnlyFeedFailureIsUnchanged() {
+    func failure(root: Bool, hasEpisodes: Bool) -> PodcastsViewPresentation.FeedFailure? {
+      PodcastsViewPresentation.feedFailure(
+        isPodcastsOnly: true, rootRefreshFailed: root, pulledRefreshFailed: false,
+        hasFollowedShows: true, hasEpisodes: hasEpisodes)
+    }
+    #expect(failure(root: true, hasEpisodes: false) == .page)
+    #expect(failure(root: true, hasEpisodes: true) == nil)
+    #expect(failure(root: false, hasEpisodes: false) == nil)
   }
 
   // MARK: - Episode card routing

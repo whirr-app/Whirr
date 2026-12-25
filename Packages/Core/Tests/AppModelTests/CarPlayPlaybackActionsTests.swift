@@ -95,12 +95,31 @@ import Testing
     #expect(result == .rejected(.staleGeneration))
   }
 
-  @Test func signedOutAccountIsRejected() async throws {
-    let harness = Self.makeHarness(isAuthenticated: false)
+  @Test func graphThatCannotPlayIsRejected() async throws {
+    let harness = Self.makeHarness(canPlayPlayback: false)
     let identity = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
 
     #expect(await harness.actions.play(identity: identity, generation: 3) == .rejected(.accountUnavailable))
     #expect(await harness.actions.resumeLastPlayed() == .rejected(.accountUnavailable))
+    #expect(Self.startCalls(harness.sync).isEmpty)
+  }
+
+  @Test func graphThatCanPlayStartsWithoutAnAccount() async throws {
+    let harness = Self.makeHarness(canPlayPlayback: true)
+    harness.account.isAuthenticated = false
+    harness.sync.stubStartSession(.success(Self.preparedPlayback(itemID: "book-1")))
+    let identity = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+
+    #expect(await harness.actions.play(identity: identity, generation: 3) == .accepted)
+    #expect(harness.playback.isLoaded(itemID: "book-1", episodeID: nil))
+  }
+
+  @Test func quiescedGraphIsRejected() async throws {
+    let harness = Self.makeHarness()
+    await harness.playback.prepareForLogout()
+    let identity = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+
+    #expect(await harness.actions.play(identity: identity, generation: 3) == .rejected(.accountUnavailable))
     #expect(Self.startCalls(harness.sync).isEmpty)
   }
 
@@ -313,25 +332,27 @@ import Testing
     let player: FakePlaybackControlling
     let sync: FakePlaybackSyncing
     let bookmarks: FakePlaybackBookmarkStoring
+    let account: FakeAccountLifecycle
     let lease: Lease
   }
 
   private static func makeHarness(
-    isAuthenticated: Bool = true, smartLists: SmartListServices? = nil,
+    canPlayPlayback: Bool = true, smartLists: SmartListServices? = nil,
     listStarter: SmartListPlaybackSpy? = nil
   ) -> Harness {
     let account = FakeAccountLifecycle()
-    account.isAuthenticated = isAuthenticated
+    account.isAuthenticated = canPlayPlayback
     let bookmarks = FakePlaybackBookmarkStoring()
     let playback = PlaybackModelHarness(account: account, bookmarkStore: bookmarks)
     let lease = Lease()
     let actions = CarPlayPlaybackActions(
       generation: 3, currentGeneration: { lease.current },
-      playback: playback.model, player: playback.player, account: account,
+      playback: playback.model, player: playback.player,
+      canPlayPlayback: canPlayPlayback,
       bookmarkStore: bookmarks, smartLists: smartLists, listStarter: listStarter)
     return Harness(
       actions: actions, playback: playback.model, player: playback.player, sync: playback.sync,
-      bookmarks: bookmarks, lease: lease)
+      bookmarks: bookmarks, account: account, lease: lease)
   }
 
   private static func loadPlayback(_ harness: Harness) async {

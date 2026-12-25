@@ -5,8 +5,8 @@ import Testing
 
 @testable import Persistence
 
-/// When a queued write was reached (PSW.1), the activity gate on writes (PSW.9), and the
-/// reached-at the merge compares with a pulled row's `lastUpdate` (PSW.6).
+/// When a queued write was reached, the activity gate on writes, and the
+/// reached-at the merge compares with a pulled row's `lastUpdate`.
 @Suite struct ProgressReachedAtTests {
   private struct Fixture {
     let database: AppDatabase
@@ -76,7 +76,7 @@ import Testing
     #expect(rows.first?.reachedAt == at(60))
   }
 
-  // MARK: - Activity gate (PSW.9)
+  // MARK: - Activity gate
 
   @Test func anOnlineTickWithActivityStampsTheSessionAndItsSyncRow() async throws {
     let f = try await makeFixture()
@@ -115,7 +115,7 @@ import Testing
     let row = try #require(try outboxRows(f).first)
     #expect(row.coalescingKey == OutboxStore.sessionlessProgressCoalescingKey)
     #expect(row.payloadCurrentTime == 45)
-    #expect(row.payloadIsFinished == nil, "an explicit false would un-finish the server row (PSW.7)")
+    #expect(row.payloadIsFinished == nil, "an explicit false would un-finish the server row")
     #expect(row.reachedAt == at(45))
   }
 
@@ -154,7 +154,7 @@ import Testing
     #expect(PlaybackSessionStore.hasUnacknowledgedActivity(acknowledged) == false)
   }
 
-  // MARK: - Tail conversion guard (PSW.11)
+  // MARK: - Tail conversion guard
 
   @Test func aTailIsNotConvertedWhileOneOfItsSyncsIsInFlight() async throws {
     let f = try await makeFixture()
@@ -167,7 +167,7 @@ import Testing
     #expect(try outboxRows(f).map(\.operationKind) == [OutboxOperationKind.sessionSync.rawValue])
   }
 
-  // MARK: - Pending claim time (PSW.6)
+  // MARK: - Pending claim time
 
   @Test func thePendingClaimTimeIsTheNewestUnacknowledgedWrite() async throws {
     let f = try await makeFixture()

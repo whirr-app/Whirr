@@ -21,9 +21,18 @@ struct NativePodcastShowsView<Header: View>: View {
   /// The host's source picker, rendered as this scroll view's first row rather than above it.
   /// See `PodcastShowsHostView` for why the navigation bar needs it to be scroll content.
   let header: Header
+  /// The layout choice, where the screen offers one. Nil draws `.standard` with no Layout row.
+  let layout: PodcastShowGridDensityStore?
+  let libraryShows: [ItemSummary]?
+  let activity: PodcastLibraryActivity?
+  /// Episode badges: the counts the owner observes, and the switch this screen's menu offers.
+  let episodeBadges: PodcastEpisodeBadgeCounts?
+  let episodeBadgePreference: PodcastEpisodeBadgePreference?
 
-  @State private var session = PodcastShowsEditingSession()
-  @State private var resetConfirmation = PodcastShowsResetConfirmation()
+  /// The pushed page owns its editing session. The podcasts-only Shows tab root shares the
+  /// shell's, because the shell declares that screen's Arrange menu.
+  @State private var ownedSession = PodcastShowsEditingSession()
+  private let sharedSession: Binding<PodcastShowsEditingSession>?
   @State private var unfollowConfirmation = NativePodcastUnfollowConfirmation()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -40,6 +49,12 @@ struct NativePodcastShowsView<Header: View>: View {
     onSelectShow: @escaping (ItemSummary) -> Void,
     onSearch: @escaping (String) -> Void,
     sourceSwitchGate: PodcastShowsSourceSwitchGate? = nil,
+    editingSession: Binding<PodcastShowsEditingSession>? = nil,
+    layout: PodcastShowGridDensityStore? = nil,
+    libraryShows: [ItemSummary]? = nil,
+    activity: PodcastLibraryActivity? = nil,
+    episodeBadges: PodcastEpisodeBadgeCounts? = nil,
+    episodeBadgePreference: PodcastEpisodeBadgePreference? = nil,
     @ViewBuilder header: () -> Header
   ) {
     _model = Bindable(model)
@@ -50,13 +65,21 @@ struct NativePodcastShowsView<Header: View>: View {
     self.onSelectShow = onSelectShow
     self.onSearch = onSearch
     self.sourceSwitchGate = sourceSwitchGate
+    self.sharedSession = editingSession
     self.header = header()
+    self.layout = layout
+    self.libraryShows = libraryShows
+    self.activity = activity
+    self.episodeBadges = episodeBadges
+    self.episodeBadgePreference = episodeBadgePreference
   }
 
   private var modelOrder: [String] { model.shows.map(\.serverItemId) }
+  private var session: Binding<PodcastShowsEditingSession> {
+    sharedSession ?? $ownedSession
+  }
   private var isEditingAllowed: Bool {
-    if case .loaded = model.state { return true }
-    return false
+    NativePodcastShowsViewPresentation.isEditingAllowed(for: model.state)
   }
   private var editModeAnimation: Animation? {
     PodcastShowsViewPresentation.editModeAnimation(reduceMotion: reduceMotion)
@@ -66,38 +89,29 @@ struct NativePodcastShowsView<Header: View>: View {
     content
       .itemActionErrorAlert(actions)
       .toolbar {
-        if PodcastShowsViewPresentation.editButtonIsAvailable(
-          isEditing: session.isEditing, isEditingAllowed: isEditingAllowed)
-        {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(PodcastShowsViewPresentation.editButtonTitle(isEditing: session.isEditing)) {
-              withAnimation(editModeAnimation) {
-                if session.isEditing {
-                  session.endEditing()
-                } else {
-                  session.beginEditing(order: modelOrder)
-                }
-              }
-            }
-          }
-        }
-        if PodcastShowsViewPresentation.sortMenuIsAvailable(isEditing: session.isEditing) {
-          ToolbarItem(placement: .topBarTrailing) { sortMenu }
+        if sharedSession == nil {
+          NativePodcastShowsToolbar.items(
+            model: model,
+            session: session,
+            isEditingAllowed: isEditingAllowed,
+            reduceMotion: reduceMotion,
+            layout: layout,
+            episodeBadges: episodeBadgePreference)
         }
       }
       .onAppear {
-        session.observe(order: modelOrder)
+        session.wrappedValue.observe(order: modelOrder)
         sourceSwitchGate?.register(source: .followed, prepare: prepareForSourceSwitch)
       }
       .onDisappear { sourceSwitchGate?.unregister(source: .followed) }
       .onChange(of: modelOrder) { _, order in
-        session.observe(order: order)
+        session.wrappedValue.observe(order: order)
         if NativePodcastShowsViewPresentation.shouldEndEditing(showCount: order.count) {
-          session.endEditing()
+          session.wrappedValue.endEditing()
         }
       }
       .onChange(of: isEditingAllowed) { _, allowed in
-        session.syncGate(isEditingAllowed: allowed, order: modelOrder)
+        session.wrappedValue.syncGate(isEditingAllowed: allowed, order: modelOrder)
       }
       .alert(
         NativePodcastShowsViewPresentation.navigationTitle,
@@ -124,74 +138,22 @@ struct NativePodcastShowsView<Header: View>: View {
       } message: {
         Text(NativePodcastShowsViewPresentation.unfollowConfirmationMessage)
       }
-      // Reset starts in the toolbar menu, which has collapsed before the question is presented.
-      // So use the screen's stable, centred alert host rather than anchoring to that menu.
-      .alert(
-        NativePodcastShowsViewPresentation.resetConfirmationTitle,
-        isPresented: Binding(
-          get: { resetConfirmation.isPresented },
-          set: { if $0 == false { resetConfirmation.cancel() } })
-      ) {
-        Button(
-          NativePodcastShowsViewPresentation.resetConfirmationConfirmLabel, role: .destructive
-        ) {
-          resetConfirmation.confirm()
-          Task { await model.resetToAlphabetical() }
-        }
-        Button(NativePodcastShowsViewPresentation.resetConfirmationCancelLabel, role: .cancel) {
-          resetConfirmation.cancel()
-        }
-      } message: {
-        Text(NativePodcastShowsViewPresentation.resetConfirmationMessage)
-      }
   }
 
   /// Called synchronously by `PodcastShowsHostView` before it changes the segmented picker. Any
   /// native confirmation must resolve first; otherwise switching would dismiss the alert without
-  /// giving the user a chance to confirm or cancel the unfollow/reset.
+  /// giving the user a chance to confirm or cancel the unfollow.
   private func prepareForSourceSwitch() -> Bool {
-    guard resetConfirmation.isPresented == false,
-      unfollowConfirmation.isPresented == false
-    else { return false }
-    withAnimation(editModeAnimation) { session.endEditing() }
+    guard unfollowConfirmation.isPresented == false else { return false }
+    withAnimation(editModeAnimation) { session.wrappedValue.endEditing() }
     return true
-  }
-
-  private var sortMenu: some View {
-    Menu {
-      Picker(
-        NativePodcastShowsViewPresentation.sortMenuLabel,
-        selection: Binding(
-          get: { model.sortMode.rawValue },
-          set: { rawValue in
-            guard let mode = NativePodcastShowSortMode(rawValue: rawValue) else { return }
-            Task { await model.setSortMode(mode) }
-          })
-      ) {
-        ForEach(NativePodcastShowsViewPresentation.sortModeMenuOrder, id: \.rawValue) { mode in
-          Text(NativePodcastShowsViewPresentation.sortModeLabel(mode)).tag(mode.rawValue)
-        }
-      }
-      .pickerStyle(.inline)
-      if NativePodcastShowsViewPresentation.resetIsOffered(mode: model.sortMode) {
-        Button(role: .destructive) {
-          resetConfirmation.request()
-        } label: {
-          Label(
-            NativePodcastShowsViewPresentation.resetMenuActionLabel,
-            systemImage: "arrow.counterclockwise")
-        }
-      }
-    } label: {
-      Label(NativePodcastShowsViewPresentation.sortMenuLabel, systemImage: "arrow.up.arrow.down")
-    }
   }
 
   private var content: some View {
     // The grid overlays the placeholder on the scroll host: it never becomes scroll content.
     AllShowsGrid(
-      shows: model.shows,
-      session: $session,
+      shows: libraryShows ?? model.shows,
+      session: session,
       placeholder: NativePodcastShowsViewPresentation.placeholder(for: model.state),
       coverClient: coverClient,
       paletteService: paletteService,
@@ -211,12 +173,17 @@ struct NativePodcastShowsView<Header: View>: View {
         await model.apply(order: order)
         // A rejected write leaves the observed order unchanged, so nothing would resync the
         // working order on its own, so snap it back to the persisted order here.
-        if model.actionErrorMessage != nil { session.observe(order: modelOrder) }
+        if model.actionErrorMessage != nil { session.wrappedValue.observe(order: modelOrder) }
       },
       move: { showID, destination in await model.move(showID: showID, to: destination) },
+      density: layout?.density ?? .standard,
+      activity: activity,
+      episodeBadges: episodeBadges,
       header: { header },
       editingOverlay: { show in
-        if NativePodcastShowsViewPresentation.showsUnfollowControl(isEditing: session.isEditing) {
+        if NativePodcastShowsViewPresentation.showsUnfollowControl(
+          isEditing: session.wrappedValue.isEditing)
+        {
           unfollowButton(show)
             .padding(WhirrSpacing.xxSmall)
             .transition(

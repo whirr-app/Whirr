@@ -5,19 +5,28 @@ import Foundation
 /// pure string transforms shared by Settings' drag handler and `PodcastsView`.
 ///
 /// The stored list is advisory: anything it omits (a later release's section, or a junk value) is
-/// appended in `PodcastsRootSection.allCases` order, so a stale preference never hides a section.
+/// appended in the scope's default order, so a stale preference never hides a section. Every
+/// function takes a `PodcastsRootSectionScope` (default `.connected`) so the connected app's
+/// four sections never gain the podcasts-only ones.
 public enum PodcastsRootSectionOrder {
-  public static let storageKey = "podcasts.sectionOrder"
+  /// The connected app's key; `PodcastsRootSectionScope.orderStorageKey` names each scope's own.
+  public static let storageKey = PodcastsRootSectionScope.connected.orderStorageKey
 
-  public static func ordered(in stored: String) -> [PodcastsRootSection] {
+  /// Every case of `scope`, never another scope's: a section of the other scope that the stored
+  /// list names is dropped.
+  public static func ordered(
+    in stored: String,
+    scope: PodcastsRootSectionScope = .connected
+  ) -> [PodcastsRootSection] {
     var ordered: [PodcastsRootSection] = []
     for token in stored.split(separator: ",") {
       guard let section = PodcastsRootSection(rawValue: token.trimmingCharacters(in: .whitespaces)),
+        scope.contains(section),
         ordered.contains(section) == false
       else { continue }
       ordered.append(section)
     }
-    return ordered + PodcastsRootSection.allCases.filter { ordered.contains($0) == false }
+    return ordered + scope.defaultOrder.filter { ordered.contains($0) == false }
   }
 
   public static func stored(_ order: [PodcastsRootSection]) -> String {
@@ -29,12 +38,13 @@ public enum PodcastsRootSectionOrder {
   public static func moving(
     _ stored: String,
     fromOffsets: IndexSet,
-    toOffset: Int
+    toOffset: Int,
+    scope: PodcastsRootSectionScope = .connected
   ) -> String {
     // Hand-rolled because `move(fromOffsets:toOffset:)` ships with SwiftUI, which this layer
     // cannot import (ARCHITECTURE.md). Same semantics: moved elements land immediately before
     // whatever was at `toOffset`.
-    let order = ordered(in: stored)
+    let order = ordered(in: stored, scope: scope)
     let indices = fromOffsets.filter(order.indices.contains)
     let moved = indices.map { order[$0] }
     var remaining = order.enumerated().filter { indices.contains($0.offset) == false }.map(\.element)
@@ -53,8 +63,13 @@ public enum PodcastsRootSectionOrder {
   ///
   /// A step past either end returns the list unchanged: wrapping would be a different operation
   /// under the same menu label.
-  public static func stepping(_ stored: String, section: PodcastsRootSection, by offset: Int) -> String {
-    let order = ordered(in: stored)
+  public static func stepping(
+    _ stored: String,
+    section: PodcastsRootSection,
+    by offset: Int,
+    scope: PodcastsRootSectionScope = .connected
+  ) -> String {
+    let order = ordered(in: stored, scope: scope)
     guard let index = order.firstIndex(of: section) else { return self.stored(order) }
     let destination = index + offset
     guard order.indices.contains(destination) else { return self.stored(order) }
@@ -67,19 +82,25 @@ public enum PodcastsRootSectionOrder {
 
   /// Whether `stepping` would move the section, so a menu can disable a control that would do
   /// nothing.
-  public static func canStep(_ stored: String, section: PodcastsRootSection, by offset: Int) -> Bool {
-    let order = ordered(in: stored)
+  public static func canStep(
+    _ stored: String,
+    section: PodcastsRootSection,
+    by offset: Int,
+    scope: PodcastsRootSectionScope = .connected
+  ) -> Bool {
+    let order = ordered(in: stored, scope: scope)
     guard let index = order.firstIndex(of: section) else { return false }
     return order.indices.contains(index + offset)
   }
 
   /// Sorts an already-filtered set of sections into the reader's order. `ordered(in:)` always
-  /// returns every case, so this is a total ordering.
+  /// returns every case of the scope, so this is a total ordering over that scope.
   public static func sorted(
     _ sections: [PodcastsRootSection],
-    in stored: String
+    in stored: String,
+    scope: PodcastsRootSectionScope = .connected
   ) -> [PodcastsRootSection] {
-    let order = ordered(in: stored)
+    let order = ordered(in: stored, scope: scope)
     return sections.sorted { left, right in
       (order.firstIndex(of: left) ?? 0) < (order.firstIndex(of: right) ?? 0)
     }

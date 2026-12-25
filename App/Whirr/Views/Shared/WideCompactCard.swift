@@ -4,8 +4,11 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// The wide compact card: the full-width, artwork-led row card of Downloads, Saved for Later,
-/// Home's More lists and the Podcasts episode list. Home's shelves use the tall `HomeCardView`.
+/// The wide compact row: the full-width, artwork-led row of Downloads, Saved for Later, Home's
+/// More lists and the Podcasts episode lists. Home's shelves use the tall `HomeCardView`.
+///
+/// Every list draws it `.plain`: a hairline-separated row on the page. `.card`, the
+/// artwork-washed card, is kept for a single row that stands alone.
 ///
 /// One type, so row, list-row chrome and editorial wash are not assembled per screen. An `rss:`
 /// subject is only coloured when its request carries the feed's artwork source, so the subject
@@ -15,6 +18,9 @@ import SwiftUI
 /// `container` (inside a `Button`, or a `DisclosureGroup` label so the swipe stays on the label).
 /// The chrome goes outside it so a swipe container cannot mask the fill.
 struct WideCompactCard<Content: View>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   /// The artwork square of the item flavour, shared with the cover request so one decoded
   /// variant serves every list.
   static var itemCoverSize: CGFloat { WhirrMetric.thumbnailCoverSize }
@@ -22,6 +28,10 @@ struct WideCompactCard<Content: View>: View {
   private enum Chrome {
     case item
     case episode
+    case plain
+
+    /// A plain row draws nothing from the wash, so it neither requests nor reads one.
+    var usesWash: Bool { self != .plain }
   }
 
   private let subject: EditorialWashSubject
@@ -31,7 +41,8 @@ struct WideCompactCard<Content: View>: View {
   /// Set only by callers that opt in to the offline dim; Downloads rows leave it nil, since every
   /// title there is on disk or on its way.
   private let offlineTitle: OfflineTitle?
-  private let content: (CoverWash, Bool) -> Content
+  /// Handed the wash, or `nil` for a plain row, and whether the title is dimmed offline.
+  private let content: (CoverWash?, Bool) -> Content
 
   @Environment(\.displayScale) private var displayScale
   @Environment(\.offlineAvailability) private var offlineAvailability
@@ -42,7 +53,7 @@ struct WideCompactCard<Content: View>: View {
     chrome: Chrome,
     displaySize: CGFloat,
     offlineTitle: OfflineTitle?,
-    content: @escaping (CoverWash, Bool) -> Content
+    content: @escaping (CoverWash?, Bool) -> Content
   ) {
     self.subject = subject
     self.provider = provider
@@ -53,10 +64,14 @@ struct WideCompactCard<Content: View>: View {
   }
 
   var body: some View {
-    let wash = provider.wash(for: subject)
+    #if DEBUG
+      let _ = renderProbe?.count("WideCompactCard")
+    #endif
+    let wash = chrome.usesWash ? provider.wash(for: subject) : nil
     chromed(content(wash, offlineAvailability.isUnplayable(offlineTitle)), wash: wash)
       .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
       .onAppear {
+        guard chrome.usesWash else { return }
         provider.request(
           [subject], intent: .visible, displaySize: displaySize, displayScale: displayScale,
           artworkRole: .libraryThumbnail)
@@ -64,20 +79,23 @@ struct WideCompactCard<Content: View>: View {
   }
 
   @ViewBuilder
-  private func chromed(_ view: Content, wash: CoverWash) -> some View {
+  private func chromed(_ view: Content, wash: CoverWash?) -> some View {
     switch chrome {
     case .item:
       view
-        .editorialCardListRow(wash, verticalInset: WhirrSpacing.small)
+        .editorialCardListRow(wash ?? .neutral, verticalInset: WhirrSpacing.small)
         .listRowSeparator(.hidden)
     case .episode:
-      view.podcastEpisodeCardListRow(wash)
+      view.podcastEpisodeCardListRow(wash ?? .neutral)
+    case .plain:
+      view.plainArtworkListRow()
     }
   }
 }
 
 extension WideCompactCard {
-  /// The item flavour. The cover is the subject's own artwork at the card's cover size;
+  /// The item flavour. `showsSeparator` is whether a plain row's hairline follows it (false for
+  /// the last row of a group). The cover is the subject's own artwork at the card's cover size;
   /// `coverTitle` and `coverAuthor` feed the generated placeholder when there is none, and
   /// default to the row's title.
   init<Inline: View, Trailing: View>(
@@ -89,6 +107,8 @@ extension WideCompactCard {
     metadata: String,
     accessibilityLabel: String,
     eyebrow: String? = nil,
+    style: ArtworkLedRowStyle = .plain,
+    showsSeparator: Bool = true,
     offlineTitle: OfflineTitle? = nil,
     coverTitle: String? = nil,
     coverAuthor: String? = nil,
@@ -99,7 +119,8 @@ extension WideCompactCard {
   ) {
     let coverSize = Self.itemCoverSize
     self.init(
-      subject: subject, provider: provider, chrome: .item, displaySize: coverSize,
+      subject: subject, provider: provider, chrome: style == .plain ? .plain : .item,
+      displaySize: coverSize,
       offlineTitle: offlineTitle
     ) { wash, isDimmed in
       container(
@@ -112,6 +133,8 @@ extension WideCompactCard {
           coverSize: coverSize,
           wash: wash,
           eyebrow: eyebrow,
+          style: style,
+          showsSeparator: showsSeparator,
           cover: {
             BookZoomTransitionCover(
               cover: CoverImageView(
@@ -132,6 +155,9 @@ extension WideCompactCard {
   /// own controls; while `isSelecting` it hands both to the multiselect list. `downloadStatus`,
   /// progress (via `playback`) and `adActivity` are read in this card's body, so they redraw the
   /// card, not the list. `showsDate` is false under day headings; height is unchanged.
+  ///
+  /// `style: .plain` draws the row on the page with no wash; `showsSeparator` is then whether a
+  /// hairline follows it, and is ignored by the card.
   init(
     episode: HomePodcastEpisode,
     provider: HomeWashProvider,
@@ -142,6 +168,8 @@ extension WideCompactCard {
     isSelecting: Bool = false,
     showsDate: Bool = true,
     dimsWhenUnavailableOffline: Bool = false,
+    style: ArtworkLedRowStyle = .plain,
+    showsSeparator: Bool = true,
     onSelect: @escaping () -> Void,
     onPlay: @escaping () -> Void,
     adActivity: AdSkipActivityModel? = nil
@@ -151,7 +179,9 @@ extension WideCompactCard {
     let adActivity = adActivity ?? .shared
     let coverSize = PodcastEpisodeCardRowMetrics.coverSize
     self.init(
-      subject: episode.washSubject, provider: provider, chrome: .episode, displaySize: coverSize,
+      subject: episode.washSubject, provider: provider,
+      chrome: style == .plain ? .plain : .episode,
+      displaySize: coverSize,
       offlineTitle: dimsWhenUnavailableOffline
         ? OfflineTitle(itemID: episode.itemID, episodeID: episode.episodeID) : nil
     ) { wash, isDimmed in
@@ -166,7 +196,6 @@ extension WideCompactCard {
         showTitle: presentation.showTitle,
         dateText: showsDate ? presentation.dateText : nil,
         durationText: presentation.durationText,
-        episodeNumberText: presentation.episodeNumberText,
         accessibilityLabel: OfflineAvailability.spokenLabel(
           presentation.accessibilityLabel, isUnplayable: isDimmed),
         coverSize: coverSize,
@@ -178,6 +207,8 @@ extension WideCompactCard {
         downloadedLabel: downloadStatus.presence(for: episode.itemID, episodeID: episode.episodeID)
           == .completed ? ItemDownloadCopy.completed : nil,
         isCheckingForAds: adActivity.isAnalysing(itemID: episode.itemID, episodeID: episode.episodeID),
+        style: style,
+        showsSeparator: showsSeparator,
         cover: {
           CoverImageView(
             itemID: episode.itemID, title: episode.showTitle, displaySize: coverSize,

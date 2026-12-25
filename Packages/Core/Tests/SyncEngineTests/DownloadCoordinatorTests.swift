@@ -77,6 +77,7 @@ import Testing
 
     await coordinator.teardown()
     await coordinator.teardown()
+    #expect(await coordinator.teardownCount == 2)
     #expect(await TestSupport.waitUntil { eventSource.eventsTerminated })
 
     #expect(

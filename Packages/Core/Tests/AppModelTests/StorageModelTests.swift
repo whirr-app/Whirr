@@ -33,8 +33,19 @@ import Testing
     #expect(model.rows.map(\.itemId) == ["item-1", "item-2"])
     #expect(model.rows.map(\.title) == ["Book One", "Book Two"])
     #expect(model.rows.map(\.completedBytes) == [1_000, 2_000])
+    #expect(model.rows.map(\.completedEpisodeCount) == [0, 0])
     #expect(model.hasLoadedDownloadedItems)
     #expect(model.downloadedItemsTotalBytes == 3_000)
+  }
+
+  @Test func rowsCarryAShowsCompletedEpisodeCount() async {
+    let (model, storageReading, _) = makeModel()
+    storageReading.pushDownloadedItems([
+      DownloadedItemTotals(
+        itemId: "show-1", title: "Show", totalBytes: 2_000, completedEpisodeCount: 3)
+    ])
+    await waitUntil { model.rows.count == 1 }
+    #expect(model.rows.first?.completedEpisodeCount == 3)
   }
 
   @Test func rssStorageRowsPreserveSourceAndAuthorMetadata() async {

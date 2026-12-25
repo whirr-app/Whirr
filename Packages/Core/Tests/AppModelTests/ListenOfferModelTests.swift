@@ -81,11 +81,11 @@ import Testing
     #expect(await harness.model.offersOnPlay(isFinished: false, isPlaying: false) == false)
   }
 
-  /// "A Trade of Blood" read and heard to the same sentence of
+  /// A book read and heard to the same sentence of
   /// Chapter 13, which the whole-book fractions called 20 minutes apart.
   @Test func theSamePlaceByChapterPlaysAsToday() async {
     let harness = ListenOfferHarness(
-      transcriber: narrating(scenario), recency: Self.tradeOfBlood(ebookProgress: 0.38403755868544598))
+      transcriber: narrating(scenario), recency: Self.alignedBook(ebookProgress: 0.38403755868544598))
 
     #expect(await harness.model.offersOnPlay(isFinished: false, isPlaying: false) == false)
     #expect(harness.model.listenOfferGap == nil)
@@ -93,14 +93,14 @@ import Testing
 
   @Test func aChapterAheadByChapterAsksAndNamesTheMappedGap() async throws {
     let harness = ListenOfferHarness(
-      transcriber: narrating(scenario), recency: Self.tradeOfBlood(ebookProgress: 0.42816901408450703))
+      transcriber: narrating(scenario), recency: Self.alignedBook(ebookProgress: 0.42816901408450703))
 
     #expect(await harness.model.offersOnPlay(isFinished: false, isPlaying: false))
     let gap = try #require(harness.model.listenOfferGap)
     #expect(abs(gap - (20_433.783 - 18_232)) < 0.01)
   }
 
-  private static func tradeOfBlood(ebookProgress: Double) -> StoredFormatRecency {
+  private static func alignedBook(ebookProgress: Double) -> StoredFormatRecency {
     StoredFormatRecency(
       lastListenedAt: ListenOfferHarness.listenedAt, lastReadAt: ListenOfferHarness.readAt,
       audioPosition: 18_232, durationSeconds: FormatAlignmentTests.duration,

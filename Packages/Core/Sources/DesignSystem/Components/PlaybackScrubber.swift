@@ -49,6 +49,9 @@ public struct PlaybackScrubber: View {
   /// Optional visual colors. `nil` preserves the existing primary-color audio appearance.
   public let trackColor: Color?
   public let fillColor: Color?
+  /// Stretches drawn as separate, dimmer segments (`PlaybackScrubber+Marks.swift`). Empty draws
+  /// the plain two-capsule track.
+  public let marks: [Mark]
 
   /// The live drag, `nil` when no finger is down. Drives both the stretched track and the fill so
   /// scrubbing previews without seeking every frame; the single `onSeek` fires on release.
@@ -58,6 +61,7 @@ public struct PlaybackScrubber: View {
   /// round-trip through the player, so every scrub ended in a visible rubber-band.
   @State private var pendingFraction: Double?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
   /// How close `progressFraction` must land to a released scrub before the fill hands control back
   /// to it. The seek resolves to the exact requested position, so this only has to absorb float
@@ -79,7 +83,8 @@ public struct PlaybackScrubber: View {
     thumbDiameter: CGFloat? = nil,
     hitTargetHeight: CGFloat = PlayerMetric.scrubberHitTargetHeight,
     trackColor: Color? = nil,
-    fillColor: Color? = nil
+    fillColor: Color? = nil,
+    marks: [Mark] = []
   ) {
     self.progressFraction = progressFraction
     self.accessibilityLabel = accessibilityLabel
@@ -93,6 +98,7 @@ public struct PlaybackScrubber: View {
     self.thumbDiameter = thumbDiameter
     self.trackColor = trackColor
     self.fillColor = fillColor
+    self.marks = marks
   }
 
   /// What the track draws: the live drag if there is one, else a released scrub still waiting for
@@ -130,16 +136,24 @@ public struct PlaybackScrubber: View {
       let resolvedTrackColor = trackColor ?? .primary.opacity(Self.defaultTrackOpacity)
       let resolvedFillColor = fillColor ?? .primary
 
+      let fillOpacity = isScrubbing ? 1 : 0.82
+
       ZStack(alignment: .leading) {
-        Capsule()
-          .fill(resolvedTrackColor)
-        Capsule()
-          .fill(resolvedFillColor)
-          .opacity(isScrubbing ? 1 : 0.82)
-          .mask(alignment: .leading) {
-            Rectangle()
-              .scaleEffect(x: CGFloat(fraction), anchor: .leading)
-          }
+        if marks.isEmpty {
+          Capsule()
+            .fill(resolvedTrackColor)
+          Capsule()
+            .fill(resolvedFillColor)
+            .opacity(fillOpacity)
+            .mask(alignment: .leading) {
+              Rectangle()
+                .scaleEffect(x: CGFloat(fraction), anchor: .leading)
+            }
+        } else {
+          markedTrack(
+            width: geometry.size.width, fraction: fraction, trackColor: resolvedTrackColor,
+            fillColor: resolvedFillColor, fillOpacity: fillOpacity)
+        }
 
         if let thumbDiameter {
           Circle()
@@ -175,6 +189,45 @@ public struct PlaybackScrubber: View {
       @unknown default: break
       }
     }
+  }
+
+  /// The track cut into programme and break pieces, filled to the playhead like the plain track.
+  /// Under Increase Contrast a break keeps its gaps but takes the programme's tones, so the track
+  /// never drops below its solved contrast floor and the break reads by shape alone.
+  private func markedTrack(
+    width: CGFloat, fraction: Double, trackColor: Color, fillColor: Color, fillOpacity: Double
+  ) -> some View {
+    let pieces = Self.trackPieces(trackWidth: width, marks: marks)
+    let dimsBreaks = colorSchemeContrast != .increased
+    func tone(_ piece: TrackPiece, _ scale: Double) -> Double {
+      piece.isBreak && dimsBreaks ? scale : 1
+    }
+    return ZStack(alignment: .leading) {
+      ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+        Rectangle()
+          .fill(trackColor)
+          .opacity(tone(piece, PlayerMetric.scrubberBreakTrackOpacityScale))
+          .frame(width: piece.width)
+          .offset(x: piece.x)
+      }
+      ZStack(alignment: .leading) {
+        ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+          Rectangle()
+            .fill(fillColor)
+            .opacity(fillOpacity * tone(piece, PlayerMetric.scrubberBreakFillOpacityScale))
+            .frame(width: piece.width)
+            .offset(x: piece.x)
+        }
+      }
+      // Offsets do not move layout bounds, so the mask needs the whole track's width to scale.
+      .frame(width: width, alignment: .leading)
+      .mask(alignment: .leading) {
+        Rectangle()
+          .scaleEffect(x: CGFloat(fraction), anchor: .leading)
+      }
+    }
+    .frame(width: width, alignment: .leading)
+    .clipShape(Capsule())
   }
 
   /// `nil` for callers that never supplied `onSeek`. Their track stays display-only plus the

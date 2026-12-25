@@ -4,7 +4,7 @@ import ReadiumShared
 
 /// The CFI Whirr sends as `ebookLocation` for the block on screen:
 /// built from the page's element path, kept only when an HTML parse reaches the same tags (what
-/// epub.js's `srcdoc` iframe runs) and when §3.2's resolver maps it back to the on-screen block.
+/// epub.js's `srcdoc` iframe runs) and when the resolver maps it back to the on-screen block.
 /// Structure only leaves the device; the block's text is held for the round trip and dropped.
 enum ReadiumOutboundCFI {
   /// The first block on screen, as the page script reports it.

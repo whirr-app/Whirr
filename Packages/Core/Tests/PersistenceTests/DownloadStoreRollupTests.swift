@@ -328,7 +328,13 @@ extension DownloadStoreTests {
       expectedMimeType: "application/epub+zip", fileDurationSeconds: 0, mediaKind: .ebook)
 
     #expect(await TestSupport.waitUntil { observations.contains { $0["mixed"] == .completed } })
-    let latest = try #require(observations.last { $0["mixed"] == .completed })
+    // The writes above are all committed, but the first `.completed` emission may predate the
+    // ebook rows; judge the projection by what it settles on after them.
+    await awaitQuiescence("audio presence settles after the ebook rows") {
+      "\(observations.values.count)"
+    }
+    let latest = try #require(observations.values.last)
+    #expect(latest["mixed"] == .completed)
     #expect(latest["ebook"] == nil)
   }
 

@@ -42,22 +42,16 @@ extension PodcastShowView {
       // Every pending action starts in the toolbar menu. By the time this is presented that menu
       // has collapsed, so an alert supplies the stable, centred host that an anchored dialog lacks.
       .alert(
-        pendingBulkMark?.message ?? "",
+        downloadRemovalMessage ?? "",
         isPresented: Binding(
-          get: { pendingBulkMark != nil },
-          set: { if $0 == false { pendingBulkMark = nil } })
+          get: { downloadRemovalMessage != nil },
+          set: { if $0 == false { downloadRemovalMessage = nil } })
       ) {
-        if let pendingBulkMark {
-          Button(
-            pendingBulkMark.confirmLabel,
-            role: pendingBulkMark.isDestructive ? .destructive : nil
-          ) {
-            let kind = pendingBulkMark.kind
-            self.pendingBulkMark = nil
-            Task { await confirm(kind) }
-          }
+        Button(StorageCopy.confirmRemove, role: .destructive) {
+          downloadRemovalMessage = nil
+          Task { await model.removeAllDownloadsInFilter() }
         }
-        Button(StorageCopy.cancel, role: .cancel) { pendingBulkMark = nil }
+        Button(StorageCopy.cancel, role: .cancel) { downloadRemovalMessage = nil }
       }
       .alert(
         PodcastShowViewPresentation.unsubscribeConfirmationTitle,

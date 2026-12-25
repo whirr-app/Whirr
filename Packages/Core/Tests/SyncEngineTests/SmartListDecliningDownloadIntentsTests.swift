@@ -28,6 +28,18 @@ import Testing
     #expect(wrapped.calls.count == 5)
   }
 
+  @Test("cancelling an item's audio by hand declines it; an automatic audio purge does not")
+  func aHandAudioPurgeDeclinesTheItem() async throws {
+    let (intents, wrapped, declines) = make()
+    declines.purgeCountAtDecline = { wrapped.calls.count }
+    try await intents.purgeItemAudioDownload(itemID: "book", source: .itemDetail)
+    try await intents.purgeItemAudioDownload(itemID: "book", source: .smartListRelease)
+
+    #expect(declines.declines == [.init("book", nil)])
+    #expect(declines.purgesSeenAtDecline == [0])
+    #expect(wrapped.calls.count == 2)
+  }
+
   @Test func automaticAndReleasePurgesNeverDecline() async throws {
     let (intents, wrapped, declines) = make()
     for source in [

@@ -54,6 +54,28 @@ import Testing
     #expect(harness.http.requests.map(\.url.path) == ["/api/me/listening-stats"])
   }
 
+  @Test func aProviderWithNoServerRefreshesTheLedgerAndReportsSuccess() async throws {
+    let provider = MergedListeningStatsProvider(
+      server: nil, ledger: FakeLedger(totals: Self.nativeTotals), now: { Self.now })
+    let hook = HookCounter()
+
+    let succeeded = await provider.refreshListeningStats(trigger: .explicit) {
+      await hook.increment()
+    }
+
+    #expect(succeeded, "the ledger is already the current figure")
+    #expect(await hook.value == 0, "no request is made, so the before-fetch upload drain does not run")
+    let cached = try #require(await provider.cachedListeningStats())
+    #expect(cached.totalSeconds == 100)
+    #expect(cached.titles.map(\.id) == ["native:fp"])
+    #expect(cached.includesNativeListening)
+  }
+
+  @Test func aProviderWithNoServerAndAnEmptyLedgerHasNothingCached() async {
+    let provider = MergedListeningStatsProvider(server: nil, ledger: FakeLedger(totals: .empty))
+    #expect(await provider.cachedListeningStats() == nil)
+  }
+
   @Test func nativeChangesForwardTheLedger() async {
     let provider = MergedListeningStatsProvider(
       server: NoOpListeningStatsProviding(), ledger: FakeLedger(totals: .empty, changeCount: 2))

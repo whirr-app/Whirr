@@ -11,9 +11,9 @@ public enum ReadAlongStatus: Sendable, Equatable {
   case following
   /// The reader moved the page; the highlight stays and the audio plays on.
   case pausedByUser
-  /// Three windows in a row did not match after following had begun (§4.7).
+  /// Three windows in a row did not match after following had begun.
   case lost
-  /// The book never matched from the start (pick-up's copy).
+  /// The book never matched from the start.
   case notFound
   /// Another book is loaded in the player, or this one stopped being local.
   case audioChanged

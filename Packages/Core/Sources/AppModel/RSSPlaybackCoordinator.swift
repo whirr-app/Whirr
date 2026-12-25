@@ -165,6 +165,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   /// expire, so there is nothing to re-mint. An enclosure off the feed's own origin is never sent
   /// one (`FeedCredentialOrigin`). `PlaybackSyncing` requires every member at each conformance.
   public func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? { nil }
+  public func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? { nil }
 
   /// The active stream's completed download, prepared to continue at `currentPosition`. There is no
   /// session to re-open: the active identity, its tick sequence and the eviction marker carry over
@@ -410,11 +411,12 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
 
     // The throttle sums the deltas of merged ticks, so each persisted write carries the listening
     // since the previous one; `persist` credits it to the native listening ledger.
+    let tickAt = now()
     let decision = progressThrottle.record(
       ProgressPersistThrottle.Tick(
         itemID: itemID, episodeID: episodeID, currentTime: currentTime,
-        listenedDelta: listenedDelta, isFinished: isFinished),
-      isSeek: isSeek, isPlaying: cadencePhase == .playing, now: now())
+        listenedDelta: listenedDelta, isFinished: isFinished, heardAt: tickAt),
+      isSeek: isSeek, isPlaying: cadencePhase == .playing, now: tickAt)
     for write in decision.writes {
       await persist(write.tick, for: activeIdentity)
     }
@@ -444,7 +446,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
         position: tick.currentTime,
         finished: isFinished,
         capturedSequence: current.capturedSequence,
-        now: now())
+        now: now(), heardAt: tick.heardAt)
       switch outcome {
       case .applied(let localSequence):
         let previousFinished = current.lastPersistedFinished
@@ -492,7 +494,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     if isActive { activeIdentity?.lastCreditAt = creditAt }
     _ = try? await listeningLedger.credit(
       episodeRowID: identity.episodeRowID, seconds: min(tick.listenedDelta, window),
-      at: creditAt, calendar: calendar)
+      at: tick.heardAt ?? creditAt, calendar: calendar)
   }
 
   /// `finished` is the flag the tick durably wrote, or `nil` when no write landed.

@@ -44,6 +44,31 @@ extension RootModelTests {
     #expect(await waitUntil { await refresh.triggers == [.foreground] })
   }
 
+  @Test func podcastHomeReportsFailedPassUntilRetrySucceeds() async {
+    let refresh = RootRSSFeedRefreshCoordinator()
+    let model = RootModel(
+      dependencies: makeDependencies(
+        rssFeedRefreshCoordinator: refresh,
+        nativePodcastSubscriptionsReading: RootNativeSubscriptionsAccess(enabled: true)))
+
+    await model.refreshPodcastFeeds()
+    #expect(!model.podcastFeedRefreshFailed)
+    await refresh.setResult(
+      .init(attemptedCount: 3, succeededCount: 0, failedCount: 3, hitFeedBudget: false))
+    model.podcastsTabSelected()
+    #expect(await waitUntil { model.podcastFeedRefreshFailed })
+    await refresh.setResult(.gated)
+    await model.refreshPodcastFeeds()
+    #expect(model.podcastFeedRefreshFailed)
+    await refresh.setResult(
+      .init(attemptedCount: 3, succeededCount: 1, failedCount: 2, hitFeedBudget: false))
+    await model.refreshPodcastFeeds()
+    #expect(!model.podcastFeedRefreshFailed)
+    await refresh.setResult(.timedOut)
+    await model.refreshPodcastFeeds()
+    #expect(model.podcastFeedRefreshFailed)
+  }
+
   @Test func podcastTabAvailabilityDefaultsToVisibleUntilSelectionEvidenceArrives() {
     let model = RootModel(dependencies: makeDependencies())
 

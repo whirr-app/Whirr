@@ -42,6 +42,9 @@ struct WatchSelectionDetailView: View {
     accountStamp != nil && (try? model.account?.authenticatedStamp()) == accountStamp
   }
 
+  /// A received copy is the Watch's own (ADR 0022), so it plays here whatever the account.
+  private var watchCanPlay: Bool { watchAccountMatches || (nativeSelection != nil && hasLocalCopy) }
+
   private var primaryDestination: WatchPlaybackDestination? {
     // A title loaded on the Watch prefers the Watch, and so does a native episode with a copy: the
     // copy is the only place it can play from here. Otherwise the phone, which needs no Watch account.
@@ -49,18 +52,19 @@ struct WatchSelectionDetailView: View {
       model.currentSelection != nil || (nativeSelection != nil && hasLocalCopy) ? .watch : .phone
     return WatchNavigationPolicy.itemDestination(
       selection: selection, capabilities: capabilities, preferred: preferred,
-      phoneAvailable: phoneAvailable, watchAvailable: watchAccountMatches,
+      phoneAvailable: phoneAvailable, watchAvailable: watchCanPlay,
       hasLocalCopy: hasLocalCopy)
   }
 
   private var hasSecondaryActions: Bool {
     WatchNavigationPolicy.itemOffersMoreActions(
-      watchSupported: watchSupported, watchAccountMatches: watchAccountMatches, primary: primaryDestination,
+      watchSupported: watchSupported, watchAccountMatches: watchAccountMatches,
+      hasLocalCopy: nativeSelection != nil && hasLocalCopy, primary: primaryDestination,
       phonePlayable: capabilities.phonePlayable)
   }
 
   private var loadedState: WatchLoadedItemState {
-    guard watchAccountMatches else { return .notLoaded }
+    guard watchCanPlay else { return .notLoaded }
     return WatchNavigationPolicy.loadedState(
       of: selection, current: model.currentSelection, wantsPlayback: model.playback.wantsPlayback)
   }
@@ -122,7 +126,7 @@ struct WatchSelectionDetailView: View {
   @ViewBuilder
   private func primaryAction(compact: Bool) -> some View {
     if let destination = primaryDestination {
-      if destination == .watch && !watchAccountMatches {
+      if destination == .watch && !watchCanPlay {
         NavigationLink {
           WatchAccountView()
         } label: {
@@ -316,9 +320,9 @@ struct WatchSelectionDetailView: View {
     working = true
     Task {
       defer { working = false }
-      guard watchAccountMatches, model.currentSelection == selection else { return }
+      guard watchCanPlay, model.currentSelection == selection else { return }
       await model.resume()
-      if isVisible && watchAccountMatches && model.currentSelection == selection {
+      if isVisible && watchCanPlay && model.currentSelection == selection {
         presentation.isPresented = true
       }
     }
@@ -332,11 +336,11 @@ struct WatchSelectionDetailView: View {
     Task {
       defer { working = false }
       if destination == .watch {
-        guard watchSupported, watchAccountMatches else { return }
+        guard watchSupported, watchCanPlay else { return }
         let started = await model.play(selection)
         // A stream is still buffering here, so waiting for audible audio left the screen unchanged
         // and every retry restarted the stream. The player shows loading and any failure itself.
-        if started && isVisible && watchAccountMatches && model.currentSelection == selection {
+        if started && isVisible && watchCanPlay && model.currentSelection == selection {
           presentation.isPresented = true
         }
       } else {

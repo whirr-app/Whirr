@@ -41,11 +41,14 @@ enum WatchNavigationPolicy {
   }
 
   /// A signed-in Watch always has a download action for a Watch-playable title: download, retry or
-  /// remove. Otherwise only the device the primary button does not name is left to offer.
+  /// remove. A received episode is the Watch's own (ADR 0022), so Remove from Watch needs no account.
+  /// Otherwise only the device the primary button does not name is left to offer.
   static func itemOffersMoreActions(
-    watchSupported: Bool, watchAccountMatches: Bool, primary: WatchPlaybackDestination?, phonePlayable: Bool
+    watchSupported: Bool, watchAccountMatches: Bool, hasLocalCopy: Bool, primary: WatchPlaybackDestination?,
+    phonePlayable: Bool
   ) -> Bool {
-    (watchSupported && (watchAccountMatches || primary != .watch)) || (phonePlayable && primary == .watch)
+    (watchSupported && (watchAccountMatches || hasLocalCopy || primary != .watch))
+      || (phonePlayable && primary == .watch)
   }
 
   static func shouldPresentPhonePlayer(

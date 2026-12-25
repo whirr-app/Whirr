@@ -37,6 +37,8 @@ struct PodcastEpisodeCardView: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.smartLists) private var smartLists
   @Environment(\.watchCopies) private var watchCopies
+  /// False in the podcasts-only shell: the canonical menu's "More from Creator" row is hidden.
+  @Environment(\.globalSearchActionsAvailable) private var searchActionsAvailable
 
   let itemID: String
   /// The card's own identity, needed by `ListeningQueueActionPolicy`: the episode already playing
@@ -142,6 +144,7 @@ struct PodcastEpisodeCardView: View {
         content(presentation.adjusted(forPlaybackRate: playback.effectiveRate(for: itemID)))
       }
     }
+    .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
     .onAppear {
       model.startObserving()
       if case .loaded(let presentation) = model.state { requestWash(presentation) }
@@ -203,7 +206,7 @@ struct PodcastEpisodeCardView: View {
         playRow(presentation, sections: sections)
         UnavailableOfflineLine(title: OfflineTitle(itemID: itemID, episodeID: episodeID))
 
-        notesSection(presentation.notes, supplementary: presentation.supplementaryNotes)
+        notesSection(presentation.notesText, supplementary: presentation.supplementaryNotesText)
 
         if let actionErrorMessage = model.actionErrorMessage {
           Text(actionErrorMessage)
@@ -308,7 +311,7 @@ struct PodcastEpisodeCardView: View {
 
         VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
           Text(presentation.title)
-            .font(.title3.weight(.bold))
+            .font(WhirrTypeToken.headline.font)
             .fixedSize(horizontal: false, vertical: true)
 
           PodcastEpisodeCardProgressLines(
@@ -322,8 +325,10 @@ struct PodcastEpisodeCardView: View {
     }
     .contentShape(Rectangle())
     .contextMenu {
-      PodcastEpisodeCardActionMenuItems(sections: sections, perform: perform)
-        .equatable()
+      PodcastEpisodeCardActionMenuItems(
+        itemID: itemID, episodeID: episodeID, sections: sections, perform: perform
+      )
+      .equatable()
     }
   }
 
@@ -351,7 +356,7 @@ struct PodcastEpisodeCardView: View {
   /// detent reads as continuing, not clipped; body weight at full contrast would outrank the
   /// title. Publisher boilerplate is folded under the notes. The rule and heading row are always
   /// laid out: the heading's trailing half is the ad-skip status, which needs a permanent slot.
-  private func notesSection(_ notes: String?, supplementary: String?) -> some View {
+  private func notesSection(_ notes: AttributedString?, supplementary: AttributedString?) -> some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
       Divider()
 
@@ -360,7 +365,7 @@ struct PodcastEpisodeCardView: View {
       }
 
       if let notes {
-        Text(notes)
+        PodcastShowNotesText(text: notes)
           .font(.callout)
           .foregroundStyle(secondaryInk)
           .fixedSize(horizontal: false, vertical: true)
@@ -368,7 +373,7 @@ struct PodcastEpisodeCardView: View {
 
       if notes != nil, let supplementary {
         DisclosureGroup(isExpanded: $isShowingSupplementaryNotes) {
-          Text(supplementary)
+          PodcastShowNotesText(text: supplementary)
             .font(.footnote)
             .foregroundStyle(secondaryInk)
             .fixedSize(horizontal: false, vertical: true)
@@ -446,7 +451,7 @@ struct PodcastEpisodeCardView: View {
 
       savedControl()
       downloadControl(presentation)
-      PodcastEpisodeCardActionMenu(sections: sections, perform: perform)
+      PodcastEpisodeCardActionMenu(itemID: itemID, episodeID: episodeID, sections: sections, perform: perform)
         .equatable()
     }
   }
@@ -478,7 +483,8 @@ struct PodcastEpisodeCardView: View {
         status: model.serverSaveStatus,
         preflightPresence: model.serverSavePreflightPresence),
       offersTranscript: transcript.onShow != nil,
-      watchCopy: watchCopies?.watchCopy(itemID: itemID, episodeID: episodeID))
+      watchCopy: watchCopies?.watchCopy(itemID: itemID, episodeID: episodeID),
+      hidesCreatorSearch: searchActionsAvailable == false)
   }
 
   /// `.openShow` and `.moreFromCreator` are navigation/search concerns this view owns, as in

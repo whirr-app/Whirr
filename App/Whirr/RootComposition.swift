@@ -34,8 +34,13 @@ final class RootComposition {
   let nativePodcastShowsModel: NativePodcastShowsModel
   /// One add-feed state machine for this account graph; its RSS subscriptions themselves remain
   /// device-owned and survive graph rebuilds and logout.
+  let searchDiscovery: AddFeedModel
   let addFeedModel: AddFeedModel
   let subscriptionOPMLModel: PodcastSubscriptionOPMLModel
+  /// The local direct-feed search: the podcasts-only Search tab's model, and the connected
+  /// Search's direct-feed sections. Composed once per graph, so its query and results survive
+  /// `RootView`'s reconstruction and a tab switch.
+  let podcastSearchModel: PodcastSearchModel
   let podcastNotificationSettingsModel: PodcastNotificationSettingsModel
   let rssNotificationRouteResolver: RSSNotificationRouteResolver
   /// The one download projection every browse/search/home row and context menu reads. Rebuilt
@@ -56,8 +61,9 @@ final class RootComposition {
   let smartListPlayback: SmartListPlaybackAdapter?
   let companionPlaybackActions: CompanionPlaybackActions?
   let watchCataloguePublisher: WatchCataloguePublisher?
-  /// The widget snapshot publisher for this account; nil for every graph that is not an
-  /// authenticated runtime one, and in a test graph composed without a widget runtime.
+  /// The widget snapshot publisher for this graph's binding; nil for setup and removal, for a
+  /// podcasts-only graph whose device token cannot be read yet, and in a test graph composed
+  /// without a widget runtime.
   let widgetSnapshotPublisher: WidgetSnapshotPublisher?
   /// The shell recovery indicator/sheet's UI-side presentation. `nil` on the setup-only
   /// composition, where `environment.authRecoveryModel` is `nil` because no authenticated client
@@ -78,12 +84,13 @@ final class RootComposition {
     mode: AppEnvironment.Mode,
     database: AppDatabase,
     accountState: AccountLaunchState? = nil,
-    applicationSupportDirectory: URL? = nil
+    applicationSupportDirectory: URL? = nil,
+    continuing: RuntimePlayback? = nil
   ) {
     self.init(
       hardware: hardware, mode: mode, database: database, accountState: accountState,
       applicationSupportDirectory: applicationSupportDirectory,
-      watchCompanionRuntime: .shared, widgetRuntime: .shared)
+      watchCompanionRuntime: .shared, widgetRuntime: .shared, continuing: continuing)
   }
 
   init(
@@ -94,7 +101,9 @@ final class RootComposition {
     applicationSupportDirectory: URL? = nil,
     watchCompanionRuntime: WatchCompanionRuntime?,
     widgetRuntime: WidgetRuntime? = nil,
-    focusPlaybackSpeed: FocusPlaybackSpeedState? = nil
+    deviceInstallIdentity: (any DeviceInstallIdentity)? = nil,
+    focusPlaybackSpeed: FocusPlaybackSpeedState? = nil,
+    continuing: RuntimePlayback? = nil
   ) {
     let environment = launchSpan("composition.environment") {
       AppEnvironment(
@@ -102,12 +111,12 @@ final class RootComposition {
         mode: mode,
         database: database,
         accountState: accountState,
-        applicationSupportDirectory: applicationSupportDirectory)
+        applicationSupportDirectory: applicationSupportDirectory, continuing: continuing)
     }
     self.environment = environment
     endpointSwitchCoordinator = environment.endpointSwitchCoordinator
     serverAddressesModel = environment.serverAddressesModel
-    hardware.setRemoteCommandsEnabled(environment.composition == .runtime)
+    hardware.setRemoteCommandsEnabled(environment.composition.hasPlaybackGraph)
 
     let dependencies = environment.dependencies
     // The Focus filter's speed outlives every graph, so each new rate coordinator starts under it
@@ -115,10 +124,13 @@ final class RootComposition {
     // Defaulted here rather than in the signature: a default argument is evaluated nonisolated.
     let focusPlaybackSpeed = focusPlaybackSpeed ?? .shared
     let root = launchSpan("composition.rootModel") {
-      RootModel(dependencies: dependencies, focusSpeed: focusPlaybackSpeed.focusSpeed)
+      RootModel(
+        dependencies: dependencies, focusSpeed: focusPlaybackSpeed.focusSpeed,
+        continuing: environment.runtimePlayback?.model)
     }
     launchMark("composition.rootModel.end")
     self.root = root
+    environment.runtimePlayback?.model = root.playback
     focusPlaybackSpeed.bind(root.playbackRate)
     // The lock screen and CarPlay share the process-lifetime remote-command adapter, so it is
     // pointed at this account's rate coordinator on each rebuild, as `AppEnvironment` does for the
@@ -127,13 +139,14 @@ final class RootComposition {
     hardware.bindPlaybackAvailability(
       playback: root.playback, connectivityModel: environment.connectivityModel)
     root.offlinePrompt.bind(to: environment.connectivityModel)
+    root.playback.podcastCutSettings = environment.podcastCutStore
     hardware.bindVoiceBoostShows(
       settings: environment.voiceBoostShowSettings, playback: root.playback)
-    if environment.composition == .runtime {
+    if environment.composition.hasPlaybackGraph {
       let voicePlaybackActions = VoicePlaybackActions(
         playback: root.playback,
         player: dependencies.player,
-        account: dependencies.account,
+        canPlayPlayback: dependencies.canPlayPlayback,
         bookmarkStore: dependencies.playbackBookmarkStoring,
         audioBookmarks: dependencies.audioBookmarkIntents,
         defaultBookmarkTitle: PlayerBookmarkPresentation.defaultTitle)
@@ -155,20 +168,38 @@ final class RootComposition {
         AccountIdentity(record: record).map { (record, $0) }
       }
       : nil
-    // Independent of the Watch: the widgets publish whether or not one is paired.
-    if let runtimeAccount {
+    // Independent of the Watch: the widgets publish whether or not one is paired. The connected
+    // app binds the account; podcasts-only binds this device's Keychain install token. An
+    // unreadable token (before first unlock) binds nothing and leaves the last publication in
+    // place, which is the same device's.
+    let widgetBinding: WidgetBindingIdentity?
+    switch environment.composition {
+    case .runtime:
+      widgetBinding = runtimeAccount.map { WidgetBindingIdentity.account($0.identity) }
+    case .podcastsOnly:
+      let identity: any DeviceInstallIdentity =
+        deviceInstallIdentity ?? PodcastCloudSyncComposition.installIdentity
+      widgetBinding =
+        widgetRuntime == nil ? nil : Self.deviceWidgetBinding(identity.currentToken())
+    case .setup, .removalPending:
+      widgetBinding = nil
+    }
+    if let widgetBinding {
       widgetSnapshotPublisher = widgetRuntime?.bind(
-        identity: runtimeAccount.identity, dependencies: dependencies, playback: root.playback,
+        identity: widgetBinding, dependencies: dependencies, playback: root.playback,
         artwork: environment.artworkClient, smartLists: environment.smartListServices,
         applicationSupportDirectory: applicationSupportDirectory)
     } else {
       widgetSnapshotPublisher = nil
-      widgetRuntime?.unbind(applicationSupportDirectory: applicationSupportDirectory)
+      if environment.composition != .podcastsOnly {
+        widgetRuntime?.unbind(applicationSupportDirectory: applicationSupportDirectory)
+      }
     }
     if let runtime = watchCompanionRuntime, let runtimeAccount {
       let (record, identity) = runtimeAccount
       let actions = CompanionPlaybackActions(
-        playback: root.playback, player: dependencies.player, account: dependencies.account)
+        playback: root.playback, player: dependencies.player,
+        canPlayPlayback: dependencies.canPlayPlayback)
       companionPlaybackActions = actions
       watchCataloguePublisher = runtime.bind(
         actions: actions, dependencies: dependencies, playback: root.playback, identity: identity,
@@ -181,11 +212,17 @@ final class RootComposition {
       companionPlaybackActions = nil
       watchCataloguePublisher = nil
       watchCompanionRuntime?.unbind()
+      // Received episodes play on the Watch with no account (ADR 0022), so podcasts-only still
+      // asks a playing Watch to pause before the phone starts.
+      if environment.composition == .podcastsOnly {
+        watchCompanionRuntime?.bindPodcastsOnly(playback: root.playback)
+      }
     }
     launchMark("composition.bindings.end")
     homeModel = HomeModel(
       home: dependencies.homeReading, sync: dependencies.sync,
       savedShelf: dependencies.savedShelfReading,
+      finishedReader: dependencies.savedShelfReading as? any RecentlyFinishedReading,
       nativeContinueListening: dependencies.nativeContinueListeningReading,
       nativeSubscriptions: dependencies.nativePodcastSubscriptionsReading)
     podcastListeningModel = HomeModel(
@@ -214,6 +251,11 @@ final class RootComposition {
       previews: dependencies.feedPreviewProviding,
       following: dependencies.nativeFeedFollowing,
       directory: dependencies.podcastDirectorySearching)
+    searchDiscovery = AddFeedModel(
+      previews: dependencies.feedPreviewProviding,
+      following: dependencies.nativeFeedFollowing,
+      directory: dependencies.podcastDirectorySearching)
+    podcastSearchModel = PodcastSearchModel(reading: dependencies.rssSearchReading)
     subscriptionOPMLModel = PodcastSubscriptionOPMLModel(
       previews: dependencies.feedPreviewProviding,
       following: dependencies.nativeFeedFollowing,
@@ -246,7 +288,10 @@ final class RootComposition {
       savedStatus: root.savedStatus,
       continueListeningVisibility: root.continueListeningVisibility,
       ebookDelivery: dependencies.ebookDelivery,
-      activeSmartListName: { [run = root.smartListRun] in run.activeListName })
+      activeSmartListName: { [run = root.smartListRun, playback = root.playback] in
+        ListeningQueueCopy.playNextPlaysAfter(
+          listName: run.activeListName, upNextAfterChapter: playback.upNextAfterChapter)
+      })
     logoutPreflight = PlaybackLogoutPreflight(
       playback: root.playback, hardware: hardware,
       notifications: dependencies.rssNotificationLifecycle,
@@ -255,6 +300,15 @@ final class RootComposition {
     smartLists = environment.makeSmartListsAccess(playback: root.playback)
     // The stats widget redraws when Home or the Stats screen fetches; nothing fetches for it.
     widgetSnapshotPublisher?.observeStats(listeningStatsModel)
+  }
+
+  /// The device binding for a widget publication, or nil when the Keychain cannot be read yet
+  /// (before first unlock) or holds no usable token.
+  private static func deviceWidgetBinding(
+    _ read: DeviceInstallTokenRead
+  ) -> WidgetBindingIdentity? {
+    guard case .token(let token) = read else { return nil }
+    return .device(installToken: token)
   }
 }
 
@@ -290,11 +344,10 @@ final class PlaybackLogoutPreflight: LogoutPreflighting {
     await notifications.disarm(feedID: nil)
   }
 
-  /// Called only once a sign-out has completed. The desired Watch set belongs to the account that
-  /// asked for it, so its rows go and the next empty offer clears the Watch; doing this in
-  /// `prepareForLogout` would delete them when a later `logout()` throws and the user is still
-  /// signed in.
+  /// Called only once a sign-out has completed. The account's saved Audiobookshelf inventory goes;
+  /// doing this in `prepareForLogout` would drop it when a later `logout()` throws and the user is
+  /// still signed in. RSS episodes on the Watch stay.
   func accountRemoved() async {
-    await watchCompanionRuntime?.clearEpisodeSendForAccountChange()
+    watchCompanionRuntime?.clearAudiobookshelfSendForAccountChange()
   }
 }

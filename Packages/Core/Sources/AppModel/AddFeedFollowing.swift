@@ -23,6 +23,19 @@ public protocol NativeFeedFollowing: Sendable {
   ) async throws -> Int64
   /// The credential-free feed URLs already followed on this device.
   func followedFeedURLs() async throws -> [URL]
+  /// The followed feeds with their store IDs, so a followed directory result can open its show.
+  func followedFeeds() async throws -> [FollowedNativeFeed]
+}
+
+/// One followed feed. `feedID` is nil where the follower knows only the address.
+public struct FollowedNativeFeed: Sendable, Equatable {
+  public let feedURL: URL
+  public let feedID: Int64?
+
+  public init(feedURL: URL, feedID: Int64?) {
+    self.feedURL = feedURL
+    self.feedID = feedID
+  }
 }
 
 extension NativeFeedFollowing {
@@ -33,6 +46,35 @@ extension NativeFeedFollowing {
   }
 
   public func followedFeedURLs() async throws -> [URL] { [] }
+
+  public func followedFeeds() async throws -> [FollowedNativeFeed] {
+    try await followedFeedURLs().map { FollowedNativeFeed(feedURL: $0, feedID: nil) }
+  }
+}
+
+/// Followed feeds matched by `AddFeedModel.followKey`, with each store ID the follower reported.
+struct FollowedFeedIndex: Sendable, Equatable {
+  private var keys: Set<String> = []
+  private var feedIDs: [String: Int64] = [:]
+
+  init(_ feeds: [FollowedNativeFeed] = []) {
+    for feed in feeds { insert(feed.feedURL, feedID: feed.feedID) }
+  }
+
+  func contains(_ feedURL: URL) -> Bool { keys.contains(AddFeedModel.followKey(feedURL)) }
+
+  func feedID(for feedURL: URL) -> Int64? { feedIDs[AddFeedModel.followKey(feedURL)] }
+
+  mutating func insert(_ feedURL: URL, feedID: Int64?) {
+    let key = AddFeedModel.followKey(feedURL)
+    keys.insert(key)
+    if let feedID { feedIDs[key] = feedID }
+  }
+
+  mutating func formUnion(_ other: FollowedFeedIndex) {
+    keys.formUnion(other.keys)
+    feedIDs.merge(other.feedIDs) { _, newer in newer }
+  }
 }
 
 public struct NoOpNativeFeedFollowing: NativeFeedFollowing {
@@ -90,6 +132,12 @@ public struct RSSFeedFollowing: NativeFeedFollowing {
 
   public func followedFeedURLs() async throws -> [URL] {
     try await store.fetchFeeds().compactMap { URL(string: $0.feedURL) }
+  }
+
+  public func followedFeeds() async throws -> [FollowedNativeFeed] {
+    try await store.fetchFeeds().compactMap { feed in
+      URL(string: feed.feedURL).map { FollowedNativeFeed(feedURL: $0, feedID: feed.id) }
+    }
   }
 }
 

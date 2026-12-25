@@ -96,7 +96,7 @@ extension MediaProgressDAO {
               record.currentTime = 0
               record.hideFromContinueListening = false
             }
-            record.isFinished = false
+            record.setServerFinish(false, at: nil)
           }
           try record.update(db)
         }

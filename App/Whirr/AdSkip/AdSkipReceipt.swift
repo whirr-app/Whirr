@@ -6,7 +6,8 @@ import SwiftUI
 /// The receipt for an ad skip: "Skipped 0:32 of ads", with Undo
 /// unless the skip ended the episode. Only the in-app player shows it.
 enum AdSkipReceiptPresentation {
-  static let visibleDuration: Duration = .seconds(8)
+  nonisolated static let visibleDuration: Duration = .seconds(8)
+  nonisolated static let voiceOverVisibleDuration: Duration = .seconds(30)
   static let undoTitle = "Undo"
   static let undoActionName = "Undo Ad Skip"
 
@@ -50,11 +51,18 @@ enum AdSkipReceiptPresentation {
     AccessibilityNotification.Announcement(announcement(for: receipt)).post()
   }
 
+  /// How long a surface keeps a receipt.
+  nonisolated static func lifetime(extendsForVoiceOver: Bool, voiceOverEnabled: Bool) -> Duration {
+    extendsForVoiceOver && voiceOverEnabled ? voiceOverVisibleDuration : visibleDuration
+  }
+
   /// How long `receipt` has left on screen, or nil once its time is up or if it was never seen.
   @MainActor
-  static func remaining(for receipt: PlaybackSkipReceipt) -> Duration? {
+  static func remaining(for receipt: PlaybackSkipReceipt, within lifetime: Duration = visibleDuration)
+    -> Duration?
+  {
     guard let current, current.receipt == receipt else { return nil }
-    let left = visibleDuration - (ContinuousClock.now - current.seenAt)
+    let left = lifetime - (ContinuousClock.now - current.seenAt)
     return left > .zero ? left : nil
   }
 
@@ -63,30 +71,35 @@ enum AdSkipReceiptPresentation {
 
 /// Follows `PlaybackModel.lastSkip` for one surface. A skip shows until `visibleDuration` after it
 /// happened, including on a surface that appears part way through, such as the expanded player
-/// opened from the mini player to reach Undo. With `staysForVoiceOver`, it stays under VoiceOver
-/// until dismissed, since a timed control could go before it is reached.
+/// opened from the mini player to reach Undo. With `extendsForVoiceOver`, it stays longer under
+/// VoiceOver (`voiceOverVisibleDuration`), since a timed control could go before it is reached.
 struct AdSkipReceiptTracker: ViewModifier {
   let playback: PlaybackModel
   @Binding var visible: PlaybackSkipReceipt?
-  let staysForVoiceOver: Bool
+  let extendsForVoiceOver: Bool
 
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+  private var lifetime: Duration {
+    AdSkipReceiptPresentation.lifetime(
+      extendsForVoiceOver: extendsForVoiceOver, voiceOverEnabled: voiceOverEnabled)
+  }
 
   func body(content: Content) -> some View {
     content
       .onAppear {
-        if let receipt = playback.lastSkip, AdSkipReceiptPresentation.remaining(for: receipt) != nil {
-          visible = receipt
-        }
+        guard let receipt = playback.lastSkip else { return }
+        let left = AdSkipReceiptPresentation.remaining(
+          for: receipt, within: lifetime)
+        if left != nil { visible = receipt }
       }
       .onChange(of: playback.lastSkip) { _, receipt in
         if let receipt { AdSkipReceiptPresentation.note(receipt) }
         visible = AdSkipReceiptPresentation.shown(after: receipt, showing: visible)
       }
       .task(id: visible) {
-        guard let receipt = visible, staysForVoiceOver == false || voiceOverEnabled == false
-        else { return }
-        if let remaining = AdSkipReceiptPresentation.remaining(for: receipt) {
+        guard let receipt = visible else { return }
+        if let remaining = AdSkipReceiptPresentation.remaining(for: receipt, within: lifetime) {
           try? await Task.sleep(for: remaining)
         }
         if Task.isCancelled == false, visible == receipt { visible = nil }
@@ -96,103 +109,126 @@ struct AdSkipReceiptTracker: ViewModifier {
 
 extension View {
   func tracksAdSkipReceipt(
-    _ playback: PlaybackModel, visible: Binding<PlaybackSkipReceipt?>, staysForVoiceOver: Bool
+    _ playback: PlaybackModel, visible: Binding<PlaybackSkipReceipt?>, extendsForVoiceOver: Bool
   ) -> some View {
     modifier(
       AdSkipReceiptTracker(
-        playback: playback, visible: visible, staysForVoiceOver: staysForVoiceOver))
+        playback: playback, visible: visible, extendsForVoiceOver: extendsForVoiceOver))
   }
 }
 
-/// The expanded player's receipt: a glass capsule floating above the transport controls, so the
-/// page's layout never moves for it.
+/// The whole pill is Undo. Keep the spoken duration even when only the action fits.
 struct AdSkipReceiptCapsule: View {
+  /// The narrowest slot the timeline reserves between its clocks for an Undo-only pill, with room
+  /// for "Undo" at the pill's largest type size.
+  static let undoOnlyWidth: CGFloat = 80
+
   let receipt: PlaybackSkipReceipt
   let onUndo: () -> Void
   let onDismiss: () -> Void
 
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+  @Environment(\.ambientProgressFill) private var accent
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    GlassContainer(in: Capsule()) {
-      HStack(spacing: 0) {
-        Label(AdSkipReceiptPresentation.text(for: receipt), systemImage: "forward.end")
-          .font(WhirrTypeToken.subheadline.font)
-          .padding(.leading, 18)
-          .padding(.trailing, receipt.canUndo ? 4 : 18)
-          .frame(minHeight: 44)
+    Group {
+      if receipt.canUndo {
+        Button(action: onUndo) {
+          pill
+            .frame(minHeight: WhirrMetric.minimumTouchTarget, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(AdSkipReceiptPresentation.undoActionName)
+        .accessibilityValue(AdSkipReceiptPresentation.announcement(for: receipt))
+        .accessibilityIdentifier(PlayerAccessibilityID.adSkipUndo)
+      } else {
+        pill
           .accessibilityLabel(AdSkipReceiptPresentation.announcement(for: receipt))
-        if receipt.canUndo {
-          Button(action: onUndo) {
-            Text(AdSkipReceiptPresentation.undoTitle)
-              .font(WhirrTypeToken.subheadline.font.weight(.semibold))
-              .padding(.horizontal, 14)
-              .frame(minHeight: 44)
-              .contentShape(Rectangle())
-          }
-          .accessibilityLabel(AdSkipReceiptPresentation.undoActionName)
-          .accessibilityIdentifier(PlayerAccessibilityID.adSkipUndo)
-        }
-        if voiceOverEnabled {
-          Button(action: onDismiss) {
-            Image(systemName: "xmark")
-              .font(WhirrTypeToken.caption.font.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(minWidth: 44, minHeight: 44)
-              .contentShape(Rectangle())
-          }
-          .accessibilityLabel("Dismiss")
-        }
+          .accessibilityIdentifier(PlayerAccessibilityID.adSkipReceipt)
       }
-      .buttonStyle(.plain)
-      .lineLimit(1)
-      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
-    // At large sizes under VoiceOver the label truncates rather than push the capsule past the
-    // screen.
-    .fixedSize(horizontal: false, vertical: true)
-    .accessibilityIdentifier(PlayerAccessibilityID.adSkipReceipt)
+    .accessibilityAction(named: "Dismiss", onDismiss)
+  }
+
+  private var pill: some View {
+    GlassContainer(in: Capsule()) {
+      ViewThatFits(in: .horizontal) {
+        label(AdSkipReceiptPresentation.text(for: receipt))
+        label("Ads skipped")
+        if receipt.canUndo { label(nil) }
+      }
+      .font(.caption.weight(.semibold))
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+      .padding(.horizontal, WhirrSpacing.small)
+      .frame(minWidth: WhirrMetric.minimumTouchTarget, minHeight: 30)
+    }
+  }
+
+  private func label(_ summary: String?) -> some View {
+    HStack(spacing: WhirrSpacing.xxSmall) {
+      if let summary { Text(summary) }
+      if receipt.canUndo {
+        if summary != nil { Text("·").foregroundStyle(.secondary) }
+        Text(AdSkipReceiptPresentation.undoTitle)
+          .foregroundStyle(accent ?? (colorScheme == .dark ? Color.mint : Color.accentColor))
+      }
+    }
   }
 }
 
-/// Floats the receipt just above whatever it is applied to, fading under Reduce Motion and
-/// rising otherwise. While no receipt shows, the loaded episode's analysis status takes its
-/// place: a receipt is news, the status is not. With the setting off for an episode it would
-/// cover, the one-time offer takes that place instead.
-struct AdSkipReceiptOverlay: ViewModifier {
+/// Floats the loaded episode's analysis status just above the player controls, over the metadata, or
+/// the one-time offer when the setting is off. Both give way while a skip receipt shows between the clocks: a receipt is
+/// news, the status is not.
+struct AdSkipStatusOverlay: ViewModifier {
+  /// What the overlay draws.
+  enum Slot: Equatable {
+    case status(AdSkipStatusPresentation.Content)
+    case offer
+    case none
+
+    /// The status, else the offer when the setting is off; neither while a receipt shows.
+    static func resolve(
+      receiptShowing: Bool, status: AdSkipStatusPresentation.Content?, offerEligible: Bool
+    ) -> Slot {
+      if receiptShowing { return .none }
+      if let status { return .status(status) }
+      return offerEligible ? .offer : .none
+    }
+  }
+
   let playback: PlaybackModel
-  @State private var visible: PlaybackSkipReceipt?
   @State private var status: AdSkipStatusPresentation.Content?
+  @State private var receipt: PlaybackSkipReceipt?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var slot: Slot {
+    .resolve(
+      receiptShowing: receipt != nil, status: status,
+      offerEligible: playback.adAnalysisStatus == .notEnabled)
+  }
 
   func body(content: Content) -> some View {
     content
       .overlay(alignment: .top) {
         ZStack {
-          if let receipt = visible {
-            AdSkipReceiptCapsule(
-              receipt: receipt,
-              onUndo: {
-                visible = nil
-                playback.undoLastSkip()
-              },
-              onDismiss: { visible = nil }
-            )
-            .transition(
-              reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-          } else if let status {
+          switch slot {
+          case .status(let status):
             AdSkipStatusCapsule(content: status, onCheckNow: { playback.checkLoadedEpisodeForAds() })
               .transition(.opacity)
-          } else if playback.adAnalysisStatus == .notEnabled {
+          case .offer:
             AdSkipOfferSlot(playback: playback)
               .transition(.opacity)
+          case .none:
+            EmptyView()
           }
         }
-        .animation(reduceMotion ? nil : .snappy, value: visible)
-        .animation(reduceMotion ? nil : .snappy, value: status)
+        .animation(reduceMotion ? nil : .snappy, value: slot)
         .alignmentGuide(.top) { $0[.bottom] + WhirrSpacing.small }
       }
-      .tracksAdSkipReceipt(playback, visible: $visible, staysForVoiceOver: true)
       .modifier(AdSkipStatusTracker(playback: playback, content: $status))
+      .tracksAdSkipReceipt(playback, visible: $receipt, extendsForVoiceOver: true)
   }
 }

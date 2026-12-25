@@ -294,6 +294,8 @@ extension SyncEngine {
         ebookProgress: progress.ebookProgress,
         ebookLocation: progress.ebookLocation,
         hideFromContinueListening: progress.hideFromContinueListening,
+        finishedAt: (sharedFinishDecision == .applyServer || (!hasUnackedFinishField && !hasConflict))
+          ? progress.finishedAt : nil,
         serverUpdatedAt: progress.lastUpdate,
         serverProgressId: progress.serverProgressID,
         resolution: resolution)
@@ -307,6 +309,7 @@ extension SyncEngine {
         // take-server action manufacture an audio reset.
         serverCurrentTime: progress.currentTime ?? current?.currentTime ?? 0,
         serverIsFinished: progress.isFinished,
+        finishedAt: progress.finishedAt,
         serverUpdatedAt: progress.lastUpdate,
         detectedAt: clock.now(),
         serverEbookProgress: resolution.ebookPosition == .needsResolution

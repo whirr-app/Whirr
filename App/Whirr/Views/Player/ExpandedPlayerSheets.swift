@@ -7,9 +7,14 @@ import SwiftUI
 import SyncEngine
 
 // Sheets read `player.state` lazily inside their own presented content (never in `body`), so a
-// sheet re-rendering while open stays isolated to the sheet and never re-runs the page.
+// sheet re-rendering while open stays isolated to the sheet and never re-runs the page. Within a
+// sheet, a list reads only values derived from the playhead (`PlayheadDerivedValueReader`), so
+// the open list does not rebuild on every engine tick either.
 
 struct PlayerChaptersSheet: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let itemID: String
   let episodeID: String?
   let player: any PlaybackControlling
@@ -20,6 +25,36 @@ struct PlayerChaptersSheet: View {
   var bookmarksModel: AudioBookmarksModel? = nil
   let actions: ItemActionsModel
   @Binding var isPresented: Bool
+
+  /// The live chapters and the playing one, written by the reader only when they change.
+  @State private var live = LiveChapters(hasLiveItem: false, chapters: [], currentIndex: nil)
+
+  private struct LiveChapters: Equatable {
+    var hasLiveItem: Bool
+    var chapters: [PlayerCore.PlaybackChapter]
+    var currentIndex: Int?
+  }
+
+  /// Runs in the reader's body, never this sheet's: `player.state` and the displayed position
+  /// republish on every engine tick.
+  private func readLiveChapters() -> LiveChapters {
+    let item = ExpandedPlayerPresentation.livePlayerItem(
+      itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
+      loadedEpisodeID: playback.loadedEpisodeID, playerItem: player.state.item)
+    let chapters = (item?.chapters ?? fallbackChapterMap)?.chapters ?? []
+
+    return LiveChapters(
+      hasLiveItem: item != nil, chapters: chapters,
+      currentIndex: ChapterSelectorPresentation.currentIndex(in: chapters, at: readPosition()))
+  }
+
+  private func readPosition() -> Double {
+    playback.displayedPositionSeconds(itemID: itemID, episodeID: episodeID, persisted: 0)
+  }
+
+  private func readListPosition() -> Double {
+    playback.listPositionSeconds(itemID: itemID, episodeID: episodeID, persisted: 0)
+  }
 
   private var queueChapter: ((ChapterQueueAction, ListeningQueueChapter) -> Void)? {
     guard ChapterQueueAction.isOffered(playingEpisodeID: episodeID) else { return nil }
@@ -34,17 +69,14 @@ struct PlayerChaptersSheet: View {
   }
 
   var body: some View {
-    let item = ExpandedPlayerPresentation.livePlayerItem(
-      itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
-      loadedEpisodeID: playback.loadedEpisodeID, playerItem: player.state.item)
-    let chapterMap = item?.chapters ?? fallbackChapterMap
-    let chapters = chapterMap?.chapters ?? []
-    let currentTime = playback.displayedPositionSeconds(itemID: itemID, episodeID: episodeID, persisted: 0)
+    #if DEBUG
+      let _ = renderProbe?.count("PlayerChaptersSheet")
+    #endif
     // The finished flag belongs to the library item; an episode's own finished state is not it.
     let isFinished = episodeID == nil && finishedStatus.isFinished(itemID)
     return ChapterSelectorSheet(
-      chapters: chapters, currentTime: currentTime, isFinished: isFinished,
-      bookmarksModel: bookmarksModel,
+      chapters: live.chapters, currentChapterIndex: live.currentIndex, isFinished: isFinished,
+      readListPosition: readListPosition, bookmarksModel: bookmarksModel,
       onSelectBookmark: { bookmark in
         // The same route as the item-detail chapter jump: seek the loaded item, or start it first.
         Task {
@@ -59,7 +91,7 @@ struct PlayerChaptersSheet: View {
           Task { await actions.addToUpNext(itemID: itemID, chapters: chapters) }
         },
       onSelect: { chapter in
-        if item != nil {
+        if live.hasLiveItem {
           player.send(.selectChapter(chapter))
         } else {
           Task {
@@ -70,6 +102,7 @@ struct PlayerChaptersSheet: View {
         isPresented = false
       }
     )
+    .background { PlayheadDerivedValueReader(value: $live, read: readLiveChapters) }
     // The player's own banner sits under this sheet, so the confirmation is shown here too.
     .queueFeedbackBanner(
       message: actions.queueFeedbackMessage, onDismiss: { actions.dismissQueueFeedback() })
@@ -80,23 +113,40 @@ struct PlayerChaptersSheet: View {
 /// session looks like and what tapping it does. `ItemDetailHistorySection` draws a plain stack
 /// (the detail screen scrolls it as page content), so this sheet supplies the scrolling.
 struct PlayerHistorySheet: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let historyModel: ItemHistoryModel?
+  /// Builds the book from the chapters the host already chooses for the transcript. Called once on
+  /// appearance, not in the host's `.sheet` closure: the live chapters come from `player.state`,
+  /// which carries the playhead, so building it there rebuilds the open list on every engine tick.
+  /// No accent is passed: the host's `themedSheet` sets `\.coverAccent`.
+  let makeBook: () -> ItemDetailHistoryBook
   let itemID: String
   let playback: PlaybackModel
   @Binding var isPresented: Bool
 
+  @State private var book: ItemDetailHistoryBook?
+
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PlayerHistorySheet")
+    #endif
     ItemDetailHistorySheet(
       historyModel: historyModel,
-      onSelectEntry: { entry in
+      book: book ?? .none,
+      onSelectPosition: { position in
         Task {
-          await playback.startOrSeek(itemID: itemID, toGlobalOffset: entry.startPosition)
+          await playback.startOrSeek(itemID: itemID, toGlobalOffset: position)
         }
         isPresented = false
       },
       onClose: { isPresented = false }
     )
     .accessibilityIdentifier(PlayerAccessibilityID.historySheet)
+    .onAppear {
+      if book == nil { book = makeBook() }
+    }
     // The session that just ended is the one a listener is most likely looking for, and only a
     // drained refresh can see it. The model's construction walk skips the upload drain.
     .task { await historyModel?.refresh() }
@@ -112,6 +162,8 @@ struct PlayerUpNextSheet: View {
   /// Raises an episode's card over the player. Without it an episode opens its show instead.
   var onOpenEpisode: ((NavigationModel.PodcastEpisodeRef) -> Void)? = nil
   var style: ListeningQueueSheet.Style = .sheet
+  var paletteService: CoverPaletteService? = nil
+  var followedShowArtworkSources: FollowedShowArtworkSources? = nil
   @Binding var isPresented: Bool
 
   var body: some View {
@@ -133,7 +185,9 @@ struct PlayerUpNextSheet: View {
       },
       onDismiss: { ListeningQueueSheetPresentation.closeQueue(&isPresented) },
       onPlayNowCommitted: onPlayNowCommitted,
-      style: style
+      style: style,
+      paletteService: paletteService,
+      followedShowArtworkSources: followedShowArtworkSources
     )
   }
 }

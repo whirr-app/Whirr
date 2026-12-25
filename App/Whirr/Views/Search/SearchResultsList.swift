@@ -9,6 +9,9 @@ import SyncEngine
 /// match-reason, glyph and routing logic lives in `SearchViewPresentation`; this view only lays
 /// rows out and wires taps through to the callers `SearchView` exposes.
 struct SearchResultsList: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let sections: [SearchSection]
   let banner: String?
   let coverClient: any ArtworkServing
@@ -36,14 +39,27 @@ struct SearchResultsList: View {
   /// Pages the next batch for one section. `SearchView` wraps it with its `loadingSections`
   /// bookkeeping.
   let onLoadMore: (SearchResultKind) async -> Void
+  /// Followed direct feeds' sections, drawn after the server's. `nil` draws none.
+  var directFeeds: SearchDirectFeedsContent? = nil
+  /// The Include Podcast Directory checkbox and Apple's rows. `nil` draws neither, and the list is
+  /// exactly the library's.
+  var directory: SearchDirectoryContent? = nil
+  /// The library half's status when it has no rows or is waiting on new ones. Set only with
+  /// `directory`, which keeps this list on screen through those states.
+  var libraryStatus: SearchLibraryStatusContent? = nil
+  /// Library rows held from the previous query, dimmed and inert until the new set lands. Only the
+  /// library's rows: the checkbox and the directory stay live.
+  var isHeld = false
 
-  /// The card's inner padding, owned by the row rather than the chrome: padding applied by the
-  /// card modifier sits outside the row's button, so it becomes a dead ring inside the card's edge
-  /// instead of part of the tap target. Same contract as `PodcastEpisodeCardRow`.
-  static var cardContentPadding: CGFloat { EditorialCardSurfaceModifier.contentPadding }
+  /// The padding above and below a result, applied inside the row's button so it is part of the
+  /// tap target rather than a dead band between rows. Results are plain rows, not cards: a card per
+  /// author or series spent a card's height on a name and a placeholder glyph.
+  static var rowVerticalPadding: CGFloat { ArtworkLedRowMetrics.plainVerticalPadding }
 
-  /// What the card modifier adds on top: nothing, because the row applies it above.
-  static var chromeContentPadding: CGFloat { 0 }
+  /// Where an item result's hairline starts: under its text, past its larger search cover.
+  static var itemSeparatorLeadingInset: CGFloat {
+    SearchViewPresentation.cardCoverSize + WhirrSpacing.small
+  }
 
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,12 +69,15 @@ struct SearchResultsList: View {
   @State private var artworkPrefetcher = DirectionalArtworkPrefetcher()
   @State private var availableWidth: CGFloat = 0
 
-  private var pageInset: CGFloat {
+  var pageInset: CGFloat {
     SearchViewPresentation.pageInset(
       availableWidth: availableWidth, horizontalSizeClass: horizontalSizeClass)
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SearchResultsList")
+    #endif
     // Computed once per render, not rebuilt inside a row's `onAppear`. Flattened across every
     // section so the prefetcher's ahead/behind window stays correct past the first section.
     let orderedSections = SearchViewPresentation.orderedSections(sections)
@@ -78,20 +97,22 @@ struct SearchResultsList: View {
           .padding(.vertical, WhirrSpacing.xSmall)
       }
       List {
-        ForEach(orderedSections) { section in
-          // The title is the section's first row, not its header: a plain list pins headers, and
-          // a pinned title has no background to hide the cards scrolling under it.
-          Section {
-            sectionTitleRow(for: section.kind)
-            ForEach(section.rows) { row in
-              rowView(
-                row, coverIDs: coverIDs, coverIndexByRowID: coverIndexByRowID,
-                coverRevisionsByID: coverRevisionsByID, nowPlaying: nowPlaying)
-            }
-            if SearchViewPresentation.showsLoadMore(for: section) {
-              loadMoreRow(for: section.kind)
-            }
-          }
+        if let directory {
+          directoryToggleRow(
+            directory, hasLibraryRows: orderedSections.isEmpty == false || directFeeds != nil)
+        }
+        if let libraryStatus {
+          libraryStatusRow(libraryStatus)
+        }
+        librarySections(
+          orderedSections, coverIDs: coverIDs, coverIndexByRowID: coverIndexByRowID,
+          coverRevisionsByID: coverRevisionsByID, nowPlaying: nowPlaying
+        )
+        .opacity(isHeld ? SearchViewPresentation.heldResultsOpacity : 1)
+        .allowsHitTesting(isHeld == false)
+        .accessibilityHidden(isHeld)
+        if let directory {
+          directorySections(directory)
         }
       }
       .listStyle(.plain)
@@ -110,24 +131,56 @@ struct SearchResultsList: View {
     }
   }
 
+  /// The server's sections, then the followed direct feeds'.
+  @ViewBuilder
+  private func librarySections(
+    _ orderedSections: [SearchSection], coverIDs: [String], coverIndexByRowID: [String: Int],
+    coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?
+  ) -> some View {
+    Group {
+      ForEach(orderedSections) { section in
+        // The title is the section's first row, not its header: a plain list pins headers, and
+        // a pinned title has no background to hide the cards scrolling under it.
+        Section {
+          sectionTitleRow(for: section.kind)
+          ForEach(section.rows) { row in
+            rowView(
+              row, coverIDs: coverIDs, coverIndexByRowID: coverIndexByRowID,
+              coverRevisionsByID: coverRevisionsByID, nowPlaying: nowPlaying,
+              showsSeparator: row.id != section.rows.last?.id)
+          }
+          if SearchViewPresentation.showsLoadMore(for: section) {
+            loadMoreRow(for: section.kind)
+          }
+        }
+      }
+      if let directFeeds {
+        directFeedSections(directFeeds)
+      }
+    }
+  }
+
   @ViewBuilder
   private func rowView(
     _ row: SearchResultRow, coverIDs: [String], coverIndexByRowID: [String: Int],
-    coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?
+    coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?,
+    showsSeparator: Bool
   ) -> some View {
     switch row.kind {
     case .book, .podcast, .episode:
       itemRow(
         row, coverIDs: coverIDs, coverIndexByRowID: coverIndexByRowID,
-        coverRevisionsByID: coverRevisionsByID, nowPlaying: nowPlaying)
+        coverRevisionsByID: coverRevisionsByID, nowPlaying: nowPlaying,
+        showsSeparator: showsSeparator)
     case .author, .series:
-      entityRow(row)
+      entityRow(row, showsSeparator: showsSeparator)
     }
   }
 
   private func itemRow(
     _ row: SearchResultRow, coverIDs: [String], coverIndexByRowID: [String: Int],
-    coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?
+    coverRevisionsByID: [String: ArtworkRevision], nowPlaying: ListeningIdentity?,
+    showsSeparator: Bool
   ) -> some View {
     let lines = SearchViewPresentation.cardLines(for: row, showTitles: showTitles)
     let spokenText = SearchViewPresentation.displayAccessibilityLabel(
@@ -168,10 +221,9 @@ struct SearchResultsList: View {
           OfflineBadgeRow(itemID: row.entityID, downloadStatus: downloadStatus, isCompact: true)
         }
       }
-      // The card's padding sits inside the label so it is part of the tap shape, not a dead ring.
-      // `.buttonStyle(.plain)` hit-tests drawn content, not the frame, so the shape is set
-      // explicitly. `editorialCardListRow` passes `contentPadding: 0` to match.
-      .padding(Self.cardContentPadding)
+      // The row's padding sits inside the label so it is part of the tap shape. `.buttonStyle(.plain)`
+      // hit-tests drawn content, not the frame, so the shape is set explicitly.
+      .padding(.vertical, Self.rowVerticalPadding)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
@@ -197,10 +249,8 @@ struct SearchResultsList: View {
       actions: actions,
       onRead: menu.map { menu in { onPresentReader(menu.itemID, row.title, menu.category) } }
     )
-    .editorialCardListRow(
-      .neutral, contentPadding: Self.chromeContentPadding, horizontalInset: pageInset
-    )
-    .listRowSeparator(.hidden)
+    .plainRowSeparator(isShown: showsSeparator, leadingInset: Self.itemSeparatorLeadingInset)
+    .plainArtworkListRow(horizontalInset: pageInset)
     // VoiceOver reads the title and match reason/author as one utterance, not two separate rows.
     .accessibilityElement(children: .combine)
     .accessibilityLabel(Text(spokenText))
@@ -214,35 +264,37 @@ struct SearchResultsList: View {
   }
 
   private func sectionTitleRow(for kind: SearchResultKind) -> some View {
-    BrowseSectionHeaderView(title: SearchCopy.sectionTitle(for: kind))
-      .padding(.top, WhirrSpacing.medium)
-      .padding(.bottom, WhirrSpacing.xSmall)
-      .listRowInsets(EdgeInsets(top: 0, leading: pageInset, bottom: 0, trailing: pageInset))
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
+    sectionTitleRow(title: SearchCopy.sectionTitle(for: kind))
   }
 
-  private func entityRow(_ row: SearchResultRow) -> some View {
-    Button {
+  func sectionTitleRow(title: String) -> some View {
+    Self.sectionTitleRow(title: title, pageInset: pageInset)
+  }
+
+  /// An author or series is Library's one-line entity row, not the item results' reserved
+  /// three-line box: it has a name and one line under it, and no cover to show at the larger size.
+  private func entityRow(_ row: SearchResultRow, showsSeparator: Bool) -> some View {
+    let lines = SearchViewPresentation.cardLines(for: row, showTitles: showTitles)
+    return Button {
       guard let route = SearchViewPresentation.route(for: row) else { return }
       onSelectRoute(route)
     } label: {
-      SearchResultCard(lines: SearchViewPresentation.cardLines(for: row, showTitles: showTitles)) {
+      ItemListRow(
+        title: lines.title, author: lines.contributorCandidates.first, metrics: .thumbnail
+      ) {
         Image(systemName: SearchViewPresentation.symbolName(for: row))
-          .font(WhirrTypeToken.title.font)
-          .frame(width: SearchViewPresentation.cardCoverSize, height: SearchViewPresentation.cardCoverSize)
-          .badgeBackground(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-      } accessory: {
+          .font(.title3)
+          .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
+          .badgeBackground(in: RoundedRectangle(cornerRadius: WhirrSpacing.small, style: .continuous))
+      } progress: {
         EmptyView()
       }
-      .padding(Self.cardContentPadding)
+      .padding(.vertical, ItemListRowMetrics.listVerticalInset)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .editorialCardListRow(
-      .neutral, contentPadding: Self.chromeContentPadding, horizontalInset: pageInset
-    )
-    .listRowSeparator(.hidden)
+    .plainRowSeparator(isShown: showsSeparator)
+    .plainArtworkListRow(horizontalInset: pageInset)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(
       Text(SearchViewPresentation.displayAccessibilityLabel(for: row, showTitles: showTitles)))
@@ -261,11 +313,16 @@ struct SearchResultsList: View {
 
   /// Per-section load-more control, disabled and showing a `ProgressView` while its page request
   /// is in flight. The caller gates it on `SearchViewPresentation.showsLoadMore`.
-  @ViewBuilder
   private func loadMoreRow(for kind: SearchResultKind) -> some View {
-    let isLoading = SearchViewPresentation.isLoadingMore(section: kind, loadingSections: loadingSections)
+    loadMoreRow(
+      isLoading: SearchViewPresentation.isLoadingMore(
+        section: kind, loadingSections: loadingSections),
+      action: { Task { await onLoadMore(kind) } })
+  }
+
+  func loadMoreRow(isLoading: Bool, action: @escaping () -> Void) -> some View {
     Button {
-      Task { await onLoadMore(kind) }
+      action()
     } label: {
       // The title keeps its place under the spinner, so the row never changes size and the
       // swap is a fade rather than a reflow.
@@ -301,6 +358,9 @@ struct SearchResultsList: View {
 /// Shared by search and author/series item rows so the `.itemContextMenu` call site, which needs
 /// every field the modifier takes, doesn't force either row closure to spell them all inline.
 struct SearchItemContextMenuModifier: ViewModifier {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let row: SearchResultRow
   let menu:
     (
@@ -318,6 +378,9 @@ struct SearchItemContextMenuModifier: ViewModifier {
   let onSearch: (String) -> Void
 
   func body(content: Content) -> some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SearchItemContextMenuModifier")
+    #endif
     if let menu {
       content.itemContextMenu(
         ItemMenuSubject(

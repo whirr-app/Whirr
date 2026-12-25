@@ -22,8 +22,8 @@ struct PodcastEpisodeListeningStateTests {
       progressSeconds: 1_380, durationSeconds: 3_600, isFinished: false)
 
     #expect(state.playbackStatus == .inProgress)
-    #expect(state.progressText == "23 min played")
-    #expect(state.startedProgressText == "23 min played")
+    #expect(state.progressText == "23m played")
+    #expect(state.startedProgressText == "23m played")
     #expect(state.progressFraction == 1_380.0 / 3_600.0)
   }
 
@@ -46,7 +46,7 @@ struct PodcastEpisodeListeningStateTests {
       let state = PodcastEpisodeListeningState(
         progressSeconds: 300, durationSeconds: duration, isFinished: false)
 
-      #expect(state.startedProgressText == "5 min played")
+      #expect(state.startedProgressText == "5m played")
       #expect(state.progressFraction == nil)
     }
   }

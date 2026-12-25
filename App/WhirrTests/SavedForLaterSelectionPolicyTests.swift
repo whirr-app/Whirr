@@ -57,7 +57,8 @@ struct SavedForLaterSelectionPolicyTests {
     let row = episode(itemID: "rss:7")
     let current = try #require(
       ListeningQueueActionPolicy.identity(itemID: "rss:7", episodeID: "same", category: .podcast))
-    #expect(!accepts(.addToUpNext, row))
+    #expect(accepts(.addToUpNext, row), "nothing playing still queues")
+    #expect(!accepts(.addToUpNext, book(category: .ebook, readable: true)))
     #expect(!accepts(.addToUpNext, row, nowPlaying: current))
     #expect(accepts(.addToUpNext, episode(itemID: "rss:8"), nowPlaying: current))
     #expect(!accepts(.addToUpNext, book(category: .ebook, readable: true), nowPlaying: current))

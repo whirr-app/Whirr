@@ -22,6 +22,13 @@ public final class AddFeedModel {
     case failed(AddFeedError)
   }
 
+  public enum DirectoryEpisodePhase: Sendable, Equatable {
+    case idle
+    case searching
+    case results([PodcastDirectoryEpisodeResult])
+    case failed(AddFeedError)
+  }
+
   /// The directory result whose detail page is open, and how far its feed preview has got.
   public enum DirectoryDetailPhase: Sendable, Equatable {
     case idle
@@ -32,38 +39,28 @@ public final class AddFeedModel {
 
   public private(set) var phase: Phase = .empty
   public private(set) var directoryPhase: DirectoryPhase = .idle
+  /// The episode search that runs beside a typed query. A genre tap leaves it idle.
+  public private(set) var directoryEpisodePhase: DirectoryEpisodePhase = .idle
+  /// The genre chip whose results are showing. Both headings come from the list, never from a
+  /// result's own localised `primaryGenreName`.
+  public private(set) var directoryGenre: String?
+  /// The episode row that opened the current preview, so the preview can name it.
+  /// Internal rather than private so the discovery extension can record and clear it; nothing
+  /// about the episode is fetched, played or downloaded (ADR 0004).
+  var directoryPreviewEpisode: PodcastDirectoryEpisodeResult?
   public private(set) var directoryDetailPhase: DirectoryDetailPhase = .idle
   public private(set) var directoryFollowingURL: URL?
   public private(set) var directoryFollowErrors: [URL: AddFeedError] = [:]
   public private(set) var didExtractCredentials = false
-  /// Match keys (see `followKey`) of feeds known to be followed, loaded alongside each search or
-  /// preview so a followed podcast shows its state before any follow is attempted.
-  private var followedFeedKeys: Set<String> = []
+  /// Feeds known to be followed, loaded alongside each search or preview so a followed podcast
+  /// shows its state, and can open its show, before any follow is attempted.
+  private var followedFeeds = FollowedFeedIndex()
   /// OPML import is a one-off migration step, so the sheet offers it only to a device that
   /// followed nothing when the sheet opened; Settings keeps it available afterwards.
-  public private(set) var offersOPMLImport = false
+  private var startedWithoutFollows = false
 
-  public var directoryResults: [DirectoryPodcastDisplay] {
-    guard case .results(let results) = directoryPhase else { return [] }
-    return results.map(DirectoryPodcastDisplay.init)
-  }
-
-  /// Nil unless `feedURL` is one of the displayed results.
-  public func directoryDetail(for feedURL: URL) -> DirectoryPodcastDetailDisplay? {
-    guard case .results(let results) = directoryPhase,
-      let result = results.first(where: { $0.feedURL == feedURL })
-    else { return nil }
-    return DirectoryPodcastDetailDisplay(result: result, phase: directoryDetailPhase)
-  }
-
-  public var isSearchingDirectory: Bool {
-    if case .searching = directoryPhase { return true }
-    return false
-  }
-
-  public var directoryFailure: AddFeedError? {
-    if case .failed(let error) = directoryPhase { return error }
-    return nil
+  public var offersOPMLImport: Bool {
+    startedWithoutFollows && isIdle
   }
 
   public var previewDisplay: AddFeedPreviewDisplay? {
@@ -106,11 +103,17 @@ public final class AddFeedModel {
 
   public var isPreviewFollowed: Bool {
     guard case .preview(let preview) = phase else { return false }
-    return followedFeedKeys.contains(Self.followKey(preview.feedURL))
+    return followedFeeds.contains(preview.feedURL)
   }
 
   public func isDirectoryResultFollowed(_ feedURL: URL) -> Bool {
-    followedFeedKeys.contains(Self.followKey(feedURL))
+    followedFeeds.contains(feedURL)
+  }
+
+  /// The followed show a directory result belongs to, so its detail can open it. Nil until the
+  /// feed is followed, or where the follower reported no store ID for it.
+  public func followedShowItemID(for feedURL: URL) -> String? {
+    followedFeeds.feedID(for: feedURL).flatMap { PodcastSourceIdentity.rss(feedId: $0)?.itemId }
   }
 
   public var failure: AddFeedError? {
@@ -129,6 +132,11 @@ public final class AddFeedModel {
     let credential: PodcastFeedCredential?
   }
   private var pendingPreview: PendingPreview?
+  @ObservationIgnored private var rowFollowTask: Task<Void, Never>?
+  @ObservationIgnored var submissionTask: Task<Void, Never>?
+  /// Set by `clearQueryAfterAnyCommit()` while a row Follow runs; the Follow clears on settling.
+  @ObservationIgnored var clearsWhenCommitSettles = false
+  public internal(set) var directoryTerm: String?
   private var operationGeneration = 0
   // The sheet launches short-lived waiter tasks, but the model owns the actual network/store work.
   // Ignoring this task avoids publishing task bookkeeping as observable UI state.
@@ -151,74 +159,114 @@ public final class AddFeedModel {
   }
 
   deinit {
+    submissionTask?.cancel()
+    rowFollowTask?.cancel()
     operationTask?.cancel()
     detailTask?.cancel()
   }
 
   /// Called as the sheet appears. A read failure leaves the import offer hidden.
   public func loadFollowedFeeds() async {
-    guard let urls = try? await following.followedFeedURLs() else { return }
-    followedFeedKeys.formUnion(urls.map(Self.followKey))
-    offersOPMLImport = urls.isEmpty
+    let generation = operationGeneration
+    guard let feeds = try? await following.followedFeeds(), !Task.isCancelled,
+      ownsOperation(generation), directoryFollowingURL == nil
+    else { return }
+    followedFeeds = FollowedFeedIndex(feeds)
+    startedWithoutFollows = feeds.isEmpty
   }
 
-  /// URLs retain the explicit preview-before-follow journey; a show link carrying a directory ID
-  /// is first resolved to its feed. Every other non-empty value is a directory query, entirely
-  /// separate from the account-owned Library Search model.
   public func submit(_ rawInput: String) async {
-    let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.isEmpty == false else {
-      invalidateOperation()
-      pendingPreview = nil
-      didExtractCredentials = false
+    switch PodcastSearchInput(rawInput) {
+    case .empty, .invalidLink:
+      clearQuery()
       phase = .failed(.invalidAddress)
-      directoryPhase = .idle
-      directoryFollowingURL = nil
-      return
-    }
-    if Self.looksLikeWebURL(trimmed) {
-      directoryPhase = .idle
-      if let link = URL(string: trimmed).flatMap(DirectoryShowLink.init(url:)) {
+    case .link(let address):
+      resetDirectoryResults()
+      directoryPreviewEpisode = nil
+      if let link = URL(string: address).flatMap(DirectoryShowLink.init(url:)) {
         await loadPreview(fromShowLink: link)
       } else {
-        await loadPreview(from: trimmed)
+        await loadPreview(from: address)
       }
-    } else {
-      phase = .empty
-      await searchDirectory(for: trimmed)
+    case .term(let term):
+      await searchDirectory(for: term)
     }
   }
 
-  public func searchDirectory(for term: String) async {
-    let generation = beginOperation()
-    closeDirectoryDetail()
-    pendingPreview = nil
-    didExtractCredentials = false
-    phase = .empty
-    directoryFollowingURL = nil
+  /// A typed query sends the show search and the episode search together, each with its own
+  /// outcome: one failing never blanks the other. A newer submit supersedes both.
+  func searchDirectory(for term: String, retry: Bool = false) async {
+    let keepShows = retry && hasSettledResults(directoryPhase)
+    let keepEpisodes = retry && hasSettledResults(directoryEpisodePhase)
+    let generation = beginDirectorySearch()
+    directoryGenre = nil
     let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.isEmpty == false else {
-      directoryPhase = .idle
+      resetDirectoryResults()
       return
     }
-    directoryPhase = .searching
+    if !keepShows { directoryPhase = .searching }
+    if !keepEpisodes { directoryEpisodePhase = .searching }
     directoryFollowErrors = [:]
     let directory = self.directory
     let following = self.following
     let task = Task { @MainActor [weak self] in
-      do {
-        async let followed = Self.loadFollowedFeedKeys(following)
-        let results = try await directory.search(term: trimmed)
-        let followedKeys = await followed
-        guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.followedFeedKeys = followedKeys
-        self.directoryPhase = .results(results)
-      } catch is CancellationError {
-        return
-      } catch {
-        guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.directoryPhase = .failed(.unreachable)
+      async let followed = Self.loadFollowedFeedKeys(following)
+      async let shows: DirectorySearchOutcome<[PodcastDirectoryResult]>? =
+        keepShows ? nil : Self.searchOutcome { try await directory.search(term: trimmed) }
+      async let episodes: DirectorySearchOutcome<[PodcastDirectoryEpisodeResult]>? =
+        keepEpisodes
+        ? nil
+        : Self.searchOutcome {
+          try await directory.searchEpisodes(term: trimmed)
+        }
+      let (showsOutcome, episodesOutcome, followedKeys) = await (shows, episodes, followed)
+      guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
+      if retry {
+        // A visible row can be followed while the other group retries.
+        self.followedFeeds.formUnion(followedKeys)
+      } else {
+        self.followedFeeds = followedKeys
       }
+      if let showsOutcome {
+        self.directoryPhase = showsOutcome.phase(
+          idle: .idle, results: { .results($0) }, failed: { .failed($0) })
+      }
+      if let episodesOutcome {
+        self.directoryEpisodePhase = episodesOutcome.phase(
+          idle: .idle, results: { .results($0) }, failed: { .failed($0) })
+      }
+    }
+    operationTask = task
+    await task.value
+  }
+
+  /// Browses one of `browseGenres`. The client caches a genre's results for its lifetime, so a
+  /// second tap of the same chip sends no request.
+  public func searchGenre(_ genre: String) async {
+    let generation = beginDirectorySearch()
+    directoryTerm = nil
+    directoryEpisodePhase = .idle
+    directoryFollowErrors = [:]
+    let trimmed = genre.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard PodcastDirectoryGenre.names.contains(trimmed) else {
+      resetDirectoryResults()
+      return
+    }
+    directoryGenre = trimmed
+    directoryPhase = .searching
+    let directory = self.directory
+    let following = self.following
+    let task = Task { @MainActor [weak self] in
+      async let followed = Self.loadFollowedFeedKeys(following)
+      let outcome = await Self.searchOutcome {
+        try await directory.searchShows(genre: trimmed)
+      }
+      let followedKeys = await followed
+      guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
+      self.followedFeeds = followedKeys
+      self.directoryPhase = outcome.phase(
+        idle: .idle, results: { .results($0) }, failed: { .failed($0) })
     }
     operationTask = task
     await task.value
@@ -227,9 +275,7 @@ public final class AddFeedModel {
   /// Loads the feed preview behind a displayed directory result for its detail page. Opening the
   /// result already loaded is free, and opening one that failed retries it.
   public func openDirectoryDetail(feedURL: URL) async {
-    guard case .results(let results) = directoryPhase,
-      results.contains(where: { $0.feedURL == feedURL })
-    else { return }
+    guard directoryShowResult(for: feedURL) != nil else { return }
     if case .loaded(let loadedURL, _) = directoryDetailPhase, loadedURL == feedURL { return }
     detailTask?.cancel()
     detailGeneration &+= 1
@@ -260,18 +306,18 @@ public final class AddFeedModel {
     detailTask = nil
     detailGeneration &+= 1
     directoryDetailPhase = .idle
+    directoryPreviewEpisode = nil
   }
 
   /// A directory hit is already the visible preview. Follow still validates and enriches it from
   /// the bounded feed transport before committing the device-owned row. A search can yield several
   /// podcasts worth following, so success marks the row followed and leaves the sheet open.
   public func followDirectoryResult(feedURL: URL) async {
-    guard case .results(let results) = directoryPhase,
-      results.contains(where: { $0.feedURL == feedURL }),
+    guard directoryShowResult(for: feedURL) != nil,
       directoryFollowingURL == nil,
       isDirectoryResultFollowed(feedURL) == false
     else { return }
-    let generation = beginOperation()
+    let generation = operationGeneration
     directoryFollowingURL = feedURL
     directoryFollowErrors[feedURL] = nil
     let previews = self.previews
@@ -291,31 +337,37 @@ public final class AddFeedModel {
           preview = try await previews.preview(for: feedURL, credential: nil)
         }
         try Task.checkCancellation()
-        _ = try await following.follow(preview, credential: nil, subscribedAt: now())
+        let feedID = try await following.follow(preview, credential: nil, subscribedAt: now())
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.followedFeedKeys.insert(Self.followKey(feedURL))
-        self.directoryFollowingURL = nil
+        self.followedFeeds.insert(feedURL, feedID: feedID)
+        self.settleDirectoryFollow()
       } catch let error as FeedPreviewError {
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
         self.directoryFollowErrors[feedURL] = AddFeedError(feedPreviewError: error)
-        self.directoryFollowingURL = nil
+        self.settleDirectoryFollow()
       } catch let error as FollowFeedError {
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        if case .alreadyFollowing = error {
-          self.followedFeedKeys.insert(Self.followKey(feedURL))
+        if case .alreadyFollowing(let existingFeedId) = error {
+          self.followedFeeds.insert(feedURL, feedID: existingFeedId)
         }
-        self.directoryFollowingURL = nil
+        self.settleDirectoryFollow()
       } catch is CancellationError {
         guard let self, self.ownsOperation(generation) else { return }
-        self.directoryFollowingURL = nil
+        self.settleDirectoryFollow()
       } catch {
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
         self.directoryFollowErrors[feedURL] = .couldNotFollow
-        self.directoryFollowingURL = nil
+        self.settleDirectoryFollow()
       }
     }
-    operationTask = task
+    rowFollowTask = task
     await task.value
+  }
+
+  /// A row Follow has ended, one way or another. A clear asked for while it ran happens now.
+  private func settleDirectoryFollow() {
+    directoryFollowingURL = nil
+    if clearsWhenCommitSettles { clearQuery() }
   }
 
   public func loadPreview(from rawInput: String) async {
@@ -361,7 +413,7 @@ public final class AddFeedModel {
           for: candidate.url, credential: candidate.credential)
         let followedKeys = await followed
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        self.followedFeedKeys = followedKeys
+        self.followedFeeds = followedKeys
         self.pendingPreview = PendingPreview(
           sourceURL: candidate.url, preview: preview, credential: candidate.credential)
         self.phase = .preview(preview)
@@ -403,8 +455,8 @@ public final class AddFeedModel {
         self.phase = .followed(feedId: feedID)
       } catch let error as FollowFeedError {
         guard Task.isCancelled == false, let self, self.ownsOperation(generation) else { return }
-        if case .alreadyFollowing = error {
-          self.followedFeedKeys.insert(Self.followKey(preview.feedURL))
+        if case .alreadyFollowing(let existingFeedId) = error {
+          self.followedFeeds.insert(preview.feedURL, feedID: existingFeedId)
           self.phase = .preview(preview)
         }
       } catch is CancellationError {
@@ -421,7 +473,7 @@ public final class AddFeedModel {
 
   /// Nothing has been asked for, or the query was cleared: the sheet shows its idle state.
   public var isIdle: Bool {
-    phase == .empty && directoryPhase == .idle
+    phase == .empty && directoryPhase == .idle && directoryEpisodePhase == .idle
   }
 
   /// Returns to the idle state when the field is cleared. Unlike `reset()`, the sheet stays open,
@@ -429,27 +481,44 @@ public final class AddFeedModel {
   /// `directoryFollowingURL` (the next operation is expected to), and `followDirectoryResult`
   /// refuses while it is set, so it is cleared here rather than left to the cancelled task.
   public func clearQuery() {
+    submissionTask?.cancel()
+    submissionTask = nil
     invalidateOperation()
     closeDirectoryDetail()
     phase = .empty
-    directoryPhase = .idle
+    resetDirectoryResults()
     directoryFollowingURL = nil
     directoryFollowErrors = [:]
     pendingPreview = nil
     didExtractCredentials = false
+    clearsWhenCommitSettles = false
   }
 
   public func reset() {
-    invalidateOperation()
-    closeDirectoryDetail()
-    phase = .empty
+    clearQuery()
+    followedFeeds = FollowedFeedIndex()
+    startedWithoutFollows = false
+  }
+
+  /// Clears both result groups and the genre chip. Callers that also name an episode preview or
+  /// follow state clear those themselves.
+  private func resetDirectoryResults() {
     directoryPhase = .idle
-    directoryFollowingURL = nil
-    directoryFollowErrors = [:]
-    followedFeedKeys = []
-    offersOPMLImport = false
+    directoryEpisodePhase = .idle
+    directoryGenre = nil
+    directoryTerm = nil
+  }
+
+  /// What a typed search and a genre browse share: supersede the running operation and return to
+  /// a blank sheet with no preview, follow or detail state.
+  private func beginDirectorySearch() -> Int {
+    let generation = beginOperation()
+    closeDirectoryDetail()
     pendingPreview = nil
     didExtractCredentials = false
+    phase = .empty
+    directoryFollowingURL = nil
+    return generation
   }
 
   private func beginOperation() -> Int {
@@ -458,6 +527,7 @@ public final class AddFeedModel {
   }
 
   private func invalidateOperation() {
+    rowFollowTask?.cancel()
     operationTask?.cancel()
     operationTask = nil
     operationGeneration &+= 1
@@ -470,9 +540,9 @@ public final class AddFeedModel {
   /// A failed read only costs the pre-marking; a follow still meets the store's duplicate check.
   private nonisolated static func loadFollowedFeedKeys(
     _ following: any NativeFeedFollowing
-  ) async -> Set<String> {
-    guard let urls = try? await following.followedFeedURLs() else { return [] }
-    return Set(urls.map(followKey))
+  ) async -> FollowedFeedIndex {
+    guard let feeds = try? await following.followedFeeds() else { return FollowedFeedIndex() }
+    return FollowedFeedIndex(feeds)
   }
 
   /// Directory and stored spellings of one feed routinely differ in scheme, host case and a
@@ -493,14 +563,40 @@ public final class AddFeedModel {
     return components.string ?? url.absoluteString
   }
 
+  /// A failed directory request reports the provider as unreachable, as it always has; a
+  /// cancellation is distinguished so one abandoned search cannot clear a newer one's state.
+  private enum DirectorySearchOutcome<Value: Sendable>: Sendable {
+    case success(Value)
+    case failure(AddFeedError)
+    case cancelled
+
+    /// A cancelled search leaves its group idle; success and failure map onto the group's phase.
+    func phase<Phase>(
+      idle: Phase, results: (Value) -> Phase, failed: (AddFeedError) -> Phase
+    ) -> Phase {
+      switch self {
+      case .success(let value): results(value)
+      case .failure(let error): failed(error)
+      case .cancelled: idle
+      }
+    }
+  }
+
+  private nonisolated static func searchOutcome<Value: Sendable>(
+    _ operation: @Sendable () async throws -> Value
+  ) async -> DirectorySearchOutcome<Value> {
+    do {
+      return .success(try await operation())
+    } catch is CancellationError {
+      return .cancelled
+    } catch {
+      return .failure(.unreachable)
+    }
+  }
+
   private struct Candidate: Sendable {
     let url: URL
     let credential: PodcastFeedCredential?
-  }
-
-  private static func looksLikeWebURL(_ value: String) -> Bool {
-    guard let scheme = URLComponents(string: value)?.scheme?.lowercased() else { return false }
-    return scheme == "https" || scheme == "http"
   }
 
   private static func candidate(_ value: String) -> Candidate? {

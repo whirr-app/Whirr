@@ -101,6 +101,33 @@ struct AdSkipCardStatusPresentationTests {
     #expect(model.content == nil)
   }
 
+  @Test("Home follows newly available and withdrawn ad breaks without watching power conditions")
+  func shelfBreaks() async {
+    let statuses = StatusBox(ready(3))
+    let (changes, signal) = AsyncStream<Void>.makeStream()
+    let model = AdSkipCardStatusModel(
+      itemID: "rss:7", episodeID: "250",
+      source: .init(
+        status: { item, episode in
+          #expect(item == "rss:7" && episode == "250")
+          return statuses.value
+        },
+        changes: { changes },
+        pauseReasons: {
+          Issue.record("The shelf does not display pause reasons")
+          return AsyncStream { $0.finish() }
+        }))
+    let following = Task { await model.follow(includingPauseReasons: false) }
+    defer { following.cancel() }
+    #expect(await waitUntil("initial breaks") { model.breaks?.count == 3 })
+    statuses.set(.none)
+    signal.yield()
+    #expect(await waitUntil("withdrawn analysis") { model.breaks == nil })
+    statuses.set(ready(1))
+    signal.yield()
+    #expect(await waitUntil("fresh analysis") { model.breaks?.count == 1 })
+  }
+
   @Test("the model asks again on every change, and follows why analysis waits")
   func followsChanges() async {
     let statuses = StatusBox(.waiting(.conditions))

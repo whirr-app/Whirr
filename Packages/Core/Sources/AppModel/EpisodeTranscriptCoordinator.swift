@@ -10,9 +10,10 @@ import Persistence
 /// the foreground while nothing plays, a removed download or the listener's cancel ends it at a
 /// checkpoint: what was final is saved, and a later session resumes a pad before the first
 /// uncovered second. A request survives a checkpoint, and runs again once the app is in the
-/// foreground and the conditions allow. In the background a session starts only during an
-/// overnight run (`transcribeOvernight`), which grants the background without ever claiming the
-/// foreground, so a background refusal stays a checkpoint and never marks the file failed.
+/// foreground and the conditions allow. In the background a session starts only under a grant:
+/// an overnight run (`transcribeOvernight`) or a listener grant
+/// (`runListenerRequestsInBackground`). A grant never claims the foreground, so a background
+/// refusal stays a checkpoint and never marks the file failed.
 ///
 /// The transcript is user content: never log its words.
 public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
@@ -26,6 +27,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     public var saveInterval: TimeInterval
     /// How long a held session keeps its analyser before it checkpoints.
     public var pauseLimit: Duration
+    /// How long a listener grant may go without progress before it ends.
+    public var grantIdleLimit: Duration
     public var now: @Sendable () -> Date
     public var sleep: @Sendable (Duration) async throws -> Void
 
@@ -34,7 +37,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
       gate: TranscriberGate,
       fingerprinting: any AdSkipFileFingerprinting = FileSystemAdSkipFingerprinting(),
       transcriberRevision: String, saveInterval: TimeInterval = 10,
-      pauseLimit: Duration = .seconds(300), now: @escaping @Sendable () -> Date = Date.init,
+      pauseLimit: Duration = .seconds(300), grantIdleLimit: Duration = .seconds(300),
+      now: @escaping @Sendable () -> Date = Date.init,
       sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
       self.store = store
@@ -44,6 +48,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
       self.transcriberRevision = transcriberRevision
       self.saveInterval = saveInterval
       self.pauseLimit = pauseLimit
+      self.grantIdleLimit = grantIdleLimit
       self.now = now
       self.sleep = sleep
     }
@@ -56,6 +61,12 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     public var holds = 0
     /// Leading words of a resumed session dropped as a repeat of the word before the join.
     public var joinRepeatsDropped = 0
+    /// Final results the session delivered, and progress saves with their total and longest
+    /// duration (each rewrites the whole transcript, so these grow with coverage).
+    public var finalResults = 0
+    public var saves = 0
+    public var saveSeconds = 0.0
+    public var maxSaveSeconds = 0.0
   }
 
   struct Summary: Equatable {
@@ -99,8 +110,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   enum Outcome {
     case finished
     case stopped
-    /// A session that would not start or run in the background during an overnight run: a
-    /// checkpoint that also ends the run.
+    /// A session that would not start or run in the background under a grant: a checkpoint that
+    /// also ends the grant.
     case refused
     case deferred
     case failed
@@ -122,11 +133,14 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   let dependencies: Dependencies
   var localEpisodes: [AdSkipEpisodeIdentity: AdSkipLocalEpisode] = [:]
   private var hasLocalEpisodes = false
-  private var isAllowed = false
+  private var pauseReason: EpisodeTranscriptStatus.PauseReason? = .checking
+  private var readPauseReason: (@Sendable () -> EpisodeTranscriptStatus.PauseReason?)?
+  private var conditionRecheck: Task<Void, Never>?
+  var isAllowed: Bool { pauseReason == nil }
   var isForeground = false
   private var isPlaying = false
   private var isDeferred = false
-  private var requests: [AdSkipEpisodeIdentity] = []
+  var requests: [AdSkipEpisodeIdentity] = []
   var summaries: [AdSkipEpisodeIdentity: Summary] = [:]
   var running: Running?
   var active: Active?
@@ -139,13 +153,15 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   var isCleanupOwed = false
   var hasSwept = false
   /// True while Look Back has the recogniser: no session starts, whichever input calls `pump()`.
-  /// Open yields: Look Back, Pick Up and read-along each hold one, and read-along's spans theirs
-  ///. No session starts until every one is resumed.
+  /// Open yields: Look Back, Pick Up and read-along each hold one, and read-along's spans theirs.
+  /// No session starts until every one is resumed.
   private var yieldCount = 0
   var startedAt: Date?
   private var counts = Counts()
   /// The overnight run in progress, if any: its queue, allowance and what it has done.
   var overnight: OvernightRun?
+  /// The listener grant in progress, if any: what it covers and what it has reported.
+  var listenerGrant: ListenerGrant?
   var isListeningForContention = false
 
   public init(dependencies: Dependencies) {
@@ -155,19 +171,22 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   // MARK: - Inputs
 
   /// Feeds the inputs from their streams for the life of the process. Idempotent.
-  /// `isAllowed` is ad skip's analysis conditions without the charging rule.
+  /// Register notifications before the initial read so a transition cannot fall between them.
   public func start(
-    localEpisodes: AsyncStream<[AdSkipLocalEpisode]>, isAllowed: AsyncStream<Bool>,
+    localEpisodes: AsyncStream<[AdSkipLocalEpisode]>, conditionChanges: AsyncStream<Void>,
+    readPauseReason: @escaping @Sendable () -> EpisodeTranscriptStatus.PauseReason?,
     isForeground: AsyncStream<Bool>, isPlaying: AsyncStream<Bool>
   ) {
     guard feeders.isEmpty else { return }
     startedAt = dependencies.now()
+    self.readPauseReason = readPauseReason
+    refreshConditions()
     feeders = [
       Task { [weak self] in
         for await episodes in localEpisodes { await self?.setLocalEpisodes(episodes) }
       },
       Task { [weak self] in
-        for await allowed in isAllowed { await self?.setAllowed(allowed) }
+        for await _ in conditionChanges { await self?.refreshConditions() }
       },
       Task { [weak self] in
         for await foreground in isForeground { await self?.setForeground(foreground) }
@@ -192,9 +211,40 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     pump()
   }
 
-  /// False under Low Power Mode or serious heat. A running session is held, not stopped.
-  public func setAllowed(_ allowed: Bool) {
-    isAllowed = allowed
+  private func refreshConditions() {
+    guard let readPauseReason else { return }
+    setPauseReason(readPauseReason())
+  }
+
+  /// A missed notification must not leave a request held after the device recovers.
+  /// Only wake while there is work. The checkpoint timer remains independent of this check.
+  private func scheduleConditionRecheck() {
+    guard readPauseReason != nil, !isAllowed,
+      running != nil || !requests.isEmpty || overnight != nil
+    else {
+      conditionRecheck?.cancel()
+      conditionRecheck = nil
+      return
+    }
+    guard conditionRecheck == nil else { return }
+    let sleep = dependencies.sleep
+    conditionRecheck = Task { [weak self] in
+      do { try await sleep(.seconds(15)) } catch { return }
+      await self?.recheckConditions()
+    }
+  }
+
+  private func recheckConditions() {
+    guard !Task.isCancelled else { return }
+    conditionRecheck = nil
+    refreshConditions()
+    scheduleConditionRecheck()
+  }
+
+  func setPauseReason(_ reason: EpisodeTranscriptStatus.PauseReason?) {
+    guard pauseReason != reason else { return }
+    pauseReason = reason
+    let allowed = isAllowed
     if allowed { isDeferred = false }
     if var running {
       if allowed {
@@ -235,6 +285,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   public func request(_ identity: AdSkipEpisodeIdentity) {
     guard isEligible(identity), summaries[identity]?.state != .complete else { return }
     if requests.contains(identity) == false { requests.append(identity) }
+    joinListenerGrant(identity)
+    refreshConditions()
     // The listener goes first: an overnight session makes way at a checkpoint and resumes after.
     if let running, running.claimant == .filler, running.identity != identity {
       running.task.cancel()
@@ -248,6 +300,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     requests.removeAll { $0 == identity }
     if let running, running.identity == identity { running.task.cancel() }
     publish()
+    settleListenerGrant()
+    scheduleConditionRecheck()
   }
 
   /// Makes way for Look Back: the running session, if any, stops at a checkpoint as it does on
@@ -284,11 +338,12 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     let covered = summary?.covered ?? 0
     if let running, running.identity == identity {
       guard running.hasGate else { return .waiting(.queued, covered: covered) }
-      return running.hold.isHeld ? .waiting(.held, covered: covered) : .generating(covered: covered)
+      if let pauseReason { return .waiting(.held(pauseReason), covered: covered) }
+      return .generating(covered: covered)
     }
     if requests.contains(identity) {
       if isDeferred { return .waiting(.deferred, covered: covered) }
-      if isAllowed == false { return .waiting(.held, covered: covered) }
+      if let pauseReason { return .waiting(.held(pauseReason), covered: covered) }
       return .waiting(.queued, covered: covered)
     }
     switch summary?.state {
@@ -383,10 +438,13 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   }
 
   func pump() {
+    defer { scheduleConditionRecheck() }
     requests.removeAll { summaries[$0]?.state == .complete }
+    // Before the guard: a grant must be able to end while a session runs or before the sweep.
+    settleListenerGrant()
     guard running == nil, hasSwept else { return }
     settleOvernight()
-    guard yieldCount == 0, isAllowed, isForeground || overnight != nil, isDeferred == false,
+    guard yieldCount == 0, isAllowed, isForeground || hasBackgroundGrant, isDeferred == false,
       let (identity, claimant) = nextSession(), let episode = localEpisodes[identity]
     else { return }
     let hold = EpisodeTranscriptHold()
@@ -439,7 +497,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
       if isForeground && running?.wasHeld != true {
         outcome = .failed
       } else {
-        outcome = overnight != nil && isForeground == false ? .refused : .stopped
+        outcome = hasBackgroundGrant && isForeground == false ? .refused : .stopped
       }
     }
     // A checkpoint arrives as this task's cancellation, and the database refuses a write from a
@@ -478,6 +536,7 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     case .started(let duration):
       active.duration = duration
     case .finalized(let words, let through):
+      counts.finalResults += 1
       for word in words where (word.start + word.end) / 2 >= active.sessionStart {
         if active.isAtJoin {
           active.isAtJoin = false
@@ -507,6 +566,8 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
   }
 
   private func finish(_ identity: AdSkipEpisodeIdentity, _ outcome: Outcome) async {
+    // Only the listener's own session ends a listener grant; a filler refusal ends only the night.
+    let isListenerSession = running?.claimant == .session
     running?.pauseTimer?.cancel()
     switch outcome {
     case .finished:
@@ -524,10 +585,12 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
       await saveIfStillCurrent(identity)
       counts.checkpoints += 1
       overnight?.end(.refused)
+      if isListenerSession { listenerGrant?.end(.refused) }
     case .deferred:
       isDeferred = true
       await saveIfStillCurrent(identity)
       overnight?.end(.refused)
+      if isListenerSession { listenerGrant?.end(.deferred) }
     case .failed:
       requests.removeAll { $0 == identity }
       overnight?.dropped(identity)
@@ -567,6 +630,15 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
 
   private func save(isComplete: Bool) async {
     guard var active else { return }
+    let started = ContinuousClock.now
+    defer {
+      let elapsed = ContinuousClock.now - started
+      let seconds =
+        Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+      counts.saves += 1
+      counts.saveSeconds += seconds
+      counts.maxSaveSeconds = max(counts.maxSaveSeconds, seconds)
+    }
     do {
       try await dependencies.store.saveProgress(
         stored(active), for: active.identity, fingerprint: active.fingerprint,
@@ -608,9 +680,11 @@ public actor EpisodeTranscriptCoordinator: CompleteEpisodeTranscriptReading {
     running.task.cancel()
   }
 
-  /// Without the foreground or audio the process may be suspended at any moment: checkpoint now.
+  /// Without the foreground, audio or a grant the process may be suspended at any moment:
+  /// checkpoint now.
   func checkpointIfNotLive() {
-    guard isForeground == false, isPlaying == false, overnight == nil, let running else { return }
+    guard isForeground == false, isPlaying == false, hasBackgroundGrant == false, let running
+    else { return }
     running.task.cancel()
   }
 }

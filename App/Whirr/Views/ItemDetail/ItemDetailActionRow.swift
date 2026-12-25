@@ -117,8 +117,9 @@ struct ItemDetailActionRow: View {
   /// availability.
   @ViewBuilder
   private func readerButton(for item: ItemSummary) -> some View {
+    let downloading = readAffordance.isDownloading
     if let title = ReaderDetailCopy.detailActionTitle(
-      for: readAffordance, isFinished: isFinished,
+      for: downloading ? .read : readAffordance, isFinished: isFinished,
       pairedWithPlay: ItemDetailPlayButtonPresentation.isPairedWithRead(in: actionLayout))
     {
       let progress =
@@ -140,15 +141,21 @@ struct ItemDetailActionRow: View {
           accentFill: accentFill, carriesProgress: actionLayout.offersPlayAndRead,
           progress: progress)
       )
+      .disabled(downloading)
       .accessibilityIdentifier(ItemDetailReaderAccessibilityID.readButton)
       .accessibilityLabel(readerActionAccessibilityLabel(title: title))
-      .accessibilityHint(
-        readAffordance == .read
-          ? "Opens this book in the reader."
-          : "Opens this book at your saved reading position."
-      )
+      .accessibilityHint(readerActionHint)
       .modifier(ReadOfferPrompt(offer: listenOffer) { open(item, $0) })
     }
+  }
+
+  private var readerActionHint: String {
+    if case .downloading(let progress) = readAffordance {
+      return ReaderDetailCopy.downloading(progress: progress)
+    }
+    return readAffordance == .read
+      ? "Opens this book in the reader."
+      : "Opens this book at your saved reading position."
   }
 
   /// Asks first when the audio was listened to past the page; without a
@@ -269,6 +276,9 @@ private struct PlaybackIntentSnapshot: Equatable {
 /// twice-per-second progress stream updates the button's remaining-time label without rebuilding
 /// the surrounding scroll view, hero artwork, palette background, or tab content.
 private struct ItemDetailPlaybackButton: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let item: ItemSummary
   let playback: PlaybackModel
   let isFinished: Bool
@@ -293,6 +303,9 @@ private struct ItemDetailPlaybackButton: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ItemDetailPlaybackButton")
+    #endif
     let isActive = playback.activeItemID == item.serverItemId
     let isPlaying = isActive && playback.isPlaybackIntended
     let offerStatus = listenOffer?.status

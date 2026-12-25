@@ -1,5 +1,7 @@
 import CoreGraphics
 import DesignSystem
+import Foundation
+import Persistence
 import SwiftUI
 import Testing
 
@@ -149,6 +151,56 @@ struct PodcastsViewLayoutTests {
 
   // MARK: - Episode pairing
 
+  @Test("large text reserves extra room and accessibility sizes always use one column")
+  func episodeColumnsRespectTextSize() {
+    for width: CGFloat in [656, 751, 752, 1000] {
+      let count = PodcastsViewPresentation.episodeColumnCount(
+        columnWidth: width, horizontalSizeClass: .regular, textWidth: 220)
+      #expect(count == (width < 752 ? 1 : 2))
+      #expect(
+        PodcastsViewPresentation.episodeColumnCount(
+          columnWidth: width, horizontalSizeClass: .regular, isAccessibilitySize: true) == 1)
+    }
+  }
+
+  @Test("wide previews pair across dates, preserving the preview order and limit")
+  func widePreviewPairsAcrossDays() {
+    for days in [[0, 1, 2, 3, 4, 5], [0, 0, 0, 1, 2, 2], [0, 0, 0, 0, 0], Array(0..<12)] {
+      let episodes = Self.datedEpisodes(days)
+      let layout = PodcastsViewPresentation.latestEpisodeLayout(episodes, columns: 2)
+      guard case .pairs(let rows) = layout else {
+        Issue.record("Expected a two-column preview")
+        return
+      }
+      let expected = Array(episodes.prefix(10))
+      #expect(rows.flatMap { $0 }.map(\.id) == expected.map(\.id))
+      #expect(rows.count == (expected.count + 1) / 2)
+      #expect(rows.dropLast().allSatisfy { $0.count == 2 })
+    }
+  }
+
+  @Test("one-column previews still announce each day once")
+  func narrowPreviewGroupsByDay() {
+    let episodes = Self.datedEpisodes([0, 0, 0, 1, 2, 2])
+    let layout = PodcastsViewPresentation.latestEpisodeLayout(episodes, columns: 1)
+    guard case .days(let days) = layout else {
+      Issue.record("Expected day headings")
+      return
+    }
+    #expect(days.map { $0.episodes.count } == [3, 1, 2])
+    #expect(days.flatMap(\.episodes).map(\.id) == episodes.map(\.id))
+  }
+
+  private static func datedEpisodes(_ days: [Int]) -> [HomePodcastEpisode] {
+    days.enumerated().map { index, day in
+      HomePodcastEpisode(
+        itemID: "show", showTitle: "Show", showAuthor: "Publisher", episodeID: "\(index)",
+        title: "Episode", subtitle: nil,
+        publishedAt: Date(timeIntervalSince1970: 1_700_000_000 - Double(day) * 86_400),
+        durationSeconds: 1_800)
+    }
+  }
+
   @Test("pairing groups row-major, preserving order, with an odd trailing single")
   func episodePairsGroupsInOrder() {
     #expect(PodcastsViewPresentation.episodePairs([Int]()) == [])
@@ -248,6 +300,22 @@ struct PodcastsViewLayoutTests {
         == 2)
   }
 
+  /// Compact's preview counts the columns the eager grid first lays out, so the first frame is
+  /// already four full rows rather than six of two that regroup when the width arrives.
+  @Test("compact rows assume three columns before the first measurement, as their preview does")
+  func compactRowColumnCountMatchesItsPreview() {
+    let tileWidth = PodcastShowGridDensity.compactTileWidth
+    let columns = PodcastsViewPresentation.showGridRowColumnCount(
+      columnWidth: 0, tileWidth: tileWidth, isCompact: true)
+    #expect(columns == 3)
+    for sizeClass: UserInterfaceSizeClass in [.compact, .regular] {
+      #expect(
+        PodcastsViewPresentation.showsPreviewLimit(
+          columnWidth: 0, horizontalSizeClass: sizeClass, isAccessibilitySize: false,
+          density: .compact) == columns * PodcastsViewPresentation.compactPreviewRows)
+    }
+  }
+
   // MARK: - Shows preview limit
 
   @Test("compact keeps the curated preview count regardless of column width")
@@ -271,6 +339,39 @@ struct PodcastsViewLayoutTests {
     #expect(
       PodcastsViewPresentation.showsPreviewLimit(
         columnWidth: 1344, horizontalSizeClass: .regular, isAccessibilitySize: true) == 10)
+  }
+
+  /// Compact fits three columns on a phone, so the curated eight would leave a hole in the last
+  /// row: it previews four full rows instead. List previews a short run of rows.
+  @Test("the preview follows the layout: four compact rows on a phone, five List rows")
+  func showsPreviewLimitFollowsLayout() {
+    #expect(
+      PodcastsViewPresentation.showsPreviewLimit(
+        columnWidth: 343, horizontalSizeClass: .compact, isAccessibilitySize: false,
+        density: .compact) == 12)
+    #expect(
+      PodcastsViewPresentation.showsPreviewLimit(
+        columnWidth: 0, horizontalSizeClass: .compact, isAccessibilitySize: false,
+        density: .compact) == 12)
+    // Accessibility sizes draw the standard grid, so they keep its preview.
+    #expect(
+      PodcastsViewPresentation.showsPreviewLimit(
+        columnWidth: 343, horizontalSizeClass: .compact, isAccessibilitySize: true,
+        density: .compact) == 8)
+    #expect(
+      PodcastsViewPresentation.showsPreviewLimit(
+        columnWidth: 1344, horizontalSizeClass: .regular, isAccessibilitySize: false,
+        density: .compact) == 22)
+    for sizeClass: UserInterfaceSizeClass in [.compact, .regular] {
+      #expect(
+        PodcastsViewPresentation.showsPreviewLimit(
+          columnWidth: 1344, horizontalSizeClass: sizeClass, isAccessibilitySize: false,
+          density: .list) == 5)
+      #expect(
+        PodcastsViewPresentation.showsSectionLimit(
+          filter: .yourShows, columnWidth: 1344, horizontalSizeClass: sizeClass,
+          isAccessibilitySize: false, density: .list) == .max)
+    }
   }
 
   @Test("regular keeps the curated count until the page column has been measured")

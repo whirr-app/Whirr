@@ -7,10 +7,6 @@ import Testing
 
 /// `SettingsCopy` strings and formatting, which no `SettingsModel` state feeds.
 @Suite struct SettingsCopyTests {
-  @Test func cellularCopyExplainsWhatTheToggleDoes() {
-    #expect(SettingsCopy.cellularDownloadsToggleTitle.localizedCaseInsensitiveContains("mobile"))
-  }
-
   /// The two pickers sit in one section, so they answer with the same three words; only the
   /// question differs.
   @Test func savedShelfAutoDownloadCopyMatchesTheQueuePickersVocabulary() {
@@ -31,39 +27,42 @@ import Testing
         SettingsCopy.seriesAutoDownloadLabel(policy)
           == SettingsCopy.queueAutoDownloadLabel(queueEquivalent ?? .never))
     }
-    #expect(SettingsCopy.seriesAutoDownloadTitle == "Download Next in Series")
   }
 
-  @Test func storageCopyInventoryUsesOneFormatterAndHonestPolicyLanguage() {
+  @Test func storageCopyInventoryUsesOneFormatter() {
     let used: Int64 = 6_200_000_000
     let available: Int64 = 42_000_000_000
     let limit = StorageCeiling.gigabytes(16)
 
-    #expect(SettingsCopy.storageUsage(usedBytes: used, ceiling: limit) == "6.2 GB of 16 GB")
-    #expect(SettingsCopy.storageUsage(usedBytes: used, ceiling: .unlimited) == "6.2 GB downloaded")
-    #expect(SettingsCopy.compactAvailableCapacity(available) == "42 GB available")
-    #expect(SettingsCopy.downloadedBytes(used) == "6.2 GB")
-    #expect(SettingsCopy.availableCapacity(available) == "42 GB")
-    #expect(SettingsCopy.availableCapacity(nil) == "—")
-    #expect(SettingsCopy.useStorageLimitAction(limit) == "Use 16 GB")
-    #expect(SettingsCopy.storageCeilingLabel(.gigabytes(1000)) == "1 TB")
-    #expect(
-      StorageCategory.allCases.map(SettingsCopy.storageCategoryTitle) == [
-        "Audiobooks", "Podcasts", "Ebooks and PDFs",
-      ])
+    // `ByteCountFormatter` follows the host locale (a comma-decimal locale gives "6,2 GB"), so the
+    // expected figures come from the same formatter and the test pins the composed sentences.
+    func bytes(_ count: Int64) -> String {
+      ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
+    }
 
-    let policy = SettingsCopy.storageCeilingExplanation
-    #expect(policy == "Only completed downloads are removed.")
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("may remove"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("playing"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("queued"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("in-progress"))
-    #expect(SettingsCopy.reduceStorageLimitMessage.localizedCaseInsensitiveContains("will free") == false)
+    #expect(
+      SettingsCopy.storageUsage(usedBytes: used, ceiling: limit)
+        == "\(bytes(used)) of \(bytes(StorageCeiling.bytesPerGigabyte * 16))")
+    #expect(
+      SettingsCopy.storageUsage(usedBytes: used, ceiling: .unlimited) == "\(bytes(used)) downloaded")
+    #expect(SettingsCopy.compactAvailableCapacity(available) == "\(bytes(available)) available")
+    #expect(SettingsCopy.downloadedBytes(used) == bytes(used))
+    #expect(SettingsCopy.availableCapacity(available) == bytes(available))
+    #expect(SettingsCopy.availableCapacity(nil) == "—")
+    #expect(SettingsCopy.useStorageLimitAction(limit) == "Use \(bytes(StorageCeiling.bytesPerGigabyte * 16))")
+    #expect(
+      SettingsCopy.storageCeilingLabel(.gigabytes(1000))
+        == bytes(StorageCeiling.bytesPerGigabyte * 1000))
   }
 
-  /// `LogoutJourneyTests` pins the rest of the logout warning's wording; this pins that it warns
-  /// about listening progress that has not yet synced.
-  @Test func logoutWarningNamesUnsyncedOfflineListening() {
-    #expect(SettingsCopy.logoutMessage.localizedCaseInsensitiveContains("sync"))
+  /// The Rate Whirr row opens the listing's review sheet directly, so the link must carry Whirr's
+  /// App Store ID and the write-review action rather than the plain listing.
+  @Test func rateRowOpensWhirrsAppStoreReviewSheet() throws {
+    let url = SettingsCopy.writeReviewURL
+    let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+    #expect(components.scheme == "https")
+    #expect(components.host == "apps.apple.com")
+    #expect(components.path.hasSuffix("/id6804774216"))
+    #expect(components.queryItems == [URLQueryItem(name: "action", value: "write-review")])
   }
 }

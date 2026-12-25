@@ -10,7 +10,7 @@ struct AlignedEbookPlace: Equatable, Sendable {
 
 /// Maps the ebook's whole-book fraction onto the audio's timeline through chapters both formats
 /// name alike. The two whole-book fractions disagree by the share each spends on front matter and
-/// on each chapter, which put "A Trade of Blood" 20 minutes apart at the same sentence.
+/// on each chapter, which can put the same sentence 20 minutes apart.
 enum FormatAlignment {
   /// How far a title match may sit from its own fraction and still count: further off
   /// is a generic title ("Notes", another part's "Chapter 1") matching the wrong chapter.
@@ -68,7 +68,7 @@ enum FormatAlignment {
   }
 
   /// What an audio chapter answers to: its whole title, and each part of a title joined with a
-  /// spaced dash ("Part I: A Most Curated Butchering - Chapter 1").
+  /// spaced dash ("Part I: The First Crossing - Chapter 1").
   static func titleKeys(_ title: String) -> Set<String> {
     var parts = [title]
     for separator in [" - ", " – ", " — "] {

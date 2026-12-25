@@ -25,16 +25,71 @@ public struct AuthorSeriesDestinationSeed: Sendable, Equatable {
 @Observable
 public final class NavigationModel {
 
-  /// The shell's top-level destinations. `CaseIterable` so tests and the tab bar enumerate the
-  /// same list, and neither can drift from the other.
+  /// The shell's top-level destinations. `CaseIterable` so deep-link tokens and tests enumerate
+  /// every case, not because every case is a drawn tab: `.settings` is a sheet raised over the
+  /// current section, and each `TabSet` draws its own subset. `.shows` and `.downloads` exist for
+  /// the podcasts-only tab bar; the connected set redirects them to the screens it already uses.
   public enum Section: String, Sendable, Hashable, CaseIterable {
-    /// The app's landing screen and the default `section` below.
+    /// The connected app's landing screen and the default `section` below.
     case home
     case library
     /// Episode-led podcast discovery and continuation. Podcast shows remain browsable in Library.
+    /// The podcasts-only Home tab: RSS notification taps already name it.
     case podcasts
     case search
+    /// The podcasts-only Library tab (the followed shows). The connected set redirects it to `.podcasts` with
+    /// the followed-shows route pushed.
+    case shows
+    /// The Downloads screen's section. Not drawn in either set: the connected set redirects it to
+    /// Home and the route that screen already uses for Downloads, the podcasts-only set to its
+    /// Library tab with the same route pushed.
+    case downloads
+    /// The podcasts-only Up Next tab (the listening queue). The connected set redirects it to Home,
+    /// where the queue stays a sheet.
+    case upNext
     case settings
+  }
+
+  /// The sections a graph's navigation draws, fixed when the model is constructed. The connected
+  /// set keeps every section that predates podcasts-only (and `.settings`, which is raised as a
+  /// sheet, never a tab) so a section is never redirected away from where the connected app put it.
+  /// The podcasts-only set draws Home, Library (`.shows`), Up Next and Search, sends `.downloads` to the
+  /// Downloads screen pushed on its Library tab, and everything else to its Home tab's section
+  /// (`.podcasts`).
+  public enum TabSet: Sendable, Equatable {
+    case connected
+    case podcastsOnly
+
+    /// The sections this set draws.
+    public var sections: [Section] {
+      switch self {
+      case .connected:
+        [.home, .library, .podcasts, .search, .settings]
+      case .podcastsOnly:
+        [.podcasts, .shows, .upNext, .search]
+      }
+    }
+
+    /// What a section this set does not draw becomes, and the root route the redirect installs.
+    /// The connected set sends the mode's own tabs to the screens it already uses: Shows to the
+    /// followed-shows page, Downloads to Home's Downloads shelf.
+    func redirect(for section: Section) -> (section: Section, route: Route?) {
+      switch self {
+      case .podcastsOnly:
+        switch section {
+        case .downloads: return (.shows, .homeMore(section: .downloaded, filter: .all))
+        default: return (.podcasts, nil)
+        }
+      case .connected:
+        switch section {
+        case .shows: return (.podcasts, .nativePodcastShows)
+        case .downloads: return (.home, .homeMore(section: .downloaded, filter: .all))
+        // Not `.podcasts`: the connected set draws that tab only when podcasts are on.
+        case .upNext: return (.home, nil)
+        default: return (.home, nil)
+        }
+      }
+    }
   }
 
   /// Whether the account gate or the shell is on screen. Setup and login are not destinations
@@ -46,6 +101,20 @@ public final class NavigationModel {
     /// both verification sweeps. Gates the whole shell (login/setup included) until
     /// `RootModel`'s launch-time resume finishes or fails.
     case removalPending
+    /// A device-local mode with no server account: the podcasts-only tab set is on screen. A
+    /// surviving removal and an authenticated account both outrank it at launch.
+    case podcastsOnly
+
+    /// Whether a shell is on screen: the connected shell or the podcasts-only one. Setup and the
+    /// removal gate are not.
+    public var isShell: Bool {
+      switch self {
+      case .shell, .podcastsOnly:
+        true
+      case .setup, .removalPending:
+        false
+      }
+    }
   }
 
   /// The global mini-/full-screen player's own presentation, separate from `Presentation`'s
@@ -150,7 +219,25 @@ public final class NavigationModel {
   }
 
   public private(set) var presentation: Presentation
-  public var section: Section
+  /// The sections this graph's tab bar and navigation draw. Fixed at construction: every write of
+  /// `section` below, and every restored destination, resolves into it.
+  public let tabSet: TabSet
+  /// The current section, always one the tab set draws. Settings is never selected: its
+  /// destinations raise the settings sheet over the current section instead. The redirect runs in
+  /// `didSet` so `@Observable` keeps tracking the property itself; a redirected section also
+  /// installs the tab set's root route, so `.shows` lands on the followed-shows page.
+  public var section: Section {
+    didSet {
+      let resolution = Self.resolution(for: section, in: tabSet)
+      guard resolution.section != section else { return }
+      section = resolution.section
+      if let route = resolution.route {
+        paths[resolution.section] = [route]
+      }
+    }
+  }
+  /// The sections this graph's tab set may be on, in set order.
+  public var drawnSections: [Section] { tabSet.sections }
   public private(set) var playerPresentation: PlayerPresentation = .collapsed
   /// How the most recent collapse was asked to run. Written before `playerPresentation` flips so
   /// an observer reacting to the flip reads the style in the same update; reset to `.slide` by
@@ -181,8 +268,25 @@ public final class NavigationModel {
 
   public init(presentation: Presentation = .setup, section: Section = .home) {
     self.presentation = presentation
-    self.section = section
+    let tabSet: TabSet = presentation == .podcastsOnly ? .podcastsOnly : .connected
+    self.tabSet = tabSet
+    // Property observers do not run during initialization, so the first value and any redirect
+    // route are resolved here.
+    let resolution = Self.resolution(for: section, in: tabSet)
+    self.section = resolution.section
     self.paths = [:]
+    if let route = resolution.route {
+      self.paths[resolution.section] = [route]
+    }
+  }
+
+  /// A section's place in a set, and the route a redirect installs when the set does not draw it.
+  /// The connected set draws every section it had before podcasts-only, so this is the identity
+  /// there; the mode draws Home, Shows and Downloads.
+  private static func resolution(
+    for section: Section, in tabSet: TabSet
+  ) -> (section: Section, route: Route?) {
+    tabSet.sections.contains(section) ? (section, nil) : tabSet.redirect(for: section)
   }
 
   /// Leave the account gate. Idempotent, and does not touch `section`/paths so a
@@ -231,9 +335,12 @@ public final class NavigationModel {
     self[pathFor: section].append(route)
   }
 
-  /// Deep-link entry: select a section and replace its stack wholesale. A settings destination is
-  /// the exception: it raises settings over the current section, as settings has no tab to return
-  /// from. Also clears `presentedEpisode` and `presentedItemDetail`, as `navigate(to: Route)` does.
+  /// Deep-link entry: select a section and replace its stack wholesale. An undrawn section
+  /// resolves to a drawn one, and the path lands in that section's stack; when the destination
+  /// names no path, the redirect installs the tab set's root route (the followed-shows page, or
+  /// Downloads). A settings destination is the exception: it raises settings over the current
+  /// section, as settings has no tab to return from. Also clears `presentedEpisode` and
+  /// `presentedItemDetail`, as `navigate(to: Route)` does.
   /// A terminal item-detail route follows the same card policy, so a restored regular-width link
   /// leaves no duplicate detail route behind the card.
   public func navigate(to destination: Destination) {
@@ -251,11 +358,15 @@ public final class NavigationModel {
       path = destination.path
     }
 
-    self[pathFor: destination.section] = path
     if destination.section == .settings {
+      self[pathFor: .settings] = path
       settingsPresentation = .presented
     } else {
-      section = destination.section
+      let resolution = Self.resolution(for: destination.section, in: tabSet)
+      let landingPath: [Route] =
+        if path.isEmpty, let route = resolution.route { [route] } else { path }
+      self[pathFor: resolution.section] = landingPath
+      section = resolution.section
       // Dismissal leaves the old settings path alone until the next ordinary presentation resets
       // it. The path just installed above belongs to the destination's own section, which this
       // branch never touches.

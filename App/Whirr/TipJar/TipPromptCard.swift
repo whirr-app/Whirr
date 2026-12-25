@@ -7,11 +7,12 @@ import SwiftUI
 struct TipPromptCard: View {
   let store: TipJarStore
   let stage: TipPromptStage
-  let timeSaved: TimeSavedTotals
   let horizontalInset: CGFloat
   let onAnswer: (TipPromptAnswer) -> Void
 
   @State private var showsTipJar = false
+  /// Read here, not passed in, so a new minute saved redraws the card and not Home around it.
+  @Environment(\.timeSaved) private var timeSavedSource
 
   var body: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
@@ -27,7 +28,7 @@ struct TipPromptCard: View {
             .font(WhirrTypeToken.headline.font)
             .accessibilityAddTraits(.isHeader)
           Group {
-            if let saved = TipPromptCopy.savedLine(timeSaved) {
+            if let saved = TipPromptCopy.savedLine(timeSavedSource?.totals ?? .zero) {
               Text(saved)
             }
             Text(TipPromptCopy.goal)

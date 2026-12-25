@@ -9,8 +9,8 @@ import Testing
 
 /// While playing, `PlaybackModel.displayedPositionSeconds` changes about twice a second and
 /// `listPositionSeconds` about once a minute, and a body reading either re-runs at that rate. A
-/// menu built in the same body (`Menu`, `.contextMenu`, `itemContextMenu`) is rebuilt while open,
-/// pulsing its glass. So the read belongs in a leaf below the menu, or the menu behind an
+/// menu built in the same body (`Menu`, `.contextMenu`, `itemContextMenu`, a `.menu` Picker) is
+/// rebuilt while open, pulsing its glass. So the read belongs in a leaf below the menu, or the menu behind an
 /// `.equatable()` boundary above it.
 @Suite("Menus are isolated from the playhead")
 struct MenuPlayheadIsolationTests {
@@ -29,7 +29,9 @@ struct MenuPlayheadIsolationTests {
     let declaration = try Regex(
       #"^(?:(?:private|fileprivate|public|internal|nonisolated|@MainActor)\s+)*(?:struct|enum|extension|class|final class|actor)\s+([A-Za-z_][A-Za-z0-9_]*)"#
     )
-    let menuMarker = try Regex(#"(\.contextMenu\b|ContextMenu\w*\(|\bMenu\s*[({])"#)
+    // A `.menu` Picker presents a menu from its own label, so it pulses as a `Menu` does.
+    let menuMarker = try Regex(
+      #"(\.contextMenu\b|ContextMenu\w*\(|\bMenu\s*[({]|\.pickerStyle\(\.menu\))"#)
 
     var offenders: [String] = []
     for source in try ViewSourceScan.sources() {

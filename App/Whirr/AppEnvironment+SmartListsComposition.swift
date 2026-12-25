@@ -32,24 +32,32 @@ extension AppEnvironment {
   /// The persistence and source services behind Smart Lists. The native preference is the same
   /// device-owned instance that gates the rest of Podcasts. `expand` fills a list's named
   /// Audiobookshelf shows in the foreground right after a save, through the same coordinator the
-  /// background pass uses. The active run comes from the run row, and a delete goes through the
-  /// download reconciler so the list's claimed downloads are released before its rows cascade.
+  /// background pass uses; a graph with no Audiobookshelf half passes `nil` and expands nothing,
+  /// since native shows need no server expansion. The active run comes from the run row, and a
+  /// delete goes through the download reconciler so the list's claimed downloads are released
+  /// before its rows cascade.
   static func makeSmartListServices(
     database: AppDatabase,
     nativeSubscriptions: any NativePodcastSubscriptionsReading,
-    client: ABSClient,
-    showRefresh: PodcastRefreshCoordinator,
+    client: ABSClient?,
+    showRefresh: PodcastRefreshCoordinator?,
     downloads: SmartListDownloadReconciler
   ) -> SmartListServices {
     let runs = SmartListRunStore(database: database)
-    let expansion = SmartListShowExpansion(
-      database: database, client: client, showRefresh: showRefresh)
+    let expansion = client.flatMap { client in
+      showRefresh.map {
+        SmartListShowExpansion(database: database, client: client, showRefresh: $0)
+      }
+    }
     return SmartListServices(
       database: database,
       subscriptions: nativeSubscriptions,
       accountIdentity: DefaultAccountIdentityReading(database: database),
       showCatalog: DefaultSmartListShowCatalogReading(database: database),
-      expand: { listID in _ = await expansion.expand(listID: listID) },
+      expand: { listID in
+        guard let expansion else { return }
+        _ = await expansion.expand(listID: listID)
+      },
       observeActiveRunListID: {
         let records = runs.observeCurrent()
         return AsyncStream { continuation in

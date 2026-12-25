@@ -1,23 +1,24 @@
 import AppModel
+import Foundation
+import Persistence
 
 /// Every row the show's options menu can contain. Admin-only routes (API-CONVENTIONS rule 26) must
 /// not appear (`showMenuHasNoAdminActions`). `saveShow` only enters multi-select Save to
 /// Audiobookshelf (ADR 0017 item 6), for a followed feed with no server copy.
 enum PodcastShowMenuAction: String, Equatable, CaseIterable {
-  case markAllPlayed = "mark-all-played"
-  case markAllUnplayed = "mark-all-unplayed"
   /// A deep link into the Settings sheet, not server management.
   case openSettings = "open-settings"
   /// Opens selection with one episode pre-selected; nothing is sent until the user saves.
   case saveShow = "save-show-to-audiobookshelf"
-  case downloadAll = "download-all"
   case removeAllDownloads = "remove-all-downloads"
   case unsubscribe = "unsubscribe"
+  /// Drawn as a `ShareLink` and offered only with a URL `PodcastShareGate` passed.
+  case shareShow = "share-show"
 }
 
 nonisolated extension PodcastShowViewPresentation {
   /// One row of the show's options menu. `group` drives the dividers: a change of group is a
-  /// separator.
+  /// separator. Sort and Season are pickers the view draws above these rows, not rows themselves.
   struct ShowMenuItem: Equatable, Identifiable {
     let id: String
     let label: String
@@ -26,6 +27,8 @@ nonisolated extension PodcastShowViewPresentation {
     let isEnabled: Bool
     let isDestructive: Bool
     let group: Int
+    /// A row drawn as a `ShareLink` rather than a button.
+    let shareURL: URL?
 
     init(
       id: String,
@@ -34,7 +37,8 @@ nonisolated extension PodcastShowViewPresentation {
       hint: String,
       isEnabled: Bool,
       isDestructive: Bool = false,
-      group: Int
+      group: Int,
+      shareURL: URL? = nil
     ) {
       self.id = id
       self.label = label
@@ -43,53 +47,27 @@ nonisolated extension PodcastShowViewPresentation {
       self.isEnabled = isEnabled
       self.isDestructive = isDestructive
       self.group = group
+      self.shareURL = shareURL
     }
   }
 
-  /// The trailing toolbar control's contents: actions only, since server diagnostics belong to Show
-  /// Settings. No Up Next row (player-owned; `showMenuOffersNoQueueDestination`). Feed-management
-  /// rows are admin-only (rule 26; `showMenuHasNoAdminActions`). `offersSaveShow` only opens
-  /// selection: the save is the user's own later action.
+  /// Show actions follow the list pickers, with the destructive action in its own group.
   static func showMenu(
-    filter: PodcastEpisodeFilter,
-    unplayedCount: Int,
-    playedCount: Int,
-    downloadableCount: Int,
     removableCount: Int,
     isSearchActive: Bool = false,
     isNativeFeed: Bool = false,
-    offersSaveShow: Bool = false
+    offersSaveShow: Bool = false,
+    shareURL: URL? = nil
   ) -> [ShowMenuItem] {
     var items: [ShowMenuItem] = []
-    // Both rows always appear: a row that vanishes and reappears as the filter changes is harder
-    // to find than one that greys out.
-    items.append(
-      ShowMenuItem(
-        id: PodcastShowMenuAction.markAllPlayed.rawValue,
-        label: markAllLabel(
-          filter: filter, isFinished: true, isSearchActive: isSearchActive),
-        systemImage: "checkmark.circle",
-        hint: "Marks the episodes currently shown as played.",
-        isEnabled: unplayedCount > 0,
-        group: 1))
-    items.append(
-      ShowMenuItem(
-        id: PodcastShowMenuAction.markAllUnplayed.rawValue,
-        label: markAllLabel(
-          filter: filter, isFinished: false, isSearchActive: isSearchActive),
-        systemImage: "arrow.counterclockwise.circle",
-        hint: "Returns the episodes currently shown to the beginning.",
-        isEnabled: playedCount > 0,
-        group: 1))
-    // Navigation, not server management, so it sits above the destructive download group.
-    items.append(
-      ShowMenuItem(
-        id: PodcastShowMenuAction.openSettings.rawValue,
-        label: "Show Settings",
-        systemImage: "gearshape",
-        hint: "Opens this show's automatic download settings.",
-        isEnabled: true,
-        group: 2))
+    if let shareURL {
+      items.append(
+        ShowMenuItem(
+          id: PodcastShowMenuAction.shareShow.rawValue,
+          label: shareShowLabel, systemImage: shareSystemImage,
+          hint: "Shares a link to this show's website.", isEnabled: true, group: 1,
+          shareURL: shareURL))
+    }
     if offersSaveShow {
       items.append(
         ShowMenuItem(
@@ -97,64 +75,50 @@ nonisolated extension PodcastShowViewPresentation {
           label: NativeEpisodeServerSaveCopy.showSaveAction,
           systemImage: NativeEpisodeServerSaveCopy.saveSystemImage,
           hint: NativeEpisodeServerSaveCopy.showSaveHint,
-          isEnabled: true,
-          group: 2))
+          isEnabled: true, group: 1))
     }
-    if isNativeFeed {
-      // Unfollow alone: a device-owned feed has no bulk download rows, and the feed address has
-      // nowhere to go inside the app (`nativeShowMenuOffersUnfollowOnly`).
-      items.append(
-        ShowMenuItem(
-          id: PodcastShowMenuAction.unsubscribe.rawValue,
-          label: "Unfollow Podcast", systemImage: "minus.circle",
-          hint: "Removes this podcast from this device.", isEnabled: true,
-          isDestructive: true, group: 3))
-    } else {
-      items.append(
-        ShowMenuItem(
-          id: PodcastShowMenuAction.downloadAll.rawValue,
-          label: downloadAllLabel(filter: filter, isSearchActive: isSearchActive),
-          systemImage: "arrow.down.circle",
-          hint: "Downloads the episodes currently shown to this device.",
-          isEnabled: downloadableCount > 0,
-          group: 3))
-      items.append(
-        ShowMenuItem(
-          id: PodcastShowMenuAction.removeAllDownloads.rawValue,
-          label: isSearchActive ? "Remove Shown Downloads" : "Remove All Downloads",
-          systemImage: "trash",
-          hint: "Deletes the downloaded files for the episodes currently shown.",
-          isEnabled: removableCount > 0,
-          isDestructive: true,
-          group: 3))
-    }
+    items.append(
+      ShowMenuItem(
+        id: PodcastShowMenuAction.openSettings.rawValue,
+        label: "Show Settings",
+        systemImage: "gearshape",
+        hint: "Opens this show's automatic download settings.",
+        isEnabled: true, group: 1))
+    items.append(
+      destructiveItem(
+        isNativeFeed: isNativeFeed, removableCount: removableCount, isSearchActive: isSearchActive))
     return items
   }
 
-  /// Mark-all is bounded to the visible filter, so the label names that scope: "Mark All as
-  /// Played" under the Unplayed filter would read as the whole show.
-  static func markAllLabel(
-    filter: PodcastEpisodeFilter, isFinished: Bool, isSearchActive: Bool = false
-  ) -> String {
-    let outcome = isFinished ? "Played" : "Unplayed"
-    if isSearchActive { return "Mark Shown as \(outcome)" }
-    switch filter {
-    case .all: return "Mark All as \(outcome)"
-    case .unplayed: return "Mark All Unplayed as \(outcome)"
-    case .played: return "Mark All Played as \(outcome)"
-    case .downloaded: return "Mark All Downloaded as \(outcome)"
+  /// Unfollow for a device-owned feed, whose feed address has nowhere to go inside the app
+  /// (`nativeShowMenuOffersUnfollowOnly`); otherwise Remove All Downloads.
+  private static func destructiveItem(
+    isNativeFeed: Bool, removableCount: Int, isSearchActive: Bool
+  ) -> ShowMenuItem {
+    if isNativeFeed {
+      return ShowMenuItem(
+        id: PodcastShowMenuAction.unsubscribe.rawValue,
+        label: "Unfollow Show", systemImage: "minus.circle",
+        hint: "Removes this podcast from this device.", isEnabled: true,
+        isDestructive: true, group: 2)
     }
+    return ShowMenuItem(
+      id: PodcastShowMenuAction.removeAllDownloads.rawValue,
+      label: isSearchActive ? "Remove Shown Downloads" : "Remove All Downloads",
+      systemImage: "trash",
+      hint: "Deletes the downloaded files for the episodes currently shown.",
+      isEnabled: removableCount > 0, isDestructive: true, group: 2)
   }
 
-  static func downloadAllLabel(
-    filter: PodcastEpisodeFilter, isSearchActive: Bool = false
-  ) -> String {
-    if isSearchActive { return "Download All Shown" }
-    switch filter {
-    case .all: return "Download All"
-    case .unplayed: return "Download All Unplayed"
-    case .played: return "Download All Played"
-    case .downloaded: return "Download All"
+  /// The sort picker's title and glyph. Native shows only; the picker's checkmark marks the order
+  /// in effect and its subtitle names it.
+  static let sortPickerTitle = "Sort"
+  static let sortSystemImage = "arrow.up.arrow.down"
+
+  static func sortLabel(_ order: RSSEpisodeSortOrder) -> String {
+    switch order {
+    case .newestFirst: "Newest First"
+    case .oldestFirst: "Oldest First"
     }
   }
 
@@ -168,17 +132,13 @@ nonisolated extension PodcastShowViewPresentation {
       : "This deletes \(count) downloaded episodes from this device. You can download them again later."
   }
 
-  /// Downloading is not destructive: it costs bandwidth and disk, both of which the transfer cap
-  /// and the cellular opt-in already govern (rules 24 and 25). No question needed.
-  static func downloadAllConfirmation(count: Int) -> String? { nil }
-
   /// Presented as an alert, not a confirmation dialog: a dialog raised from a toolbar menu is
   /// anchored to that menu on regular-width, giving a popover bubble beside the menu with no
   /// Cancel. An alert is centred and keeps both buttons on every size class: a short title, the
   /// consequence in the message.
   static let unsubscribeConfirmationTitle = "Unfollow this podcast?"
   static let unsubscribeConfirmationMessage =
-    "Its downloads and listening history will be deleted from this device."
+    "Its downloads, archived episodes and listening history will be deleted from this device."
   static let unsubscribeConfirmLabel = "Unfollow"
 
   /// Above this many rows a mark-all is worth a question: nothing on this screen undoes it in one

@@ -87,19 +87,13 @@ struct ReaderPresentationTests {
     #expect(ReaderPresentation.isStatusBarHidden(chromeVisible: false))
   }
 
-  @Test("the system toolbars follow the reader chrome")
-  func toolbarsFollowReaderChrome() {
-    #expect(ReaderPresentation.toolbarVisibility(chromeVisible: true) == .visible)
-    #expect(ReaderPresentation.toolbarVisibility(chromeVisible: false) == .hidden)
-  }
-
   @Test("the reader menu offers search only for a searchable book")
   func readerMenuFollowsSearchability() {
     #expect(
-      ReaderPresentation.menuActions(isSearchable: true, isFinishOfferVisible: false)
+      ReaderPresentation.menuActions(isSearchable: true)
         == [.contents, .search])
     #expect(
-      ReaderPresentation.menuActions(isSearchable: false, isFinishOfferVisible: false)
+      ReaderPresentation.menuActions(isSearchable: false)
         == [.contents])
   }
 
@@ -107,92 +101,27 @@ struct ReaderPresentationTests {
   func readerMenuOffersListenFromHereWithTheAudio() {
     #expect(
       ReaderPresentation.menuActions(
-        isSearchable: true, isFinishOfferVisible: false, canListenFromHere: true)
+        isSearchable: true, canListenFromHere: true)
         == [.contents, .search, .listenFromHere])
     #expect(
       ReaderPresentation.menuActions(
-        isSearchable: false, isFinishOfferVisible: true, canListenFromHere: true)
-        == [.contents, .listenFromHere, .appearance])
+        isSearchable: false, canListenFromHere: true)
+        == [.contents, .listenFromHere])
   }
 
   @Test("Read Along follows Listen from here, offered only when the reader can follow the audio")
   func readerMenuOffersReadAlongAfterListenFromHere() {
     #expect(
       ReaderPresentation.menuActions(
-        isSearchable: true, isFinishOfferVisible: false, canListenFromHere: true,
+        isSearchable: true, canListenFromHere: true,
         canReadAlong: true)
         == [.contents, .search, .listenFromHere, .readAlong])
     #expect(
       ReaderPresentation.menuActions(
-        isSearchable: false, isFinishOfferVisible: true, canListenFromHere: true,
+        isSearchable: false, canListenFromHere: true,
         canReadAlong: true)
-        == [.contents, .listenFromHere, .readAlong, .appearance])
+        == [.contents, .listenFromHere, .readAlong])
     #expect(ReaderMenuAction.readAlong.accessibilityIdentifier == "reader.readAlong")
-  }
-
-  @Test("appearance has its own button, folding into the menu while the finish offer takes the room")
-  func appearanceFoldsIntoTheMenuForTheFinishOffer() {
-    #expect(ReaderPresentation.showsAppearanceButton(isFinishOfferVisible: false))
-    #expect(ReaderPresentation.showsAppearanceButton(isFinishOfferVisible: true) == false)
-    #expect(
-      ReaderPresentation.menuActions(isSearchable: true, isFinishOfferVisible: true)
-        == [.contents, .search, .appearance])
-    #expect(
-      ReaderPresentation.menuActions(isSearchable: false, isFinishOfferVisible: true)
-        == [.contents, .appearance])
-  }
-
-  @Test("the rail takes the bottom bar's spare width, within bounds")
-  func railTakesTheSpareWidth() {
-    let phone = ReaderPresentation.railWidth(containerWidth: 402, showsFinishOffer: false)
-    let withOffer = ReaderPresentation.railWidth(containerWidth: 402, showsFinishOffer: true)
-    #expect(phone > withOffer)
-    // The system bar's own margins, the menu button, and the spacer take 140 on a phone, and the
-    // appearance button beside the menu takes more; a rail any wider is folded into an overflow
-    // menu instead of drawn.
-    #expect(phone <= 402 - 140 - ReaderPresentation.appearanceButtonWidth)
-    #expect(withOffer >= 88)
-    #expect(ReaderPresentation.railWidth(containerWidth: 1366, showsFinishOffer: false) == 560)
-    #expect(ReaderPresentation.railWidth(containerWidth: 0, showsFinishOffer: false) == 88)
-    // Even the narrowest rail leaves a usable track inside its capsule.
-    #expect(
-      ReaderPresentation.railWidth(containerWidth: 0, showsFinishOffer: false)
-        - 2 * ReaderPresentation.railCapsuleInset >= 44)
-  }
-
-  @Test("the rail stops at the page's trailing edge wherever the bar places it")
-  func railFitsTheRoomTheBarLeavesIt() {
-    // A half-open iPhone Duo confines the bottom bar to the right half. The page is still 867
-    // points wide, so the rail asks for 560, and the bar starts it at x = 501: it ran under the
-    // vertical bar's controls and off the screen.
-    let halfOpen = ReaderPresentation.railWidth(
-      containerWidth: 867, showsFinishOffer: false, railLeading: 500.67, pageTrailing: 867)
-    #expect(halfOpen == 366)
-
-    // Fully open, the bar centres the 560-point rail at x = 164 and the room after it is wider.
-    #expect(
-      ReaderPresentation.railWidth(
-        containerWidth: 867, showsFinishOffer: false, railLeading: 163.67, pageTrailing: 867)
-        == 560)
-    // Unfolding from half-open: the narrowed rail is centred further left, and the room it then
-    // reports lets it grow back to full width.
-    #expect(
-      ReaderPresentation.railWidth(
-        containerWidth: 867, showsFinishOffer: false, railLeading: 260, pageTrailing: 867)
-        == 560)
-    // A phone's rail sits at the bar's leading margin with the buttons after it: the bar's own
-    // arithmetic is the tighter bound, so measuring changes nothing.
-    #expect(
-      ReaderPresentation.railWidth(
-        containerWidth: 402, showsFinishOffer: false, railLeading: 20, pageTrailing: 402)
-        == ReaderPresentation.railWidth(containerWidth: 402, showsFinishOffer: false))
-    // Before the rail has a place, and in a measurement that leaves no room, the floor holds.
-    #expect(
-      ReaderPresentation.railWidth(
-        containerWidth: 867, showsFinishOffer: false, railLeading: nil, pageTrailing: 867) == 560)
-    #expect(
-      ReaderPresentation.railWidth(
-        containerWidth: 867, showsFinishOffer: false, railLeading: 900, pageTrailing: 867) == 88)
   }
 
   @Test("the typography sample shows only on a full-height customise page")
@@ -208,7 +137,6 @@ struct ReaderPresentationTests {
   func readerMenuActionsKeepTheirIdentifiers() {
     #expect(ReaderMenuAction.contents.accessibilityIdentifier == ReaderAccessibilityID.toc)
     #expect(ReaderMenuAction.search.accessibilityIdentifier == ReaderAccessibilityID.search)
-    #expect(ReaderMenuAction.appearance.accessibilityIdentifier == ReaderAccessibilityID.appearance)
     #expect(
       ReaderMenuAction.listenFromHere.accessibilityIdentifier
         == ReaderAccessibilityID.listenFromHere)

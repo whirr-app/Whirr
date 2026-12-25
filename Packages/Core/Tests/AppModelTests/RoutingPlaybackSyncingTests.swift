@@ -14,6 +14,18 @@ import Testing
 struct RoutingPlaybackSyncingTests {
   // MARK: - Dispatch by item identity
 
+  @Test func connectingAnAccountPreservesNativeOwnershipUntilSwitchingToABS() async throws {
+    let harness = Harness()
+    _ = try await harness.sut.startSession(itemID: "rss:7", episodeID: "episode-a")
+    harness.journal.reset()
+    let connected = CallJournal()
+    harness.sut.connectAccount(RecordingChild(origin: .abs, journal: connected))
+    await harness.sut.notifyPlaybackPhase(.playing)
+    _ = try await harness.sut.startSession(itemID: "book", episodeID: nil)
+    #expect(harness.journal.calls == [.rss(.phase(.playing)), .rss(.stopSession)])
+    #expect(connected.calls == [.abs(.startSession(itemID: "book", episodeID: nil))])
+  }
+
   @Test func anABSItemStartsOnlyOnTheABSChild() async throws {
     let harness = Harness()
 
@@ -299,6 +311,22 @@ struct RoutingPlaybackSyncingTests {
     #expect(harness.journal.calls == [.rss(.renew)])
   }
 
+  /// Look Back reads only a book, whose stream is always on the account: the stamp goes to the
+  /// ABS child whatever session is in progress, and even with none.
+  @Test func aLookBackStampAlwaysGoesToTheAccountChild() async throws {
+    let harness = Harness()
+    _ = try await harness.sut.startSession(itemID: "rss:7", episodeID: "episode-a")
+    harness.journal.reset()
+
+    _ = try await harness.sut.streamAuthorization(renewing: false)
+    #expect(harness.journal.calls == [.abs(.stamp(renewing: false))])
+
+    try await harness.sut.stopSession()
+    harness.journal.reset()
+    _ = try await harness.sut.streamAuthorization(renewing: true)
+    #expect(harness.journal.calls == [.abs(.stamp(renewing: true))])
+  }
+
   // MARK: - App lifecycle fan-out
 
   /// `PlaybackModel` blocks its first play intent on this call, so the gate must stay shut until
@@ -385,6 +413,7 @@ private final class CallJournal: @unchecked Sendable {
     case startSession(itemID: String, episodeID: String?)
     case stopSession
     case renew
+    case stamp(renewing: Bool)
     case phase(PlaybackCadencePhase)
     case trigger(PlaybackImmediateSyncTrigger)
     case backgrounded
@@ -495,6 +524,11 @@ private final class RecordingChild: PlaybackSyncing, @unchecked Sendable {
   /// be minted through a token store this suite has no reason to build.
   func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? {
     journal.record(origin, .renew)
+    return nil
+  }
+
+  func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    journal.record(origin, .stamp(renewing: renewing))
     return nil
   }
 

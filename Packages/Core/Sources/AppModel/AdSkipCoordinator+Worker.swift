@@ -37,7 +37,14 @@ extension AdSkipCoordinator {
     else {
       // Held, the recompute stays owed: it reads every stored transcript, which is the work the
       // conditions hold back.
-      if isRecomputePending, mayRecompute { try await recompute() }
+      if isRecomputePending, mayRecompute {
+        try await recompute()
+        // A final pass sees any newly requested windows before retiring Check Now.
+        if isGrantActive { await queue.requestPass() }
+      }
+      // Deferred, the queue that retires Check Now is never read, and its analysed episode can
+      // transcribe nothing more until the speech model arrives.
+      if isDeferred { retireGrantIfSpent(stored.first { $0.identity == grantedPriority }) }
       return
     }
     // Ranges for what is already analysed are kept current before a long transcription starts. A
@@ -101,6 +108,7 @@ extension AdSkipCoordinator {
     dependencies.transcripts.delete(fileNames: names)
     let removed = Set(removals)
     stored.removeAll { removed.contains($0.identity) }
+    if let grantedPriority, removed.contains(grantedPriority) { self.grantedPriority = nil }
     plans.forget(removed)
     plans.invalidateAudioPlans()
     isRecomputePending = true
@@ -136,8 +144,7 @@ extension AdSkipCoordinator {
     await applyPendingHostReads()
   }
 
-  /// Marks the recompute a launch or a rules revision owes, and ends Check Now once its episode is
-  /// analysed.
+  /// Marks the recompute a launch or a rules revision owes.
   private func markRecomputeIfOwed(stored: [AdSkipEpisodeRecord]) {
     // Stage 2 is planned only in memory, so a new process asks again for what an earlier one
     // queued but never heard, once analysis may run. That costs one recompute per launch on charge.
@@ -151,11 +158,6 @@ extension AdSkipCoordinator {
         && $0.rulesRevision != AdSkipRules.revision
     }) {
       isRecomputePending = true
-    }
-
-    // Check Now ends once its episode is analysed.
-    if let granted = grantedPriority, stored.contains(where: { $0.identity == granted && $0.state == .analysed }) {
-      grantedPriority = nil
     }
   }
 

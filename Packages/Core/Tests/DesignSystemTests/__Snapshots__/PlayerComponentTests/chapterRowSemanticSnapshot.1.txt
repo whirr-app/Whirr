@@ -1,4 +1,7 @@
 ▿ ChapterRow
+  ▿ _renderProbe: Environment<Optional<RenderProbe>>
+    ▿ content: Content
+      - keyPath: WritableKeyPath<EnvironmentValues, Optional<RenderProbe>>
   - accessibilityIdentifier: Optional<String>.none
   - accessibilityLabel: "Chapter 3: The Signal"
   - accessibilityValue: "Starts at 42 minutes, 18 minutes long"
@@ -6,6 +9,8 @@
   - isCurrent: true
   - minimumHitTargetHeight: 44.0
   - onSelect: (Function)
+  - partLabel: Optional<String>.none
+  - readProgress: (Function)
   - timingText: ""
   - title: "Chapter 3: The Signal"
   ▿ trailingIndicatorSystemImage: Optional<String>

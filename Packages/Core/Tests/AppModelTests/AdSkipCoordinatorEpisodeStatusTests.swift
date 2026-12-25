@@ -112,11 +112,25 @@ import Testing
 
   // MARK: - Settled rows
 
-  @Test func anEpisodeAnalysisGaveUpOnHasFailed() async throws {
+  @Test func anEpisodeAwaitingARetryIsQueued() async throws {
     let harness = try await harness()
     let a = harness.episode("a")
     harness.audio.fail(a.fileURL, Tests.Unexpected())
     await harness.run([a])
+    await settle(harness)
+    #expect(await status(harness, a) == .queued)
+  }
+
+  @Test func anEpisodeWhoseRetriesAreSpentHasFailed() async throws {
+    let harness = try await harness()
+    let a = harness.episode("a")
+    harness.audio.fail(a.fileURL, Tests.Unexpected())
+    await harness.run([a])
+    for hours in [1.0, 6, 24] {
+      harness.clock.advance(days: hours / 24)
+      await harness.coordinator.setAllowed(true)
+      await harness.coordinator.waitUntilIdle()
+    }
     await settle(harness)
     #expect(await status(harness, a) == .failed)
   }
@@ -270,7 +284,8 @@ import Testing
 
     #expect(try await harness.episodes.episode(for: mine.identity)?.state == .analysed)
     #expect(try await harness.episodes.episode(for: theirs.identity)?.state == .failed)
-    #expect(await status(harness, mine) == .failed)
+    // Their copy waits for its retry, which is less settled than mine.
+    #expect(await status(harness, mine) == .queued)
   }
 
   // MARK: - The break count
@@ -343,7 +358,7 @@ import Testing
 
     await harness.coordinator.setAllowed(true)
     await harness.coordinator.waitUntilIdle()
-    #expect(await status(harness, a) == .failed)
+    #expect(await status(harness, a) == .queued)
     #expect(await waitUntil("signalled") { signalled.value })
   }
 

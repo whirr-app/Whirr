@@ -40,6 +40,9 @@ public enum FilterButtonPresentation {
 ///   presentation morph from the system, so this file carries no button style, `.glassEffect`,
 ///   material, colour or fixed frame.
 public struct FilterButton<Content: View>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   public let accessibilityLabel: String
   public let isActive: Bool
   private let content: Content
@@ -57,6 +60,9 @@ public struct FilterButton<Content: View>: View {
   public var symbolName: String { FilterButtonPresentation.symbolName(isActive: isActive) }
 
   public var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("FilterButton")
+    #endif
     Menu {
       content
     } label: {

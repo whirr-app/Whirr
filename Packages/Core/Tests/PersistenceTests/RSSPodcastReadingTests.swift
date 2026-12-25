@@ -608,6 +608,73 @@ import Testing
     #expect(updated.artworkURL == URL(string: "https://images.example.com/after.jpg"))
   }
 
+  @Test func libraryActivityTracksProgressArchivesAndUnconfirmedRefreshes() async throws {
+    let database = try AppDatabase.inMemory()
+    let feed = try await subscribe(database, title: "History", author: nil)
+    let item = "rss:\(feed)"
+    let reading = RSSPodcastReading(database: database)
+    var stream = reading.observeLibraryActivity().makeAsyncIterator()
+    #expect(await stream.next()?[item] == nil)
+
+    let url = URL(string: "https://example.com/e.mp3")!
+    let episodes = (0..<250).map {
+      RSSEpisodeUpsert(
+        identityKey: String($0), enclosureURL: url, publishedAt: Date(timeIntervalSince1970: Double($0)))
+    }
+    _ = try await RSSEpisodeStore(database: database).applyRefresh(feedId: feed, episodes: episodes)
+    let store = RSSFeedStore(database: database)
+    let now = Date()
+    try await store.applyChannelMetadata(
+      feedId: feed, title: "History", author: nil, synopsis: nil, language: nil, artworkURL: nil,
+      refreshedAt: now)
+    #expect(await stream.next()?[item] == .known(unplayed: 250, inProgress: 0))
+    try await store.recordRefreshAttempt(feedID: feed, at: now.addingTimeInterval(10))
+    var duringRefresh = reading.observeLibraryActivity().makeAsyncIterator()
+    #expect(await duringRefresh.next()?[item] == .known(unplayed: 250, inProgress: 0))
+    let current = try #require(try await id(database, feedId: feed, key: "249"))
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: """
+          INSERT INTO rssEpisodeArchive(episodeId, archivedAt, revision)
+          SELECT id, ?, 'test' FROM rssEpisode WHERE id != ?
+          """, arguments: [now, current])
+    }
+    #expect(await stream.next()?[item] == .known(unplayed: 1, inProgress: 0))
+    let states = RSSEpisodeStateStore(database: database)
+    _ = try await states.recordTick(
+      episodeId: current, position: 0.5, finished: false, capturedSequence: 0, now: now)
+    #expect(await stream.next()?[item] == .known(unplayed: 0, inProgress: 1))
+    _ = try await states.setFinished(episodeId: current, finished: true, now: now)
+    #expect(await stream.next()?[item] == .unconfirmed)
+    try await store.applyChannelMetadata(
+      feedId: feed, title: "History", author: nil, synopsis: nil, language: nil, artworkURL: nil,
+      refreshedAt: now.addingTimeInterval(20))
+    #expect(await stream.next()?[item] == .known(unplayed: 0, inProgress: 0))
+  }
+
+  @Test func libraryActivitySeparatesShowsAndIgnoresEpisodesRemovedFromTheFeed() async throws {
+    let database = try AppDatabase.inMemory()
+    let store = RSSFeedStore(database: database)
+    let episodes = RSSEpisodeStore(database: database)
+    let url = URL(string: "https://example.com/e.mp3")!
+    let backlog = ["one", "two", "three"].map { RSSEpisodeUpsert(identityKey: $0, enclosureURL: url) }
+    var expected: [String: NativePodcastShowsSnapshot.Activity] = [:]
+    for count in 0...3 {
+      let feed = try await store.subscribe(
+        feedURL: URL(string: "https://example.com/\(count).xml")!, title: "Show \(count)", author: nil,
+        synopsis: nil, artworkURL: nil, subscribedAt: Date())
+      _ = try await episodes.applyRefresh(feedId: feed, episodes: backlog)
+      _ = try await episodes.applyRefresh(feedId: feed, episodes: Array(backlog.prefix(count)))
+      try await store.applyChannelMetadata(
+        feedId: feed, title: "Show \(count)", author: nil, synopsis: nil, language: nil, artworkURL: nil,
+        refreshedAt: Date())
+      if count > 0 { expected["rss:\(feed)"] = .known(unplayed: count, inProgress: 0) }
+    }
+    let reading: any NativePodcastShowsReading = RSSPodcastReading(database: database)
+    let result = await first(reading.observeLibraryActivity())
+    #expect(result == expected)
+  }
+
   @Test func ordersRSSShowsBySelectedMode() async throws {
     let database = try AppDatabase.inMemory()
     let store = RSSFeedStore(database: database)

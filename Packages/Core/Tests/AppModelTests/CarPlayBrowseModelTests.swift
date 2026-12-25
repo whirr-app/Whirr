@@ -260,7 +260,7 @@ import Testing
 
     let page = try Self.page(await harness.model.page(.showEpisodes(itemID: "show-1"), generation: 4))
 
-    #expect(page.rows.map(\.subtitle) == ["45 min", "30 min left", "Played"])
+    #expect(page.rows.map(\.subtitle) == ["45m", "30m left", "Played"])
     #expect(page.rows.map(\.progress) == [nil, 900.0 / 2_700.0, 1])
   }
 
@@ -281,7 +281,7 @@ import Testing
         .rssEpisode(feedID: 7, episodeID: "guid"), .podcastEpisode(itemID: "show-1", episodeID: "old"),
       ])
     #expect(rows.map(\.title) == ["Episode guid", "Episode old"])
-    #expect(rows.map(\.subtitle) == ["Show \(feedItemID) · Today · 20 min left", "Show show-1 · Yesterday · 30 min"])
+    #expect(rows.map(\.subtitle) == ["Show \(feedItemID) · Today · 20m left", "Show show-1 · Yesterday · 30m"])
     #expect(rows.map(\.progress) == [600.0 / 1_800.0, nil])
     #expect(harness.nativeLatest.limits == [CarPlayBrowseModel.latestEpisodeLimit])
     #expect(harness.home.newPodcastEpisodeCalls.map(\.limit) == [CarPlayBrowseModel.latestEpisodeLimit])
@@ -320,7 +320,7 @@ import Testing
 
     let rows = Self.rows(harness.model.latestEpisodes)
     #expect(rows.map(\.title) == ["Why It Will Backfire", "Episode plain"])
-    #expect(rows.map(\.subtitle) == ["Show show-1 · Ep 247 · Today · 30 min", "Show show-1 · Today · 30 min"])
+    #expect(rows.map(\.subtitle) == ["Show show-1 · Ep 247 · Today · 30m", "Show show-1 · Today · 30m"])
     #expect(rows.map(\.id) == ["latest|show-1|n", "latest|show-1|plain"])
   }
 

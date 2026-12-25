@@ -107,6 +107,103 @@ import Testing
     #expect(harness.http.requests.isEmpty)
   }
 
+  // MARK: - Look Back's stream stamp (account-gated)
+
+  /// Look Back reads a streamed book's tracks while it is paused, often long after its session
+  /// closed: the stamp is gated on the account, never on a session, and the cheap one never sends.
+  @Test func aLookBackStampNeedsNoSessionAndSendsNothing() async throws {
+    let harness = try await CoordinatorHarness()
+    let trackURL = try #require(URL(string: "https://playback.example.test/api/items/li/file/1"))
+
+    let stamped = try #require(await harness.coordinator.streamAuthorization(renewing: false))
+
+    #expect(stamped.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer canary-access")
+    #expect(harness.http.requests.isEmpty)
+  }
+
+  @Test func aLookBackStampOutlivesTheSessionThatReturnedTheTracks() async throws {
+    let harness = try await CoordinatorHarness()
+    harness.enqueuePlayResponse()
+    harness.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))
+    let prepared = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
+    let trackURL = try #require(prepared.tracks.first?.url)
+    try await harness.coordinator.stopSession()
+    let requestsBefore = harness.http.requests.count
+
+    let stamped = try #require(await harness.coordinator.streamAuthorization(renewing: false))
+
+    #expect(stamped.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer canary-access")
+    #expect(harness.http.requests.count == requestsBefore)
+  }
+
+  @Test func aLookBackStampIsNilWithNoAccount() async throws {
+    let harness = try await CoordinatorHarness()
+    try await harness.database.writeAsync { db in _ = try AccountRecord.deleteAll(db) }
+
+    #expect(try await harness.coordinator.streamAuthorization(renewing: false) == nil)
+    #expect(try await harness.coordinator.streamAuthorization(renewing: true) == nil)
+    #expect(harness.http.requests.isEmpty)
+  }
+
+  /// After a definitive rejection the stored token is one the server refused: the cheap stamp
+  /// throws rather than handing it out, and sends nothing.
+  @Test func aLatchedAccountRefusesTheCheapStampWithoutSending() async throws {
+    let harness = try await CoordinatorHarness()
+    harness.http.enqueue(HTTPResponse(statusCode: 401, headers: [:], body: Data()))
+    await #expect(throws: APIError.unauthorized) {
+      _ = try await harness.coordinator.streamAuthorization(renewing: true)
+    }
+    let requestsAfterRejection = harness.http.requests.count
+
+    await #expect(throws: APIError.unauthorized) {
+      _ = try await harness.coordinator.streamAuthorization(renewing: false)
+    }
+    #expect(harness.http.requests.count == requestsAfterRejection)
+  }
+
+  @Test func aLookBackRenewalRefreshesOnceAndStampsTheRotatedToken() async throws {
+    let harness = try await CoordinatorHarness()
+    let trackURL = try #require(URL(string: "https://playback.example.test/api/items/li/file/1"))
+    harness.enqueueRefreshResponse(accessToken: "rotated-access", refreshToken: "rotated-refresh")
+
+    let renewed = try #require(await harness.coordinator.streamAuthorization(renewing: true))
+
+    #expect(renewed.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer rotated-access")
+    #expect(harness.http.requests.map(\.url.path) == ["/auth/refresh"])
+  }
+
+  /// The renewal rotated the token the player's cached preparation carries: an idempotent repeat
+  /// start must hand back the new stamp, or the player 401s and spends its own renewal.
+  @Test func aLookBackRenewalKeepsAnOpenStreamedSessionsCacheInStep() async throws {
+    let harness = try await CoordinatorHarness()
+    harness.enqueuePlayResponse()
+    let prepared = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
+    let trackURL = try #require(prepared.tracks.first?.url)
+    harness.enqueueRefreshResponse(accessToken: "rotated-access", refreshToken: "rotated-refresh")
+
+    _ = try await harness.coordinator.streamAuthorization(renewing: true)
+    let repeated = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
+
+    #expect(repeated.streamAuthorization?.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer rotated-access")
+  }
+
+  /// The cheap stamp leaves the cache alone, so the cached preparation keeps the stamp it opened
+  /// with even after the stored token moved.
+  @Test func aCheapLookBackStampLeavesThePlayersCacheAlone() async throws {
+    let harness = try await CoordinatorHarness()
+    harness.enqueuePlayResponse()
+    let prepared = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
+    let trackURL = try #require(prepared.tracks.first?.url)
+    try harness.tokenStore.save(
+      TokenPair(accessToken: "moved-access", refreshToken: "moved-refresh"), for: harness.tokenAccount)
+
+    let stamped = try #require(await harness.coordinator.streamAuthorization(renewing: false))
+    let repeated = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
+
+    #expect(stamped.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer moved-access")
+    #expect(repeated.streamAuthorization?.httpHeaderFields(for: trackURL)["Authorization"] == "Bearer canary-access")
+  }
+
   // MARK: - Persist before preparation returns
 
   @Test func startSessionPersistsTheSessionRowBeforeReturning() async throws {
@@ -822,18 +919,25 @@ import Testing
     harness.enqueuePlayResponse(id: "server-session-first")
     harness.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))  // close from stop
 
+    // Sibling async lets can reach the actor in either order. Hold the play response
+    // so the start is known to be in flight when stop is submitted.
+    let gate = OneShotRequestGate()
+    harness.http.setRequestHook { request in
+      if request.url.path.hasSuffix("/play") { await gate.suspend() }
+    }
     async let started: PreparedPlayback = harness.coordinator.startSession(
       itemID: CoordinatorHarness.itemID, episodeID: nil)
+    await harness.http.waitForRequests { $0.contains { $0.url.path.hasSuffix("/play") } }
     async let stopped: Void = harness.coordinator.stopSession()
-
+    await gate.release()
     _ = try await started
     try await stopped
 
-    // Whichever order the two `async let`s submit in, the coordinator's chain applies them in
-    // submission order: start's single `/play` precedes stop's `/close`, none dropped or doubled.
-    #expect(harness.http.requests.count == 2)
-    #expect(harness.http.requests[0].url.path == "/api/items/\(CoordinatorHarness.itemID)/play")
-    #expect(harness.http.requests[1].url.path == "/api/session/server-session-first/close")
+    #expect(
+      harness.http.requests.map(\.url.path) == [
+        "/api/items/\(CoordinatorHarness.itemID)/play",
+        "/api/session/server-session-first/close",
+      ])
     #expect(try harness.sessionStore.fetchActiveSession(accountId: harness.accountId) == nil)
   }
 }
@@ -847,6 +951,8 @@ private final class CoordinatorHarness: @unchecked Sendable {
   static let siblingEpisodeID = "episode_sibling_fixture"
 
   let http: FakeHTTPClient
+  let tokenStore: InMemoryTokenStore
+  let tokenAccount: TokenAccount
   let database: AppDatabase
   let outbox: OutboxStore
   let sessionStore: PlaybackSessionStore
@@ -869,7 +975,8 @@ private final class CoordinatorHarness: @unchecked Sendable {
     let localClientUUID = UUID().uuidString
     let account = try TokenAccount(
       credentialNamespace: AccountRecord.credentialNamespace(forClientUUID: localClientUUID), userID: "user_fixture")
-    let tokenStore = InMemoryTokenStore()
+    tokenAccount = account
+    tokenStore = InMemoryTokenStore()
     try tokenStore.save(TokenPair(accessToken: "canary-access", refreshToken: "canary-refresh"), for: account)
 
     http = FakeHTTPClient()
@@ -1079,6 +1186,9 @@ private struct PassThroughPlaybackSyncing: PlaybackSyncing {
   func stopSession() async throws { try await underlying.stopSession() }
   func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? {
     try await underlying.renewStreamAuthorization()
+  }
+  func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    try await underlying.streamAuthorization(renewing: renewing)
   }
   func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {
     await underlying.notifyPlaybackPhase(phase)

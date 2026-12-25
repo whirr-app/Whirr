@@ -25,6 +25,23 @@ import Testing
       transcriptFileName: transcriptFileName, analysedAt: Date(timeIntervalSince1970: 1_700_000_000))
   }
 
+  /// Inserts `episode()` into a database migrated short of v117, whose `adSkipEpisode` has no
+  /// `failureCount` or `refreshPending` for today's record to write.
+  private func insertEarlierEpisode(_ db: Database) throws -> Int64 {
+    var values = try episode().databaseDictionary
+    values["id"] = nil
+    values["failureCount"] = nil
+    values["refreshPending"] = nil
+    let columns = values.keys.sorted()
+    try db.execute(
+      sql: """
+        INSERT INTO adSkipEpisode (\(columns.map { "\"\($0)\"" }.joined(separator: ", ")))
+        VALUES (\(databaseQuestionMarks(count: columns.count)))
+        """,
+      arguments: StatementArguments(columns.map { values[$0] ?? .null }))
+    return db.lastInsertedRowID
+  }
+
   @Test func theTablesExistAndAreNotAccountOwned() throws {
     let database = try AppDatabase.inMemory()
     let owned = try database.read { db in try AccountRemover.discoverAccountOwnedTables(db) }
@@ -130,9 +147,7 @@ import Testing
     try SchemaV1.migrator().migrate(queue, upTo: "v81")
     let windows = AdSkipEpisodeStore.data(encoding: [StoredTimeSpan(start: 1, end: 2)])
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: "INSERT INTO adSkipStageOnePlan (episodeId, libraryKey, windows) VALUES (?, 'k', ?)",
         arguments: [id, windows])
@@ -159,9 +174,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v83")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: "INSERT INTO adSkipStageOnePlan (episodeId, libraryKey, windows) VALUES (?, 'k', X'')",
         arguments: [id])
@@ -185,9 +198,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v84")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: "INSERT INTO adSkipStageOnePlan (episodeId, libraryKey, windows) VALUES (?, 'k', X'')",
         arguments: [id])
@@ -210,9 +221,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v85")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: """
           INSERT INTO adSkipRange
@@ -238,9 +247,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v97")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: """
           INSERT INTO adSkipRange
@@ -267,9 +274,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v98")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql: """
           INSERT INTO adSkipRange
@@ -301,9 +306,7 @@ import Testing
     let queue = try DatabaseQueue(configuration: configuration)
     try SchemaV1.migrator().migrate(queue, upTo: "v101")
     try queue.write { db in
-      var record = episode()
-      try record.insert(db)
-      let id = try #require(record.id)
+      let id = try insertEarlierEpisode(db)
       try db.execute(
         sql:
           "INSERT INTO adSignatureCreative (kind, lastSeen, startTime, endTime, confirmed) VALUES ('learned', 0, 1, 31, 1)"

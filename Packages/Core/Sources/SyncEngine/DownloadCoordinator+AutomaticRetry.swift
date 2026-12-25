@@ -71,11 +71,10 @@ extension DownloadCoordinator {
     }
   }
 
-  /// The origins whose due rows this pass may requeue. A full disk holds every origin (an absent
-  /// account never reaches the sweep). An automatic row also waits out a metered or constrained
-  /// link and Low Power Mode. A manual row follows the user's cellular setting, the test the
-  /// transfer scheduler applies, and ignores Low Power Mode. The set goes into the due query so a
-  /// held origin cannot fill the limit.
+  /// The origins whose due rows this pass may requeue. A full disk holds every origin. An
+  /// automatic row also waits out a metered or constrained link and Low Power Mode. A manual row
+  /// follows the user's cellular setting, the test the transfer scheduler applies, and ignores Low
+  /// Power Mode. The set goes into the due query so a held origin cannot fill the limit.
   private func retryEligibleOrigins() -> Set<DownloadOrigin> {
     guard queuePauseReason != .lowDisk else { return [] }
     var origins: Set<DownloadOrigin> = []

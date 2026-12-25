@@ -3,19 +3,34 @@ import DesignSystem
 import SwiftUI
 
 /// Which sections the Podcasts tab's All layout shows, and in what order, driving the preferences
-/// `PodcastsView` reads (`PodcastsRootSectionVisibility`, `PodcastsRootSectionOrder`). The same
+/// `PodcastsView` reads. Both read and write through `PodcastsSectionPreferencesStore`, so they
+/// resolve defaults by the same rule (`PodcastsRootSectionPreferences`). The same
 /// always-editing checklist as `HomeSettingsView`; see it for why the checkmark is drawn, and why
 /// every row also has Move Up / Move Down (WCAG SC 2.5.7).
 struct PodcastsSettingsView: View {
-  @AppStorage(PodcastsRootSectionVisibility.storageKey) private var hiddenSections = ""
-  @AppStorage(PodcastsRootSectionOrder.storageKey) private var sectionOrder = ""
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
+  private let store: PodcastsSectionPreferencesStore
 
-  private var sections: [PodcastsRootSection] { PodcastsRootSectionOrder.ordered(in: sectionOrder) }
+  /// The scope picks both the storage keys and the cases listed, so the connected app's list never
+  /// gains Up Next or Saved for Later.
+  init(
+    scope: PodcastsRootSectionScope = .connected,
+    store: PodcastsSectionPreferencesStore? = nil
+  ) {
+    self.store = store ?? PodcastsSectionPreferencesStore.shared(for: scope)
+  }
+
+  private var preferences: PodcastsRootSectionPreferences { store.preferences }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PodcastsSettingsView")
+    #endif
     List {
       Section {
-        ForEach(sections, id: \.self) { section in
+        ForEach(preferences.order, id: \.self) { section in
           row(for: section)
             .accessibilityIdentifier(
               PodcastsViewPresentation.sectionRowAccessibilityIDPrefix + section.rawValue
@@ -37,10 +52,9 @@ struct PodcastsSettingsView: View {
   }
 
   private func row(for section: PodcastsRootSection) -> some View {
-    let isVisible = PodcastsRootSectionVisibility.isVisible(section, in: hiddenSections)
+    let isVisible = preferences.isVisible(section)
     return Button {
-      hiddenSections = PodcastsRootSectionVisibility.updating(
-        hiddenSections, section: section, isVisible: isVisible == false)
+      store.save(preferences.setting(section, isVisible: isVisible == false))
     } label: {
       HStack(spacing: WhirrSpacing.small) {
         // No label: the row's `isSelected` trait says it. Palette rendering as `HomeSettingsView`.
@@ -65,17 +79,26 @@ struct PodcastsSettingsView: View {
   @ViewBuilder
   private func reorderItems(for section: PodcastsRootSection) -> some View {
     Button(SettingsCopy.moveSectionUp, systemImage: "arrow.up") { step(section, by: -1) }
-      .disabled(PodcastsRootSectionOrder.canStep(sectionOrder, section: section, by: -1) == false)
+      .disabled(preferences.canStep(section, by: -1) == false)
     Button(SettingsCopy.moveSectionDown, systemImage: "arrow.down") { step(section, by: 1) }
-      .disabled(PodcastsRootSectionOrder.canStep(sectionOrder, section: section, by: 1) == false)
+      .disabled(preferences.canStep(section, by: 1) == false)
   }
 
   private func step(_ section: PodcastsRootSection, by offset: Int) {
-    sectionOrder = PodcastsRootSectionOrder.stepping(sectionOrder, section: section, by: offset)
+    store.save(preferences.stepping(section, by: offset))
   }
 
   private func move(fromOffsets: IndexSet, toOffset: Int) {
-    sectionOrder = PodcastsRootSectionOrder.moving(
-      sectionOrder, fromOffsets: fromOffsets, toOffset: toOffset)
+    store.save(preferences.moving(fromOffsets: fromOffsets, toOffset: toOffset))
+  }
+}
+
+extension SettingsMode {
+  /// Settings › Podcasts › Podcast Sections edits the arrangement of the root this mode draws.
+  var rootSectionScope: PodcastsRootSectionScope {
+    switch self {
+    case .connected: .connected
+    case .podcastsOnly: .podcastsOnly
+    }
   }
 }

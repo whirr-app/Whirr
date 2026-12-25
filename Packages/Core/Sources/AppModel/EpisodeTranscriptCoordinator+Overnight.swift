@@ -84,8 +84,7 @@ struct OvernightRun {
 }
 
 /// Overnight transcription: full transcripts of downloads as low-priority filler inside ad
-/// skip's overnight processing task, after ad skip has drained (overnight transcription plan
-/// §4.1, §4.2).
+/// skip's overnight processing task, after ad skip has drained.
 extension EpisodeTranscriptCoordinator {
   /// Transcribes `episodes` in order while the task runs, as filler below every other claimant of
   /// the recogniser, and returns once the run ends: every episode done, `audioSecondsAllowed`
@@ -170,11 +169,13 @@ extension EpisodeTranscriptCoordinator {
   }
 
   /// Cancellation, usually expiry: a filler or background session stops at a checkpoint and the
-  /// run returns once it is saved. A foreground listener session keeps running.
+  /// run returns once it is saved. A listener session in the foreground, or under a listener
+  /// grant, keeps running.
   private func stopOvernight() {
     guard overnight != nil else { return }
     overnight?.end(.stopped)
-    if let running, running.claimant == .filler || isForeground == false {
+    let isListenerHeld = isForeground || listenerGrant != nil
+    if let running, running.claimant == .filler || isListenerHeld == false {
       running.task.cancel()
     } else {
       completeOvernight()

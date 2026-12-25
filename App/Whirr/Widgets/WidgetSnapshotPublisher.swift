@@ -6,8 +6,9 @@ import Persistence
 import SyncEngine
 import WidgetProtocol
 
-/// Keeps the App Group snapshot in step with one account's shelves and the player, for the
-/// widget extension to draw. Bound per account by `WidgetRuntime`, independently of the Watch.
+/// Keeps the App Group snapshot in step with one binding's shelves and the player, for the
+/// widget extension to draw. Bound per `WidgetBindingIdentity` by `WidgetRuntime` (an account in
+/// the connected app, this device in podcasts-only), independently of the Watch.
 ///
 /// Cadence: shelves publish on change, the player on play, pause and item change. Position is
 /// never observed: progress arrives via the shelves (persisted every 15 seconds), so writes are no
@@ -76,7 +77,7 @@ final class WidgetSnapshotPublisher {
   private var latestCoverRequests: [WidgetCoverRequest] = []
 
   init(
-    identity: AccountIdentity,
+    identity: WidgetBindingIdentity,
     home: any HomeReading = NoOpHomeReading(),
     nativeContinue: any NativeContinueListeningReading = NoOpNativeContinueListeningReading(),
     nativeLatest: any NativeLatestPodcastEpisodesReading = NoOpNativeLatestPodcastEpisodesReading(),
@@ -94,8 +95,7 @@ final class WidgetSnapshotPublisher {
     notificationCenter: NotificationCenter = .default,
     reloadTimelines: @escaping ReloadTimelines
   ) throws {
-    let hashes = CompanionCatalogueBuilder.identityHashes(for: identity)
-    stamp = try WidgetAccountStamp(accountIdentityHash: hashes.account, serverIdentityHash: hashes.server)
+    stamp = try identity.stamp()
     self.home = home
     self.nativeContinue = nativeContinue
     self.nativeLatest = nativeLatest
@@ -115,7 +115,7 @@ final class WidgetSnapshotPublisher {
   }
 
   convenience init(
-    identity: AccountIdentity, dependencies: AppDependencies, playback: PlaybackModel?,
+    identity: WidgetBindingIdentity, dependencies: AppDependencies, playback: PlaybackModel?,
     artwork: (any ArtworkServing)?, store: WidgetFileStore,
     smartLists: (any WidgetSmartListSource)?,
     configuredSmartLists: @escaping WidgetSmartListFeed.ConfiguredLists,
@@ -151,7 +151,7 @@ final class WidgetSnapshotPublisher {
       salt = previous.salt
       lastTokenMap = previous
     } else {
-      // Another account's map and covers: nothing of theirs may resolve or draw for this one.
+      // Another binding's map and covers: nothing of theirs may resolve or draw for this one.
       if previous != nil { store.removeCoversAndTokenMap() }
       salt = UUID().uuidString
       lastTokenMap = nil

@@ -155,6 +155,33 @@ public struct RSSFeedSettingsStore: Sendable {
     }
   }
 
+  // MARK: - Episode sort
+
+  /// The show's stored episode order; `nil` means no choice, so the show's default applies
+  /// (oldest first for a serial show). An upsert of the one column, like the other per-show writes.
+  public func setEpisodeSortOrder(feedId: Int64, order: RSSEpisodeSortOrder?) async throws {
+    try await database.writeAsync { db in
+      try Self.requireFeed(db, feedId: feedId)
+      try db.execute(
+        sql: """
+          INSERT INTO rssFeedSettings (feedId, episodeSortOrder)
+          VALUES (?, ?)
+          ON CONFLICT(feedId) DO UPDATE SET episodeSortOrder = excluded.episodeSortOrder
+          """,
+        arguments: [feedId, order?.rawValue])
+    }
+  }
+
+  public func episodeSortOrder(feedId: Int64) async throws -> RSSEpisodeSortOrder? {
+    try await database.readAsync { db in
+      try Self.requireFeed(db, feedId: feedId)
+      return RSSEpisodeSortOrder.parse(
+        try String.fetchOne(
+          db, sql: "SELECT episodeSortOrder FROM rssFeedSettings WHERE feedId = ?",
+          arguments: [feedId]))
+    }
+  }
+
   // MARK: - Trim Silences and Voice Boost
 
   public func setTrimSilencesOverride(
@@ -327,7 +354,7 @@ public struct RSSFeedSettingsStore: Sendable {
     }
   }
 
-  private static func requireFeed(_ db: Database, feedId: Int64) throws {
+  static func requireFeed(_ db: Database, feedId: Int64) throws {
     guard try Int64.fetchOne(db, sql: "SELECT id FROM rssFeed WHERE id = ?", arguments: [feedId]) != nil
     else { throw RSSFeedSettingsStoreError.feedNotFound }
   }

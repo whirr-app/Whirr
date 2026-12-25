@@ -110,9 +110,10 @@ public actor FeedFetchClient {
 
   /// Independent four-request pool (API-CONVENTIONS.md rule 27), never the ABS gate.
   public static let maximumInFlightFetches = 4
-  /// Feed documents are XML measured in kilobytes; multi-megabyte feeds exist (large serial
-  /// archives) but anything past this cap is hostile or broken.
-  public static let maximumFeedBytes = 10 * 1024 * 1024
+  /// Daily shows with a decade of back catalogue publish 15–30 MB feeds (one is 17 MB for about
+  /// 3,000 episodes), so the cap is sized from memory rather than from typical feeds: up to
+  /// `maximumInFlightFetches` bodies can be held at once, plus parse copies.
+  public static let maximumFeedBytes = 32 * 1024 * 1024
   /// Matches the ordinary transport's complete-resource ceiling, but starts before validator
   /// lookup and request-gate admission so queueing cannot extend a feed flight indefinitely.
   public static let maximumFlightDuration: Duration = .seconds(
@@ -133,6 +134,8 @@ public actor FeedFetchClient {
   private let sleep: @Sendable (Duration) async throws -> Void
   private let logger = RedactingHTTPLogger()
   private var pool: URLFlightPool<FetchKey, FeedFetchOutcome>
+  /// Callers holding an in-flight request, for coalescing tests.
+  var flightWaiterCountForTesting: Int { pool.waiterCount }
   private var nextValidatorUpdateSequence: UInt64 = 0
   private var acceptedValidatorUpdateSequences: [URL: UInt64] = [:]
   private var validatorAcceptances: [URL: ValidatorAcceptance] = [:]

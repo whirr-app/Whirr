@@ -20,8 +20,12 @@ public enum PodcastIntroductionPresentation {
     }
   }
 
-  public static func shouldPresent(seenVersion: Int?, nativeSubscriptionsEnabled: Bool) -> Bool {
-    guard nativeSubscriptionsEnabled else { return false }
+  /// `isSuppressed` is the podcasts-only mode's input: Bring Your Shows replaces this sheet there,
+  /// so the introduction is not shown even on a device that has never seen it.
+  public static func shouldPresent(
+    seenVersion: Int?, nativeSubscriptionsEnabled: Bool, isSuppressed: Bool = false
+  ) -> Bool {
+    guard nativeSubscriptionsEnabled, isSuppressed == false else { return false }
     return (seenVersion ?? 0) < currentVersion
   }
 

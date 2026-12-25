@@ -21,12 +21,13 @@ protocol PlaybackAvailabilityProviding: AnyObject {
   @discardableResult
   func recoverPlayback() -> Bool
 
-  /// Offers a play-shaped remote command to the bound model's sleep-timer latch: after a
-  /// timer-owned close, a bare `PlayerIntent` would resume audio with no session recording it.
-  /// `true` means the model took the command and is opening a fresh local session; `false` (also
-  /// when no model is bound) lets the caller send the intent as usual.
+  /// Offers a play-shaped remote command to the bound model's fresh-session check: after a
+  /// timer-owned close a bare `PlayerIntent` would resume audio no session records, and on a dead
+  /// stream it would restart the dead item. `true` means the model took the command and is
+  /// preparing a fresh session; `false` (also when no model is bound) lets the caller send the
+  /// intent as usual.
   @discardableResult
-  func resumeThroughFreshLocalSessionIfLatched() -> Bool
+  func resumeThroughFreshSessionIfNeeded() -> Bool
 }
 
 extension PlaybackAvailabilityProviding {
@@ -90,8 +91,8 @@ final class PlaybackAvailabilityBox: PlaybackAvailabilityProviding {
   }
 
   @discardableResult
-  func resumeThroughFreshLocalSessionIfLatched() -> Bool {
-    playback?.resumeThroughFreshLocalSessionIfLatched() ?? false
+  func resumeThroughFreshSessionIfNeeded() -> Bool {
+    playback?.resumeThroughFreshSessionIfNeeded() ?? false
   }
 
   private func observeChanges(for generation: Int) {

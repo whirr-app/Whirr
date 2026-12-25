@@ -62,6 +62,7 @@ struct AuthorSeriesView: View {
   @State private var bookZoomOccurrenceID = UUID()
 
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   let makeModel: () -> AuthorSeriesModel
   let coverClient: any ArtworkServing
@@ -69,11 +70,15 @@ struct AuthorSeriesView: View {
   let finishedStatus: FinishedStatusStore
   let playback: PlaybackModel
   let actions: ItemActionsModel
-  let onSelectItem: (ItemSummary) -> Void
+  /// Opens a book, with the artwork rung and size the tapped cover drew at, which the detail's
+  /// palette preparation keys by: a phone's rows draw the thumbnail rung, the grid the home card.
+  let onSelectItem: (ItemSummary, CoverImageView.Role, CGFloat) -> Void
   /// Opens the reader for an ebook row's long-press Read entry. The ebook counterpart of
   /// `onSelect`'s push, threaded from `LibraryShellView` the same way.
   let onPresentReader: (String, String, ItemMediaCategory) -> Void
   let onSearch: (String) -> Void
+  /// Pushes a series an author's page lists as a row.
+  let onOpenSeries: (NavigationModel.Route) -> Void
 
   init(
     makeModel: @escaping () -> AuthorSeriesModel,
@@ -82,9 +87,10 @@ struct AuthorSeriesView: View {
     finishedStatus: FinishedStatusStore,
     playback: PlaybackModel,
     actions: ItemActionsModel,
-    onSelectItem: @escaping (ItemSummary) -> Void,
+    onSelectItem: @escaping (ItemSummary, CoverImageView.Role, CGFloat) -> Void,
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void,
-    onSearch: @escaping (String) -> Void
+    onSearch: @escaping (String) -> Void,
+    onOpenSeries: @escaping (NavigationModel.Route) -> Void
   ) {
     self.makeModel = makeModel
     self.coverClient = coverClient
@@ -95,6 +101,7 @@ struct AuthorSeriesView: View {
     self.onSelectItem = onSelectItem
     self.onPresentReader = onPresentReader
     self.onSearch = onSearch
+    self.onOpenSeries = onOpenSeries
     _homeWashProvider = State(
       initialValue: HomeWashProvider(
         service: paletteService,
@@ -148,21 +155,27 @@ struct AuthorSeriesView: View {
 
   private var list: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+      // Rows draw their own hairlines and vertical padding, so they stack with no gap; cards keep
+      // the gap between them.
+      LazyVStack(alignment: .leading, spacing: drawsRows ? 0 : WhirrSpacing.xSmall) {
         if let summary = seriesSummary {
           Text(summary)
             .font(WhirrTypeToken.caption.font)
             .foregroundStyle(WhirrColorToken.textSecondary.color)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, WhirrSpacing.xSmall)
+            .padding(.horizontal, drawsRows ? 0 : WhirrSpacing.xSmall)
         }
 
-        ForEach(displayGroups) { group in
-          if group.leadingSectionID == standaloneHeaderSectionID {
-            standaloneHeader
+        if drawsRows {
+          rowsContent
+        } else {
+          ForEach(displayGroups) { group in
+            if group.leadingSectionID == standaloneHeaderSectionID {
+              standaloneHeader
+            }
+            groupView(for: group)
           }
-          groupView(for: group)
         }
 
         if model.hasMore {
@@ -191,6 +204,34 @@ struct AuthorSeriesView: View {
     }
   }
 
+  private var drawsRows: Bool {
+    AuthorSeriesRowsPresentation.drawsRows(target: model.target, sizeClass: horizontalSizeClass)
+  }
+
+  private var rowsContent: some View {
+    AuthorSeriesRowsContent(
+      layout: AuthorSeriesRowsPresentation.layout(for: model.sections, target: model.target),
+      target: model.target,
+      hasMore: model.hasMore,
+      coverClient: coverClient,
+      playbackProgress: model.playbackProgress(for:),
+      finishedStatus: finishedStatus,
+      playback: playback,
+      actions: actions,
+      onSelectItem: {
+        onSelectItem(
+          $0, AuthorSeriesRowsPresentation.artworkRole,
+          AuthorSeriesRowsPresentation.artworkDisplaySize)
+      },
+      onPresentReader: onPresentReader,
+      onSearch: onSearch,
+      onOpenSeries: onOpenSeries)
+  }
+
+  private func selectGridItem(_ item: ItemSummary) {
+    onSelectItem(item, .homeCard, Self.artworkDisplaySize)
+  }
+
   private var displayGroups: [AuthorSeriesDisplayGroup] {
     AuthorSeriesDisplayGroup.groups(for: model.sections)
   }
@@ -211,7 +252,7 @@ struct AuthorSeriesView: View {
         finishedStatus: finishedStatus,
         playback: playback,
         actions: actions,
-        onSelectItem: onSelectItem,
+        onSelectItem: selectGridItem,
         onPresentReader: onPresentReader,
         onSearch: onSearch,
         onRequestWash: requestWash)
@@ -227,7 +268,7 @@ struct AuthorSeriesView: View {
         finishedStatus: finishedStatus,
         playback: playback,
         actions: actions,
-        onSelectItem: onSelectItem,
+        onSelectItem: selectGridItem,
         onPresentReader: onPresentReader,
         onSearch: onSearch,
         onRequestWash: requestWash)
@@ -251,19 +292,20 @@ struct AuthorSeriesView: View {
     AuthorSeriesCopy.standaloneHeaderSectionID(for: model.sections, target: model.target)
   }
 
-  /// A series destination's one quiet line above its card. The card there carries no heading (the
-  /// navigation title already names the series), so this is the only place its author and edition
-  /// count can appear. An author destination gets nil: its cards head themselves, and the author is
-  /// the title of the screen.
+  /// A series destination's one quiet line above its books: the author, which the navigation title
+  /// (the series) does not carry. An author destination gets nil: the author is the title of the
+  /// screen.
   private var seriesSummary: String? {
     guard model.target.isSeriesDestination, let section = model.sections.first else { return nil }
-    return AuthorSeriesCopy.seriesSummary(for: section, hasMore: model.hasMore)
+    return AuthorSeriesCopy.seriesSummary(for: section)
   }
 
   /// Author and series cards are server items by construction, so their subjects carry no
   /// artwork source of their own.
   private var washPreloadSubjects: [EditorialWashSubject] {
-    model.sections.compactMap { washSources.sourceItemID(for: $0) }.map(washSubject(for:))
+    // Rows draw no washes.
+    guard drawsRows == false else { return [] }
+    return model.sections.compactMap { washSources.sourceItemID(for: $0) }.map(washSubject(for:))
   }
 
   /// The source item is one of the screen's own rows, which carries the revision every other

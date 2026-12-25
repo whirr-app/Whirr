@@ -75,6 +75,10 @@ extension NavigationModel {
       .homeMore(section: .continueListening, filter: .podcasts)
     }
 
+    public static var podcastRecentlyFinished: Self {
+      .homeMore(section: .recentlyFinished, filter: .podcasts)
+    }
+
     static let itemDetailPrefix = "item"
     static let podcastShowPrefix = "podcast"
     static let filteredPodcastShowPrefix = "podcast-filtered"

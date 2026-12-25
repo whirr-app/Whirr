@@ -7,7 +7,7 @@ import Testing
 
 /// The server-location resolver's matching and the open's choice.
 /// Opening a real publication needs a fixture EPUB this target does not carry, so the package
-/// read and the Content API walk are covered on device (EL.5).
+/// read and the Content API walk are covered on device.
 @MainActor
 @Suite struct ReadiumServerLocationResolverTests {
   private static let resource = Data(

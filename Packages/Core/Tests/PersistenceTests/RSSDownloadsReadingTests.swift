@@ -33,6 +33,22 @@ import Testing
     #expect(feeds[0].episodes.count == 1)
   }
 
+  @Test("a downloaded episode carries its feed's published date and declared length")
+  func projectsPublishedDateAndDuration() async throws {
+    let publishedAt = Date(timeIntervalSince1970: 1_718_494_200)
+    let database = try AppDatabase.inMemory()
+    _ = try await Self.seedDownloadedFeed(
+      database: database, artworkURL: nil, publishedAt: publishedAt, durationSeconds: 2_700)
+
+    var iterator = DefaultRSSDownloadsReading(database: database)
+      .observeRSSDownloads()
+      .makeAsyncIterator()
+    let episode = try #require(await iterator.next()?.first?.episodes.first)
+
+    #expect(episode.publishedAt == publishedAt)
+    #expect(episode.durationSeconds == 2_700)
+  }
+
   @Test("in-flight byte writes inside one quantum are suppressed; completed rows keep exact bytes")
   func inFlightByteWritesInsideOneQuantumAreSuppressed() async throws {
     let database = try AppDatabase.inMemory()
@@ -121,7 +137,8 @@ import Testing
   }
 
   private static func seedDownloadedFeed(
-    database: AppDatabase, artworkURL: URL?
+    database: AppDatabase, artworkURL: URL?, publishedAt: Date? = nil,
+    durationSeconds: Double? = nil
   ) async throws -> Int64 {
     let feedID = try await RSSFeedStore(database: database).subscribe(
       feedURL: URL(string: "https://feeds.example.test/show.xml")!,
@@ -138,7 +155,9 @@ import Testing
           title: "Episode One",
           enclosureURL: URL(string: "https://media.example.test/episode.mp3")!,
           enclosureType: "audio/mpeg",
-          declaredBytes: 123)
+          declaredBytes: 123,
+          publishedAt: publishedAt,
+          durationSeconds: durationSeconds)
       ])
     let episode = try #require(
       await RSSEpisodeStore(database: database).fetchEpisode(

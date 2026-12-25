@@ -58,7 +58,7 @@ public struct RSSEpisodeStateStore: Sendable {
     position: Double,
     finished: Bool,
     capturedSequence: Int64,
-    now: Date
+    now: Date, heardAt: Date? = nil
   ) async throws -> RSSTickOutcome {
     let savedIntent = self.savedIntent
     return try await database.writeAsync { db in
@@ -85,7 +85,7 @@ public struct RSSEpisodeStateStore: Sendable {
       let record = RSSEpisodeStateRecord(
         episodeId: episodeId, position: position, finished: finished,
         hideFromContinueListening: false, localSequence: localSequence, updatedAt: now)
-      try Self.commit(record, previous: existing, savedIntent: savedIntent, in: db)
+      try Self.commit(record, previous: existing, savedIntent: savedIntent, in: db, finishTime: heardAt ?? now)
       return .applied(localSequence: localSequence)
     }
   }
@@ -124,7 +124,9 @@ public struct RSSEpisodeStateStore: Sendable {
       let record = RSSEpisodeStateRecord(
         episodeId: episodeId, position: position, finished: finished,
         hideFromContinueListening: false, localSequence: localSequence, updatedAt: updatedAt)
-      try Self.commit(record, previous: existing, savedIntent: savedIntent, in: db)
+      let trusted = listenedAt <= now.addingTimeInterval(RSSEpisodePeerListen.futureClockAllowance)
+      try Self.commit(
+        record, previous: existing, savedIntent: savedIntent, in: db, finishTime: trusted ? listenedAt : nil)
       return .applied(localSequence: localSequence)
     }
   }
@@ -188,7 +190,7 @@ public struct RSSEpisodeStateStore: Sendable {
         episodeId: episodeId, position: existing?.position ?? 0,
         finished: existing?.finished ?? false, hideFromContinueListening: isHidden,
         localSequence: localSequence, updatedAt: now)
-      try Self.commit(record, previous: existing, savedIntent: savedIntent, in: db)
+      try Self.commit(record, previous: existing, savedIntent: savedIntent, in: db, finishTime: now)
       return localSequence
     }
   }
@@ -207,10 +209,11 @@ public struct RSSEpisodeStateStore: Sendable {
       throw RSSEpisodeStateStoreError.episodeNotFound
     }
     let existing = try RSSEpisodeStateRecord.fetchOne(db, key: episodeId)
-    let record = RSSEpisodeStateRecord(
+    var record = RSSEpisodeStateRecord(
       episodeId: episodeId, position: position, finished: finished,
       hideFromContinueListening: hideFromContinueListening,
       localSequence: (existing?.localSequence ?? 0) + 1, updatedAt: updatedAt)
+    record.finishedAt = finished && existing?.finished == true ? existing?.finishedAt : nil
     if existing == nil {
       try record.insert(db)
     } else {
@@ -236,7 +239,7 @@ public struct RSSEpisodeStateStore: Sendable {
     let record = RSSEpisodeStateRecord(
       episodeId: episodeId, position: position, finished: finished,
       hideFromContinueListening: false, localSequence: localSequence, updatedAt: now)
-    try commit(record, previous: existing, savedIntent: savedIntent, in: db)
+    try commit(record, previous: existing, savedIntent: savedIntent, in: db, finishTime: now)
     return localSequence
   }
 
@@ -245,8 +248,12 @@ public struct RSSEpisodeStateStore: Sendable {
     _ record: RSSEpisodeStateRecord,
     previous: RSSEpisodeStateRecord?,
     savedIntent: any NativeSavedIntentResolving,
-    in db: Database
+    in db: Database, finishTime: Date?
   ) throws {
+    var record = record
+    if record.finished {
+      record.finishedAt = previous?.finished == true ? previous?.finishedAt : finishTime
+    }
     if previous == nil {
       try record.insert(db)
     } else {

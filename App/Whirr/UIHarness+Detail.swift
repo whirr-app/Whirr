@@ -363,6 +363,7 @@
     func pauseEbookDownload(itemID: String) async throws {}
     func resumeEbookDownload(itemID: String) async throws {}
     func purgeEbookDownload(itemID: String, source: DownloadPurgeSource) async throws {}
+    func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {}
     func pauseItemDownload(itemID: String) async throws {}
     func resumeItemDownload(itemID: String) async throws {}
     func purgeItemDownload(itemID: String, source: DownloadPurgeSource) async throws {}
@@ -429,11 +430,14 @@
   }
 
   /// `ListeningHistoryProviding` fake for the detail harness screen: 5 fixed past sessions spread
-  /// over the last several days, newest first, as `ItemHistoryModel` documents. Cache and refresh
-  /// resolve to the same list; there is no simulated network to make them differ.
+  /// over the last several days, plus one that follows the newest 5 minutes after it ends, so the
+  /// history list shows a merged sitting. Newest first, as `ItemHistoryModel` documents. Cache and
+  /// refresh resolve to the same list; there is no simulated network to make them differ.
   struct HarnessListeningHistoryProviding: ListeningHistoryProviding {
     private static let sessionCount = 5
-    private static let entries: [ListeningHistoryEntry] = (0..<sessionCount).map { index in
+    private static let entries: [ListeningHistoryEntry] = [followOn] + daily
+
+    private static let daily: [ListeningHistoryEntry] = (0..<sessionCount).map { index in
       ListeningHistoryEntry(
         sessionId: "harness-session-\(index)",
         startedAt: Date().addingTimeInterval(-Double(index + 1) * 86_400),
@@ -442,6 +446,14 @@
         listenedSeconds: 1_200
       )
     }
+
+    private static let followOn = ListeningHistoryEntry(
+      sessionId: "harness-session-follow-on",
+      startedAt: daily[0].startedAt.addingTimeInterval(1_200 + 300),
+      startPosition: 1_200,
+      endPosition: 2_400,
+      listenedSeconds: 1_200
+    )
 
     func cachedListeningHistory(itemId: String) async -> [ListeningHistoryEntry] { Self.entries }
 

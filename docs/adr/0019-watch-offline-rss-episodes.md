@@ -8,7 +8,9 @@
 - Date: 2026-11-20
 - Superseded in part: Decisions 1 and 6 by
   [ADR 0020](0020-watch-fetches-rss-episodes-and-reports-status.md) (2026-11-21). The Watch
-  downloads the episode itself; `transferFile` is not used. Decisions 2–5 stand.
+  downloads the episode itself; `transferFile` is not used. Decision 5 by
+  [ADR 0022](0022-watch-episode-copies-are-device-owned.md) (2026-12-16): Watch copies belong to the
+  Watch install and survive an Audiobookshelf sign-out. Decisions 2–4 stand.
 
 ## Context
 
@@ -45,7 +47,8 @@ CloudKit entitlements and a refresh model to the Watch before that model has any
    No new iCloud field, no second writer, no per-episode schema change. `lastListenedAt` is not
    added: a phone-local value would be lost on the next remote apply, and a synced one is a
    permanent Production field.
-5. **Watch copies are fenced by the Watch's own Audiobookshelf account stamp for this version.**
+5. *(Superseded by ADR 0022.)* **Watch copies are fenced by the Watch's own Audiobookshelf account
+   stamp for this version.**
    Signing out on the Watch clears them and the phone re-sends after sign-in. This is a deliberate,
    recorded exception to ADR 0004's "surviving logout" sentence: that sentence governs the phone's
    device-owned data, and a Watch copy is a re-sendable cache. They share the 2 GB Watch budget,

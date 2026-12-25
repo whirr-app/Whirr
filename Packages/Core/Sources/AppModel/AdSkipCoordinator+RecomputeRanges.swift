@@ -146,14 +146,26 @@ extension AdSkipCoordinator {
     // A short gap inside a break is its own span, as a segment a sting ends is. A gap holding a
     // tombstoned shingle is not filled; an Undo of the joined skip tombstones the neighbours, so
     // with them gone the fill is not rebuilt either.
-    let fills = PlaybackEdges.breakFills(between: remaining.map(\.0)) { gap in
-      covered.shingles.contains {
-        $0.start < gap.end && $0.end > gap.start && store.isTombstoned($0.hash)
-      }
-    }
+    let fills = Self.breakFills(between: remaining.map(\.0), covered: covered, store: store)
     remaining = (remaining + fills.map { ($0, nil) }).sorted { $0.0.start < $1.0.start }
     let served = PlaybackEdges.bridgingSilences(remaining.map(\.0), silences: covered.silences)
     return Array(zip(remaining.map(\.1), served))
+  }
+
+  /// Later passes can put a new neighbour within reach. Recheck only gaps touching an
+  /// addition, so an earlier refusal is never reconsidered against a different transcript.
+  static func breakFills(
+    between spans: [TimeSpan], touching additions: [TimeSpan]? = nil,
+    covered: PreparedTranscript, store: SignatureStore
+  ) -> [TimeSpan] {
+    let starts = Set(additions?.map(\.start) ?? [])
+    let ends = Set(additions?.map(\.end) ?? [])
+    return PlaybackEdges.breakFills(between: spans) { gap in
+      if additions != nil && !ends.contains(gap.start) && !starts.contains(gap.end) { return true }
+      return covered.shingles.contains {
+        $0.start < gap.end && $0.end > gap.start && store.isTombstoned($0.hash)
+      }
+    }
   }
 
   /// `served` as the ranges saved for the row, crediting each matched creative as seen.

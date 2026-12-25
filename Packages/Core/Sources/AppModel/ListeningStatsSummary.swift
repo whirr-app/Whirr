@@ -41,7 +41,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
   /// align with today.
   public static let historyLength = 371
 
-  public let fetchedAt: Date
+  // No `fetchedAt`: with no server the merged snapshot is stamped when read, so carrying it here
+  // made every re-read unequal and redrew whatever showed the card. The widget reads the snapshot.
   public let todaySeconds: Double
   /// Today and the six days before it.
   public let lastSevenDaysSeconds: Double
@@ -106,7 +107,6 @@ public struct ListeningStatsSummary: Sendable, Equatable {
     let titles = snapshot.titles.sorted { $0.seconds > $1.seconds }
 
     return ListeningStatsSummary(
-      fetchedAt: snapshot.fetchedAt,
       todaySeconds: todaySeconds,
       lastSevenDaysSeconds: lastSevenDays,
       totalSeconds: snapshot.totalSeconds,

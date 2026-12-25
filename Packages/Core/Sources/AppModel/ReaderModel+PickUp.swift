@@ -2,7 +2,7 @@ import Foundation
 import ReaderCore
 
 /// A pick-up action the reader runs.
-enum ReaderPickUpAction {
+enum ReaderPickUpAction: Equatable {
   case readFromHere(ReaderPickUpRequest)
   /// Go There on the offer: the request is taken only once the speech model is installed, so a
   /// declined install never pauses or replaces what is playing.
@@ -11,6 +11,10 @@ enum ReaderPickUpAction {
   /// Read Along: follows the playhead, first finding the page in the audio unless the book is
   /// already playing. From the player (`fromPage` false) it never looks at the page.
   case readAlong(fromPage: Bool)
+  /// The player's Read from here when it had no request to hand over: the request is taken when
+  /// the action runs, so a download wait never replays a stale playhead. Unlike the offer it
+  /// moves the page even when the audio is behind it.
+  case readFromPlayhead
 }
 
 /// Read from here and Listen from here. Both run on the shared recogniser through
@@ -22,8 +26,8 @@ extension ReaderModel {
   /// How long the matched passage stays highlighted after Read from here lands.
   static let pickUpHighlightSeconds: Double = 4
 
-  /// Finds the audio's place in the book and moves the reader there, offering the way back
-  ///. Runs only once the book is reading: a DRM-protected or failed open keeps its own
+  /// Finds the audio's place in the book and moves the reader there, offering the way back.
+  /// Runs only once the book is reading: a DRM-protected or failed open keeps its own
   /// state and is never covered by a pick-up status.
   public func readFromHere(_ request: ReaderPickUpRequest) {
     start(.readFromHere(request))
@@ -33,7 +37,7 @@ extension ReaderModel {
   /// then tells the view to close the reader.
   public func listenFromHere() {
     guard canListenFromHere else { return }
-    start(.listenFromHere)
+    startWhenAudioReady(.listenFromHere)
   }
 
   /// Takes the pick-up offer: loads the book's audio paused, replacing anything playing,
@@ -54,9 +58,11 @@ extension ReaderModel {
       pickUp = nil
       pickUpOfferGap = nil
     }
+    // A deliberate page move also ends a wait for the audiobook.
+    endAudioWait()
   }
 
-  /// The inputs opening offers on (§4.2), from this phone's stamps as they stood before the open;
+  /// The inputs opening offers on, from this phone's stamps as they stood before the open;
   /// nil when it does not offer. They carry the gap the banner names.
   func shouldOfferPickUpOnOpen() async -> ReaderPickUpOfferInputs? {
     guard mayOfferPickUp, let dependencies = pickUpDependencies,
@@ -90,17 +96,16 @@ extension ReaderModel {
   /// Dismisses a finished status (not found, failed, the asset offer).
   public func dismissPickUp() {
     guard case .finding = pickUp else {
+      cancelAudioWait()
       pickUp = nil
       pendingPickUp = nil
       return
     }
   }
 
-  /// Offers Listen from here when the book's audio is on the phone.
-  func refreshListenFromHere() async {
-    guard let audio = pickUpDependencies?.audio else { return }
-    let downloaded = await audio.isAudioDownloaded(itemID: itemID)
-    canListenFromHere = downloaded && didClose == false
+  /// Offers Listen from here for any book with an audiobook, downloaded or not.
+  func refreshListenFromHere() {
+    canListenFromHere = pickUpDependencies != nil && category == .audiobook && didClose == false
   }
 
   /// Cancels a run and drops the book text. Called from `close()`.
@@ -110,6 +115,7 @@ extension ReaderModel {
     pickUpHighlightTask?.cancel()
     pickUpHighlightTask = nil
     pickUpBookText = nil
+    cancelAudioWait()
     pendingPickUp = nil
     pickUp = nil
     pickUpOfferGap = nil
@@ -125,7 +131,7 @@ extension ReaderModel {
     }
   }
 
-  private func run(_ action: ReaderPickUpAction) async {
+  func run(_ action: ReaderPickUpAction) async {
     guard let dependencies = pickUpDependencies else { return }
     switch await dependencies.lookBack.assetState() {
     case .unsupported:
@@ -146,14 +152,15 @@ extension ReaderModel {
       case .readFromHere(let request):
         pickUp = .finding(.readFromHere)
         try await runReadFromHere(request, coordinator: coordinator)
-      case .readFromOffer:
+      case .readFromOffer, .readFromPlayhead:
         pickUp = .finding(.readFromHere)
         guard let request = await dependencies.audio.readFromHereRequest(itemID: itemID) else {
           try Task.checkCancellation()
-          if didClose == false { pickUp = .failed }
+          await recoverMissingAudio(for: action)
           return
         }
-        try await runReadFromHere(request, coordinator: coordinator, staysIfBehind: true)
+        try await runReadFromHere(
+          request, coordinator: coordinator, staysIfBehind: action == .readFromOffer)
       case .listenFromHere:
         pickUp = .finding(.listenFromHere)
         try await runListenFromHere(coordinator: coordinator, audio: dependencies.audio)
@@ -245,7 +252,7 @@ extension ReaderModel {
   }
 
   /// The book word Listen from here plays from: the first on screen, else the nearest to the
-  /// current position when the renderer cannot say what is on screen (§4.3 step 1).
+  /// current position when the renderer cannot say what is on screen.
   private func firstWordOnScreen(in text: BookText) async -> Int? {
     if let visible = await renderer.firstVisibleTextElement(),
       let word = text.wordOffset(of: visible)

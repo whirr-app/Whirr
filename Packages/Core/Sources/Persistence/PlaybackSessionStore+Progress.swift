@@ -50,7 +50,7 @@ extension PlaybackSessionStore {
           itemId: session.itemId,
           podcastEpisodeId: session.podcastEpisodeId,
           currentTime: acceptedTick.globalPosition,
-          isFinished: acceptedTick.isFinished,
+          isFinished: false,
           localSequence: acceptedTick.localSequence,
           origin: .local,
           originKey: acceptedTick.originKey)
@@ -168,7 +168,7 @@ extension PlaybackSessionStore {
           itemId: session.itemId,
           podcastEpisodeId: session.podcastEpisodeId,
           currentTime: tick.globalPosition,
-          isFinished: tick.isFinished,
+          isFinished: false,
           localSequence: tick.localSequence,
           origin: .local,
           originKey: tick.originKey)
@@ -291,7 +291,7 @@ extension PlaybackSessionStore {
           itemId: itemId,
           podcastEpisodeId: podcastEpisodeId,
           currentTime: acceptedTick.globalPosition,
-          isFinished: acceptedTick.isFinished,
+          isFinished: false,
           localSequence: acceptedTick.localSequence,
           origin: .local,
           originKey: acceptedTick.originKey)
@@ -459,7 +459,7 @@ extension PlaybackSessionStore {
 
   private static func apply(_ tick: PlaybackTick, to progress: inout MediaProgressRecord) {
     progress.currentTime = tick.globalPosition
-    progress.isFinished = tick.isFinished
+    progress.setLocalFinish(tick.isFinished, at: tick.heardAt)
     progress.hideFromContinueListening = false
     progress.localSequence = tick.localSequence
     progress.lastActivityAt = tick.now

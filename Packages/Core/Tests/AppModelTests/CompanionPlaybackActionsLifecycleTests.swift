@@ -271,7 +271,7 @@ import Testing
     account.isAuthenticated = true
     let playback = PlaybackModelHarness(account: account)
     let actions = CompanionPlaybackActions(
-      playback: playback.model, player: playback.player, account: account)
+      playback: playback.model, player: playback.player, canPlayPlayback: true)
     return Harness(
       actions: actions, playback: playback.model, player: playback.player, sync: playback.sync,
       account: account)

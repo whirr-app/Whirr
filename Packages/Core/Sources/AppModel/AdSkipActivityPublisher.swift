@@ -32,7 +32,7 @@ extension AdSkipSettledState {
     case checking
     /// Analysis may run, and other episodes are ahead of this one.
     case queued
-    /// Analysis is held, and the episode is not analysed yet.
+    /// Analysis is held, and the episode is not analysed yet or has windows left to refresh.
     case waiting(PlaybackAdAnalysisStatus.Hold)
   }
 

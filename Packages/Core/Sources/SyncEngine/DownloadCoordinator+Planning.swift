@@ -75,6 +75,7 @@ extension DownloadCoordinator {
     // An EPUB row is a separate medium and must not make an audio request look already planned.
     guard existingRows.contains(where: { $0.mediaKind == .audio }) == false else { return }
 
+    guard let client else { throw DownloadPlanningError.notAuthenticated }
     let detail = try await client.fetchItemDetail(account: account, itemID: itemID)
 
     guard let media = detail.media else {
@@ -273,6 +274,7 @@ extension DownloadCoordinator {
     guard existingRows.contains(where: { $0.mediaKind == .ebook }) == false else { return }
 
     let account = try tokenAccount(for: accountRecord)
+    guard let client else { throw DownloadPlanningError.notAuthenticated }
     let detail = try await client.fetchItemDetail(account: account, itemID: itemID)
     guard case .book(let book) = detail.media, let ebookFile = book.ebookFile,
       ebookFile.ino.isEmpty == false
@@ -345,7 +347,6 @@ extension DownloadCoordinator {
     source: DownloadRequestSource?
   ) async throws {
     guard isRemovingAccount == false else { throw DownloadPlanningError.accountRemovalInProgress }
-    guard (try? await accountDAO.fetchAsync()) != nil else { throw DownloadPlanningError.notAuthenticated }
     guard let rssDownloadStore,
       let episode = try await RSSEpisodeStore(database: database).fetchEpisode(feedId: feedId, identityKey: episodeID),
       episode.id != nil

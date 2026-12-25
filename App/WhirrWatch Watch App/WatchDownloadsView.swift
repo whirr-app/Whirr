@@ -6,7 +6,7 @@ struct WatchDownloadsView: View {
   @Environment(WatchLibraryModel.self) private var model
   var body: some View {
     List {
-      if model.account == nil {
+      if model.account == nil && !model.isPodcastsOnly {
         NavigationLink {
           WatchAccountView()
         } label: {
@@ -19,7 +19,10 @@ struct WatchDownloadsView: View {
       let hasReceivedEpisodes = !model.receivedEpisodes.isEmpty
       if groups.isEmpty && !hasReceivedEpisodes {
         WatchEmptyState(
-          title: "Listen offline", message: "Download a title to listen without your iPhone.",
+          title: "Listen offline",
+          message: model.isPodcastsOnly
+            ? "Send episodes from Whirr on your iPhone to listen without it."
+            : "Download a title to listen without your iPhone.",
           systemImage: "arrow.down.circle.fill", color: WatchVisualStyle.downloads)
       }
       WatchReceivedEpisodesSection()

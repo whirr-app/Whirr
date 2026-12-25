@@ -11,6 +11,7 @@ extension EpisodeTranscriptCoordinator {
       observers[id]?.last = current
       observer.continuation.yield(current)
     }
+    reportListenerGrantProgress()
   }
 
   func removeObserver(_ id: UInt64) {

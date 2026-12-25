@@ -44,6 +44,22 @@ struct AppBootstrapTests {
     }
     #expect(launch.accountState.account == nil)
     #expect(launch.accountState.removalIsPending == false)
+    #expect(launch.accountState.podcastsOnlyModeEnabled == false)
+  }
+
+  @Test("the podcasts-only flag reaches the launch state")
+  func podcastsOnlyFlagPassesThrough() throws {
+    let database = try AppDatabase.inMemory()
+
+    let outcome = AppBootstrap.run(
+      database: { database }, isProtectedDataAvailable: { true },
+      podcastsOnlyModeEnabled: true)
+
+    guard case .ready(let launch) = outcome else {
+      Issue.record("expected ready, got \(outcome)")
+      return
+    }
+    #expect(launch.accountState.podcastsOnlyModeEnabled)
   }
 
   @Test("a durable removal journal is reported as a pending removal")

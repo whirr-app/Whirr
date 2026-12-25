@@ -178,6 +178,18 @@ struct ItemContextMenuRowsTests {
     #expect(closingOnly.count == downloads.count + 1)
   }
 
+  @Test func archiveSharesTheEpisodeProgressSection() {
+    let sections = Presentation.menuSections(
+      [
+        .init(kind: .primary, actions: [.playPause]),
+        .init(kind: .progress, actions: [.markAsFinished]),
+        .init(kind: .destructive, actions: [.removeDownload]),
+      ], context: Context(isEpisode: true, playback: Self.play))
+    let archive = EpisodeArchiveButton.row(archived: false, enabled: true)
+    let rows = Presentation.addingArchive(archive, to: sections)
+    #expect(rows.map { $0.map(\.label) } == [["Play"], ["Mark as Finished", "Archive"], ["Remove Download"]])
+  }
+
   /// A single progress entry is a row, not a submenu of one.
   @Test func aSingleProgressEntryIsARow() {
     let state = BookMenuPresentation.State(capability: .audio, playbackStatus: nil)

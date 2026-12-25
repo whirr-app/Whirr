@@ -36,6 +36,16 @@ public struct NoOpPodcastAutoDownloadLowDiskGating: PodcastAutoDownloadLowDiskGa
   public func isQueuePausedForLowDisk() async -> Bool { false }
 }
 
+// MARK: - Account requirement
+
+/// Whether a pass requires an authenticated account. The Audiobookshelf selection store does; the
+/// device-owned RSS one does not, so its coordinator is built `.notRequired`. Every other gate
+/// applies either way.
+public enum PodcastAutoDownloadAccountRequirement: Sendable, Equatable {
+  case required
+  case notRequired
+}
+
 /// The pass: gates, candidates, plan, decide. Selection is a deterministic database query, not an
 /// event hook, so every trigger reconciles the whole account, not the one show that changed.
 ///
@@ -53,6 +63,7 @@ public actor PodcastAutoDownloadCoordinator: CoalescedPassHost {
   /// key, so a stand-in id would fail that constraint and be silently swallowed by
   /// `DiagnosticsStore`'s best-effort write.
   private let accountId: Int64?
+  private let accountRequirement: PodcastAutoDownloadAccountRequirement
   private let policy: PodcastAutoDownloadPolicy
   private let now: @Sendable () -> Date
 
@@ -73,6 +84,7 @@ public actor PodcastAutoDownloadCoordinator: CoalescedPassHost {
     lowDiskGating: any PodcastAutoDownloadLowDiskGating = NoOpPodcastAutoDownloadLowDiskGating(),
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
     accountId: Int64? = nil,
+    accountRequirement: PodcastAutoDownloadAccountRequirement = .required,
     policy: PodcastAutoDownloadPolicy = PodcastAutoDownloadPolicy(),
     now: @escaping @Sendable () -> Date = Date.init
   ) {
@@ -84,6 +96,7 @@ public actor PodcastAutoDownloadCoordinator: CoalescedPassHost {
     self.lowDiskGating = lowDiskGating
     self.diagnostics = diagnostics
     self.accountId = accountId
+    self.accountRequirement = accountRequirement
     self.policy = policy
     self.now = now
   }
@@ -145,7 +158,7 @@ public actor PodcastAutoDownloadCoordinator: CoalescedPassHost {
   /// Every gate, checked before any candidate query. A blocked pass decides nothing and enqueues
   /// nothing.
   private func gatesAllow() async -> Bool {
-    guard accountLifecycle.isAuthenticated else { return false }
+    if accountRequirement == .required, accountLifecycle.isAuthenticated == false { return false }
     if (try? await accountLifecycle.isRemovalPending()) == true { return false }
     guard networkConditions.isLowPowerMode == false else { return false }
     if networkConditions.isConstrainedOrCellular {

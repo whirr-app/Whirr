@@ -21,6 +21,19 @@ public enum PodcastDataSettingsPresentation {
   public static func iCloudSyncRowValue(isEnabled: Bool) -> String {
     isEnabled ? PodcastDataSettingsCopy.on : PodcastDataSettingsCopy.off
   }
+
+  /// The footer separates Whirr's own podcast data from Audiobookshelf's. With no server there is
+  /// nothing to separate it from, so the mode shows none.
+  public static func sectionFooter(isPodcastsOnly: Bool) -> String? {
+    isPodcastsOnly ? nil : PodcastDataSettingsCopy.sectionFooter
+  }
+
+  /// The confirmation names Audiobookshelf stats only where a server keeps some.
+  public static func clearListeningConfirmMessage(isPodcastsOnly: Bool) -> String {
+    isPodcastsOnly
+      ? PodcastDataSettingsCopy.clearListeningConfirmMessagePodcastsOnly
+      : PodcastDataSettingsCopy.clearListeningConfirmMessage
+  }
 }
 
 /// Copy for the Podcast Data section and the iCloud Sync destination.
@@ -33,7 +46,9 @@ public enum PodcastDataSettingsCopy {
   public static let clearListeningRowTitle = "Clear Podcast Listening History"
   public static let clearListeningConfirmTitle = "Clear Podcast Listening History?"
   public static let clearListeningConfirmMessage =
-    "Listening Stats will no longer count the time you spent on podcasts followed in Whirr on this device. Episode progress and your Audiobookshelf stats are not affected."
+    "Listening Stats will no longer count the time you spent on podcasts followed in Whirr on this device. Episode progress, Recently Finished and your Audiobookshelf stats are preserved."
+  public static let clearListeningConfirmMessagePodcastsOnly =
+    "Listening Stats will no longer count the time you spent on podcasts on this device. Episode progress is not affected."
   public static let clearListeningConfirmAction = "Clear History"
   public static let on = "On"
   public static let off = "Off"

@@ -81,7 +81,7 @@ struct TranscriptAdBlockTests {
   func progressStripHasNoDot() {
     let states: [EpisodeTranscriptModel.State] = [
       .generating(fraction: 0.4), .offer(fraction: 0.4), .held(.queued, fraction: 0.1),
-      .held(.paused, fraction: 0.1), .needsAsset(fraction: 0),
+      .held(.paused(.thermal), fraction: 0.1), .needsAsset(fraction: 0),
     ]
     for state in states {
       let labels = TranscriptProgressStrip.status(for: state)?.labels ?? []
@@ -89,6 +89,15 @@ struct TranscriptAdBlockTests {
       for label in labels { #expect(label.contains("·") == false, "\(label)") }
     }
     #expect(TranscriptProgressStrip.status(for: .generating(fraction: 0.4))?.labels.first == "Transcribing")
+  }
+
+  @Test func progressStripExplainsEachHold() {
+    func labels(_ reason: EpisodeTranscriptStatus.PauseReason) -> [String]? {
+      TranscriptProgressStrip.status(for: .held(.paused(reason), fraction: 0.4))?.labels
+    }
+    #expect(labels(.checking) == ["Checking conditions"])
+    #expect(labels(.lowPowerMode) == ["Paused for Low Power Mode"])
+    #expect(labels(.thermal) == ["Paused while the iPhone cools"])
   }
 
   /// The strip floats on its own glass over the transcript, so the text scrolling beneath shows

@@ -23,6 +23,8 @@ struct ServerScanSheet: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button(ServerScanCopy.cancel) { dismiss() }
+            // Chrome stays neutral: setup tints its whole tree with the brand accent.
+            .tint(.primary)
             .accessibilityIdentifier("serverScan.cancel")
         }
       }

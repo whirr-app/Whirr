@@ -27,7 +27,25 @@ nonisolated struct AudioFilePauseAnalyser: PauseAnalysing {
     #if DEBUG
       let started = ContinuousClock.now
     #endif
-    let file = try AVAudioFile(forReading: url)
+    let (runs, windows, rate, needsCheck) = try AudioFileReadLoop.analyse(url, detect)
+    let aligned =
+      needsCheck ? try await Self.isAligned(windows: windows, url: url, rate: rate) : true
+    #if DEBUG
+      // The device pass's cost figure: seconds of work per hour of audio.
+      let elapsed = (ContinuousClock.now - started).components
+      let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+      let audioHours = runs.duration / 3_600
+      DeviceTraceLog.emit(
+        "WHIRRTRIM analyse audioSeconds=\(Int(runs.duration)) seconds=\(seconds) "
+          + "perAudioHour=\(audioHours > 0 ? seconds / audioHours : 0) checked=\(needsCheck ? 1 : 0) "
+          + "aligned=\(aligned ? 1 : 0)")
+    #endif
+    return PauseAnalysis(runs: runs, isAligned: aligned)
+  }
+
+  private func detect(_ file: AVAudioFile, parallelChunk: Int?) throws
+    -> (PauseRuns, [Window], Double, Bool)
+  {
     let format = file.processingFormat
     let rate = format.sampleRate
     let needsCheck = Self.needsAlignmentCheck(file.fileFormat.streamDescription.pointee.mFormatID)
@@ -36,7 +54,7 @@ nonisolated struct AudioFilePauseAnalyser: PauseAnalysing {
     var mono = [Float](repeating: 0, count: Int(AudioFileReadLoop.framesPerRead))
     var position = 0
 
-    try AudioFileReadLoop.forEachBuffer(in: file, failure: Failure.unexpectedFormat) {
+    try AudioFileReadLoop.forEachBuffer(in: file, parallelChunk: parallelChunk, failure: Failure.unexpectedFormat) {
       channels, count in
       guard channels.isEmpty == false else { return false }
       detector.consume(channels)
@@ -49,20 +67,7 @@ nonisolated struct AudioFilePauseAnalyser: PauseAnalysing {
       position += count
       return true
     }
-    let runs = detector.finish()
-    let aligned =
-      needsCheck ? try await Self.isAligned(windows: windows, url: url, rate: rate) : true
-    #if DEBUG
-      // The device pass's cost figure: seconds of work per hour of audio.
-      let elapsed = (ContinuousClock.now - started).components
-      let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-      let audioHours = Double(position) / rate / 3_600
-      DeviceTraceLog.emit(
-        "WHIRRTRIM analyse audioSeconds=\(Int(Double(position) / rate)) seconds=\(seconds) "
-          + "perAudioHour=\(audioHours > 0 ? seconds / audioHours : 0) checked=\(needsCheck ? 1 : 0) "
-          + "aligned=\(aligned ? 1 : 0)")
-    #endif
-    return PauseAnalysis(runs: runs, isAligned: aligned)
+    return (detector.finish(), windows, rate, needsCheck)
   }
 
   // MARK: - Alignment check

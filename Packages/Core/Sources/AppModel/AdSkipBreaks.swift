@@ -1,5 +1,6 @@
 import AdSkip
 import Persistence
+import PlayerCore
 
 /// The skips playback will make from a served row set, in the player's own view of the ranges:
 /// pre-roll snapped, sorted, and joined within `PlayerReducer.skipJoinGap`. The episode card and
@@ -31,22 +32,39 @@ public struct AdSkipBreaks: Sendable, Equatable {
   /// `joining(from:)`: invalid rows are dropped, each start is snapped to the item start, rows are
   /// sorted, and a row joins the one before it while it starts within the player's join gap.
   init(servedRows: [AdSkipRange]) {
-    struct Row {
-      let start: Double
-      let end: Double
-      let endsItem: Bool
-    }
-    var sorted: [Row] = []
-    sorted.reserveCapacity(servedRows.count)
+    var rows: [Row] = []
+    rows.reserveCapacity(servedRows.count)
     for row in servedRows {
       guard row.startTime.isFinite, row.endTime.isFinite, row.startTime < row.endTime else {
         continue
       }
-      sorted.append(
+      rows.append(
         Row(
           start: PlaybackEdges.start(atItemStartFor: row.startTime), end: row.endTime,
           endsItem: row.endsItem))
     }
+    self.breaks = Self.joined(rows)
+  }
+
+  /// The player's view of the ranges it was sent. They are already in its terms, pre-roll snapped,
+  /// so only invalid ranges are dropped before the shared join: snapping again would publish
+  /// breaks the reducer does not hold.
+  init(skipRanges: [PlayerSkipRange]) {
+    let rows = skipRanges.compactMap { range -> Row? in
+      guard range.start.isFinite, range.end.isFinite, range.start < range.end else { return nil }
+      return Row(start: range.start, end: range.end, endsItem: range.endsItem)
+    }
+    self.breaks = Self.joined(rows)
+  }
+
+  private struct Row {
+    let start: Double
+    let end: Double
+    let endsItem: Bool
+  }
+
+  private static func joined(_ rows: [Row]) -> [Break] {
+    var sorted = rows
     // Two rows with the same start are not joined by the player, whose sort is not stable, so put
     // the shorter end first: never count a skip the player might not make.
     sorted.sort { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }
@@ -71,7 +89,7 @@ public struct AdSkipBreaks: Sendable, Equatable {
       // Every row that starts before this break ends plays inside it.
       index = sorted[next...].firstIndex { $0.start >= end } ?? sorted.endIndex
     }
-    self.breaks = breaks
+    return breaks
   }
 
   public var count: Int { breaks.count }

@@ -142,6 +142,16 @@ public enum PlayerMetric {
   public static let scrubberHitTargetHeight: CGFloat = WhirrMetric.minimumTouchTarget
   public static let scrubberVisualTrackHeight: CGFloat = 7
   public static let scrubberActiveTrackHeight: CGFloat = 14
+  /// The space cut from the programme either side of an ad break on the scrubber, so a break reads
+  /// as its own segment by shape as well as by tone. None is cut at the track's ends.
+  public static let scrubberBreakGap: CGFloat = 1.5
+  /// The narrowest a break draws: a 30-second break in a three-hour episode is under a point.
+  public static let scrubberBreakMinimumWidth: CGFloat = 3
+  /// A break's unfilled and filled tones, as fractions of the programme's. Starting values from the
+  /// agreed mock (white 0.10 against the track's 0.28, and 0.34 against the fill's 0.82); the
+  /// effective contrast depends on the cover colour the fill takes.
+  public static let scrubberBreakTrackOpacityScale: Double = 0.36
+  public static let scrubberBreakFillOpacityScale: Double = 0.41
 
   /// Horizontal inset of the expanded player's whole metadata column (title, byline, chapter row).
   /// Ordinary page padding: the block is leading-aligned, so the overflow control at its trailing

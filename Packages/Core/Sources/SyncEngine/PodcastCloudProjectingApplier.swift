@@ -113,20 +113,24 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
     _ fields: PodcastCloudRecordFields, entry: PodcastCloudRegistryEntry, in db: Database
   ) throws {
     let value = try PodcastCloudRecordCodec.decodeFeedSettings(fields)
+    // The explicit default is NULL in the column; nil in the payload is an older writer.
+    let sortOrder = value.episodeSortOrder == FeedSettingsSnapshot.defaultSortOrder ? nil : value.episodeSortOrder
     for feedId in try PodcastCloudLocalCatalogue.feedIDs(in: db, subscriptionUUID: entry.subscriptionUUID) {
       try db.execute(
         sql: """
           INSERT INTO rssFeedSettings (
             feedId, autoDownload, keepLatest, deleteAfterPlayed, rateStep, includeInLatest,
-            notificationOverride, trimSilencesOverride, voiceBoostOverride)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            notificationOverride, trimSilencesOverride, voiceBoostOverride, episodeSortOrder, introSeconds, outroSeconds)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (feedId) DO UPDATE SET
             autoDownload = excluded.autoDownload, keepLatest = excluded.keepLatest,
             deleteAfterPlayed = excluded.deleteAfterPlayed, rateStep = excluded.rateStep,
             includeInLatest = excluded.includeInLatest,
             notificationOverride = excluded.notificationOverride,
             trimSilencesOverride = COALESCE(?, trimSilencesOverride),
-            voiceBoostOverride = COALESCE(?, voiceBoostOverride)
+            voiceBoostOverride = COALESCE(?, voiceBoostOverride),
+            introSeconds = COALESCE(?, introSeconds), outroSeconds = COALESCE(?, outroSeconds),
+            episodeSortOrder = CASE WHEN ? IS NULL THEN episodeSortOrder ELSE ? END
           """,
         // A record from a build without these fields leaves the local values alone; the
         // reconciler then republishes them.
@@ -135,7 +139,10 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
           value.includeInLatest, value.notificationOverride,
           value.trimSilencesOverride ?? TrimSilencesShowOverride.inherit.rawValue,
           value.voiceBoostOverride ?? VoiceBoostShowOverride.inherit.rawValue,
-          value.trimSilencesOverride, value.voiceBoostOverride,
+          sortOrder, value.introSeconds ?? 0, value.outroSeconds ?? 0,
+          value.trimSilencesOverride, value.voiceBoostOverride, value.introSeconds, value.outroSeconds,
+          value.episodeSortOrder,
+          sortOrder,
         ])
     }
   }

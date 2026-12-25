@@ -157,7 +157,7 @@ import Testing
     if let firstResultsIndex {
       for state in recorder.states[firstResultsIndex...] {
         switch state {
-        case .idle, .empty, .emptyUnreachable, .closeMatches, .searching:
+        case .idle, .empty, .emptyUnreachable, .closeMatches, .searching, .link:
           // `.closeMatches` replaces only an empty settle, so it cannot follow results within one
           // generation; seeing it here would be a blanking state like the others.
           Issue.record("observed a blanking state \(state) after results had already appeared")

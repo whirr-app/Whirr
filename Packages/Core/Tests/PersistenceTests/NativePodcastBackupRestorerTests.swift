@@ -210,7 +210,8 @@ import Testing
           customSortIndex: 0,
           settings: Contents.FeedSettings(
             autoDownload: "enabled", keepLatest: 5, deleteAfterPlayed: true, rateStep: nil, includeInLatest: true,
-            notificationOverride: "disabled", trimSilencesOverride: "maximum", voiceBoostOverride: "on")),
+            notificationOverride: "disabled", trimSilencesOverride: "maximum", voiceBoostOverride: "on",
+            episodeSortOrder: "oldestFirst")),
         Contents.Feed(
           feedURL: "https://example.com/b", title: "B", author: nil, subscribedAt: Date(timeIntervalSince1970: 110),
           customSortIndex: 1, settings: nil),

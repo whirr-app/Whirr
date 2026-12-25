@@ -12,7 +12,7 @@ extension PlaybackSessionStore {
     public let itemServerId: String
     public let episodeServerId: String?
     public let startedAt: Date
-    /// The session's last activity (PSW.9), which the server orders `local-all` uploads by.
+    /// The session's last activity, which the server orders `local-all` uploads by.
     /// The row's own `updatedAt` for a session from before v113, which has none.
     public let updatedAt: Date
     /// The session's frozen opening position, uploaded as the payload's `startTime` (the server
@@ -57,7 +57,7 @@ extension PlaybackSessionStore {
   /// `localSessionUpload` outbox row and the session row in one transaction. Once the server has
   /// accepted the whole-session upload, neither row is needed again.
   ///
-  /// `progressNotSynced`: the server kept the listening but already held newer progress (PSW.5).
+  /// `progressNotSynced`: the server kept the listening but already held newer progress.
   /// This device's unsent automatic claims for the identity are then deleted in the same
   /// transaction, so the next pull adopts the server's value.
   public func acknowledgeLocalUpload(
@@ -75,9 +75,9 @@ extension PlaybackSessionStore {
     }
   }
 
-  /// Acknowledges an open local session's in-progress upload (PSW.2): deletes the row and leaves
+  /// Acknowledges an open local session's in-progress upload: deletes the row and leaves
   /// the session open. It never touches the session's listening total, which the close upload
-  /// sends again in full. Applies PSW.5 as `acknowledgeLocalUpload` does.
+  /// sends again in full. Handles stale progress as `acknowledgeLocalUpload` does.
   public func acknowledgeLocalSessionProgress(
     operationId: Int64, sessionId: Int64, progressNotSynced: Bool
   ) async throws {
@@ -143,7 +143,7 @@ extension PlaybackSessionStore {
     operationId: Int64,
     sessionId: Int64,
     applyingServerCurrentTime serverCurrentTime: Double,
-    serverIsFinished: Bool,
+    serverIsFinished: Bool, serverFinishedAt: Date? = nil,
     serverUpdatedAt: Date?
   ) throws {
     try database.write { db in
@@ -152,7 +152,7 @@ extension PlaybackSessionStore {
         operationId: operationId,
         sessionId: sessionId,
         applyingServerCurrentTime: serverCurrentTime,
-        serverIsFinished: serverIsFinished,
+        serverIsFinished: serverIsFinished, serverFinishedAt: serverFinishedAt,
         serverUpdatedAt: serverUpdatedAt)
     }
   }
@@ -161,7 +161,7 @@ extension PlaybackSessionStore {
     operationId: Int64,
     sessionId: Int64,
     applyingServerCurrentTime serverCurrentTime: Double,
-    serverIsFinished: Bool,
+    serverIsFinished: Bool, serverFinishedAt: Date? = nil,
     serverUpdatedAt: Date?
   ) async throws {
     try await database.writeAsync { db in
@@ -170,7 +170,7 @@ extension PlaybackSessionStore {
         operationId: operationId,
         sessionId: sessionId,
         applyingServerCurrentTime: serverCurrentTime,
-        serverIsFinished: serverIsFinished,
+        serverIsFinished: serverIsFinished, serverFinishedAt: serverFinishedAt,
         serverUpdatedAt: serverUpdatedAt)
     }
   }
@@ -234,7 +234,7 @@ extension PlaybackSessionStore {
     operationId: Int64,
     sessionId: Int64,
     applyingServerCurrentTime serverCurrentTime: Double,
-    serverIsFinished: Bool,
+    serverIsFinished: Bool, serverFinishedAt: Date? = nil,
     serverUpdatedAt: Date?
   ) throws {
     guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else {
@@ -263,7 +263,7 @@ extension PlaybackSessionStore {
         progress.lastListenedAt, serverUpdatedAt)
     }
     progress.currentTime = serverCurrentTime
-    progress.isFinished = serverIsFinished
+    progress.setServerFinish(serverIsFinished, at: serverFinishedAt)
     progress.serverUpdatedAt = serverUpdatedAt
     // Taking the server's value is itself the newest observation of this item.
     progress.lastActivityAt = serverUpdatedAt ?? progress.lastActivityAt

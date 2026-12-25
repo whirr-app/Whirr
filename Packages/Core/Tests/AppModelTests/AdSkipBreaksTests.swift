@@ -1,6 +1,7 @@
 import AdSkip
 import Foundation
 import Persistence
+import PlayerCore
 import Testing
 
 @testable import AppModel
@@ -89,5 +90,64 @@ import Testing
       #expect(breaks.skippedSeconds(resumingAt: 0, duration: duration) == 0)
     }
     #expect(breaks.skippedSeconds(resumingAt: .nan, duration: 100) == 0)
+  }
+
+  // MARK: - From the player's ranges
+
+  private func range(_ start: Double, _ end: Double, endsItem: Bool = false) -> PlayerSkipRange {
+    PlayerSkipRange(start: start, end: end, endsItem: endsItem)
+  }
+
+  @Test func playerRangesJoinWithinTheGapButNotPastIt() {
+    #expect(
+      AdSkipBreaks(skipRanges: [range(30, 50), range(59, 80)]).breaks
+        == [.init(start: 30, end: 80, endsItem: false)])
+    #expect(AdSkipBreaks(skipRanges: [range(30, 50), range(59.1, 80)]).count == 2)
+    #expect(AdSkipBreaks(skipRanges: []).count == 0)
+  }
+
+  @Test func aContainedPlayerRangeDoesNotShortenTheBreak() {
+    #expect(
+      AdSkipBreaks(skipRanges: [range(0, 100), range(10, 20), range(105, 130)]).breaks
+        == [.init(start: 0, end: 130, endsItem: false)])
+  }
+
+  @Test func endsItemFollowsThePlayerRangeThatSuppliesTheEnd() {
+    #expect(
+      AdSkipBreaks(skipRanges: [range(30, 50), range(55, 80, endsItem: true)]).breaks
+        == [.init(start: 30, end: 80, endsItem: true)])
+    // A contained range's flag does not leak into the break.
+    #expect(
+      AdSkipBreaks(skipRanges: [range(30, 80), range(40, 50, endsItem: true)]).breaks
+        == [.init(start: 30, end: 80, endsItem: false)])
+  }
+
+  @Test func playerRangesAreNotSnappedAgain() {
+    // The player was sent 3...20; snapping it again would publish a break it does not hold.
+    #expect(
+      AdSkipBreaks(skipRanges: [range(3, 20)]).breaks
+        == [.init(start: 3, end: 20, endsItem: false)])
+  }
+
+  @Test func sameStartAndEqualEndSetsMatchTheServedRowJoin() {
+    let sets: [[(Double, Double)]] = [
+      [(30, 40), (30, 60)],
+      [(30, 60), (30, 40), (65, 70)],
+      [(30, 50), (40, 50), (55, 50.5)],
+      [(30, 50), (50, 50.1), (30, 50)],
+    ]
+    for set in sets {
+      let fromRanges = AdSkipBreaks(skipRanges: set.map { range($0.0, $0.1) })
+      let fromRows = AdSkipBreaks(servedRows: set.map { row($0.0, $0.1) })
+      #expect(fromRanges == fromRows, "\(set)")
+    }
+  }
+
+  @Test func invalidPlayerRangesAreDropped() {
+    let breaks = AdSkipBreaks(
+      skipRanges: [
+        range(.nan, 10), range(10, .infinity), range(40, 40), range(60, 50), range(70, 80),
+      ])
+    #expect(breaks.breaks == [.init(start: 70, end: 80, endsItem: false)])
   }
 }

@@ -177,12 +177,22 @@ struct PodcastComponentTests {
     #expect(row.contextMenuAccessibilityHint == "Shows actions for this episode")
   }
 
+  @Test("an archived row leads its eyebrow with Archived and says so in its value")
+  func archivedEpisodeRowNamesItsState() {
+    let archived = makeEpisodeRow(isArchived: true)
+    let ordinary = makeEpisodeRow()
+
+    #expect(archived.metadataTexts == ["Archived", "12 July 2026"])
+    #expect(archived.accessibilityValue.hasPrefix("Archived. 12 July 2026"))
+    #expect(archived.title == ordinary.title, "the state is not folded into the title")
+    #expect(ordinary.metadataTexts == ["12 July 2026"])
+  }
+
   @Test("an in-progress downloading row surfaces every semantic signal the row is given")
   func episodeRowInProgressDownloadingSurfacesEverySemanticSignal() {
     let row = makeEpisodeRow()
 
-    #expect(row.metadataTexts == ["12 July 2026", "42 minutes"])
-    #expect(row.clampedPlaybackProgressFraction == 0.58)
+    #expect(row.metadataTexts == ["12 July 2026"], "the length is the pill's to print")
     #expect(row.deviceStatus.clampedProgressFraction == 0.58)
     #expect(row.playbackStatus == .inProgress)
     #expect(row.serverAvailability == .available)
@@ -284,13 +294,13 @@ struct PodcastComponentTests {
   func episodeRowStatesProduceDistinctAccessibilityValues() {
     let values = [
       makeEpisodeRow(
-        progressText: nil, playbackProgressFraction: nil, playbackStatus: .unplayed,
+        progressText: nil, playbackStatus: .unplayed,
         playbackStatusText: "Unplayed", serverAvailabilityText: "Stored on server",
         deviceStatus: PodcastEpisodeDeviceDownloadStatus(
           kind: .notDownloaded, text: "Not downloaded", systemImage: "arrow.down.circle")),
       makeEpisodeRow(),
       makeEpisodeRow(
-        progressText: nil, playbackProgressFraction: nil, playbackStatus: .played,
+        progressText: nil, playbackStatus: .played,
         playbackStatusText: "Played", serverAvailability: .unavailable,
         serverAvailabilityText: "Unavailable for download",
         deviceStatus: PodcastEpisodeDeviceDownloadStatus(
@@ -325,7 +335,7 @@ struct PodcastComponentTests {
     let row = makeEpisodeRow(
       dateText: "Date unknown", durationText: "Duration unknown",
       progressText: nil)
-    #expect(row.metadataTexts == ["Date unknown", "Duration unknown"])
+    #expect(row.metadataTexts == ["Date unknown"])
     #expect(
       row.accessibilityValue
         == "Date unknown. Duration unknown. In progress. Stored on server. Downloading, 58%",
@@ -336,7 +346,7 @@ struct PodcastComponentTests {
   func episodeRowPlayedUnavailableUndownloadedCarriesNoNumericProgress() {
     let row = makeEpisodeRow(
       dateText: "Date unknown", durationText: "Duration unknown",
-      progressText: nil, playbackProgressFraction: nil,
+      progressText: nil,
       playbackStatus: .played, playbackStatusText: "Played",
       serverAvailability: .unavailable,
       serverAvailabilityText: "Unavailable for download",
@@ -344,31 +354,22 @@ struct PodcastComponentTests {
         kind: .notDownloaded, text: "Not available",
         systemImage: "arrow.down.circle.dotted"))
 
-    #expect(row.metadataTexts == ["Date unknown", "Duration unknown"])
+    #expect(row.metadataTexts == ["Date unknown"])
     #expect(
       row.accessibilityValue
         == "Date unknown. Duration unknown. Played. Unavailable for download. Not available")
-    #expect(row.clampedPlaybackProgressFraction == nil)
     #expect(row.deviceStatus.clampedProgressFraction == nil)
     #expect(row.updatesFrequently == false)
   }
 
-  @Test(
-    "episode progress clamps to a valid fraction",
-    arguments: [(-0.2, 0.0), (0.0, 0.0), (0.42, 0.42), (1.0, 1.0), (1.3, 1.0)]
-  )
-  func episodeRowClampsProgressFraction(input: Double, expected: Double) {
-    #expect(makeEpisodeRow(playbackProgressFraction: input).clampedPlaybackProgressFraction == expected)
-  }
-
   @Test func playbackAndDeviceProgressRemainIndependent() {
     let row = makeEpisodeRow(
-      playbackProgressFraction: 0.25,
       deviceStatus: PodcastEpisodeDeviceDownloadStatus(
         kind: .downloading, text: "Downloading, 75%",
-        systemImage: "arrow.down.circle.fill", progressFraction: 0.75))
+        systemImage: "arrow.down.circle.fill", progressFraction: 0.75),
+      playPill: makePill(progressFraction: 0.25))
 
-    #expect(row.clampedPlaybackProgressFraction == 0.25)
+    #expect(row.playPill?.visibleProgressFraction == 0.25)
     #expect(row.deviceStatus.clampedProgressFraction == 0.75)
   }
 
@@ -424,28 +425,41 @@ struct PodcastComponentTests {
       ).accessibilityValue.contains("Unavailable for download"))
   }
 
-  /// The playback state is one leading glyph. Its sentence is not printed; the glyph's
-  /// accessibility label and the row's value carry it.
+  /// The playback state is no longer a leading glyph: the pill carries it. Its sentence is not
+  /// printed; the row's value carries it.
   @Test(
-    "the leading glyph names the playback state and the sentence stops being printed",
+    "the playback state's sentence is spoken, not printed",
     arguments: PodcastEpisodePlaybackStatus.allCases)
-  func episodeRowLeadingGlyphMatchesPlaybackState(status: PodcastEpisodePlaybackStatus) {
+  func episodeRowSpeaksPlaybackStateWithoutPrintingIt(status: PodcastEpisodePlaybackStatus) {
     let row = makeEpisodeRow(playbackStatus: status, playbackStatusText: "State \(status)")
-    #expect(row.playbackGlyphSystemImage == status.systemImage)
     #expect(row.visibleStatusTexts.contains("State \(status)") == false)
     #expect(row.accessibilityValue.contains("State \(status)"))
   }
 
-  /// A glyph carrying state must differ in shape, not only in colour, so a monochrome or
-  /// colour-blind reading of the row still distinguishes played from unplayed.
-  @Test func episodeRowGlyphsAreShapeDistinct() {
-    let glyphs = PodcastEpisodePlaybackStatus.allCases.map {
-      makeEpisodeRow(playbackStatus: $0).playbackGlyphSystemImage
-    }
+  /// The pill's glyph differs in shape per state, not only in colour, so a monochrome reading
+  /// still tells play, pause and played apart.
+  @Test func playPillGlyphsAreShapeDistinct() {
+    let glyphs = PodcastEpisodePlayPillState.Glyph.allCases.map(\.systemImage)
     #expect(glyphs.allSatisfy { $0.isEmpty == false })
-    #expect(
-      Set(glyphs).count == glyphs.count,
-      "two playback states sharing a symbol would leave colour as the only difference")
+    #expect(Set(glyphs).count == glyphs.count)
+  }
+
+  /// The pill morphs when what a tap does changes (play, pause, played) or its width class does,
+  /// and never on a playhead tick: a ticking remainder or bar must not restart the morph.
+  @Test func playPillMorphsOnItsShapeNotOnTicks() {
+    let base = makePill()
+    #expect(base.morphKey == makePill(text: "17m left").morphKey)
+    #expect(base.morphKey == makePill(progressFraction: 0.61).morphKey)
+    #expect(base.morphKey != makePill(glyph: .pause).morphKey)
+    #expect(base.morphKey != makePill(glyph: .played).morphKey)
+    #expect(base.morphKey != makePill(widthClass: .idle).morphKey)
+  }
+
+  /// The pill moves as the episode card's play button does, and lands in one frame under Reduce
+  /// Motion.
+  @Test func playPillMorphRespectsReduceMotion() {
+    #expect(PodcastEpisodePlayPill.morphAnimation(reduceMotion: false) != nil)
+    #expect(PodcastEpisodePlayPill.morphAnimation(reduceMotion: true) == nil)
   }
 
   /// The trailing download control is a button when the caller names an action for the current
@@ -475,83 +489,72 @@ struct PodcastComponentTests {
     #expect(row.accessibilityValue.contains("Downloading, 58%"))
   }
 
-  /// The row reads title, when, what, how far, and the bar is last. `contentLines` is what `body`
-  /// iterates, so this cannot drift from what is drawn.
-  @Test func episodeRowOrdersSynopsisAboveProgress() {
-    #expect(
-      makeEpisodeRow().contentLines == [
-        .title, .metadata, .synopsis, .progressCaption, .progressBar,
-      ])
-
-    let noSynopsis = makeEpisodeRow(synopsis: nil)
-    #expect(noSynopsis.contentLines == [.title, .metadata, .progressCaption, .progressBar])
+  /// The open-card button reads eyebrow, title, synopsis. The pill, download and actions follow
+  /// on their own line. `contentLines` is what `body` iterates, so this cannot drift from what is
+  /// drawn.
+  @Test func episodeRowLeadsWithTheEyebrow() {
+    #expect(makeEpisodeRow().contentLines == [.metadata, .title, .synopsis])
+    #expect(makeEpisodeRow(synopsis: nil).contentLines == [.metadata, .title])
     #expect(makeEpisodeRow(synopsis: "  ").contentLines.contains(.synopsis) == false)
-
-    // The caption is the bar's label; neither appears without the other.
-    let noCaption = makeEpisodeRow(progressText: nil)
-    #expect(noCaption.contentLines == [.title, .metadata, .synopsis, .progressBar])
-    #expect(makeEpisodeRow().synopsisLineLimit == 2)
   }
 
   /// A bar means "part way through". Nothing started and nothing finished both draw none, so an
-  /// unplayed episode has no empty bar and a finished one no full bar.
+  /// unplayed episode has no empty bar and a finished one no full bar. NaN draws none either.
   @Test(
-    "the playback bar exists only between the two ends",
-    arguments: [(nil, false), (0.0, false), (0.001, true), (0.58, true), (1.0, false), (1.4, false)]
+    "the pill's bar exists only between the two ends",
+    arguments: [
+      (nil, false), (0.0, false), (0.001, true), (0.58, true), (1.0, false), (1.4, false),
+      (-0.2, false), (.nan, false),
+    ]
       as [(Double?, Bool)])
-  func episodeRowHidesProgressWhenUnstartedOrFinished(fraction: Double?, isVisible: Bool) {
-    let row = makeEpisodeRow(playbackProgressFraction: fraction)
-    #expect((row.visiblePlaybackProgressFraction != nil) == isVisible)
-    #expect(row.contentLines.contains(.progressBar) == isVisible)
-    #expect(row.contentLines.contains(.progressCaption) == isVisible)
+  func playPillDrawsABarOnlyPartWay(fraction: Double?, isVisible: Bool) {
+    #expect((makePill(progressFraction: fraction).visibleProgressFraction != nil) == isVisible)
   }
 
-  /// A row marked played keeps whatever partial position the listener stopped at, so the fraction
-  /// alone still reads as "part way through". The finished state overrides it: no bar and no
-  /// caption, as for a row listened to the end.
+  /// An idle pill has no room for a bar, so it draws none even when handed a fraction.
+  @Test func anIdlePillDrawsNoBar() {
+    #expect(makePill(progressFraction: 0.5, widthClass: .idle).visibleProgressFraction == nil)
+  }
+
+  /// A played episode keeps whatever position the listener stopped at, so the fraction alone still
+  /// reads as "part way through". The finished state overrides it.
   @Test(
-    "a played row draws no bar whatever position it stopped at",
+    "a played pill draws no bar whatever position it stopped at",
     arguments: [nil, 0.0, 0.05, 0.58, 1.0] as [Double?])
-  func episodeRowHidesProgressWhenPlayed(fraction: Double?) {
-    let row = makeEpisodeRow(
-      progressText: "Played", playbackProgressFraction: fraction,
-      playbackStatus: .played, playbackStatusText: "Played")
-
-    #expect(row.visiblePlaybackProgressFraction == nil)
-    #expect(row.contentLines.contains(.progressBar) == false)
-    #expect(row.contentLines.contains(.progressCaption) == false)
+  func playPillHidesTheBarWhenPlayed(fraction: Double?) {
+    #expect(makePill(glyph: .played, progressFraction: fraction).visibleProgressFraction == nil)
   }
 
-  /// The bar is not the screen tint. A blue bar was rejected in the mockup.
-  @Test func episodeRowProgressTintIsNotAccent() {
-    #expect(PodcastEpisodeRowView.progressTint != Color.accentColor)
-    #expect(PodcastEpisodeRowView.progressTint != WhirrColorToken.accent.color)
-    #expect(PodcastEpisodeRowView.progressTint == WhirrColorToken.textPrimary.color)
+  /// Width comes from the class's templates, so every pill of a class lines up. The in-flight
+  /// class holds each word its pill can print.
+  @Test func playPillWidthClassesHoldTheirWords() {
+    #expect(PodcastEpisodePlayPillState.WidthClass.idle.templates.contains("Played"))
+    #expect(PodcastEpisodePlayPillState.WidthClass.idle.templates.contains("Play"))
+    #expect(PodcastEpisodePlayPillState.WidthClass.inFlight.templates.contains("Resume"))
+    #expect(PodcastEpisodePlayPillState.WidthClass.inFlight.templates.contains("Pause"))
+    #expect(PodcastEpisodePlayPillState.WidthClass.inFlight.drawsBar)
+    #expect(PodcastEpisodePlayPillState.WidthClass.idle.drawsBar == false)
   }
 
-  /// An accented row spends the cover hue on its two marks, the leading playback glyph and the
-  /// progress bar, and nowhere else. Without an accent both fall back to neutral ink, so the rest
-  /// of the app's rows are unchanged.
-  @Test func episodeRowSpendsTheCoverAccentOnMarksOnly() {
+  /// The cover accent goes on the pill's ink. A finished episode's text recedes, so the loudest
+  /// colour belongs on what is still to hear, but its check keeps the accent: a played page
+  /// otherwise has no colour left in it. Without an accent the ink is neutral.
+  @Test func playPillSpendsTheAccentOnlyWhileThereIsSomethingToHear() {
     let accent = Color(red: 0.55, green: 0.09, blue: 0.13)
-    let accented = makeEpisodeRow(accent: accent)
-    #expect(accented.usesAccentMarks)
-    #expect(accented.progressBarTint == accent)
-    #expect(accented.playbackGlyphTint == accent)
-
-    let plain = makeEpisodeRow()
-    #expect(plain.usesAccentMarks == false)
-    #expect(plain.progressBarTint == PodcastEpisodeRowView.progressTint)
-    #expect(plain.playbackGlyphTint == nil)
+    let pill = PodcastEpisodePlayPill(state: makePill(), accent: accent, action: {})
+    #expect(pill.ink == accent)
+    #expect(pill.glyphInk == accent)
+    let played = PodcastEpisodePlayPill(state: makePill(glyph: .played), accent: accent, action: {})
+    #expect(played.ink == nil)
+    #expect(played.glyphInk == accent)
+    #expect(PodcastEpisodePlayPill(state: makePill(), accent: nil, action: {}).ink == nil)
+    #expect(PodcastEpisodePlayPill(state: makePill(), accent: nil, action: {}).glyphInk == nil)
+    #expect(makeEpisodeRow(accent: accent).usesAccentMarks)
   }
 
-  /// A finished episode keeps the accent off: its glyph is the receding one, and tinting it would
-  /// put the loudest colour on the row that matters least.
-  @Test func episodeRowLeavesThePlayedGlyphUnaccented() {
-    let accent = Color(red: 0.55, green: 0.09, blue: 0.13)
-    let played = makeEpisodeRow(playbackStatus: .played, accent: accent)
-    #expect(played.playbackGlyphTint == nil)
-    #expect(played.usesAccentMarks)
+  /// The pill is a 44pt target even though its capsule is shorter, and it is not glass.
+  @Test func playPillMeetsTheTouchMinimum() {
+    #expect(PodcastEpisodePlayPill(state: makePill(), accent: nil, action: {}).minimumTouchHeight == 44)
   }
 
   @Test("episode row exposes the shared download ring's reduced-motion contract")
@@ -642,6 +645,12 @@ struct PodcastComponentTests {
     #expect(PodcastEpisodeRowView.surface == .ordinaryContent)
   }
 
+  @Test("the action line takes no padding below, since its touch-target slack already spaces it")
+  func episodeRowActionLineSitsOnTheRowBottom() {
+    #expect(PodcastEpisodeRowView.topPadding == WhirrSpacing.xSmall)
+    #expect(PodcastEpisodeRowView.actionLineBottomPadding == 0)
+  }
+
   private func makeHeader(synopsis: String? = nil) -> PodcastShowHeaderView<Color> {
     PodcastShowHeaderView(
       title: "Decoder Ring", subtitle: "Slate",
@@ -654,7 +663,6 @@ struct PodcastComponentTests {
     dateText: String = "12 July 2026",
     durationText: String = "42 minutes",
     progressText: String? = "18 minutes remaining",
-    playbackProgressFraction: Double? = 0.58,
     playbackStatus: PodcastEpisodePlaybackStatus = .inProgress,
     playbackStatusText: String = "In progress",
     serverAvailability: PodcastServerAudioAvailability = .available,
@@ -664,10 +672,13 @@ struct PodcastComponentTests {
       systemImage: "arrow.down.circle.fill", progressFraction: 0.58),
     downloadAction: MediaContextAction? = nil,
     watchMark: PodcastEpisodeWatchMark? = nil,
+    playPill: PodcastEpisodePlayPillState? = nil,
     accent: Color? = nil,
     isCheckingForAds: Bool = false,
+    isArchived: Bool = false,
     onSelect: @escaping () -> Void = {},
-    onSelectAction: @escaping (MediaContextAction) -> Void = { _ in }
+    onSelectAction: @escaping (MediaContextAction) -> Void = { _ in },
+    onPlayPill: @escaping () -> Void = {}
   ) -> PodcastEpisodeRowView {
     PodcastEpisodeRowView(
       title: "The Mystery of the Missing Hit",
@@ -675,7 +686,6 @@ struct PodcastComponentTests {
       dateText: dateText,
       durationText: durationText,
       progressText: progressText,
-      playbackProgressFraction: playbackProgressFraction,
       playbackStatus: playbackStatus,
       playbackStatusText: playbackStatusText,
       serverAvailability: serverAvailability,
@@ -683,8 +693,10 @@ struct PodcastComponentTests {
       deviceStatus: deviceStatus,
       downloadAction: downloadAction,
       watchMark: watchMark,
+      playPill: playPill,
       accent: accent,
       isCheckingForAds: isCheckingForAds,
+      isArchived: isArchived,
       selectionAccessibilityHint: "Opens the episode.",
       contextMenuAccessibilityLabel: "Episode actions",
       contextMenuAccessibilityHint: "Shows actions for this episode",
@@ -705,6 +717,18 @@ struct PodcastComponentTests {
         ],
       ],
       onSelect: onSelect,
-      onSelectAction: onSelectAction)
+      onSelectAction: onSelectAction,
+      onPlayPill: onPlayPill)
+  }
+
+  private func makePill(
+    glyph: PodcastEpisodePlayPillState.Glyph = .play,
+    progressFraction: Double? = 0.58,
+    widthClass: PodcastEpisodePlayPillState.WidthClass = .inFlight,
+    text: String = "18m left"
+  ) -> PodcastEpisodePlayPillState {
+    PodcastEpisodePlayPillState(
+      glyph: glyph, text: text, progressFraction: progressFraction, widthClass: widthClass,
+      accessibilityLabel: "Resume, 18 minutes left")
   }
 }

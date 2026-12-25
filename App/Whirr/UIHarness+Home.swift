@@ -40,6 +40,8 @@
 
   struct HarnessHomeScreen: View {
     let session: UIHarnessSession
+    /// Shows Home's Listening Stats card; nil leaves it off, as the scenarios always have.
+    var listeningStats: ListeningStatsModel? = nil
     @State private var models = HarnessHomeModels()
 
     var body: some View {
@@ -47,6 +49,7 @@
         HomeView(
           model: models.home,
           latestEpisodesModel: models.latestEpisodes,
+          listeningStatsModel: listeningStats,
           coverClient: session.coverClient,
           paletteService: session.paletteService,
           playback: session.playback,

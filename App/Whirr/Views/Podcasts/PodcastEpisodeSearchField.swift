@@ -3,15 +3,20 @@ import DesignSystem
 import SwiftUI
 
 /// Keeps episode search immediately above the status chips so both controls read as one filtering
-/// group within the show content. The capsule is glass through `GlassContainer` so it reads as the
-/// same surface as Library's system search field: an opaque fill sat on the show's colour wash as
-/// the one patch that refused the tint, and this screen cannot host the system field itself
-/// without either parking it above the header or doubling the tab bar's search glyph.
+/// group within the list's content. The capsule is glass through `GlassContainer` so it reads as
+/// the same surface as Library's system search field: an opaque fill sat on the show's colour wash
+/// as the one patch that refused the tint. The system drawer cannot stand in for it on the show
+/// page: pushed there, it arrives open rather than collapsed until pulled, so the show page
+/// reveals this field from a toolbar magnifier instead.
 struct PodcastEpisodeSearchField: View {
   @Binding var query: String
   let tint: Color?
   /// Called as the field gains focus, ahead of the first keystroke.
   var onFocus: () -> Void = {}
+  /// Focus the field as it appears, for a field revealed by a tap rather than always present.
+  var focusesOnAppear = false
+  /// Called as the field loses focus.
+  var onBlur: () -> Void = {}
   @FocusState private var isFocused: Bool
 
   private var hasQueryText: Bool {
@@ -45,7 +50,10 @@ struct PodcastEpisodeSearchField: View {
         .accessibilityIdentifier(PodcastAccessibilityID.episodeSearchField)
         .focused($isFocused)
         .onChange(of: isFocused) { _, focused in
-          if focused { onFocus() }
+          if focused { onFocus() } else { onBlur() }
+        }
+        .onAppear {
+          if focusesOnAppear { isFocused = true }
         }
 
       if hasQueryText {

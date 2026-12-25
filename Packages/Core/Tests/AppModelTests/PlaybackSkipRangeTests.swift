@@ -15,6 +15,14 @@ struct PlaybackSkipRangeTests {
   static let file = URL(fileURLWithPath: "/downloads/show/episode-a.mp3")
 
   final class FakeSource: PlaybackSkipRangeSource {
+    let ready = Mutex(true)
+    let checked = Mutex(false)
+    var isReadyForSkipRanges: Bool {
+      let value = ready.withLock { $0 }
+      checked.withLock { $0 = true }
+      return value
+    }
+
     let ranges = Mutex<[URL: [PlayerSkipRange]]>([:])
     let requests = Mutex<[PlaybackSkipRangeRequest]>([])
     let undone = Mutex<[(PlaybackSkipRangeRequest, PlayerSkipRange)]>([])
@@ -62,6 +70,25 @@ struct PlaybackSkipRangeTests {
     func answerOldest(_ ranges: [PlayerSkipRange]) {
       gate.releaseNext(ranges)
     }
+  }
+
+  @MainActor
+  @Test func coldLaunchPreservesTheFirstDeliveryForStoredPreRolls() async throws {
+    let source = FakeSource()
+    source.ready.withLock { $0 = false }
+    let (model, player, sync) = Self.makeModel(source: source)
+    sync.stubStartSession(.success(Self.prepared(source: .local)))
+    await model.start(itemID: "show", episodeID: "episode-a")
+    try #require(
+      await waitUntil {
+        source.checked.withLock { $0 } || player.intents.contains(Self.setRanges([]))
+      })
+    let preRoll = PlayerSkipRange(start: 0, end: 35, endsItem: false)
+    source.ranges.withLock { $0[Self.file] = [preRoll] }
+    source.ready.withLock { $0 = true }
+    source.signalChange()
+    #expect(await waitUntil { player.intents.contains(Self.setRanges([preRoll])) })
+    #expect(!player.intents.contains(Self.setRanges([])))
   }
 
   @MainActor

@@ -15,11 +15,7 @@ extension PlaybackModel {
   /// Like any Up Next start, it ends an active smart-list run (ADR 0016), so the displaced title
   /// is what plays next.
   public func swap(toQueueItem queueItem: ListeningQueueItem) async {
-    let displaced = nowPlayingIdentity.flatMap { $0 == queueItem.identity ? nil : $0 }
-    await start(
-      itemID: queueItem.identity.itemID, episodeID: queueItem.identity.episodeID,
-      fromStart: false, origin: .requested, forceFreshSession: false, expectedGeneration: nil,
-      extent: QueueStartExtent(queueItem), displacing: displaced)
+    await startQueueRow(queueItem, origin: .requested, displacing: nowPlayingIdentity)
   }
 
   /// Skips the displayed item named by `itemID` by `delta` seconds, clamped at zero. The
@@ -180,7 +176,9 @@ extension PlaybackModel {
 
   /// A queued chapter reached its end: the player has paused there, mid-book. The book is not
   /// finished and its session stays open, so nothing closes; the next Up Next row starts, and with
-  /// none the book stays loaded and paused at the chapter's end.
+  /// none the book stays loaded and paused at the chapter's end. When the listener chose "Start Up
+  /// Next when this chapter ends", the row starts as a swap would: the book returns to the front
+  /// of Up Next, unless the row is the book's own chapter.
   internal static func driveSegmentAdvance(
     model: @escaping @MainActor () -> PlaybackModel?,
     listeningQueue: any ListeningQueueStoring,
@@ -190,9 +188,21 @@ extension PlaybackModel {
     guard envelope.event.segmentEnd == .reached, envelope.event.phase != .ended,
       model()?.isCurrent(envelope) == true
     else { return }
+    let book = model()?.takeChapterHandOff()
     let next = await model()?.nextPlayableQueueRow()
     guard model()?.ownsGeneration(generation) == true, let next else { return }
-    await model()?.start(queueItem: next, origin: .queueAdvance)
+    await model()?.startQueueRow(next, origin: .queueAdvance, displacing: book)
+  }
+
+  /// Starts an Up Next row that returns `displaced` to the front once it has started, unless the
+  /// row is that title's own.
+  private func startQueueRow(
+    _ row: ListeningQueueItem, origin: PlaybackStartFailure.Origin, displacing displaced: ListeningIdentity?
+  ) async {
+    await start(
+      itemID: row.identity.itemID, episodeID: row.identity.episodeID, fromStart: false,
+      origin: origin, forceFreshSession: false, expectedGeneration: nil,
+      extent: QueueStartExtent(row), displacing: displaced.flatMap { $0 == row.identity ? nil : $0 })
   }
 
   /// After the active title was finished without continuing playback: prepares the next

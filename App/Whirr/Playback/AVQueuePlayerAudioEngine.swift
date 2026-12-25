@@ -90,6 +90,9 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
 
   private var currentGeneration = 0
   private var currentItem: AudioPlayerItemHandle?
+  #if DEBUG || PERF_INVESTIGATION
+    var flagItem: RealAudioPlayerItemHandle? { currentItem as? RealAudioPlayerItemHandle }
+  #endif
   private var lookaheadItem: AudioPlayerItemHandle?
   /// Compositions handed over by `configureTrimmed`, until `stop()`.
   private let preparedTrims = PreparedTrimAssets()
@@ -222,10 +225,12 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     if let front = queuePlayer.items().first,
       front.resource == resource, front.trim == prepared?.map, !front.isUnusable
     {
-      PlaybackEngineLog.load(generation: generation, localOffset: localOffset, reused: true)
+      PlaybackEngineLog.load(
+        generation: generation, localOffset: localOffset, reused: true, isLocal: resource.url.isFileURL)
       reuseFrontItem(front, localOffset: localOffset, rate: rate, generation: generation)
     } else {
-      PlaybackEngineLog.load(generation: generation, localOffset: localOffset, reused: false)
+      PlaybackEngineLog.load(
+        generation: generation, localOffset: localOffset, reused: false, isLocal: resource.url.isFileURL)
       #if DEBUG
         // Pairs with the next `WHIRRENG emit=ready` to show the audible gap of a map change.
         if let front = queuePlayer.items().first, front.resource == resource {
@@ -330,14 +335,33 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     item.trim?.playedTime(forSource: offset) ?? offset
   }
 
+  func positionAfterIntro(
+    at offset: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void
+  ) {
+    guard let currentItem else {
+      completion(false)
+      return
+    }
+    currentItem.seek(
+      to: Self.seekTime(seconds: playedOffset(offset, in: currentItem)), toleranceBefore: .zero,
+      toleranceAfter: .zero, completion: completion)
+  }
+
   func seek(toLocalOffset offset: Double) {
     guard let currentItem else { return }
     let generation = currentGeneration
     PlaybackEngineLog.seek(generation: generation, localOffset: offset)
+    #if DEBUG || PERF_INVESTIGATION
+      let handle = flagItem
+      let token = handle?.skipTrace.begin(from: handle?.sourceClock, target: offset)
+    #endif
     currentItem.seek(
       to: Self.seekTime(seconds: playedOffset(offset, in: currentItem)), toleranceBefore: .zero,
       toleranceAfter: .zero
-    ) { [weak self] _ in
+    ) { [weak self] finished in
+      #if DEBUG || PERF_INVESTIGATION
+        if let token, let handle { handle.skipTrace.finish(token, success: finished, at: handle.sourceClock) }
+      #endif
       self?.emitReadyIfAlreadyReady(item: currentItem, generation: generation)
     }
   }
@@ -385,6 +409,9 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     _ item: AudioPlayerItemHandle, localOffset: Double, rate: Double, generation: Int
   ) {
     let wasPlaying = queuePlayer.rate != 0
+    // Play Again can reuse the same front item at the previous outro. Unlike a freshly
+    // advanced lookahead, it needs an explicit seek even for a target of zero.
+    let replaying = currentItem === item
     if let currentItem, currentItem !== item {
       unwireCallbacks(currentItem)
     }
@@ -403,7 +430,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     }
     ensureLookahead(after: item.trackIndex)
 
-    if localOffset > 0 {
+    if localOffset > 0 || replaying {
       seekToLoadedOffset(item, localOffset: localOffset, generation: generation)
     } else {
       pendingPositioningGeneration = nil
@@ -540,6 +567,9 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     item.onDurationChanged = { [weak self] seconds in
       self?.handleDurationChanged(seconds, generation: generation)
     }
+    item.onErrorLogEntry = { [weak self] statusCode in
+      self?.handleErrorLogEntry(item: item, statusCode: statusCode, generation: generation)
+    }
   }
 
   /// Clears an item's callbacks so a late async event from an item a later `load` has displaced
@@ -552,6 +582,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     item.onFailedToPlayToEnd = nil
     item.onDidPlayToEnd = nil
     item.onDurationChanged = nil
+    item.onErrorLogEntry = nil
   }
 
   private func discardLookaheadItem() {
@@ -596,6 +627,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
 
   private func emitReadyIfAlreadyReady(item: AudioPlayerItemHandle, generation: Int) {
     guard generation == currentGeneration, item.isReady else { return }
+    emitObservedDuration(of: item, generation: generation)
     emit(.ready(generation: generation))
   }
 
@@ -626,6 +658,20 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
       .failed(
         generation: generation,
         AudioEngineFailure(assetLoadError: error, responseStatusCode: responseStatusCode)))
+  }
+
+  /// A `401` in the error log is the stamped credential refused. AVFoundation may keep the item
+  /// alive and wait on it indefinitely, so the adapter fails it here, once, which hands it to
+  /// `PlayerController`'s renew-and-reload. Other statuses are logged only: AVFoundation retries
+  /// transient errors itself and fails the item when it gives up.
+  private func handleErrorLogEntry(item: AudioPlayerItemHandle, statusCode: Int, generation: Int) {
+    guard generation == currentGeneration else { return }
+    PlaybackEngineLog.errorLogEntry(generation: generation, statusCode: statusCode)
+    guard statusCode == 401, item.isUnusable == false else { return }
+    item.markUnusable()
+    handleFailed(
+      generation: generation, error: AudioEngineAdapterError.streamRequestUnauthorized,
+      responseStatusCode: statusCode)
   }
 
   private func handleDidPlayToEnd(generation: Int) {
@@ -661,9 +707,10 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     guard lastBufferingState != isBuffering else { return }
     lastBufferingState = isBuffering
     if isBuffering {
+      PlaybackEngineLog.waiting(generation: currentGeneration, reason: queuePlayer.waitingReason)
       emit(.buffering(generation: currentGeneration))
     } else if currentItem.isReady {
-      emit(.ready(generation: currentGeneration))
+      emitReadyIfAlreadyReady(item: currentItem, generation: currentGeneration)
     }
   }
 
@@ -679,6 +726,11 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   private func emit(_ event: AudioEngineEvent) {
+    #if DEBUG || PERF_INVESTIGATION
+      if case .positionUpdated(let generation, let position) = event, generation == currentGeneration {
+        flagItem?.skipTrace.tick(position)
+      }
+    #endif
     #if DEBUG
       // Tags which engine event drives a runaway, which the reducer's WHIRRPERF trace can't say.
       // `positionUpdated` means the periodic observer is firing (gated by `isPlaybackRequested`);

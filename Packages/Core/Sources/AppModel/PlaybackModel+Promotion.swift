@@ -156,7 +156,7 @@ extension PlaybackModel {
     }
 
     guard prepared.source == .local,
-      let item = try? Self.makePlayerItem(itemID: itemID, prepared: prepared)
+      var item = try? Self.makePlayerItem(itemID: itemID, prepared: prepared)
     else { return }
 
     // A promoted episode is a single local file, so it can be trimmed from here on.
@@ -169,6 +169,7 @@ extension PlaybackModel {
       return
     }
 
+    item.podcastCuts = player.state.item?.podcastCuts.resuming ?? PodcastCuts()
     let livePosition = player.state.globalPosition
     let resolvedRate = rateCoordinator?.effectiveRate(forItemID: itemID) ?? player.state.rate
     playbackGeneration += 1

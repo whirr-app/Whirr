@@ -17,11 +17,15 @@ public struct RSSFeedSettingsRecord: Codable, Equatable, Sendable, FetchableReco
   public var rateStep: Int?
   public var includeInLatest: Bool
   public var notificationOverride: String
+  /// A raw string like `autoDownload`: nil is no choice, and an unknown stored value reads as nil
+  /// through `RSSEpisodeSortOrder.parse` rather than failing the row.
+  public var episodeSortOrder: String?
 
   public init(
     feedId: Int64, autoDownload: String = "inherit", keepLatest: Int? = nil,
     deleteAfterPlayed: Bool? = nil, rateStep: Int? = nil, includeInLatest: Bool = true,
-    notificationOverride: String = RSSNotificationOverride.inherit.rawValue
+    notificationOverride: String = RSSNotificationOverride.inherit.rawValue,
+    episodeSortOrder: String? = nil
   ) {
     self.feedId = feedId
     self.autoDownload = autoDownload
@@ -30,5 +34,6 @@ public struct RSSFeedSettingsRecord: Codable, Equatable, Sendable, FetchableReco
     self.rateStep = rateStep
     self.includeInLatest = includeInLatest
     self.notificationOverride = notificationOverride
+    self.episodeSortOrder = episodeSortOrder
   }
 }

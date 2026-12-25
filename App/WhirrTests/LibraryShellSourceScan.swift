@@ -8,7 +8,7 @@ extension ViewSourceScan {
     return try [
       "LibraryShellView.swift", "LibraryShellView+Tabs.swift",
       "LibraryShellView+Destinations.swift", "LibraryShellView+Presentation.swift",
-      "LibraryShellView+PresentationHost.swift",
+      "LibraryShellView+PresentationHost.swift", "LibraryShellView+PodcastsOnly.swift",
     ].map { name in
       let url = try #require(urls.first { $0.lastPathComponent == name })
       return try executableText(of: url)

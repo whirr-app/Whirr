@@ -24,6 +24,11 @@ public struct RSSFeedRecord: Codable, Equatable, Sendable, FetchableRecord,
   /// Opaque identity used to associate this native show with an ABS podcast. It is derived from
   /// `feedURL` at ordinary write boundaries and remains nil for malformed legacy values.
   public var podcastFeedFingerprint: String?
+  /// The channel's `<itunes:type>`: `episodic` or `serial`. Nil when undeclared, and on rows
+  /// written before v115 until their next full fetch.
+  public var showType: String?
+  /// The channel's own RSS `<link>`, an absolute HTTP(S) URL; nil when undeclared.
+  public var websiteURL: String?
 
   public init(
     id: Int64? = nil,
@@ -39,7 +44,9 @@ public struct RSSFeedRecord: Codable, Equatable, Sendable, FetchableRecord,
     lastRefreshedAt: Date? = nil,
     refreshGeneration: Int = 0,
     customSortIndex: Int? = nil,
-    podcastFeedFingerprint: String? = nil
+    podcastFeedFingerprint: String? = nil,
+    showType: String? = nil,
+    websiteURL: String? = nil
   ) {
     self.id = id
     self.feedURL = feedURL
@@ -56,6 +63,8 @@ public struct RSSFeedRecord: Codable, Equatable, Sendable, FetchableRecord,
     self.customSortIndex = customSortIndex
     self.podcastFeedFingerprint =
       podcastFeedFingerprint ?? PodcastFeedIdentity.fingerprint(feedURL)
+    self.showType = showType
+    self.websiteURL = websiteURL
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

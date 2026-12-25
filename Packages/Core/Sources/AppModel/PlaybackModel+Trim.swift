@@ -125,7 +125,7 @@ extension PlaybackModel {
 
   /// One observation of each input for the model's lifetime, opened on the first load. The streams
   /// only say that something changed; the plan reads the current values itself.
-  private func observeTrimChanges(_ trim: PlaybackTrimDependencies) {
+  internal func observeTrimChanges(_ trim: PlaybackTrimDependencies) {
     guard trimObservationTasks.isEmpty else { return }
     let defaults = trim.defaults.observeDefault()
     let overrides = trim.showSettings.observeTrimSilencesOverrides()

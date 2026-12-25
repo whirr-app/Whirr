@@ -1,6 +1,8 @@
 import AppModel
+import Foundation
 import Observation
 import Persistence
+import SyncEngine
 
 /// The process's one owner of the current `RootComposition`.
 ///
@@ -33,7 +35,7 @@ final class AppRuntime {
   private(set) var readiness = Readiness.starting
 
   typealias MakeComposition =
-    @MainActor (AppEnvironment.Mode, AppDatabase, AccountLaunchState?) -> RootComposition
+    @MainActor (AppEnvironment.Mode, AppDatabase, AccountLaunchState?, RuntimePlayback?) -> RootComposition
 
   @ObservationIgnored private var stored: RootComposition?
   /// The store the bootstrap opened; every graph of the process is composed against it.
@@ -43,6 +45,9 @@ final class AppRuntime {
   @ObservationIgnored private let storageWakeUps: @MainActor () -> AsyncStream<Void>
   @ObservationIgnored private var storageRetry: Task<Void, Never>?
   @ObservationIgnored private let clearNotificationRoutes: @MainActor () -> Void
+  /// Writes the device-local podcasts-only flag before `enterPodcastsOnly()` composes, since the
+  /// rebuilt graph reads the flag itself. Injected so tests never write the process's defaults.
+  @ObservationIgnored private let setPodcastsOnlyModeEnabled: @MainActor () -> Void
   @ObservationIgnored private var launchTask: Task<Void, Never>?
   @ObservationIgnored private var carPlayActionsCache: CarPlayPlaybackActions?
   @ObservationIgnored private var carPlayBrowseCache: CarPlayBrowseModel?
@@ -54,11 +59,14 @@ final class AppRuntime {
   init(
     bootstrap: @escaping @MainActor () -> AppBootstrap.Outcome = { AppBootstrap.production() },
     makeComposition: @escaping MakeComposition = {
-      RootComposition(hardware: .shared, mode: $0, database: $1, accountState: $2)
+      RootComposition(hardware: .shared, mode: $0, database: $1, accountState: $2, continuing: $3)
     },
     storageWakeUps: @escaping @MainActor () -> AsyncStream<Void> = { ProtectedDataWakeUp.stream() },
     clearNotificationRoutes: @escaping @MainActor () -> Void = {
       PodcastNotificationRouteMailbox.shared.clear()
+    },
+    setPodcastsOnlyModeEnabled: @escaping @MainActor () -> Void = {
+      PodcastsOnlyModePreference.enable(defaults: UserDefaults.standard)
     },
     makeEndpointTriggers: @escaping @MainActor (AppRuntime) -> EndpointSwitchTriggers = {
       .production(for: $0)
@@ -68,6 +76,7 @@ final class AppRuntime {
     self.makeComposition = makeComposition
     self.storageWakeUps = storageWakeUps
     self.clearNotificationRoutes = clearNotificationRoutes
+    self.setPodcastsOnlyModeEnabled = setPodcastsOnlyModeEnabled
     self.makeEndpointTriggers = makeEndpointTriggers
   }
 
@@ -105,7 +114,7 @@ final class AppRuntime {
     case .ready(let launch):
       database = launch.database
       let graph = launchSpan("composition") {
-        makeComposition(.automatic, launch.database, launch.accountState)
+        makeComposition(.automatic, launch.database, launch.accountState, nil)
       }
       stored = graph
       setReadiness(.ready)
@@ -185,7 +194,8 @@ final class AppRuntime {
     if keepingPreparedArtwork == false {
       outgoing.environment.purgePreparedArtwork()
     }
-    let fresh = compose(.runtime)
+    let fresh = compose(.runtime, continuing: outgoing.environment.runtimePlayback)
+    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
     if keepingNavigation {
       fresh.root.navigation.adoptLocation(from: outgoing.root.navigation)
       fresh.root.offlinePrompt.adoptDismissal(from: outgoing.root.offlinePrompt)
@@ -210,15 +220,48 @@ final class AppRuntime {
     outgoing.environment.shutDownSync()
     outgoing.environment.purgePreparedArtwork()
     let fresh = compose(.automatic)
+    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
     install(fresh)
   }
 
+  /// Enters the device-local podcasts-only mode from setup's control. The flag is written first
+  /// because the incoming graph reads it itself. This is neither a rebuild (which composes
+  /// `.runtime`) nor a logout reset (there is no account to remove, no notification route to
+  /// clear and no outgoing root to reset): it composes `.automatic`, which with the flag set is
+  /// `.podcastsOnly`, and installs it. No account row is written.
+  func enterPodcastsOnly(from setup: SetupFlowModel) -> Bool {
+    let outgoing = composition
+    // Cleanup can suspend. Ignore a delayed callback after another scene has switched graphs.
+    guard outgoing.root.setupFlow === setup, outgoing.root.allowsWelcome,
+      outgoing.root.navigation.presentation == .setup, case .idle = setup.state
+    else { return false }
+    setPodcastsOnlyModeEnabled()
+    let fresh = compose(.automatic)
+    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
+    install(fresh)
+    return true
+  }
+
+  /// Stops the outgoing graph's download coordinator reading transfer, network and preference
+  /// events beside its replacement. The shared-services cache can hand both graphs one instance
+  /// when the key did not change (a same-server rebuild); tearing that one down would stop the
+  /// live queue, so only a replaced instance is stopped. Setup and removal graphs have none.
+  private func tearDownDownloads(
+    from outgoing: RootComposition,
+    ifDifferentFrom incoming: RootComposition
+  ) {
+    guard let coordinator = outgoing.environment.downloadCoordinator,
+      coordinator !== incoming.environment.downloadCoordinator
+    else { return }
+    Task { await coordinator.teardown() }
+  }
+
   /// A replacement graph reads the account itself: a login or a removal has just changed it.
-  private func compose(_ mode: AppEnvironment.Mode) -> RootComposition {
+  private func compose(_ mode: AppEnvironment.Mode, continuing: RuntimePlayback? = nil) -> RootComposition {
     guard let database else {
       preconditionFailure("AppRuntime replaced a graph before the bootstrap opened the store")
     }
-    return makeComposition(mode, database, nil)
+    return makeComposition(mode, database, nil, continuing)
   }
 
   private func install(_ fresh: RootComposition) {
@@ -228,21 +271,23 @@ final class AppRuntime {
     generation += 1
   }
 
-  /// The car's commands for the current graph, or nil when there is no signed-in runtime graph
-  /// to command. One facade per generation: it holds a lease on the generation it was made in
-  /// and refuses every command once the graph has been replaced, so a car scene that kept an
-  /// old one, or a row built before the replacement, cannot reach the new account's player.
+  /// The car's commands for the current graph, or nil when the graph has no car surface: setup
+  /// and removal-only graphs have none, while the connected runtime and podcasts-only graphs have
+  /// the player and Smart Lists. One facade per generation: it holds a lease on the generation it
+  /// was made in and refuses every command once the graph has been replaced, so a car scene that
+  /// kept an old one, or a row built before the replacement, cannot reach the new account's
+  /// player.
   var carPlayActions: CarPlayPlaybackActions? {
     _ = generation
     if let carPlayActionsCache { return carPlayActionsCache }
-    guard let stored, stored.environment.composition == .runtime else { return nil }
+    guard let stored, Self.hasCarPlayGraph(stored.environment.composition) else { return nil }
     let dependencies = stored.environment.dependencies
     let actions = CarPlayPlaybackActions(
       generation: generation,
       currentGeneration: { [weak self] in self?.generation ?? -1 },
       playback: stored.root.playback,
       player: dependencies.player,
-      account: dependencies.account,
+      canPlayPlayback: dependencies.canPlayPlayback,
       bookmarkStore: dependencies.playbackBookmarkStoring,
       smartLists: stored.environment.smartListServices,
       listStarter: stored.smartListPlayback)
@@ -251,11 +296,11 @@ final class AppRuntime {
   }
 
   /// The car's lists for the current graph, on the same terms as `carPlayActions`: one model per
-  /// generation, none without a signed-in runtime graph. The caller starts it.
+  /// generation, none without a graph that can browse. The caller starts it.
   var carPlayBrowse: CarPlayBrowseModel? {
     _ = generation
     if let carPlayBrowseCache { return carPlayBrowseCache }
-    guard let stored, stored.environment.composition == .runtime else { return nil }
+    guard let stored, Self.hasCarPlayGraph(stored.environment.composition) else { return nil }
     let dependencies = stored.environment.dependencies
     let model = CarPlayBrowseModel(
       generation: generation,
@@ -269,5 +314,11 @@ final class AppRuntime {
       smartLists: stored.smartListPlayback == nil ? nil : stored.environment.smartListServices)
     carPlayBrowseCache = model
     return model
+  }
+
+  /// The graphs that have the car's player, lists and Smart Lists. Setup and removal-only graphs
+  /// have no library to draw.
+  private static func hasCarPlayGraph(_ composition: AppEnvironment.Composition) -> Bool {
+    composition.hasPlaybackGraph
   }
 }

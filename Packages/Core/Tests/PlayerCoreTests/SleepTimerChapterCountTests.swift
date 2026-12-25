@@ -2,7 +2,7 @@ import Testing
 
 @testable import PlayerCore
 
-/// Sleep after N chapters (ST.2), and the rule shared with End of Chapter that a chapter with
+/// Sleep after N chapters, and the rule shared with End of Chapter that a chapter with
 /// under a minute left does not count.
 @Suite struct SleepTimerChapterCountTests {
 

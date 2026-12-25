@@ -146,6 +146,14 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
             playback: playback,
             ink: artworkInk
           )
+          #if DEBUG || PERF_INVESTIGATION
+            .overlay(alignment: .bottomTrailing) {
+              if let episodeID, playback.isLoaded(itemID: itemID, episodeID: episodeID) {
+                SkipFlagButton(playback: playback, item: itemID, episode: episodeID)
+                .id(episodeID)
+              }
+            }
+          #endif
           .playerLayoutProbed(.cover)
 
           VStack(spacing: 0) {
@@ -243,6 +251,14 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
             playback: playback,
             ink: artworkInk
           )
+          #if DEBUG || PERF_INVESTIGATION
+            .overlay(alignment: .bottomTrailing) {
+              if let episodeID, playback.isLoaded(itemID: itemID, episodeID: episodeID) && !isShowingInlineQueue {
+                SkipFlagButton(playback: playback, item: itemID, episode: episodeID)
+                .id(episodeID)
+              }
+            }
+          #endif
           .playerLayoutProbed(.cover)
 
           if isShowingInlineQueue {
@@ -383,7 +399,7 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
       loadedEpisodeID: loadedEpisodeID
     )
     // Floats over the metadata rather than joining the layout, so the cover never resizes for it.
-    .modifier(AdSkipReceiptOverlay(playback: playback))
+    .modifier(AdSkipStatusOverlay(playback: playback))
   }
 }
 

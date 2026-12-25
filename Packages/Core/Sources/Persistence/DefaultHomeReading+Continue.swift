@@ -12,47 +12,7 @@ extension DefaultHomeReading {
         let sql = """
           WITH \(Self.downloadRollupCTE),
           podcastCandidates AS (
-            SELECT
-              progress.itemId AS itemId,
-              progress.podcastEpisodeId AS podcastEpisodeRowId,
-              episode.serverEpisodeId AS episodeID,
-              episode.title AS episodeTitle,
-              episode.durationSeconds AS episodeDurationSeconds,
-              progress.currentTime AS progressCurrentTime,
-              progress.ebookProgress AS ebookProgress,
-              progress.isFinished AS progressIsFinished,
-              progress.serverUpdatedAt AS serverUpdatedAt,
-              progress.lastActivityAt AS lastActivityAt,
-              progress.localSequence AS localSequence,
-              ROW_NUMBER() OVER (
-                PARTITION BY progress.itemId
-                ORDER BY
-                  \(Self.recency("progress")) IS NULL ASC,
-                  \(Self.recency("progress")) DESC,
-                  progress.localSequence DESC,
-                  progress.id DESC
-              ) AS episodeRank
-            FROM mediaProgress AS progress
-            JOIN item
-              ON item.id = progress.itemId
-              AND item.accountId = progress.accountId
-            JOIN podcastEpisode AS episode
-              ON episode.id = progress.podcastEpisodeId
-              AND episode.itemId = progress.itemId
-              AND episode.accountId = progress.accountId
-            WHERE item.mediaKind = 'podcast'
-              -- Not a catalogue projection: live progress rows, not library membership.
-              AND item.softDeleted = 0
-              AND episode.softDeleted = 0
-              AND progress.currentTime > 0
-              AND progress.isFinished = 0
-              AND progress.hideFromContinueListening = 0
-              AND (
-                episode.durationSeconds IS NULL
-                OR episode.durationSeconds <= 0
-                OR episode.durationSeconds - progress.currentTime
-                  >= \(Self.minimumRemainingSeconds)
-              )
+            \(Self.podcastContinueCandidatesSQL())
           ),
           selectedProgress AS (
             SELECT
@@ -323,6 +283,57 @@ extension DefaultHomeReading {
           return group.item
         }
       }.removeDuplicates())
+  }
+
+  /// Each show's in-progress episodes ranked by recency, rank 1 being the one Continue Listening
+  /// offers. Home and the show page (`DefaultPodcastReading.observeContinueEpisodeID`) both read
+  /// this, so they never name different episodes. `extraPredicateSQL` narrows the candidates
+  /// before ranking; the partition is per show, so narrowing to shows leaves each rank unchanged.
+  static func podcastContinueCandidatesSQL(extraPredicateSQL: String = "") -> String {
+    """
+    SELECT
+      progress.itemId AS itemId,
+      progress.podcastEpisodeId AS podcastEpisodeRowId,
+      episode.serverEpisodeId AS episodeID,
+      episode.title AS episodeTitle,
+      episode.durationSeconds AS episodeDurationSeconds,
+      progress.currentTime AS progressCurrentTime,
+      progress.ebookProgress AS ebookProgress,
+      progress.isFinished AS progressIsFinished,
+      progress.serverUpdatedAt AS serverUpdatedAt,
+      progress.lastActivityAt AS lastActivityAt,
+      progress.localSequence AS localSequence,
+      ROW_NUMBER() OVER (
+        PARTITION BY progress.itemId
+        ORDER BY
+          \(Self.recency("progress")) IS NULL ASC,
+          \(Self.recency("progress")) DESC,
+          progress.localSequence DESC,
+          progress.id DESC
+      ) AS episodeRank
+    FROM mediaProgress AS progress
+    JOIN item
+      ON item.id = progress.itemId
+      AND item.accountId = progress.accountId
+    JOIN podcastEpisode AS episode
+      ON episode.id = progress.podcastEpisodeId
+      AND episode.itemId = progress.itemId
+      AND episode.accountId = progress.accountId
+    WHERE item.mediaKind = 'podcast'
+      -- Not a catalogue projection: live progress rows, not library membership.
+      AND item.softDeleted = 0
+      AND episode.softDeleted = 0
+      AND progress.currentTime > 0
+      AND progress.isFinished = 0
+      AND progress.hideFromContinueListening = 0
+      AND (
+        episode.durationSeconds IS NULL
+        OR episode.durationSeconds <= 0
+        OR episode.durationSeconds - progress.currentTime
+          >= \(Self.minimumRemainingSeconds)
+      )
+    \(extraPredicateSQL)
+    """
   }
 
   /// Normalised names of the series the reader hid from Continue Series on the server.

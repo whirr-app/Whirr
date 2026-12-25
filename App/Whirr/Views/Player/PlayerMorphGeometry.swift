@@ -101,7 +101,7 @@ final class PlayerMorphGeometry {
   static func canLand(
     presentation: NavigationModel.Presentation, isAccessoryPresented: Bool
   ) -> Bool {
-    presentation == .shell && isAccessoryPresented
+    presentation.isShell && isAccessoryPresented
   }
 
   func register(_ anchor: PlayerMorphAnchorView, as role: Role) {
@@ -169,9 +169,13 @@ final class PlayerMorphGeometry {
 final class PlayerMorphAnchorView: UIView {
   private weak var geometry: PlayerMorphGeometry?
   private var role: PlayerMorphGeometry.Role?
-  /// The finished cache key of the cover this anchor sits behind, for the flight's image and its
-  /// mismatch guard. `nil` for the bar itself.
-  private(set) var coverKey: ArtworkKey?
+  /// The anchor can outlive a change from the episode to its fallback and back. Read the
+  /// drawn key at snapshot time, even when the anchor itself has not been reconfigured.
+  private var requestedKey: ArtworkKey?
+  var coverKey: ArtworkKey? {
+    guard let requestedKey else { return nil }
+    return drawnCover?.displayedKey(for: requestedKey) ?? requestedKey
+  }
   /// What the cover in front of this anchor last drew. Held strongly: the anchor lives exactly as
   /// long as that cover does.
   private var drawnCover: DrawnArtwork?
@@ -207,7 +211,7 @@ final class PlayerMorphAnchorView: UIView {
     geometry: PlayerMorphGeometry, role: PlayerMorphGeometry.Role, coverKey: ArtworkKey?,
     drawnCover: DrawnArtwork? = nil, warmedPageCover: DrawnArtwork? = nil
   ) {
-    self.coverKey = coverKey
+    requestedKey = coverKey
     self.drawnCover = drawnCover
     self.warmedPageCover = warmedPageCover
     if self.geometry !== geometry || self.role != role {

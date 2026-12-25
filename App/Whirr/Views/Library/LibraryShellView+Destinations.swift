@@ -8,6 +8,13 @@ import SwiftUI
 import SyncEngine
 
 extension LibraryShellView {
+  /// The layout the connected Podcasts root and its pushed Your Shows page share. Podcasts-only
+  /// mode's choice lives on its Library tab, beside Hide Caught Up, so its Home and pushed pages
+  /// stay Standard.
+  var connectedShowsLayout: PodcastShowGridDensityStore? {
+    navigation.tabSet == .connected ? connectedShowGridDensityStore : nil
+  }
+
   /// One section's stack. `navigationDestination` resolves pushed routes for every section
   /// identically, so a deep link into any tab lands on the same screen it would by tapping.
   func section<Root: View>(
@@ -61,7 +68,18 @@ extension LibraryShellView {
               )
               .onDisappear { artworkPreflight.destinationDisappeared(itemID: itemID) }
             case .homeMore(let section, let filter):
-              if section == .savedForLater {
+              if section == .recentlyFinished, let reader = homeModel.finishedReader {
+                // The podcasts-only mode has no setting to turn its followed shows off.
+                RecentlyFinishedView(
+                  reader: reader, filter: filter,
+                  includeRSS: root.nativeSubscriptionsEnabled || navigation.tabSet == .podcastsOnly,
+                  coverClient: dependencies.coverClient, paletteService: dependencies.paletteService,
+                  downloadStatus: downloadStatus, actions: actions, playback: playback,
+                  onSelectItem: {
+                    select($0, artworkRole: .libraryThumbnail, displaySize: WhirrMetric.thumbnailCoverSize)
+                  },
+                  onPresentReader: presentReader, onSelectEpisode: selectEpisode, onSearch: showSearch)
+              } else if section == .savedForLater {
                 savedForLaterDestination(filter: filter)
               } else if section == .listeningStats {
                 ListeningStatsView(
@@ -127,6 +145,10 @@ extension LibraryShellView {
                   navigation.navigate(to: PodcastNavigationPresentation.route(item: $0))
                 },
                 onSearch: showSearch,
+                layout: connectedShowsLayout,
+                episodeBadgeReader: dependencies.podcastShowActivityReading,
+                libraryActivityReader: dependencies.nativePodcastShowsReading,
+                episodeBadgePreference: episodeBadgePreference,
                 onNativeOriginDisabled: truncateNativeShowsDestination)
             case .storage:
               downloadsDestination(filter: .all)
@@ -146,13 +168,12 @@ extension LibraryShellView {
                 finishedStatus: finishedStatus,
                 playback: playback,
                 actions: actions,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .homeCard,
-                    displaySize: AuthorSeriesView.artworkDisplaySize)
+                onSelectItem: { item, artworkRole, displaySize in
+                  select(item, artworkRole: artworkRole, displaySize: displaySize)
                 },
                 onPresentReader: presentReader,
-                onSearch: showSearch)
+                onSearch: showSearch,
+                onOpenSeries: { navigation.navigate(to: $0) })
             case .series(let id, let libraryID, let seed):
               AuthorSeriesView(
                 makeModel: {
@@ -165,13 +186,12 @@ extension LibraryShellView {
                 finishedStatus: finishedStatus,
                 playback: playback,
                 actions: actions,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .homeCard,
-                    displaySize: AuthorSeriesView.artworkDisplaySize)
+                onSelectItem: { item, artworkRole, displaySize in
+                  select(item, artworkRole: artworkRole, displaySize: displaySize)
                 },
                 onPresentReader: presentReader,
-                onSearch: showSearch)
+                onSearch: showSearch,
+                onOpenSeries: { navigation.navigate(to: $0) })
             case .authorName(let name):
               AuthorSeriesView(
                 makeModel: {
@@ -184,13 +204,12 @@ extension LibraryShellView {
                 finishedStatus: finishedStatus,
                 playback: playback,
                 actions: actions,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .homeCard,
-                    displaySize: AuthorSeriesView.artworkDisplaySize)
+                onSelectItem: { item, artworkRole, displaySize in
+                  select(item, artworkRole: artworkRole, displaySize: displaySize)
                 },
                 onPresentReader: presentReader,
-                onSearch: showSearch)
+                onSearch: showSearch,
+                onOpenSeries: { navigation.navigate(to: $0) })
             case .seriesName(let name):
               AuthorSeriesView(
                 makeModel: {
@@ -203,13 +222,12 @@ extension LibraryShellView {
                 finishedStatus: finishedStatus,
                 playback: playback,
                 actions: actions,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .homeCard,
-                    displaySize: AuthorSeriesView.artworkDisplaySize)
+                onSelectItem: { item, artworkRole, displaySize in
+                  select(item, artworkRole: artworkRole, displaySize: displaySize)
                 },
                 onPresentReader: presentReader,
-                onSearch: showSearch)
+                onSearch: showSearch,
+                onOpenSeries: { navigation.navigate(to: $0) })
             case .narrator(let name):
               AuthorSeriesView(
                 makeModel: {
@@ -222,13 +240,12 @@ extension LibraryShellView {
                 finishedStatus: finishedStatus,
                 playback: playback,
                 actions: actions,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .homeCard,
-                    displaySize: AuthorSeriesView.artworkDisplaySize)
+                onSelectItem: { item, artworkRole, displaySize in
+                  select(item, artworkRole: artworkRole, displaySize: displaySize)
                 },
                 onPresentReader: presentReader,
-                onSearch: showSearch)
+                onSearch: showSearch,
+                onOpenSeries: { navigation.navigate(to: $0) })
             case .smartLists:
               if let smartLists {
                 EditSmartListsView(
@@ -265,9 +282,12 @@ extension LibraryShellView {
                 subscriptionOPMLModel: subscriptionOPMLModel,
                 listeningStatsModel: listeningStatsModel,
                 serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
-                automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting)
+                automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting,
+                mode: SettingsMode(presentation: root.navigation.presentation))
             case .playbackSettings:
-              PlaybackSettingsView(playbackRate: playbackRate)
+              PlaybackSettingsView(
+                playbackRate: playbackRate,
+                mode: SettingsMode(presentation: root.navigation.presentation))
             case .podcastShowSettings(let itemID, let titleSeed):
               PodcastShowSettingsView(
                 itemID: itemID, titleSeed: titleSeed, reading: dependencies.podcastSettingsReading,
@@ -346,6 +366,7 @@ extension LibraryShellView {
   ) -> some ToolbarContent {
     let order = LibraryShellPresentation.rootToolbarTrailingOrder(
       in: section,
+      tabSet: navigation.tabSet,
       nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
       isSelecting: selectionChrome.isSelecting)
 
@@ -416,9 +437,9 @@ extension LibraryShellView {
     if order.contains(.filter) {
       ToolbarItem(placement: .topBarTrailing) {
         // Both tabs mount the same funnel over their own model.
-        if section == .search {
+        if section == .search, let searchModel = content.searchModel {
           BrowseFilterMenu(model: searchModel)
-        } else {
+        } else if let browseModel = content.browseModel {
           BrowseFilterMenu(
             model: browseModel, appliesCategoriesOnly: libraryBrowseMode == .collections)
         }
@@ -428,10 +449,25 @@ extension LibraryShellView {
     if order.contains(.addFeed) {
       ToolbarItem(placement: .topBarTrailing) {
         Button(PodcastsViewPresentation.addPodcastActionLabel, systemImage: "plus") {
-          addFeedModel.reset()
-          isAddFeedPresented = true
-          updateEditorialWashSuspension()
+          presentAddFeedSheet()
         }
+      }
+    }
+
+    if order.contains(.arrange) {
+      NativePodcastShowsToolbar.items(
+        model: nativePodcastShowsModel,
+        session: $nativePodcastShowsEditingSession,
+        isEditingAllowed: NativePodcastShowsViewPresentation.isEditingAllowed(
+          for: nativePodcastShowsModel.state),
+        reduceMotion: reduceMotion,
+        layout: showGridDensityStore,
+        episodeBadges: episodeBadgePreference)
+    }
+
+    if order.contains(.layout) {
+      ToolbarItem(placement: .topBarTrailing) {
+        PodcastShowsLayoutMenu(layout: connectedShowGridDensityStore, episodeBadges: episodeBadgePreference)
       }
     }
 
@@ -492,7 +528,8 @@ extension LibraryShellView {
       },
       onPresentReader: presentReader,
       onSelectEpisode: selectEpisode,
-      onSearch: showSearch)
+      onSearch: showSearch,
+      showsMediaFilter: content.browseModel != nil)
   }
 
 }

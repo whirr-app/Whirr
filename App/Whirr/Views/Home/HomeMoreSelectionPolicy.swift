@@ -40,15 +40,14 @@ nonisolated enum HomeMoreSelectionAction: Hashable {
 }
 
 nonisolated enum HomeMoreSelectionPolicy {
-  /// Only these shelves let a bulk action reshape the list the user is looking at. Recently Added
-  /// and Latest Episodes are windows onto server state with no local bulk verb; Continue Series
+  /// Latest offers Archive for native podcast episodes only. Continue Series
   /// holds unstarted next books, where progress verbs are meaningless. Downloaded and Saved for
   /// Later route to their own destinations, which have their own selection.
   static func offersSelection(section: HomeMoreSection) -> Bool {
     switch section {
-    case .continueListening, .continueReading: true
-    case .continueSeries, .newEpisodes, .recentlyAdded, .downloaded, .savedForLater,
-      .listeningStats, .smartLists:
+    case .continueListening, .continueReading, .newEpisodes: true
+    case .recentlyFinished, .continueSeries, .recentlyAdded, .downloaded, .savedForLater,
+      .listeningStats, .smartLists, .upNext:
       false
     }
   }

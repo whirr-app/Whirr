@@ -228,7 +228,7 @@ extension OutboxDrainer {
     return min(max(currentTime / duration, 0), 1)
   }
 
-  // MARK: - Stale-row preflight (PSW.3)
+  // MARK: - Stale-row preflight
 
   enum ProgressPreflight {
     /// Send, stamped with when the write was reached.

@@ -23,8 +23,8 @@ extension WatchPlaybackController {
     _ selection: WatchSelection, handoffPosition: Double?
   ) async throws -> NativePlaybackPreparation {
     guard let native = WatchNativeSelection(selection),
-      let store = sessionContext?.receivedEpisodes,
-      let journal = sessionContext?.nativeJournal
+      let store = model.episodes.receivedEpisodeStore,
+      let journal = model.episodes.nativeJournal
     else { throw WatchLibraryError.storageFailure }
     guard let entry = await store.entry(for: native) else {
       throw WatchReceivedEpisodeStoreError.notFound
@@ -79,6 +79,10 @@ extension WatchPlaybackController {
   /// right after it would otherwise find none and tell the listener to send it again.
   func nativeCopyIsReady(_ selection: WatchSelection) async -> Bool {
     guard case .nativeFeed = selection else { return false }
+    // A play at launch may come before the restore has settled and the device stores opened; the
+    // stores open only once it has.
+    if context == nil { await model.session.initialize() }
+    await episodeSync.ensureDeviceStores()
     await episodeSync.refreshReadyCopies()
     return episodeSync.hasReadyCopy(selection)
   }

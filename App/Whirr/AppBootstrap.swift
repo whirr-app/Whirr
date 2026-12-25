@@ -1,3 +1,4 @@
+import AppModel
 import Foundation
 import Persistence
 import UIKit
@@ -7,6 +8,9 @@ import UIKit
 nonisolated struct AccountLaunchState: Sendable {
   var account: AccountRecord?
   var removalIsPending: Bool
+  /// The device-local podcasts-only flag as the entry point read it. Injected so the launch
+  /// composition never has to reach `UserDefaults` and a test can choose the mode.
+  var podcastsOnlyModeEnabled: Bool = false
 }
 
 /// The step every entry point shares before the full graph exists: the phone scene, an App
@@ -35,7 +39,11 @@ nonisolated enum AppBootstrap {
   /// `isProtectedDataAvailable` only classifies a store that failed to open; the opener's own
   /// success is the readiness truth, because that flag is also false on a locked phone that has
   /// been unlocked once, when the store's `completeUntilFirstUserAuthentication` files open.
-  static func run(database: () -> AppDatabase?, isProtectedDataAvailable: () -> Bool) -> Outcome {
+  static func run(
+    database: () -> AppDatabase?,
+    isProtectedDataAvailable: () -> Bool,
+    podcastsOnlyModeEnabled: Bool = false
+  ) -> Outcome {
     guard let database = database() else {
       return isProtectedDataAvailable() ? .failed(.databaseUnopenable) : .storageUnavailable
     }
@@ -45,7 +53,10 @@ nonisolated enum AppBootstrap {
       return .ready(
         Launch(
           database: database,
-          accountState: AccountLaunchState(account: account, removalIsPending: removalIsPending)))
+          accountState: AccountLaunchState(
+            account: account,
+            removalIsPending: removalIsPending,
+            podcastsOnlyModeEnabled: podcastsOnlyModeEnabled)))
     } catch {
       return .failed(.accountUnreadable)
     }
@@ -54,7 +65,8 @@ nonisolated enum AppBootstrap {
   @MainActor static func production() -> Outcome {
     run(
       database: { launchSpan("bootstrap.openDatabase") { DatabaseHardware.sharedIfAvailable() } },
-      isProtectedDataAvailable: { UIApplication.shared.isProtectedDataAvailable })
+      isProtectedDataAvailable: { UIApplication.shared.isProtectedDataAvailable },
+      podcastsOnlyModeEnabled: PodcastsOnlyModePreference.isEnabled(defaults: UserDefaults.standard))
   }
 }
 

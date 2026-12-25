@@ -23,56 +23,94 @@ import Foundation
 ///
 /// If folding would leave nothing up front, nothing folds.
 public struct PodcastShowNotes: Sendable, Equatable {
-  /// The notes to show up front. Empty only when the input held nothing but divider lines.
-  public let primary: String
+  /// The notes to show up front, with any feed links (`FeedHTML.attributedParagraphs`). Empty only
+  /// when the input held nothing but divider lines.
+  public let primaryText: AttributedString
   /// The folded remainder, or `nil` when nothing folded.
-  public let supplementary: String?
+  public let supplementaryText: AttributedString?
+
+  /// `primaryText` as plain text.
+  public var primary: String { String(primaryText.characters) }
+  /// `supplementaryText` as plain text.
+  public var supplementary: String? { supplementaryText.map { String($0.characters) } }
 
   public init(_ notes: String, boilerplate: ShowNotesBoilerplate = .none) {
-    func folds(_ paragraph: String) -> Bool {
-      Self.isAdvertising(paragraph) || boilerplate.contains(paragraph: paragraph)
+    self.init(AttributedString(notes), boilerplate: boilerplate)
+  }
+
+  /// Every rule reads a paragraph's plain text; the attributes, such as links, ride along with
+  /// whichever side the paragraph lands on.
+  public init(_ notes: AttributedString, boilerplate: ShowNotesBoilerplate = .none) {
+    func folds(_ paragraph: AttributedString) -> Bool {
+      let text = String(paragraph.characters)
+      return Self.isAdvertising(text) || boilerplate.contains(paragraph: text)
+    }
+    func isDivider(_ line: AttributedString) -> Bool {
+      Self.isDivider(String(line.characters))
     }
 
-    var entries: [(text: String, folds: Bool)] = []
+    var entries: [(text: AttributedString, folds: Bool)] = []
     var isPastDivider = false
 
-    for paragraph in notes.components(separatedBy: "\n\n") {
-      let lines = paragraph.components(separatedBy: "\n")
+    for paragraph in Self.components(of: notes, separatedBy: "\n\n") {
+      let lines = Self.components(of: paragraph, separatedBy: "\n")
       if isPastDivider {
-        entries.append((Self.joinedWithoutDividers(lines), true))
+        entries.append((Self.joined(lines.filter { isDivider($0) == false }, separator: "\n"), true))
         continue
       }
-      if let divider = lines.firstIndex(where: Self.isDivider) {
-        let before = lines[..<divider].joined(separator: "\n")
+      if let divider = lines.firstIndex(where: isDivider) {
+        let before = Self.joined(lines[..<divider], separator: "\n")
         entries.append((before, folds(before)))
-        entries.append((Self.joinedWithoutDividers(lines[(divider + 1)...]), true))
+        let after = lines[(divider + 1)...].filter { isDivider($0) == false }
+        entries.append((Self.joined(after, separator: "\n"), true))
         isPastDivider = true
       } else {
         entries.append((paragraph, folds(paragraph)))
       }
     }
 
-    entries.removeAll { $0.text.isEmpty }
+    entries.removeAll { $0.text.characters.isEmpty }
     let ruled = entries.map(\.folds)
     for index in entries.indices.dropFirst().dropLast()
     where ruled[index] == false && ruled[index - 1] && ruled[index + 1]
-      && Self.isCreditLine(entries[index].text)
+      && Self.isCreditLine(String(entries[index].text.characters))
     {
       entries[index].folds = true
     }
     let kept = entries.filter { $0.folds == false }.map(\.text)
     let folded = entries.filter(\.folds).map(\.text)
     if kept.isEmpty || folded.isEmpty {
-      primary = entries.map(\.text).joined(separator: "\n\n")
-      supplementary = nil
+      primaryText = Self.joined(entries.map(\.text), separator: "\n\n")
+      supplementaryText = nil
     } else {
-      primary = kept.joined(separator: "\n\n")
-      supplementary = folded.joined(separator: "\n\n")
+      primaryText = Self.joined(kept, separator: "\n\n")
+      supplementaryText = Self.joined(folded, separator: "\n\n")
     }
   }
 
-  private static func joinedWithoutDividers(_ lines: some Sequence<String>) -> String {
-    lines.filter { isDivider($0) == false }.joined(separator: "\n")
+  /// `String.components(separatedBy:)` for attributed text: empty pieces are kept.
+  static func components(of text: AttributedString, separatedBy separator: String)
+    -> [AttributedString]
+  {
+    var pieces: [AttributedString] = []
+    var start = text.startIndex
+    while let match = text.characters[start...].firstRange(of: separator) {
+      pieces.append(AttributedString(text[start..<match.lowerBound]))
+      start = match.upperBound
+    }
+    pieces.append(AttributedString(text[start...]))
+    return pieces
+  }
+
+  static func joined(_ pieces: some Sequence<AttributedString>, separator: String)
+    -> AttributedString
+  {
+    var result = AttributedString()
+    for (index, piece) in pieces.enumerated() {
+      if index > 0 { result += AttributedString(separator) }
+      result += piece
+    }
+    return result
   }
 
   /// Three or more rule characters and nothing else but spaces. Two dashes are an em-dash stand-in

@@ -109,12 +109,14 @@ extension MediaProgressDAO {
         try Self.upsertServerProgress(
           db, accountId: accountId, identity: resolution.identity,
           currentTime: resolution.currentTime,
-          isFinished: resolution.isFinished, serverUpdatedAt: resolution.serverUpdatedAt)
+          isFinished: resolution.isFinished, finishedAt: resolution.finishedAt,
+          serverUpdatedAt: resolution.serverUpdatedAt)
       }
       for conflict in conflicts {
         try Self.upsertConflict(
           db, accountId: accountId, identity: conflict.identity,
           serverCurrentTime: conflict.serverCurrentTime, serverIsFinished: conflict.serverIsFinished,
+          serverFinishedAt: conflict.finishedAt,
           serverUpdatedAt: conflict.serverUpdatedAt, detectedAt: conflict.detectedAt)
       }
     }
@@ -136,7 +138,7 @@ extension MediaProgressDAO {
           accountId: accountId,
           identity: resolution.identity,
           currentTime: resolution.currentTime,
-          isFinished: resolution.isFinished,
+          isFinished: resolution.isFinished, finishedAt: resolution.finishedAt,
           ebookProgress: resolution.ebookProgress,
           ebookLocation: resolution.ebookLocation,
           hideFromContinueListening: resolution.hideFromContinueListening,
@@ -151,7 +153,7 @@ extension MediaProgressDAO {
           accountId: accountId,
           identity: conflict.identity,
           serverCurrentTime: conflict.serverCurrentTime ?? 0,
-          serverIsFinished: conflict.serverIsFinished,
+          serverIsFinished: conflict.serverIsFinished, serverFinishedAt: conflict.finishedAt,
           serverUpdatedAt: conflict.serverUpdatedAt,
           detectedAt: conflict.detectedAt,
           serverEbookProgress: conflict.serverEbookProgress,

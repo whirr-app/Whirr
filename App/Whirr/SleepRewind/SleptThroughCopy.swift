@@ -41,11 +41,14 @@ nonisolated enum SleptThroughCopy {
 
 /// What the sleep rewind sheet decides without a view.
 nonisolated enum SleptThroughPresentation {
-  /// The banner offers Look Back only for a downloaded book: Look Back reads local files
-  ///. `isDownloaded` answers for a restored book before it loads.
-  static func offersLookBack(isDownloaded: Bool) -> Bool { isDownloaded }
+  /// The banner offers Look Back for every book, downloaded or streamed: a streamed one reads its
+  /// session stream. A restored book loads on the tap.
+  static func offersLookBack() -> Bool { true }
 
-  /// Transcribing starts when the banner appears only for a book already loaded and downloaded;
-  /// a restored book waits for the tap, since loading it ends a Smart List run.
-  static func prefetches(isDownloaded: Bool, isLoaded: Bool) -> Bool { isDownloaded && isLoaded }
+  /// Transcribing starts when the banner appears only for a loaded book (a restored one waits for
+  /// the tap, since loading it ends a Smart List run), and for a streamed one only off a
+  /// metered link, since a prefetch the listener may never open costs its data.
+  static func prefetches(isDownloaded: Bool, isLoaded: Bool, isMetered: Bool) -> Bool {
+    isLoaded && (isDownloaded || isMetered == false)
+  }
 }

@@ -188,16 +188,17 @@ import Testing
 
   /// A coordinator with `episodes` local, conditions allowing and the app in the foreground.
   func ready(_ fixture: Fixture, _ episodes: [AdSkipLocalEpisode]) async {
-    await fixture.coordinator.setAllowed(true)
+    await fixture.coordinator.setPauseReason(nil)
     await fixture.coordinator.setForeground(true)
     await fixture.coordinator.setLocalEpisodes(episodes)
-    await eventually { await fixture.coordinator.hasCompletedFirstCleanup }
+    await eventually("the first cleanup pass to complete") { await fixture.coordinator.hasCompletedFirstCleanup }
   }
 
   func eventually(
-    sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
+    _ label: String, sourceLocation: SourceLocation = #_sourceLocation,
+    _ condition: () async -> Bool
   ) async {
-    _ = await awaitCondition("condition", sourceLocation: sourceLocation, until: condition)
+    _ = await awaitCondition(label, sourceLocation: sourceLocation, until: condition)
   }
 
   /// A barrier before asserting that nothing more happens: waits for the session and the
@@ -235,7 +236,9 @@ import Testing
     try await fixture.session.emit(.finalized(words: [word("Bye.", 90, 91)], through: 100), call: 0)
     await fixture.session.end(0)
 
-    await eventually { await fixture.coordinator.status(for: one.identity) == .complete }
+    await eventually("the episode status to be .complete") {
+      await fixture.coordinator.status(for: one.identity) == .complete
+    }
     #expect(await fixture.coordinator.status(for: one.identity) == .complete)
     let entry = try #require(try await fixture.store.transcript(for: one.identity))
     #expect(entry.record.state == .complete)
@@ -244,6 +247,67 @@ import Testing
     await fixture.coordinator.request(one.identity)
     await settle(fixture)
     #expect(fixture.session.callCount == 1)
+  }
+
+  @Test func checksBeforeStartingAndRecoversWithoutAnotherNotification() async throws {
+    let fixture = try fixture()
+    defer { fixture.cleanUp() }
+    let one = episode("1", in: fixture)
+    let coordinator = fixture.coordinator
+    await coordinator.setLocalEpisodes([one])
+    await coordinator.setForeground(true)
+    await coordinator.request(one.identity)
+    #expect(await coordinator.status(for: one.identity) == .waiting(.held(.checking), covered: 0))
+    let reason = Mutex<EpisodeTranscriptStatus.PauseReason?>(.lowPowerMode)
+    await coordinator.start(
+      localEpisodes: AsyncStream { $0.finish() }, conditionChanges: AsyncStream { $0.finish() },
+      readPauseReason: { reason.withLock { $0 } },
+      isForeground: AsyncStream { $0.finish() }, isPlaying: AsyncStream { $0.finish() })
+    #expect(await coordinator.status(for: one.identity) == .waiting(.held(.lowPowerMode), covered: 0))
+    await eventually("a conditions recheck") { fixture.sleeper.pending == 1 }
+    reason.withLock { $0 = .thermal }
+    fixture.sleeper.fireAll()
+    await eventually("the new hold reason") {
+      await coordinator.status(for: one.identity) == .waiting(.held(.thermal), covered: 0)
+    }
+    await eventually("another conditions recheck") { fixture.sleeper.pending == 1 }
+    reason.withLock { $0 = nil }
+    fixture.sleeper.fireAll()
+    _ = try await fixture.session.call(0)
+    #expect(await coordinator.status(for: one.identity) == .generating(covered: 0))
+    await fixture.session.end(0)
+  }
+
+  @Test func notificationsChangeTheReasonAndReleaseARunningHold() async throws {
+    let fixture = try fixture()
+    defer { fixture.cleanUp() }
+    let one = episode("1", in: fixture)
+    let coordinator = fixture.coordinator
+    await ready(fixture, [one])
+    let reason = Mutex<EpisodeTranscriptStatus.PauseReason?>(nil)
+    let changes = AsyncStream<Void>.makeStream()
+    defer { changes.continuation.finish() }
+    await coordinator.start(
+      localEpisodes: AsyncStream { $0.finish() }, conditionChanges: changes.stream,
+      readPauseReason: { reason.withLock { $0 } },
+      isForeground: AsyncStream { $0.finish() }, isPlaying: AsyncStream { $0.finish() })
+    await coordinator.request(one.identity)
+    let call = try await fixture.session.call(0)
+    for value in [EpisodeTranscriptStatus.PauseReason.lowPowerMode, .thermal] {
+      reason.withLock { $0 = value }
+      changes.continuation.yield(())
+      await eventually("the current pause reason") {
+        await coordinator.status(for: one.identity) == .waiting(.held(value), covered: 0)
+      }
+      #expect(call.hold.isHeld)
+    }
+    #expect(await coordinator.currentCounts().holds == 1)
+    reason.withLock { $0 = nil }
+    changes.continuation.yield(())
+    await eventually("the active feed to resume") { !call.hold.isHeld }
+    #expect(fixture.session.callCount == 1)
+    fixture.sleeper.fireAll()
+    await fixture.session.end(0)
   }
 
   @Test func aHoldPausesTheSessionAndAReleaseResumesItWithoutAJoin() async throws {
@@ -255,15 +319,17 @@ import Testing
     let call = try await fixture.session.call(0)
     try await fixture.session.emit(.started(duration: 100), call: 0)
 
-    await fixture.coordinator.setAllowed(false)
+    await fixture.coordinator.setPauseReason(.thermal)
     #expect(call.hold.isHeld)
-    #expect(await fixture.coordinator.status(for: one.identity) == .waiting(.held, covered: 0))
-    await fixture.coordinator.setAllowed(true)
+    #expect(await fixture.coordinator.status(for: one.identity) == .waiting(.held(.thermal), covered: 0))
+    await fixture.coordinator.setPauseReason(nil)
     #expect(call.hold.isHeld == false)
     #expect(await fixture.coordinator.status(for: one.identity) == .generating(covered: 0))
 
     await fixture.session.end(0)
-    await eventually { await fixture.coordinator.status(for: one.identity) == .complete }
+    await eventually("the episode status to be .complete") {
+      await fixture.coordinator.status(for: one.identity) == .complete
+    }
     #expect(fixture.session.callCount == 1)
     #expect(fixture.session.wasCancelled(0) == false)
     #expect(await fixture.coordinator.currentCounts().holds == 1)
@@ -280,17 +346,17 @@ import Testing
     try await fixture.session.emit(
       .finalized(words: [word("One", 10, 11), word("two", 58, 60)], through: 60), call: 0)
 
-    await fixture.coordinator.setAllowed(false)
-    await eventually { fixture.sleeper.pending == 1 }
+    await fixture.coordinator.setPauseReason(.thermal)
+    await eventually("one sleep to be pending") { fixture.sleeper.pending == 1 }
     fixture.sleeper.fireAll()
-    await eventually { fixture.session.wasCancelled(0) }
-    await eventually { await fixture.coordinator.currentCounts().checkpoints == 1 }
-    #expect(await fixture.coordinator.status(for: one.identity) == .waiting(.held, covered: 0.6))
+    await eventually("the first transcription call to be cancelled") { fixture.session.wasCancelled(0) }
+    await eventually("one checkpoint to be recorded") { await fixture.coordinator.currentCounts().checkpoints == 1 }
+    #expect(await fixture.coordinator.status(for: one.identity) == .waiting(.held(.thermal), covered: 0.6))
     let saved = try #require(try await fixture.store.transcript(for: one.identity))
     #expect(saved.record.state == .partial)
     #expect(saved.transcript.coverage == [StoredTimeSpan(start: 0, end: 60)])
 
-    await fixture.coordinator.setAllowed(true)
+    await fixture.coordinator.setPauseReason(nil)
     let resumed = try await fixture.session.call(1)
     #expect(resumed.start == 55)
     try await fixture.session.emit(.started(duration: 100), call: 1)
@@ -300,7 +366,9 @@ import Testing
       call: 1)
     await fixture.session.end(1)
 
-    await eventually { await fixture.coordinator.status(for: one.identity) == .complete }
+    await eventually("the episode status to be .complete") {
+      await fixture.coordinator.status(for: one.identity) == .complete
+    }
     // "before" is the earlier session's audio; "Two" repeats the word cut by the join.
     #expect(try await storedWords(fixture, one.identity) == ["One", "two", "three"])
     #expect(await fixture.coordinator.currentCounts().joinRepeatsDropped == 1)
@@ -322,8 +390,8 @@ import Testing
     #expect(fixture.session.wasCancelled(0) == false)
 
     await fixture.coordinator.setPlaying(false)
-    await eventually { fixture.session.wasCancelled(0) }
-    await eventually {
+    await eventually("the first transcription call to be cancelled") { fixture.session.wasCancelled(0) }
+    await eventually("the episode status to be .waiting(.queued, covered: 0.2)") {
       await fixture.coordinator.status(for: one.identity) == .waiting(.queued, covered: 0.2)
     }
     #expect(try await storedWords(fixture, one.identity) == ["One"])
@@ -346,7 +414,7 @@ import Testing
 
     await fixture.session.end(0, throwing: Failure())
 
-    await eventually {
+    await eventually("the episode status to be .waiting(.queued, covered: 0)") {
       await fixture.coordinator.status(for: one.identity) == .waiting(.queued, covered: 0)
     }
     #expect(try await fixture.store.record(for: one.identity) == nil)
@@ -363,13 +431,13 @@ import Testing
     _ = try await fixture.session.call(0)
     try await fixture.session.emit(.started(duration: 100), call: 0)
     try await fixture.session.emit(.finalized(words: [word("One", 1, 2)], through: 20), call: 0)
-    await fixture.coordinator.setAllowed(false)
-    await fixture.coordinator.setAllowed(true)
+    await fixture.coordinator.setPauseReason(.thermal)
+    await fixture.coordinator.setPauseReason(nil)
 
     // An analyser left idle by a hold may be gone when the feed starts again.
     await fixture.session.end(0, throwing: Failure())
 
-    await eventually { await fixture.coordinator.currentCounts().checkpoints == 1 }
+    await eventually("one checkpoint to be recorded") { await fixture.coordinator.currentCounts().checkpoints == 1 }
     #expect(try await storedWords(fixture, one.identity) == ["One"])
     #expect(try await fixture.session.call(1).start == 15)
   }
@@ -386,7 +454,9 @@ import Testing
 
     await fixture.coordinator.cancel(one.identity)
 
-    await eventually { await fixture.coordinator.status(for: one.identity) == .stopped(covered: 0.3) }
+    await eventually("the episode status to be .stopped(covered: 0.3)") {
+      await fixture.coordinator.status(for: one.identity) == .stopped(covered: 0.3)
+    }
     #expect(try await storedWords(fixture, one.identity) == ["One"])
     await settle(fixture)
     #expect(fixture.session.callCount == 1)
@@ -419,7 +489,9 @@ import Testing
     try await fixture.session.emit(
       .finalized(words: [word("two", 39, 40.5), word("three", 41, 42)], through: 100), call: 1)
     await fixture.session.end(1)
-    await eventually { await fixture.coordinator.status(for: one.identity) == .complete }
+    await eventually("the episode status to be .complete") {
+      await fixture.coordinator.status(for: one.identity) == .complete
+    }
     #expect(try await storedWords(fixture, one.identity) == ["One", "two", "three"])
   }
 
@@ -431,7 +503,7 @@ import Testing
     await fixture.coordinator.yieldForLookBack()
 
     await fixture.coordinator.request(one.identity)
-    await fixture.coordinator.setAllowed(true)
+    await fixture.coordinator.setPauseReason(nil)
     await fixture.coordinator.setForeground(true)
     await fixture.coordinator.retry()
     await fixture.coordinator.setLocalEpisodes([one])
@@ -481,7 +553,7 @@ import Testing
     await ready(fixture, [one])
     try await fixture.gate.acquire(for: .adSkip)
     await fixture.coordinator.request(one.identity)
-    await eventually { await fixture.gate.waitingCount == 1 }
+    await eventually("one caller to be waiting at the gate") { await fixture.gate.waitingCount == 1 }
 
     await fixture.coordinator.yieldForLookBack()
     #expect(await fixture.gate.waitingCount == 0)
@@ -508,6 +580,23 @@ import Testing
     #expect(try fixture.fileNames().count == 1)
   }
 
+  @Test func savesAndFinalResultsAreCountedForMeasurement() async throws {
+    let fixture = try fixture(saveInterval: 0)
+    defer { fixture.cleanUp() }
+    let one = episode("1", in: fixture)
+    await ready(fixture, [one])
+    await fixture.coordinator.request(one.identity)
+    try await fixture.session.emit(.started(duration: 100), call: 0)
+    try await fixture.session.emit(.finalized(words: [word("One", 1, 2)], through: 30), call: 0)
+    try await fixture.session.emit(.finalized(words: [word("Two", 31, 32)], through: 60), call: 0)
+
+    let counts = await fixture.coordinator.currentCounts()
+    #expect(counts.finalResults == 2)
+    #expect(counts.saves == 2)
+    #expect(counts.saveSeconds >= counts.maxSaveSeconds)
+    #expect(counts.maxSaveSeconds >= 0)
+  }
+
   @Test func aDeferredSessionWaitsAndRetriesOnTheNextForeground() async throws {
     let fixture = try fixture()
     defer { fixture.cleanUp() }
@@ -516,7 +605,7 @@ import Testing
     fixture.session.failNextStart(with: AdSkipAnalysisDeferred())
 
     await fixture.coordinator.request(one.identity)
-    await eventually {
+    await eventually("the episode status to be .waiting(.deferred, covered: 0)") {
       await fixture.coordinator.status(for: one.identity) == .waiting(.deferred, covered: 0)
     }
     await settle(fixture)
@@ -537,7 +626,9 @@ import Testing
 
     await fixture.session.end(0, throwing: Failure())
 
-    await eventually { await fixture.coordinator.status(for: one.identity) == .failed }
+    await eventually("the episode status to be .failed") {
+      await fixture.coordinator.status(for: one.identity) == .failed
+    }
     let record = try #require(try await fixture.store.record(for: one.identity))
     #expect(record.state == .failed)
     #expect(record.transcriberRevision == "r")
@@ -601,7 +692,7 @@ import Testing
       changed.fileURL, AdSkipFileFingerprint(byteSize: 2_000, modificationTime: 1_600_000_000))
 
     await fixture.coordinator.setLocalEpisodes([kept, changed, missing])
-    await eventually { await fixture.coordinator.hasCompletedFirstCleanup }
+    await eventually("the first cleanup pass to complete") { await fixture.coordinator.hasCompletedFirstCleanup }
 
     #expect(try await fixture.store.allRecords().map(\.identity) == [kept.identity])
     let keptFile = try #require(try await fixture.store.record(for: kept.identity)?.transcriptFileName)
@@ -612,7 +703,7 @@ import Testing
 
     // A download removed later goes on the next pass.
     await fixture.coordinator.setLocalEpisodes([changed])
-    await eventually { (try? await fixture.store.allRecords().isEmpty) == true }
+    await eventually("the stored records to be cleared") { (try? await fixture.store.allRecords().isEmpty) == true }
     #expect(try await fixture.store.allRecords().isEmpty)
   }
 
@@ -628,8 +719,10 @@ import Testing
     fixture.fingerprints.set(one.fileURL, nil)
     await fixture.coordinator.setLocalEpisodes([])
 
-    await eventually { fixture.session.wasCancelled(0) }
-    await eventually { await fixture.coordinator.status(for: one.identity) == .unavailable }
+    await eventually("the first transcription call to be cancelled") { fixture.session.wasCancelled(0) }
+    await eventually("the episode status to be .unavailable") {
+      await fixture.coordinator.status(for: one.identity) == .unavailable
+    }
     await settle(fixture)
     #expect(try await fixture.store.record(for: one.identity) == nil)
   }
@@ -746,7 +839,9 @@ import Testing
     // The running session's words are not a complete transcript, in memory or once saved.
     #expect(await fixture.coordinator.completeTranscript(for: one.identity) == nil)
     await fixture.coordinator.cancel(one.identity)
-    await eventually { await fixture.coordinator.status(for: one.identity) == .stopped(covered: 0.5) }
+    await eventually("the episode status to be .stopped(covered: 0.5)") {
+      await fixture.coordinator.status(for: one.identity) == .stopped(covered: 0.5)
+    }
     #expect(await fixture.coordinator.completeTranscript(for: one.identity) == nil)
     #expect(changes.all.isEmpty)
 
@@ -755,7 +850,7 @@ import Testing
     try await fixture.session.emit(.started(duration: 100), call: 1)
     try await fixture.session.emit(.finalized(words: [word("Bye.", 90, 91)], through: 100), call: 1)
     await fixture.session.end(1)
-    await eventually { changes.all == [one.identity] }
+    await eventually("the change feed to report the episode") { changes.all == [one.identity] }
 
     let complete = try #require(await fixture.coordinator.completeTranscript(for: one.identity))
     #expect(complete.transcript.duration == 100)
@@ -788,8 +883,8 @@ import Testing
     #expect(await fixture.coordinator.completeTranscript(for: partial.identity) == nil)
 
     await fixture.coordinator.setLocalEpisodes([])
-    await eventually { (try? await fixture.store.allRecords().isEmpty) == true }
-    await eventually { changes.all.isEmpty == false }
+    await eventually("the stored records to be cleared") { (try? await fixture.store.allRecords().isEmpty) == true }
+    await eventually("the change feed to report a change") { changes.all.isEmpty == false }
     #expect(changes.all == [complete.identity])
     #expect(await fixture.coordinator.completeTranscript(for: complete.identity) == nil)
   }

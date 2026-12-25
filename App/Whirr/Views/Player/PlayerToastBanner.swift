@@ -1,9 +1,9 @@
 import DesignSystem
 import SwiftUI
 
-/// The capsule the expanded player's transient notes share (sleep-timer restart, bookmark saved):
-/// a glyph in a soft disc, one or two lines of copy, and an optional trailing action. Layout only;
-/// the caller owns when it shows, and `PlayerToastStack` owns where.
+/// The capsule transient notes share (sleep-timer restart, bookmark saved, episodes archived): a
+/// glyph in a soft disc, one or two lines of copy, and an optional trailing action. Layout only;
+/// the caller owns when it shows, and in the expanded player `PlayerToastStack` owns where.
 struct PlayerToastBanner<Trailing: View>: View {
   let systemImage: String
   let message: String

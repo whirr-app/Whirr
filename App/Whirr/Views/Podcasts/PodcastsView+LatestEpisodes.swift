@@ -6,6 +6,12 @@ import SwiftUI
 import SyncEngine
 
 extension PodcastsView {
+  var latestEpisodeInset: CGFloat {
+    guard dynamicTypeSize.isAccessibilitySize, pageColumnWidth.isFinite else { return pageColumnInset }
+    return pageColumnInset + max(0, (pageColumnWidth - PodcastsViewPresentation.episodeReadingMeasure) / 2)
+  }
+
+  @ViewBuilder
   var latestEpisodesSection: some View {
     // One read of the player's identity for the whole list: resolving it per row would make every
     // row a dependent of the player. `nowPlayingIdentity` is deduplicated, so this wakes on an
@@ -14,33 +20,27 @@ extension PodcastsView {
     let isPlaybackActive = playback.isPlaybackIntended
     let columnWidth = pageColumnWidth
     let columnCount = PodcastsViewPresentation.episodeColumnCount(
-      columnWidth: columnWidth, horizontalSizeClass: horizontalSizeClass)
-    // Each card leaves its date to the day heading above it, so the list says the day once.
-    let sections = HomePodcastEpisodeDaySection.sections(
-      PodcastsViewPresentation.latestEpisodePreview(latestModel.podcastEpisodes),
-      now: .now, calendar: .current)
+      columnWidth: columnWidth, horizontalSizeClass: horizontalSizeClass,
+      textWidth: episodeTextWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
 
-    return Group {
+    switch PodcastsViewPresentation.latestEpisodeLayout(latestModel.podcastEpisodes, columns: columnCount) {
+    case .pairs(let pairs):
+      let cardWidth = PodcastsViewPresentation.episodeColumnWidth(columnWidth: columnWidth)
+      ForEach(Array(pairs.enumerated()), id: \.offset) { pairIndex, pair in
+        latestEpisodePairRow(
+          pair, cardWidth: cardWidth, nowPlaying: nowPlaying,
+          isPlaybackActive: isPlaybackActive, showsSeparator: pairIndex < pairs.count - 1)
+      }
+    case .days(let sections):
       ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
         dayHeading(section.title, isFirst: index == 0)
-        if columnCount == 2 {
-          let cardWidth = PodcastsViewPresentation.episodeColumnWidth(columnWidth: columnWidth)
-          let pairs = PodcastsViewPresentation.episodePairs(section.episodes)
-          ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
-            latestEpisodePairRow(
-              pair, cardWidth: cardWidth, nowPlaying: nowPlaying,
-              isPlaybackActive: isPlaybackActive)
-          }
-        } else {
-          ForEach(section.episodes) { episode in
-            latestEpisodeRow(episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive)
-          }
+        ForEach(section.episodes) { episode in
+          latestEpisodeRow(
+            episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+            showsSeparator: episode.id != section.episodes.last?.id)
         }
       }
     }
-    // Stack content, not list rows: no `List` paints a row background here, so the card's fill
-    // is drawn inside the row.
-    .editorialCardRowOutsideList()
   }
 
   /// Subordinate to the section's display-type "Latest Episodes" heading: headline weight in
@@ -50,24 +50,26 @@ extension PodcastsView {
       .font(WhirrTypeToken.headline.font)
       .foregroundStyle(.secondary)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, pageColumnInset)
+      .padding(.horizontal, latestEpisodeInset)
       .padding(.top, isFirst ? 0 : WhirrSpacing.small)
       .padding(.bottom, WhirrSpacing.xxSmall)
       .accessibilityAddTraits(.isHeader)
   }
 
-  /// The card plus its long-press menu, shared by both column layouts. Swipe actions are added only
+  /// The row plus its long-press menu, shared by both column layouts. Swipe actions are added only
   /// by the single-column caller below (`latestEpisodePairRow` explains why).
   private func latestEpisodeCardWithMenu(
     _ episode: HomePodcastEpisode,
     nowPlaying: ListeningIdentity?,
-    isPlaybackActive: Bool
+    isPlaybackActive: Bool,
+    showsDate: Bool,
+    showsSeparator: Bool
   ) -> PodcastEpisodeCardWithMenu {
     PodcastEpisodeCardWithMenu(
       episode: episode,
       nowPlaying: nowPlaying,
       isPlaybackActive: isPlaybackActive,
-      showsDate: false,
+      showsDate: showsDate,
       placement: .podcastsTabLatestEpisodeRow,
       washProvider: homeWashProvider,
       coverClient: coverClient,
@@ -78,34 +80,39 @@ extension PodcastsView {
       onSelect: { onSelectEpisode(episode.itemID, episode.episodeID) },
       onStart: { Task { await playback.start(itemID: episode.itemID, episodeID: episode.episodeID) } },
       onOpenShow: { onSelectShow(episode.showSummary) },
-      onSearch: onSearch)
+      onSearch: onSearch,
+      showsSeparator: showsSeparator)
   }
 
   private func latestEpisodeRow(
     _ episode: HomePodcastEpisode,
     nowPlaying: ListeningIdentity?,
-    isPlaybackActive: Bool
+    isPlaybackActive: Bool,
+    showsSeparator: Bool
   ) -> some View {
     PodcastEpisodeListRow(
       card: latestEpisodeCardWithMenu(
-        episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive),
+        episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+        showsDate: false, showsSeparator: showsSeparator),
       cardWidth: PodcastsViewPresentation.episodeSingleColumnCardWidth(columnWidth: pageColumnWidth),
-      horizontalInset: pageColumnInset)
+      horizontalInset: latestEpisodeInset)
   }
 
-  /// Two cards side by side. Neither carries `.podcastEpisodeSwipeActions`: a swipe reveals its
+  /// Two rows side by side. Neither carries `.podcastEpisodeSwipeActions`: a swipe reveals its
   /// actions across the row's width, and two cards sharing a row would each claim it. Every swipe
   /// action is also in the card's `.itemContextMenu`.
   private func latestEpisodePairRow(
     _ pair: [HomePodcastEpisode],
     cardWidth: CGFloat,
     nowPlaying: ListeningIdentity?,
-    isPlaybackActive: Bool
+    isPlaybackActive: Bool,
+    showsSeparator: Bool
   ) -> some View {
     HStack(alignment: .top, spacing: PodcastsViewPresentation.episodeColumnGutter) {
       ForEach(pair) { episode in
         latestEpisodeCardWithMenu(
-          episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive
+          episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+          showsDate: true, showsSeparator: showsSeparator
         )
         .frame(width: cardWidth)
       }
@@ -116,6 +123,6 @@ extension PodcastsView {
       }
     }
     .padding(.horizontal, pageColumnInset)
-    .padding(.vertical, PodcastEpisodeCardRowMetrics.verticalInset)
+    .padding(.vertical, PodcastEpisodeCardRowMetrics.verticalInset(for: PodcastEpisodeCardWithMenu.style))
   }
 }

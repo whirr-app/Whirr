@@ -3,7 +3,6 @@ import CoreSupport
 #if DEBUG
   import AdSkip
   import AppModel
-  import Darwin
   import Foundation
   import Persistence
   import Synchronization
@@ -86,6 +85,25 @@ import CoreSupport
       var sessions: Int?
       var checkpoints: Int?
       var joinRepeats: Int?
+      /// Transcript request lines (`TranscriptBenchmark`): the feed's reads, the inputs and
+      /// frames they produced and the seconds inside them; seconds from the request to readiness,
+      /// first input, first final, feed end; the analyser's final drain; its input format.
+      var feedReads: Int?
+      var feedInputs: Int?
+      var feedFrames: Int64?
+      var feedReadSeconds: Double?
+      var readySeconds: Double?
+      var firstInputSeconds: Double?
+      var firstFinalSeconds: Double?
+      var feedEndSeconds: Double?
+      var drainSeconds: Double?
+      var analyzerFormat: String?
+      /// The coordinator's final results handled, and progress saves with their total and
+      /// longest seconds.
+      var finalResults: Int?
+      var saves: Int?
+      var saveSeconds: Double?
+      var maxSaveSeconds: Double?
     }
 
     struct DeviceReading: Sendable {
@@ -256,6 +274,15 @@ import CoreSupport
           (try await base.transcript(ofFileAt: url, windows: windows), detail)
         }
       }
+
+      func transcript(of audio: TranscriptionAudio, windows: [TimeSpan]) async throws
+        -> Transcript
+      {
+        let detail = Detail(audioSeconds: windows.reduce(0) { $0 + $1.duration })
+        return try await recorder.measure(kind: "transcribe", detail: detail) {
+          (try await base.transcript(of: audio, windows: windows), detail)
+        }
+      }
     }
 
     struct MeasuredScorer: AdStepScoring {
@@ -365,6 +392,11 @@ import CoreSupport
       logger.notice("Ad-skip analysis reset for a new S/T mode")
     }
   }
+
+#endif
+
+#if DEBUG || PERF_INVESTIGATION
+  import Darwin
 
   /// The process's CPU time and memory footprint, the figure iOS's memory limit is enforced on.
   nonisolated struct ProcessMeter {

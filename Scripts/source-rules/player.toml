@@ -59,6 +59,18 @@ example = 'let seconds = playback.currentTime'
 ok = ['let seconds = playback.listPositionSeconds(itemID: id, episodeID: nil, persisted: 0)']
 
 [[rule]]
+id = "player-history-sheet-builds-its-book-once"
+why = """\
+The expanded player's History sheet takes a book builder, which it calls once on appearance, not a \
+built book. The player's chapters come from `player.state`, which carries the playhead: building \
+the book in the `.sheet` closure makes that closure depend on every engine tick, so the open list \
+rebuilds twice a second while playing and its scrolling jitters."""
+files = ["App/Whirr/Views/Player/**/*.swift"]
+forbid = '\bbook:\s*ItemDetailHistoryBook\('
+example = 'PlayerHistorySheet(historyModel: model, book: ItemDetailHistoryBook(chapterMap: map, durationSeconds: nil))'
+ok = ['PlayerHistorySheet(historyModel: model, makeBook: { ItemDetailHistoryBook(chapterMap: map, durationSeconds: nil) })']
+
+[[rule]]
 id = "item-detail-chapters-no-active-item-gate"
 why = """\
 The detail page's chapter list marks the current and completed chapters from the same position the \
@@ -107,3 +119,27 @@ names no composition type; it only delivers to `FocusPlaybackSpeedState.shared`.
 files = ["App/Whirr/**/PlaybackSpeedFocusFilter.swift"]
 forbid = 'PlaybackHardware|DatabaseHardware|RootComposition|AppEnvironment'
 example = 'let environment = AppEnvironment.shared'
+
+[[rule]]
+id = "chapter-list-takes-an-index-not-the-playhead"
+why = """\
+The chapter list (both chapter sheets) takes the playing chapter's index, not the playhead. The \
+playhead republishes twice a second while playing, so a list fed the time rebuilds every row on \
+each engine tick. Hosts derive the index in a `PlayheadDerivedValueReader`, which writes upward \
+only when the chapter changes."""
+files = ["App/Whirr/Views/Player/ChapterSelectorSheet.swift"]
+forbid = '\b(let|var)\s+currentTime\b'
+example = 'let currentTime: Double?'
+ok = ['let currentChapterIndex: Int?']
+
+[[rule]]
+id = "time-saved-local-totals-unobserved"
+why = """\
+Playback adds to this device's time-saved totals on every progress event, twice a second at speed \
+above 1x or with Trim Silences on. Observed, they rebuilt Stats, Home and the podcasts-only home \
+on every tick. They stay `@ObservationIgnored`; readers are invalidated through the whole-minute \
+copy, the precision every screen shows."""
+files = ["App/Whirr/TimeSaved/UserDefaultsTimeSaved.swift"]
+forbid = '^\s*(private\(set\)\s+)?var\s+local\s*:'
+example = 'private(set) var local: TimeSavedTotals'
+ok = ['@ObservationIgnored private(set) var local: TimeSavedTotals {']

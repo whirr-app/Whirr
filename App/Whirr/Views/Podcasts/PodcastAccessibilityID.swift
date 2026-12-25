@@ -6,13 +6,19 @@ enum PodcastAccessibilityID {
   static let notificationOfferDecline = "podcasts.notificationOffer.decline"
   static let showHeader = "podcast.show.header"
   static let episodeSearchField = "podcast.show.episode-search"
+  /// The toolbar magnifier that reveals `episodeSearchField`.
+  static let episodeSearchButton = "podcast.show.episode-search-button"
   static let showFilter = "podcast.show.filter"
+  static let seasonPicker = "podcast.show.season"
   static let episodeList = "podcast.show.episodes"
   static let showOptions = "podcast.show.options"
   static let showStateIndicator = "podcast.show.state-indicator"
+  /// The Continue slot's copy of an episode row; the list's own row keeps `episodeRow`.
+  static let continueEpisode = "podcast.show.continue"
   /// Up Next belongs to the player, so its identifiers live in `PlayerAccessibilityID`.
   static let screenIdentifiers = [
     showHeader, episodeSearchField, showFilter, episodeList, showOptions, showStateIndicator,
+    episodeSearchButton, continueEpisode,
   ]
 
   /// The show page's selection extras. They root on

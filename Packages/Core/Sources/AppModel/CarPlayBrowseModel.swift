@@ -136,6 +136,19 @@ public struct CarPlayBrowseSources: Sendable {
     queue: NoOpListeningQueueStore(), audiobooks: EmptyBrowsePaging(), entities: EmptyBrowsePaging(),
     serverPodcasts: EmptyBrowsePaging(), followedPodcasts: EmptyBrowsePaging(),
     serverDownloads: EmptyBrowsePaging(), followedDownloads: EmptyBrowsePaging())
+
+  /// A graph with no Audiobookshelf library: the device's own queue, followed shows and RSS
+  /// downloads, while every server-owned list reads empty.
+  public init(
+    nativeQueue: any ListeningQueuePrefixReading,
+    followedPodcasts: any PodcastBrowsePaging,
+    followedDownloads: any DownloadedAudioPaging
+  ) {
+    self.init(
+      queue: nativeQueue, audiobooks: EmptyBrowsePaging(), entities: EmptyBrowsePaging(),
+      serverPodcasts: EmptyBrowsePaging(), followedPodcasts: followedPodcasts,
+      serverDownloads: EmptyBrowsePaging(), followedDownloads: followedDownloads)
+  }
 }
 
 private struct EmptyBrowsePaging: AudioBrowsePaging, AudioEntityPaging, PodcastBrowsePaging,

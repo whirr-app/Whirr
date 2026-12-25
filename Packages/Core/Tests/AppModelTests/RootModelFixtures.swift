@@ -35,7 +35,8 @@ extension RootModelTests {
     librarySelectionReading: any LibrarySelectionReading = NoOpLibrarySelectionStore(),
     isLibrarySelectionPending: @escaping @Sendable () -> Bool = { false },
     hasConfiguredIncludedLibrary: @escaping @Sendable () -> Bool = { false },
-    isRemovalPendingSynchronously: @escaping @Sendable () -> Bool = { false }
+    isRemovalPendingSynchronously: @escaping @Sendable () -> Bool = { false },
+    isPodcastsOnlyModeEnabled: Bool = false
   ) -> AppDependencies {
     AppDependencies(
       account: account,
@@ -50,6 +51,7 @@ extension RootModelTests {
       isLibrarySelectionPending: isLibrarySelectionPending,
       hasConfiguredIncludedLibrary: hasConfiguredIncludedLibrary,
       isRemovalPendingSynchronously: isRemovalPendingSynchronously,
+      isPodcastsOnlyModeEnabled: isPodcastsOnlyModeEnabled,
       downloadReading: NoOpDownloadReading(),
       storageReading: NoOpStorageReading(),
       rssDownloadsReading: NoOpRSSDownloadsReading(),
@@ -428,9 +430,13 @@ actor RootRSSFeedRefreshCoordinator: RSSFeedRefreshCoordinating {
   private(set) var triggers: [RSSFeedRefreshTrigger] = []
   private(set) var cancellations: [RSSFeedRefreshTrigger] = []
 
+  private var result: RSSFeedRefreshPassResult = .gated
+
+  func setResult(_ result: RSSFeedRefreshPassResult) { self.result = result }
+
   func run(_ trigger: RSSFeedRefreshTrigger) async -> RSSFeedRefreshPassResult {
     triggers.append(trigger)
-    return .gated
+    return result
   }
 
   func cancel(_ trigger: RSSFeedRefreshTrigger) async { cancellations.append(trigger) }

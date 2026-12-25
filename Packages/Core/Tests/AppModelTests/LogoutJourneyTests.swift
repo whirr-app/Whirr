@@ -27,11 +27,11 @@ struct LogoutJourneyTests {
     model.requestLogout()
     #expect(model.logoutState == .confirming)
     // The warning copy must enumerate what confirming would destroy.
-    #expect(SettingsCopy.logoutMessage.contains("downloaded book"))
+    #expect(SettingsCopy.logoutMessage(returnsToPodcasts: false).contains("downloaded book"))
     // Removal cancels in-flight transfers, so the warning has to name them. A user who reads only
     // "downloaded book" can reasonably think a running download is safe.
-    #expect(SettingsCopy.logoutMessage.contains("still in progress"))
-    #expect(SettingsCopy.logoutMessage.contains("offline listening progress"))
+    #expect(SettingsCopy.logoutMessage(returnsToPodcasts: false).contains("still in progress"))
+    #expect(SettingsCopy.logoutMessage(returnsToPodcasts: false).contains("offline listening progress"))
 
     model.cancelLogout()
     #expect(model.logoutState == .idle, "cancelling never calls logout() at all")

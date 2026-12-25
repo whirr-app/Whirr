@@ -97,8 +97,10 @@ struct ItemDetailScrollContentView: View {
           .frame(maxWidth: .infinity, alignment: .center)
         }
 
-        ItemDetailReaderAffordanceNotice(
-          readAffordance: readAffordance, readAffordanceCopy: readAffordanceCopy)
+        if !actionLayout.offersPlayAndRead {
+          ItemDetailReaderAffordanceNotice(
+            readAffordance: readAffordance, readAffordanceCopy: readAffordanceCopy)
+        }
         readingMeasured(
           ItemDetailBlurbView(item: item, extrasModel: extrasModel),
           cap: presentation.readableWidth)

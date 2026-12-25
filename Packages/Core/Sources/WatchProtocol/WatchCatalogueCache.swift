@@ -23,6 +23,12 @@ public struct WatchCatalogueCache: WatchWireValue, Equatable {
   /// Monotonic context watermark retained after signed-out clearing and account reset.
   public let lastContextDate: Date?
 
+  /// The phone's latest context said it has no Audiobookshelf account, as a podcasts-only phone's
+  /// does. A Watch that has heard nothing from its phone has no watermark, so it is not told this.
+  public var phoneIsSignedOut: Bool {
+    snapshot == nil && expectedAccountStamp == nil && lastContextDate != nil
+  }
+
   public init(
     expectedAccountStamp: WatchAccountStamp? = nil,
     snapshot: WatchCatalogueSnapshot? = nil,

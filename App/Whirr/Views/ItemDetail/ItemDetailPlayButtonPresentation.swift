@@ -45,8 +45,7 @@ enum ItemDetailPlayButtonPresentation {
   ///
   /// Not `.disabled`: under `.glassProminent` that drops the fill and tint, so the button blinks
   /// out for a few frames. Refusing the tap keeps the chrome.
-  /// While the listen offer is finding the place, the capsule ignores taps (listen offer plan
-  /// §4.3).
+  /// While the listen offer is finding the place, the capsule ignores taps.
   nonisolated static func acceptsTap(
     phase: PlaybackModel.Phase, isActive: Bool, listenOffer: ListenOfferStatus? = nil
   ) -> Bool {
@@ -181,7 +180,7 @@ enum ItemDetailPlayButtonPresentation {
     return ReaderDetailCopy.detailReadingFraction(for: state)
   }
 
-  /// "3 hrs, 20 min left": the remainder, gated on `progressFraction` so the figure and the bar
+  /// "3h 20m left": the remainder, gated on `progressFraction` so the figure and the bar
   /// appear and disappear together.
   static func remainingLabel(
     positionSeconds: Double,
@@ -197,19 +196,24 @@ enum ItemDetailPlayButtonPresentation {
         playbackRate: playbackRate)
     else { return nil }
 
-    let totalMinutes = Int((remainingSeconds / 60).rounded())
-    let hours = totalMinutes / 60
-    let minutes = totalMinutes % 60
+    return DurationText.remaining(remainingSeconds)
+  }
 
-    let time: String =
-      if hours > 0, minutes > 0 {
-        "\(hours) \(hours == 1 ? "hr" : "hrs"), \(minutes) min"
-      } else if hours > 0 {
-        "\(hours) \(hours == 1 ? "hr" : "hrs")"
-      } else {
-        "\(minutes) min"
-      }
-
-    return "\(time) left"
+  /// `remainingLabel` in words for VoiceOver, on the same rounded minute: "3 hr 20 min left".
+  static func spokenRemainingLabel(
+    positionSeconds: Double,
+    durationSeconds: Double?,
+    playbackRate: Double = 1.0
+  ) -> String? {
+    guard
+      remainingLabel(
+        positionSeconds: positionSeconds, durationSeconds: durationSeconds,
+        playbackRate: playbackRate) != nil,
+      let remainingSeconds = ItemDetailDurationPresentation.remainingSeconds(
+        durationSeconds: durationSeconds, progressSeconds: positionSeconds,
+        playbackRate: playbackRate)
+    else { return nil }
+    let roundedMinutes = max((remainingSeconds / 60).rounded(), 1)
+    return "\(DurationText.long(roundedMinutes * 60)) left"
   }
 }

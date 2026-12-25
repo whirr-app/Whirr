@@ -10,8 +10,8 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct CompanionPlaybackActionsTests {
 
-  @Test func signedOutAccountRejectsWithoutStarting() async throws {
-    let harness = Self.makeHarness(isAuthenticated: false)
+  @Test func graphThatCannotPlayRejectsWithoutStarting() async throws {
+    let harness = Self.makeHarness(canPlayPlayback: false)
     let selection = try #require(PodcastSourceIdentity.abs(itemId: "book-1"))
 
     #expect(
@@ -90,13 +90,29 @@ import Testing
     let routing = RoutingPlaybackSyncing(abs: abs, rss: rss)
     let playback = PlaybackModel(
       sync: routing, player: player, account: account, appLifecycle: FakeAppLifecycle())
-    let actions = CompanionPlaybackActions(playback: playback, player: player, account: account)
+    let actions = CompanionPlaybackActions(playback: playback, player: player, canPlayPlayback: true)
 
     let result = await actions.start(.init(source: feed, episodeID: "ep-1"))
 
     #expect(result == .accepted)
     #expect(Self.startCalls(abs).isEmpty)
     #expect(Self.startCalls(rss) == [.startSession(itemID: feed.itemId, episodeID: "ep-1")])
+  }
+
+  @Test func graphThatCanPlayStartsWithoutAnAccount() async throws {
+    let account = FakeAccountLifecycle()
+    account.isAuthenticated = false
+    let sync = FakePlaybackSyncing()
+    sync.stubStartSession(.success(Self.preparedPlayback(itemID: "book-1")))
+    let player = FakePlaybackControlling()
+    let playback = PlaybackModel(
+      sync: sync, player: player, account: account, appLifecycle: FakeAppLifecycle())
+    let actions = CompanionPlaybackActions(
+      playback: playback, player: player, canPlayPlayback: true)
+    let selection = try #require(PodcastSourceIdentity.abs(itemId: "book-1"))
+
+    #expect(await actions.start(.init(source: selection)) == .accepted)
+    #expect(playback.isLoaded(itemID: "book-1", episodeID: nil))
   }
 
   @Test func rssSelectionWithoutEpisodeIsRejectedBeforeRouting() async throws {
@@ -222,12 +238,12 @@ import Testing
 
   // MARK: - List starts
 
-  @Test func listStartWhileSignedOutOrQuiescedStartsNothing() async throws {
+  @Test func listStartWhileTheGraphCannotPlayOrQuiescedStartsNothing() async throws {
     let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
-    let signedOut = Self.makeHarness(isAuthenticated: false)
+    let cannotPlay = Self.makeHarness(canPlayPlayback: false)
     let starter = SmartListPlaybackSpy()
     #expect(
-      await signedOut.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
+      await cannotPlay.actions.startFromList(listID: 7, source: source, episodeID: "a", starter: starter)
         == .rejected(.accountUnavailable))
 
     let quiesced = Self.makeHarness()
@@ -306,12 +322,12 @@ import Testing
     let sync: FakePlaybackSyncing
   }
 
-  private static func makeHarness(isAuthenticated: Bool = true) -> Harness {
+  private static func makeHarness(canPlayPlayback: Bool = true) -> Harness {
     let account = FakeAccountLifecycle()
-    account.isAuthenticated = isAuthenticated
+    account.isAuthenticated = canPlayPlayback
     let playback = PlaybackModelHarness(account: account)
     let actions = CompanionPlaybackActions(
-      playback: playback.model, player: playback.player, account: account)
+      playback: playback.model, player: playback.player, canPlayPlayback: canPlayPlayback)
     return Harness(
       actions: actions, playback: playback.model, player: playback.player, sync: playback.sync)
   }

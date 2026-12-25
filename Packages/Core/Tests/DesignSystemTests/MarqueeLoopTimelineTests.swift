@@ -83,17 +83,24 @@ struct MarqueeLoopTimelineTests {
     let midBeat = timeline.leadingEdgeCover(atElapsed: dwell + beat / 2)
     #expect(midBeat > 0 && midBeat < 1)
     #expect(timeline.leadingEdgeCover(atElapsed: dwell + beat) == 0)
-    #expect(timeline.leadingEdgeCover(atElapsed: dwell + travel - 0.01) == 0)
   }
 
-  @Test
-  func theLeadingFadeClearsOverABeatOnceTheLineIsBack() throws {
-    let timeline = try timeline()
+  @Test(arguments: [60.0, 320.0, 900.0])
+  func leadingFadeClearsInTheGapBeforeThePrefixReturns(distance: CGFloat) throws {
+    let timeline = try #require(
+      MarqueeTextGeometry.loopTimeline(distance: distance, pointsPerSecond: pointsPerSecond))
     let cycle = timeline.cycleDuration
 
-    let midBeat = timeline.leadingEdgeCover(atElapsed: cycle + beat / 2)
-    #expect(midBeat > 0 && midBeat < 1)
-    #expect(timeline.leadingEdgeCover(atElapsed: cycle + beat) == 1)
+    for elapsed in stride(from: dwell + beat, to: cycle, by: 1.0 / 60) {
+      let remaining = Double(distance) + timeline.offset(atElapsed: elapsed)
+      let cover = timeline.leadingEdgeCover(atElapsed: elapsed)
+      if remaining > MarqueeTextGeometry.loopGap {
+        #expect(cover == 0)
+      } else if remaining < MarqueeTextGeometry.defaultEdgeFadeWidth {
+        #expect(cover == 1)
+      }
+    }
+    #expect(timeline.leadingEdgeCover(atElapsed: cycle) == 1)
     #expect(timeline.leadingEdgeCover(atElapsed: cycle + dwell - 0.01) == 1)
   }
 

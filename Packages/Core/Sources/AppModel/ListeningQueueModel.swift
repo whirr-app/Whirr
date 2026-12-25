@@ -20,6 +20,17 @@ public enum ListeningQueueCopy {
     return playsAfterPrefix + listName
   }
 
+  /// What Play Next plays after while the listener has chosen "Start Up Next when this chapter
+  /// ends": passed where a list's name would be, so the confirmation reads "Plays after this
+  /// chapter". A list run and a playing audiobook never coexist (ADR 0016 §4).
+  public static let thisChapter = "this chapter"
+
+  /// What Play Next plays after, for `playNextConfirmation(afterList:)`: the running list, else
+  /// the playing chapter when Up Next starts at its end, else nothing.
+  public static func playNextPlaysAfter(listName: String?, upNextAfterChapter: Bool) -> String? {
+    listName ?? (upNextAfterChapter ? thisChapter : nil)
+  }
+
   /// Whether `message` is a Play Next confirmation in either form, for the banner's icon match.
   public static func isPlayNextConfirmation(_ message: String) -> Bool {
     message == playingNext || message.hasPrefix(playsAfterPrefix)

@@ -15,13 +15,11 @@ enum RSSDownloadsViewPresentation {
     return author
   }
 
-  /// "Podcast · 51.5 MB": the kind · size shape a server podcast's storage row uses.
-  static func feedMetadata(totalBytes: Int64) -> String {
-    [
-      HomeRowPresentation.badgeLabel(for: .podcast),
-      StorageCopy.itemSizeDetail(totalBytes: totalBytes, removedEpisodeBytes: 0),
-    ]
-    .joined(separator: " · ")
+  /// "3 episodes · 51.5 MB": the shape a server show's header uses.
+  static func feedMetadata(episodeCount: Int, totalBytes: Int64) -> String {
+    DownloadsViewPresentation.showMetadata(
+      episodeCount: episodeCount,
+      sizeText: StorageCopy.itemSizeDetail(totalBytes: totalBytes, removedEpisodeBytes: 0))
   }
 
   static func feedDeleteAction(title: String) -> String {
@@ -37,10 +35,20 @@ enum RSSDownloadsViewPresentation {
     NumberedEpisodeTitle(rawTitle).title
   }
 
-  /// The episode row's second line: its transfer status, ended by "Ep 247" when the title carried
-  /// a number (a device feed's episode has no date line).
+  /// An unfinished episode's second line: its transfer status, ended by "Ep 247" when the title
+  /// carried a number.
   static func episodeDetail(rawTitle: String, status: String) -> String {
     PodcastCopy.trailingNumbered(status, episodeNumber: NumberedEpisodeTitle(rawTitle).number)
+  }
+
+  /// A finished episode's second line: its date and length, as a server episode's reads. Being
+  /// downloaded is what this list is, so it does not say so.
+  static func completedEpisodeDetail(
+    rawTitle: String, publishedAt: Date?, durationSeconds: Double?, spoken: Bool = false
+  ) -> String {
+    DownloadsViewPresentation.episodeDetail(
+      publishedAt: publishedAt, durationSeconds: durationSeconds,
+      episodeNumber: NumberedEpisodeTitle(rawTitle).number, spoken: spoken)
   }
 }
 
@@ -52,34 +60,142 @@ enum RSSDownloadsViewPresentation {
 /// itself (`DownloadsViewPresentation.EpisodeDeleteConfirmationHost`).
 struct RSSDownloadsView: View {
   let model: RSSDownloadsModel
-  /// The screen's animated mirror of `model.feeds`, not the model's live value: a row removal only
-  /// animates when the membership change carries the transaction
-  /// (`DownloadsViewPresentation.rowRemovalMotion`).
+  /// The screen's animated mirror of `model.feeds`, taken only when the membership changes: a row
+  /// removal only animates when that change carries the transaction
+  /// (`DownloadsViewPresentation.rowRemovalMotion`). It decides which rows exist; what they show
+  /// is read live here.
   let feeds: [RSSDownloadedFeed]
   let homeWashProvider: HomeWashProvider
   let coverClient: any ArtworkServing
   let onRequestDelete: (PendingDownloadDeletion) -> Void
   var isSelecting = false
-  @State private var expandedFeedIDs: Set<Int64> = []
 
-  /// A feed is one row in both states. While selecting it is the selectable unit: ticking it
-  /// takes the whole feed's downloads, as `DownloadsViewPresentation.selectionPlan` treats a
-  /// parent owning its children.
+  /// Which feeds are open. Here, not on a feed's own view: that view is the header row alone, so
+  /// that `.equatable()` and the selection tag wrap one `List` row and never the episode rows.
+  /// Each row's `List` traits and swipe go on outside `.equatable()`: `List` does not read them
+  /// from inside an `EquatableView`, and the row would take the system inset, separator and fill.
+  @State private var expandedFeedIDs: Set<Int64> = []
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  /// A feed is a header row, and while it is open its episodes are rows of their own beneath it,
+  /// as a server show's are (`DownloadsViewPresentation.PodcastExpansion`). While selecting the
+  /// header is the selectable unit: ticking it takes the whole feed's downloads, as
+  /// `DownloadsViewPresentation.selectionPlan` treats a parent owning its children.
   var body: some View {
-    ForEach(feeds) { feed in
-      feedRow(feed)
-        .tag(DownloadsViewPresentation.SelectionID.rssFeed(feed.id))
-        .selectionDisabled(feed.episodes.allSatisfy { $0.state == .deleting })
+    // Read here rather than on the screen: a transfer replaces the feeds at every 2% step. A row
+    // that is leaving keeps the mirrored value for its exit.
+    let live = Dictionary(model.feeds.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    ForEach(feeds) { mirrored in
+      let feed = live[mirrored.id] ?? mirrored
+      let isExpanded = expandedFeedIDs.contains(feed.id)
+      RSSDownloadedFeedRow(
+        feed: feed, isSelecting: isSelecting, isExpanded: isExpanded,
+        homeWashProvider: homeWashProvider, coverClient: coverClient,
+        onToggle: { toggle(feed.id) }
+      )
+      // Only the feed whose transfer moved redraws; every other row compares equal.
+      .equatable()
+      .plainArtworkListRow()
+      .modifier(
+        FeedDeleteSwipe(
+          feed: feed, isInstalled: isSelecting == false, model: model,
+          onRequestDelete: onRequestDelete)
+      )
+      .tag(DownloadsViewPresentation.SelectionID.rssFeed(feed.id))
+      .selectionDisabled(feed.episodes.allSatisfy { $0.state == .deleting })
+      if isExpanded, isSelecting == false {
+        ForEach(feed.episodes) { episode in
+          RSSDownloadedEpisodeRow(feedID: feed.id, episode: episode)
+            .equatable()
+            .downloadedEpisodeListRowTraits()
+            .downloadDeleteSwipeAction(
+              label: "Remove \(episode.title)",
+              hint: "Asks for confirmation before removing this downloaded episode.",
+              isDeleting: episode.state == .deleting
+            ) {
+              onRequestDelete(
+                PendingDownloadDeletion(
+                  id: "episode-\(feed.id)-\(episode.id)",
+                  alertTitle: RSSDownloadsViewPresentation.episodeDeleteTitle(title: episode.title),
+                  message: RSSDownloadsViewPresentation.episodeDeleteMessage
+                ) {
+                  await model.purgeEpisodeDownload(feedId: feed.id, episodeID: episode.id)
+                })
+            }
+        }
+      }
     }
   }
 
-  private func feedRow(_ feed: RSSDownloadedFeed) -> some View {
-    let isExpanded = expandedFeedIDs.contains(feed.id)
-    let metadata = RSSDownloadsViewPresentation.feedMetadata(totalBytes: feed.totalBytes)
+  /// A feed header's Remove swipe, installed while not selecting (the header is then ticked whole).
+  private struct FeedDeleteSwipe: ViewModifier {
+    let feed: RSSDownloadedFeed
+    let isInstalled: Bool
+    let model: RSSDownloadsModel
+    let onRequestDelete: (PendingDownloadDeletion) -> Void
+
+    func body(content: Content) -> some View {
+      if isInstalled {
+        content.downloadDeleteSwipeAction(
+          label: RSSDownloadsViewPresentation.feedDeleteAction(title: feed.title),
+          hint: "Asks for confirmation before removing."
+        ) {
+          onRequestDelete(
+            PendingDownloadDeletion(
+              id: "feed-\(feed.id)",
+              alertTitle: StorageCopy.purgeItemTitle,
+              message: StorageCopy.purgeItemMessage(title: feed.title)
+            ) {
+              await model.purgeItemDownload(feedId: feed.id)
+            })
+        }
+      } else {
+        content
+      }
+    }
+  }
+
+  private func toggle(_ feedID: Int64) {
+    withAnimation(DownloadsViewPresentation.expansionMotion(reduceMotion: reduceMotion)) {
+      if expandedFeedIDs.contains(feedID) {
+        expandedFeedIDs.remove(feedID)
+      } else {
+        expandedFeedIDs.insert(feedID)
+      }
+    }
+  }
+}
+
+/// One feed's header row.
+private struct RSSDownloadedFeedRow: View, Equatable {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
+  let feed: RSSDownloadedFeed
+  let isSelecting: Bool
+  let isExpanded: Bool
+  let homeWashProvider: HomeWashProvider
+  let coverClient: any ArtworkServing
+  let onToggle: () -> Void
+
+  /// What the row draws. The wash provider is the screen's, compared by identity; the
+  /// cover client and the callbacks are the same for every row and capture nothing that changes.
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.feed == rhs.feed && lhs.isSelecting == rhs.isSelecting
+      && lhs.isExpanded == rhs.isExpanded
+      && lhs.homeWashProvider === rhs.homeWashProvider
+  }
+
+  var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("DownloadedFeedRow")
+    #endif
+    let metadata = RSSDownloadsViewPresentation.feedMetadata(
+      episodeCount: feed.episodes.count, totalBytes: feed.totalBytes)
 
     // The feed's wash subject carries the canonical `rss:` item id and the feed's artwork source,
     // which is what lets the card colour a device-owned show the way it colours a server one.
-    return WideCompactCard(
+    WideCompactCard(
       item: feed.washSubject,
       provider: homeWashProvider,
       coverClient: coverClient,
@@ -90,6 +206,8 @@ struct RSSDownloadsView: View {
         .compactMap { $0 }
         .joined(separator: ", "),
       eyebrow: RSSDownloadsViewPresentation.feedEyebrow(author: feed.author),
+      // A header draws its hairline under the chevron too (`downloadsShowHeader`).
+      showsSeparator: isSelecting,
       coverAuthor: feed.author,
       inlineContent: { EmptyView() },
       trailingContent: { EmptyView() }
@@ -97,90 +215,59 @@ struct RSSDownloadsView: View {
       if isSelecting {
         summaryRow.contentShape(Rectangle())
       } else {
-        DisclosureGroup(
-          isExpanded: Binding(
-            get: { expandedFeedIDs.contains(feed.id) },
-            set: { isExpanded in
-              if isExpanded { expandedFeedIDs.insert(feed.id) } else { expandedFeedIDs.remove(feed.id) }
-            })
-        ) {
-          ForEach(feed.episodes) { episode in
-            episodeRow(feed: feed, episode: episode)
-          }
-        } label: {
-          summaryRow
-            // On the label, not the group: a container swipe action is inherited by every
-            // disclosed episode row, giving each the feed's Delete as well as its own.
-            .downloadDeleteSwipeAction(
-              label: RSSDownloadsViewPresentation.feedDeleteAction(title: feed.title),
-              hint: "Asks for confirmation before removing."
-            ) {
-              onRequestDelete(
-                PendingDownloadDeletion(
-                  id: "feed-\(feed.id)",
-                  alertTitle: StorageCopy.purgeItemTitle,
-                  message: StorageCopy.purgeItemMessage(title: feed.title)
-                ) {
-                  await model.purgeItemDownload(feedId: feed.id)
-                })
-            }
+        Button(action: onToggle) {
+          summaryRow.downloadsShowHeader(isExpanded: isExpanded)
         }
-        .accessibilityHint(
-          isExpanded ? "Collapses downloaded episodes." : "Expands downloaded episodes."
-        )
+        .buttonStyle(.plain)
+        .accessibilityValue(DownloadsViewPresentation.expansionValue(isExpanded: isExpanded))
+        .accessibilityHint(DownloadsViewPresentation.expansionHint(isExpanded: isExpanded))
       }
     }
     .accessibilityIdentifier("rss-download-feed-\(feed.id)")
   }
+}
 
-  @ViewBuilder private func episodeRow(feed: RSSDownloadedFeed, episode: RSSDownloadedEpisode) -> some View {
-    let label = HStack {
-      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        Text(RSSDownloadsViewPresentation.episodeTitle(episode.title))
-          .font(WhirrTypeToken.subheadline.font.weight(.semibold))
-          .lineLimit(2)
-        Text(detailText(for: episode))
-          .font(WhirrTypeToken.caption2.font)
-          .foregroundStyle(WashInk.secondary)
-          .lineLimit(1)
-      }
-      Spacer(minLength: WhirrSpacing.small)
-      if episode.actualBytes > 0 {
-        Text(ByteCountFormatter.string(fromByteCount: episode.actualBytes, countStyle: .file))
-          .font(WhirrTypeToken.caption.font)
-          .monospacedDigit()
-          .foregroundStyle(WashInk.secondary)
-      }
+/// One of an open feed's episodes, a `List` row of its own. Its Remove swipe and row traits are
+/// put on by `RSSDownloadsView`, outside `.equatable()`.
+private struct RSSDownloadedEpisodeRow: View, Equatable {
+  let feedID: Int64
+  let episode: RSSDownloadedEpisode
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.feedID == rhs.feedID && lhs.episode == rhs.episode
+  }
+
+  var body: some View {
+    episodeRow(episode)
+  }
+
+  private func episodeRow(_ episode: RSSDownloadedEpisode) -> some View {
+    DownloadedEpisodeLabel(
+      title: RSSDownloadsViewPresentation.episodeTitle(episode.title),
+      detail: detailText(for: episode),
+      spokenDetail: detailText(for: episode, spoken: true),
+      sizeText: DownloadsViewPresentation.episodeSize(bytes: episode.actualBytes)
+    )
+    .downloadedEpisodeRowBody()
+  }
+
+  private func detailText(for episode: RSSDownloadedEpisode, spoken: Bool = false) -> String {
+    guard let status = statusText(for: episode) else {
+      return RSSDownloadsViewPresentation.completedEpisodeDetail(
+        rawTitle: episode.title, publishedAt: episode.publishedAt,
+        durationSeconds: episode.durationSeconds, spoken: spoken)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.vertical, WhirrSpacing.xSmall)
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .combine)
-    label
-      .downloadDeleteSwipeAction(
-        label: "Remove \(episode.title)",
-        hint: "Asks for confirmation before removing this downloaded episode.",
-        isDeleting: episode.state == .deleting
-      ) {
-        onRequestDelete(
-          PendingDownloadDeletion(
-            id: "episode-\(feed.id)-\(episode.id)",
-            alertTitle: RSSDownloadsViewPresentation.episodeDeleteTitle(title: episode.title),
-            message: RSSDownloadsViewPresentation.episodeDeleteMessage
-          ) {
-            await model.purgeEpisodeDownload(feedId: feed.id, episodeID: episode.id)
-          })
-      }
+    guard spoken else {
+      return RSSDownloadsViewPresentation.episodeDetail(rawTitle: episode.title, status: status)
+    }
+    return PodcastCopy.spokenTrailingNumbered(
+      status, episodeNumber: NumberedEpisodeTitle(episode.title).number)
   }
 
-  private func detailText(for episode: RSSDownloadedEpisode) -> String {
-    RSSDownloadsViewPresentation.episodeDetail(
-      rawTitle: episode.title, status: statusText(for: episode))
-  }
-
-  private func statusText(for episode: RSSDownloadedEpisode) -> String {
+  /// The transfer's state while it is not finished; `nil` once it is.
+  private func statusText(for episode: RSSDownloadedEpisode) -> String? {
     switch episode.state {
-    case .completed: return "Downloaded"
+    case .completed: return nil
     case .downloading: return "Downloading"
     case .pending where episode.holdReason == .waitingForWiFi: return "Waiting for Wi‑Fi"
     case .pausedAuth where episode.holdReason == .feedCredentials: return "Needs feed credentials"

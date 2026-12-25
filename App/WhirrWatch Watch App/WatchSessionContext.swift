@@ -14,12 +14,6 @@ struct WatchSessionContext {
   let downloadStore: WatchDownloadStore
   let progressStore: WatchOfflineProgressStore
   let downloadManager: WatchDownloadManager
-  /// The one 2 GB ceiling the Audiobookshelf and received-episode stores both claim against.
-  var storageBudget: WatchStorageBudget?
-  /// Native-RSS copies and their progress. Both are absent when their storage cannot open, which
-  /// leaves the feature out for this session and the Audiobookshelf stores unchanged.
-  var receivedEpisodes: WatchReceivedEpisodeStore?
-  var nativeJournal: WatchNativeProgressJournal?
 }
 
 /// Cancellation supplements the session epoch; an already delivered reply still needs fencing.

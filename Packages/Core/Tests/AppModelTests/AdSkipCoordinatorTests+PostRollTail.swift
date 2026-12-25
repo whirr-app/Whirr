@@ -93,6 +93,22 @@ extension AdSkipCoordinatorTests {
     #expect(ranges.allSatisfy { $0.fromTail == false && $0.endTime >= 119.9 })
   }
 
+  @Test(arguments: [16, 24])
+  func repeatedPostRollFinishesOnlyAShortUnmatchedEnding(words: Int) async throws {
+    let harness = try Harness()
+    let copy = Self.programme("a", count: 200) + Self.ad
+    let episode = Self.transcript(copy + Self.programme("offer", count: words))
+    let a = harness.episode("a", transcript: episode)
+    let c = harness.episode(
+      "c", transcript: Self.transcript(Self.programme("c", count: 200) + Self.ad), show: "rss:2")
+    await harness.run([a, c])
+
+    let ranges = try await harness.ranges("a")
+    let last = try #require(ranges.last)
+    #expect(last.endsItem == (words == 16))
+    #expect((last.endTime == episode.duration) == (words == 16))
+  }
+
   @Test func theShowsOwnCreditsAfterTheSilenceAreNotTranscribed() async throws {
     let harness = try Harness()
     // Both play the same 12 s of credits after the silence: too short for stage 1, and the
@@ -187,5 +203,38 @@ extension AdSkipCoordinatorTests {
     await harness.run([a])
 
     #expect(windowCalls(harness, a) == [[TimeSpan(start: 0, end: 126)]])
+  }
+
+  /// A refresh whose only gap is the post-roll tail keeps its back-off through a recompute: the
+  /// tail is not part of what settles a row, but it is still work the queue would retry.
+  @Test func aRecomputeKeepsTheBackOffOfARefreshWhoseOnlyGapIsTheTail() async throws {
+    let harness = try Harness()
+    let a = harness.episode("a", transcript: Self.withOutro("a"))
+    harness.audio.set(a.fileURL, [Silence(start: 105.4, end: 106.6)])
+    await harness.run([a, harness.episode("b", transcript: Self.withOutro("b"))])
+
+    // The tail's last seconds lose their coverage, and a refresh of them has failed once.
+    var row = try #require(try await harness.episodes.episode(for: a.identity))
+    let rowId = try #require(row.id)
+    let stored = try harness.transcripts.read(fileName: try #require(row.transcriptFileName))
+    let clipped = TranscriptionWindows.missing(
+      stored.coverageSpans, covered: [TimeSpan(start: 120, end: 126)], minimumSeconds: 0)
+    row.transcriptFileName = try harness.transcripts.write(
+      StoredTranscript(
+        words: stored.words, silences: stored.silences, duration: stored.duration,
+        coverage: clipped.map { StoredTimeSpan(start: $0.start, end: $0.end) }))
+    row.failureCount = 1
+    row.analysedAt = harness.clock.now()
+    _ = try await harness.episodes.save(row, ranges: try await harness.episodes.ranges(forEpisodeId: rowId))
+    #expect(try await harness.coordinator.missingWindows(of: row).isEmpty == false)
+
+    let calls = harness.transcriber.calls.withLock { $0.count }
+    try await harness.coordinator.recompute()
+    await harness.coordinator.wake()
+    await harness.coordinator.waitUntilIdle()
+    let after = try #require(try await harness.episodes.episode(for: a.identity))
+    #expect(after.failureCount == 1)
+    #expect(after.refreshPending)
+    #expect(harness.transcriber.calls.withLock { $0.count } == calls)
   }
 }

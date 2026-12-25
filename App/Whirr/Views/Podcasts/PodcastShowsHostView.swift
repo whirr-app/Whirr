@@ -21,10 +21,19 @@ struct PodcastShowsHostView: View {
   let actions: ItemActionsModel
   let onSelectShow: (ItemSummary) -> Void
   let onSearch: (String) -> Void
+  /// Both sources' grids draw this choice and both menus offer it. Nil draws `.standard`.
+  let layout: PodcastShowGridDensityStore?
+  /// Recent-release counts for both sources: badges on covers, and a server show's List status.
+  let episodeBadgeReader: (any PodcastShowActivityReading)?
+  /// Followed shows' full counts, read only while Followed draws List.
+  let libraryActivityReader: (any NativePodcastShowsReading)?
+  let episodeBadgePreference: PodcastEpisodeBadgePreference?
   let onNativeOriginDisabled: () -> Void
 
   @State private var selectedSource: PodcastShowsHostViewPresentation.Source
   @State private var sourceSwitchGate: PodcastShowsSourceSwitchGate
+  @State private var episodeBadgeCounts = PodcastEpisodeBadgeCounts()
+  @State private var libraryActivity: [String: NativePodcastShowsSnapshot.Activity]?
 
   init(
     model: PodcastShowsModel,
@@ -37,6 +46,10 @@ struct PodcastShowsHostView: View {
     actions: ItemActionsModel,
     onSelectShow: @escaping (ItemSummary) -> Void,
     onSearch: @escaping (String) -> Void,
+    layout: PodcastShowGridDensityStore? = nil,
+    episodeBadgeReader: (any PodcastShowActivityReading)? = nil,
+    libraryActivityReader: (any NativePodcastShowsReading)? = nil,
+    episodeBadgePreference: PodcastEpisodeBadgePreference? = nil,
     onNativeOriginDisabled: @escaping () -> Void = {}
   ) {
     _model = Bindable(model)
@@ -49,11 +62,26 @@ struct PodcastShowsHostView: View {
     self.actions = actions
     self.onSelectShow = onSelectShow
     self.onSearch = onSearch
+    self.layout = layout
+    self.episodeBadgeReader = episodeBadgeReader
+    self.libraryActivityReader = libraryActivityReader
+    self.episodeBadgePreference = episodeBadgePreference
     self.onNativeOriginDisabled = onNativeOriginDisabled
     _selectedSource = State(
       initialValue: PodcastShowsHostViewPresentation.source(
         for: originatingRoute, nativeSubscriptionsEnabled: nativeSubscriptionsEnabled))
     _sourceSwitchGate = State(initialValue: PodcastShowsSourceSwitchGate())
+  }
+
+  private var density: PodcastShowGridDensity { layout?.density ?? .standard }
+
+  private var drawsFollowedList: Bool {
+    PodcastShowsHostViewPresentation.readsLibraryActivity(density: density, source: selectedSource)
+  }
+
+  private var drawsEpisodeBadgeCounts: Bool {
+    PodcastShowsHostViewPresentation.readsEpisodeBadges(
+      density: density, scope: layout?.scope ?? .podcastsOnly, source: selectedSource)
   }
 
   var body: some View {
@@ -69,6 +97,11 @@ struct PodcastShowsHostView: View {
           onSelectShow: onSelectShow,
           onSearch: onSearch,
           sourceSwitchGate: sourceSwitchGate,
+          layout: layout,
+          activity: PodcastLibraryActivity(
+            counts: libraryActivity, needsAttention: { nativeModel.needsAttention(itemID: $0) }),
+          episodeBadges: episodeBadgeCounts,
+          episodeBadgePreference: episodeBadgePreference,
           header: { sourcePicker })
       case .server:
         PodcastShowsView(
@@ -80,10 +113,22 @@ struct PodcastShowsHostView: View {
           onSelectShow: onSelectShow,
           onSearch: onSearch,
           sourceSwitchGate: sourceSwitchGate,
+          layout: layout,
+          episodeBadges: episodeBadgeCounts,
+          episodeBadgePreference: episodeBadgePreference,
           header: { sourcePicker })
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .modifier(
+      PodcastEpisodeBadgeObservation(
+        counts: episodeBadgeCounts, reader: episodeBadgeReader, preference: episodeBadgePreference,
+        isVisible: drawsEpisodeBadgeCounts)
+    )
+    .modifier(
+      PodcastLibraryActivityObservation(
+        counts: $libraryActivity, reader: libraryActivityReader, isActive: drawsFollowedList)
+    )
     .navigationTitle(PodcastShowsHostViewPresentation.navigationTitle)
     .onChange(of: originatingRoute) { _, route in
       // A deep-link restore can replace the path while SwiftUI keeps this destination's

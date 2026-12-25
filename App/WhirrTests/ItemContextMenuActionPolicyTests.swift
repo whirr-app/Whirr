@@ -317,27 +317,27 @@ struct ItemContextMenuActionPolicyTests {
 
   // MARK: - Queue availability
 
-  /// With nothing playing or retained there is no queue to add to, so the entries are absent
-  /// rather than present but inert. Home, Library and Search all raise this one menu.
-  @Test("the shared menu offers no queue entries without a Now Playing identity")
-  func sharedMenuOffersNoQueueEntriesWithoutNowPlaying() {
+  /// Up Next is reachable without the player, so a queue can be built before anything plays.
+  /// Home, Library and Search all raise this one menu.
+  @Test("the shared menu offers queue entries with nothing playing")
+  func sharedMenuOffersQueueEntriesWithNothingPlaying() {
     let availability = ListeningQueueActionPolicy.availability(
       itemID: "show-1", episodeID: "ep-1", category: .podcast, nowPlaying: nil)
     let entries = ItemContextMenuPresentation.podcastEpisodeEntries(
       downloadAction: .download, surface: .episodeList, queueAvailability: availability)
 
-    #expect(entries.contains(.playNext) == false)
-    #expect(entries.contains(.addToUpNext) == false)
+    #expect(entries.contains(.playNext))
+    #expect(entries.contains(.addToUpNext))
     #expect(entries.contains(.playPause), "Play is still offered")
   }
 
   /// The audiobook branch renders `availability.actions` directly, so the policy is its menu.
-  @Test("an audiobook menu gains both queue entries once something is playing")
-  func audiobookMenuGainsQueueEntriesOnceSomethingIsPlaying() {
+  @Test("an audiobook menu offers both queue entries unless it is the one playing")
+  func audiobookMenuOffersQueueEntriesUnlessItIsPlaying() {
     #expect(
       ListeningQueueActionPolicy.availability(
         itemID: "book-1", episodeID: nil, category: .audiobook, nowPlaying: nil
-      ).actions.isEmpty)
+      ).actions == [.playNext, .addToUpNext])
     #expect(
       ListeningQueueActionPolicy.availability(
         itemID: "book-1", episodeID: nil, category: .audiobook,

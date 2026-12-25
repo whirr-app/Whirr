@@ -1306,6 +1306,99 @@ import Testing
     #expect(player.intents.last == .seek(toGlobalOffset: 500))
   }
 
+  @Test func consecutiveCutsPreserveBothValuesBeforeObservationCatchesUp() async {
+    struct Store: PodcastCutWriting {
+      func save(_ value: PodcastCutSettings, itemID: String) async throws {}
+    }
+    let model = ShowPodcastCutsModel()
+    await model.observe(
+      AsyncStream {
+        $0.yield(.off)
+        $0.finish()
+      }, itemID: "show")
+    await model.save(edge: .intro, seconds: 72, itemID: "show", store: Store())
+    await model.save(edge: .outro, seconds: 30, itemID: "show", store: Store())
+    await model.observe(AsyncStream { $0.finish() }, itemID: "show")
+    #expect(model.saved == PodcastCutSettings(intro: 72, outro: 30))
+    await model.observe(AsyncStream { $0.finish() }, itemID: "other")
+    #expect(model.saved == nil)
+  }
+
+  @Test func rejectedSettingsWriteKeepsSavedPairAndReportsFailure() async {
+    struct FailingStore: PodcastCutWriting {
+      func save(_ value: PodcastCutSettings, itemID: String) async throws {
+        throw PodcastSettingsStoreError.itemNotFound
+      }
+    }
+    let model = ShowPodcastCutsModel()
+    let pair = PodcastCutSettings(intro: 45, outro: 90)
+    await model.observe(
+      AsyncStream { continuation in
+        continuation.yield(pair)
+        continuation.finish()
+      }, itemID: "show")
+    await model.save(edge: .outro, seconds: 0, itemID: "show", store: FailingStore())
+    #expect(model.failed)
+    #expect(!model.saving)
+    #expect(model.saved == pair)
+  }
+
+  private struct TestCuts: PodcastCutReading {
+    func read(itemID: String) async throws -> PodcastCutSettings {
+      PodcastCutSettings(intro: 45, outro: 10)
+    }
+  }
+
+  @Test(arguments: [0.0, 12])
+  func episodeTimestampIsPartOfTheInitialLoad(target: Double) async throws {
+    let (model, player, sync, _, _) = Self.makeModel()
+    model.podcastCutSettings = TestCuts()
+    sync.stubStartSession(.success(Self.preparedPlayback(episodeID: "ep", startPosition: 42)))
+    await model.startOrSeek(itemID: "item-1", toGlobalOffset: target, episodeID: "ep")
+    guard case .load(let item, let offset, _, _) = player.intents.first else {
+      Issue.record("Expected a positioned load")
+      return
+    }
+    #expect(offset == target)
+    #expect(item.podcastCuts == PodcastCuts(intro: 45, outro: 10))
+    #expect(player.intents.count == 2)
+    await model.startOrSeek(itemID: "item-1", toGlobalOffset: 3, episodeID: "ep")
+    #expect(player.intents.last == .seek(toGlobalOffset: 3))
+  }
+
+  @Test func peerPositionAtZeroStillSkipsTheIntro() async {
+    let (model, player, sync, _, _) = Self.makeModel()
+    model.podcastCutSettings = TestCuts()
+    model.authorizePlaybackStart = { _, _ in .allowed(position: 0) }
+    sync.stubStartSession(.success(Self.preparedPlayback(episodeID: "ep", startPosition: 42)))
+    await model.start(itemID: "item-1", episodeID: "ep")
+    guard case .load(let item, let offset, _, _) = player.intents.first else {
+      Issue.record("Expected a load")
+      return
+    }
+    #expect(offset == 0)
+    #expect(item.podcastCuts == PodcastCuts(intro: 45, outro: 10, automaticStart: true))
+  }
+
+  @Test func latestTimestampWinsWhileAnEpisodeLoads() async {
+    let (model, player, sync, _, _) = Self.makeModel()
+    model.podcastCutSettings = TestCuts()
+    sync.holdStartSession()
+    let start = Task { await model.start(itemID: "item-1", episodeID: "ep") }
+    await sync.waitForCalls { $0.contains(.startSession(itemID: "item-1", episodeID: "ep")) }
+    await model.startOrSeek(itemID: "item-1", toGlobalOffset: 12, episodeID: "ep")
+    await model.startOrSeek(itemID: "item-1", toGlobalOffset: 0, episodeID: "ep")
+    sync.releaseStartSession(with: .success(Self.preparedPlayback(episodeID: "ep", startPosition: 42)))
+    await start.value
+    guard case .load(let item, let offset, _, _) = player.intents.first else {
+      Issue.record("Expected a positioned load")
+      return
+    }
+    #expect(offset == 0)
+    #expect(item.podcastCuts == PodcastCuts(intro: 45, outro: 10))
+    #expect(player.intents.count == 2)
+  }
+
   @Test func startOrSeekOnADifferentItemStartsThenSeeks() async {
     let (model, player, sync, _, _) = Self.makeModel()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 15)))

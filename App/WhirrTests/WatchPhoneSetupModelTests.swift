@@ -728,7 +728,7 @@ struct WatchPhoneSetupModelTests {
     model.acceptStatusReport(
       try WatchStatusReport(
         accountStamp: try stamp(), health: .healthy, checkedAt: at.addingTimeInterval(-5),
-        reportedAt: at, capabilities: []))
+        reportedAt: at.addingTimeInterval(1), capabilities: []))
     #expect(model.watchAppReadiness == .needsUpdate)
   }
 

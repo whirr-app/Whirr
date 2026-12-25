@@ -41,7 +41,7 @@ struct ItemDetailDurationPresentationTests {
   func durationTextSuppressesUnknownDurations() {
     #expect(
       ItemDetailDurationPresentation.durationText(category: .audiobook, durationSeconds: 3600)
-        == "1 hr")
+        == "1h")
     #expect(
       ItemDetailDurationPresentation.durationText(category: .ebook, durationSeconds: 3600) == nil)
     for seconds in [nil, 0, -1, Double.nan, Double.infinity] as [Double?] {

@@ -15,14 +15,29 @@ public enum CarPlayTab: Sendable, Hashable, CaseIterable {
   }
 }
 
+/// The tabs one graph draws, in car order. The connected graph draws every destination; a graph
+/// with no Audiobookshelf library draws only the podcast ones, so its Books tab never appears.
+public enum CarPlayTabSet: Sendable, Equatable {
+  case connected
+  case podcastsOnly
+
+  public var tabs: [CarPlayTab] {
+    switch self {
+    case .connected:
+      CarPlayTab.allCases
+    case .podcastsOnly:
+      [.continueListening, .podcasts, .downloads]
+    }
+  }
+}
+
 /// How the root is built. A car that permits fewer tabs than there are destinations gets one
 /// list linking to them, never an oversized tab array.
 public enum CarPlayRootLayout: Sendable, Equatable {
   case tabs([CarPlayTab])
   case list([CarPlayTab])
 
-  public init(maximumTabCount: Int) {
-    let tabs = CarPlayTab.allCases
+  public init(maximumTabCount: Int, tabs: [CarPlayTab] = CarPlayTab.allCases) {
     self = maximumTabCount >= tabs.count ? .tabs(tabs) : .list(tabs)
   }
 }

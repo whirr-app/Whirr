@@ -26,6 +26,8 @@ struct ICloudSettingsSyncTests {
           "home.sectionOrder",
           "podcasts.hiddenSections",
           "podcasts.sectionOrder",
+          "podcastsOnly.sectionOrder",
+          "podcastsOnly.sectionVisibility",
           "player.playbackRate.presets",
           "player.skipInterval.backward.seconds",
           "player.skipInterval.forward.seconds",
@@ -52,11 +54,22 @@ struct ICloudSettingsSyncTests {
     #expect(synced.contains(UserDefaultsTimeSaved.cloudDeviceKey) == false)
     #expect(synced.contains(PodcastCloudSyncConsentStore.installTokenKey) == false)
     #expect(synced.contains(PodcastIntroductionPreference.storageKey) == false)
+    // Grid density suits the screen it was chosen on.
+    for scope in [PodcastShowGridDensity.Scope.podcastsOnly, .connected] {
+      #expect(synced.contains(scope.storageKey) == false)
+    }
+    // Episode badges count from this device's first foreground session, and the switch with them.
+    #expect(synced.contains(PodcastEpisodeBadgePreference.enabledKey) == false)
+    #expect(synced.contains(PodcastEpisodeBadgePreference.startedAtKey) == false)
+    // Bring Your Shows is this device's progress through the mode's onboarding.
+    #expect(synced.contains(BringYourShowsPreference.storageKey) == false)
     // Notification intent and its one-time offer belong to the device that was asked.
     #expect(synced.contains(PodcastNotificationPreference.storageKey) == false)
     #expect(synced.contains(PodcastNotificationOfferPreference.storageKey) == false)
     // Days in use count from this device's first sight of Home.
     #expect(synced.contains(UserDefaultsTipPromptPreference.firstSeenKey) == false)
+    // The podcasts-only mode is a choice for this device, not an account or sync setting.
+    #expect(synced.contains(PodcastsOnlyModePreference.storageKey) == false)
   }
 
   @Test("a tip answer from another device reaches a device that never answered, and one given here stays")

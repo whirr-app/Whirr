@@ -19,6 +19,16 @@ import Testing
       isFinished: finished)
   }
 
+  @Test func heldListenKeepsItsTimeAcrossSilentTicksAndLateFlush() {
+    var throttle = Throttle(interval: 15)
+    _ = throttle.record(Self.tick(1), isSeek: false, isPlaying: true, now: Self.date(0))
+    var play = Self.tick(2)
+    play.heardAt = Self.date(1)
+    _ = throttle.record(play, isSeek: false, isPlaying: true, now: Self.date(1))
+    _ = throttle.record(Self.tick(2, delta: 0), isSeek: false, isPlaying: true, now: Self.date(3))
+    #expect(throttle.takePending(now: Self.date(20))?.heardAt == Self.date(1))
+  }
+
   @Test func theFirstTickOfAStreamPersistsAtOnce() {
     var throttle = Throttle(interval: 15)
 

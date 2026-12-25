@@ -131,9 +131,12 @@ struct NavigationRegression {
   }
 
   private static func downloadedTitleOffersRemoval() {
-    func offers(account: Bool, primary: WatchPlaybackDestination?, phone: Bool, watch: Bool = true) -> Bool {
+    func offers(
+      account: Bool, primary: WatchPlaybackDestination?, phone: Bool, watch: Bool = true, copy: Bool = false
+    ) -> Bool {
       WatchNavigationPolicy.itemOffersMoreActions(
-        watchSupported: watch, watchAccountMatches: account, primary: primary, phonePlayable: phone)
+        watchSupported: watch, watchAccountMatches: account, hasLocalCopy: copy, primary: primary,
+        phonePlayable: phone)
     }
     // A Watch-only title already on the Watch still has Remove from Watch to offer.
     precondition(offers(account: true, primary: .watch, phone: false))
@@ -141,5 +144,7 @@ struct NavigationRegression {
     precondition(offers(account: false, primary: .watch, phone: true))
     precondition(!offers(account: false, primary: .watch, phone: false))
     precondition(!offers(account: true, primary: .phone, phone: true, watch: false))
+    // A received episode is the Watch's own, so a Watch with no account can still remove it.
+    precondition(offers(account: false, primary: .watch, phone: false, copy: true))
   }
 }

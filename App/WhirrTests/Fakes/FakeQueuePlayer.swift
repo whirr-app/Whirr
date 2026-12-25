@@ -17,6 +17,7 @@ final class FakeQueuePlayer: AudioQueuePlayerControlling {
   var volume: Float = 1
   var onBufferingStateChanged: (@MainActor @Sendable (Bool) -> Void)?
   var onMediaServicesReset: (@MainActor @Sendable () -> Void)?
+  var waitingReason: AudioWaitingReason?
   private(set) var replacePlayerCallCount = 0
 
   private var storedItems: [AudioPlayerItemHandle] = []

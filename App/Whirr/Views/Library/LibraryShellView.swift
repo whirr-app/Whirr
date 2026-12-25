@@ -7,6 +7,48 @@ import ReaderCore
 import SwiftUI
 import SyncEngine
 
+/// What the shell draws: the connected library shell, or the podcasts-only one. A Library or
+/// Search tab needs its browse and search models, so the type system rules out mounting one
+/// without them; the podcasts-only shell carries its own local `PodcastSearchModel` and no
+/// library browse model. The connected shell carries the same local model as `directFeeds`, read
+/// beside the library search for followed direct feeds.
+enum LibraryShellContent {
+  case library(browse: LibraryBrowseModel, search: SearchModel, directFeeds: PodcastSearchModel)
+  case podcastsOnly(search: PodcastSearchModel)
+
+  /// The models in a connected shell, and `nil` in the mode. The shell stores this value only, so
+  /// a dependency slot can never drift from the composition that built it.
+  var browseModel: LibraryBrowseModel? {
+    switch self {
+    case .library(let browse, _, _): browse
+    case .podcastsOnly: nil
+    }
+  }
+
+  var searchModel: SearchModel? {
+    switch self {
+    case .library(_, let search, _): search
+    case .podcastsOnly: nil
+    }
+  }
+
+  /// The mode's search model, and `nil` in the connected shell.
+  var podcastSearchModel: PodcastSearchModel? {
+    switch self {
+    case .library: nil
+    case .podcastsOnly(let search): search
+    }
+  }
+
+  /// The connected Search's direct-feed model, and `nil` in the mode (its Search is that model).
+  var directFeedSearchModel: PodcastSearchModel? {
+    switch self {
+    case .library(_, _, let directFeeds): directFeeds
+    case .podcastsOnly: nil
+    }
+  }
+}
+
 /// Every dependency composition hands `LibraryShellView`, in one value, grouped by where
 /// `RootView` reads it: `AppDependencies`, then `AppEnvironment`'s own boundaries, then
 /// `RootComposition`'s.
@@ -20,6 +62,8 @@ struct LibraryShellDependencies {
 
   let library: any LibraryReading
   let nativePodcastShowsReading: any NativePodcastShowsReading
+  /// Recent-release counts for the shows grids' episode badges, both sources.
+  let podcastShowActivityReading: any PodcastShowActivityReading
   /// The image the playing RSS episode declares; the players observe it through
   /// `playerEpisodeArtwork`.
   let rssEpisodeArtworkReading: any RSSEpisodeArtworkReading
@@ -91,15 +135,21 @@ struct LibraryShellDependencies {
   let logoutPreflight: any LogoutPreflighting
 }
 
-/// The authenticated shell: tabs for Home, Library, Podcasts (see `showsPodcastsTab`) and Search,
-/// each with its own `NavigationStack`. Settings is a sheet over the current tab, so it takes no
-/// bottom-bar slot. `.sidebarAdaptable` gives a tab bar on iPhone and a sidebar on iPad.
+/// The one shell: the connected library's tabs (Home, Library, Podcasts when `showsPodcastsTab`,
+/// Search) or the podcasts-only Home, Shows and Downloads tabs. Each tab has its own
+/// `NavigationStack`; Settings is a sheet over the current tab, so it takes no bottom-bar slot.
+/// `.sidebarAdaptable` gives a tab bar on iPhone and a sidebar on iPad.
+///
+/// Stores the content value, never copies of its models, so a Library or Search tab cannot be
+/// mounted without them and the podcasts-only shell has none to miss.
 struct LibraryShellView: View {
   let root: RootModel
   @Bindable var navigation: NavigationModel
+  /// Which shell this is, and the connected shell's two library models when it has them.
+  let content: LibraryShellContent
   /// Whether the Podcasts tab exists. False only when `RootModel` has positive evidence that no
   /// accessible, included podcast library remains, so the tab would be provably empty. `RootModel`
-  /// reroutes a user on the tab before flipping this.
+  /// reroutes a user on the tab before flipping this. The podcasts-only set ignores it.
   let showsPodcastsTab: Bool
   /// The Home tab's model, threaded straight through from `AppEnvironment.dependencies`/`RootView`.
   let homeModel: HomeModel
@@ -113,12 +163,11 @@ struct LibraryShellView: View {
   let podcastShowsOrderedModel: PodcastShowsModel
   let nativePodcastShowsModel: NativePodcastShowsModel
   let addFeedModel: AddFeedModel
+  let searchDiscovery: AddFeedModel
   let subscriptionOPMLModel: PodcastSubscriptionOPMLModel
   /// One value for every composition boundary this shell renders from; see
   /// `LibraryShellDependencies`. Models, stores and factories stay explicit parameters.
   let dependencies: LibraryShellDependencies
-  let browseModel: LibraryBrowseModel
-  let searchModel: SearchModel
   let playback: PlaybackModel
   /// The screen-wide download projection every browse/search/home row and context menu reads.
   /// Owned by `RootView` alongside `homeModel` so it is rebuilt on the same account/environment
@@ -151,8 +200,8 @@ struct LibraryShellView: View {
   /// Item detail's listen offer, one per screen. Nil in compositions
   /// that offer none.
   let makeListenOffer: ((String) -> ListenOfferModel)?
-  /// Every other Play's listen offer, one at a time over the same factory (format offers plan
-  /// §3.4). Nil when `makeListenOffer` is.
+  /// Every other Play's listen offer, one at a time over the same factory.
+  /// Nil when `makeListenOffer` is.
   @State var listenOfferStarts: ListenOfferStarts?
   /// The shell's recovery indicator, beside connectivity's. `nil` in compositions that have no
   /// account to recover (setup). The credential sheet it opens is presented by `RootView`, one
@@ -204,7 +253,27 @@ struct LibraryShellView: View {
   /// shell lifetime so selection survives a trip to another tab. The Library filter is independent
   /// and remains available in the shared root toolbar for every mode.
   @State var libraryBrowseMode: LibraryBrowsePresentation.Mode = .titles
+  /// The podcasts-only Shows tab's editing session. The shell declares that tab's Arrange
+  /// controls, so the grid's drag order and the toolbar.s Reorder/Done share this one value.
+  @State var nativePodcastShowsEditingSession = PodcastShowsEditingSession()
+  @State var libraryActivity: [String: NativePodcastShowsSnapshot.Activity]?
+  /// The podcasts-only Library's grid layout. Device-local; the shell's Arrange menu sets it.
+  @State var showGridDensityStore = PodcastShowGridDensityStore.shared
+  /// The connected Your Shows page's layout, kept apart from the podcasts-only choice.
+  @State var connectedShowGridDensityStore = PodcastShowGridDensityStore.connected
+  /// Episode badges on show covers, one switch for every mode and screen.
+  @State var episodeBadgePreference = PodcastEpisodeBadgePreference.shared
+  /// The podcasts-only Library's badge counts; the Podcasts root and the pushed shows page own
+  /// their own, each observed only while it is on screen.
+  @State var libraryEpisodeBadgeCounts = PodcastEpisodeBadgeCounts()
+  @State var pendingPodcastLink: String?
   @State var isAddFeedPresented = false
+  /// A show followed from the Add Podcast sheet's directory page, opened once the sheet has gone.
+  @State var addFeedShowToOpen: String?
+  /// The podcasts-only Home's Up Next queue model, built on first draw and kept for the shell's
+  /// lifetime: the queue sheet's Clear/Undo token must outlive the sheet. Not the player's
+  /// instance; both observe the same store.
+  @State var homeListeningQueue = DeferredModel<ListeningQueueModel>()
   /// A Read tapped inside the regular-width item-detail card, held until that card has gone. See
   /// `ReaderPresentationRelay`.
   @State var readerRelay = ReaderPresentationRelay()
@@ -238,11 +307,10 @@ struct LibraryShellView: View {
     listeningStatsModel: ListeningStatsModel,
     podcastShowsOrderedModel: PodcastShowsModel,
     nativePodcastShowsModel: NativePodcastShowsModel,
-    addFeedModel: AddFeedModel,
+    addFeedModel: AddFeedModel, searchDiscovery: AddFeedModel,
     subscriptionOPMLModel: PodcastSubscriptionOPMLModel,
     dependencies: LibraryShellDependencies,
-    browseModel: LibraryBrowseModel,
-    searchModel: SearchModel,
+    content: LibraryShellContent,
     playback: PlaybackModel,
     downloadStatus: DownloadStatusStore,
     finishedStatus: FinishedStatusStore,
@@ -283,10 +351,10 @@ struct LibraryShellView: View {
     self.podcastShowsOrderedModel = podcastShowsOrderedModel
     self.nativePodcastShowsModel = nativePodcastShowsModel
     self.addFeedModel = addFeedModel
+    self.searchDiscovery = searchDiscovery
     self.subscriptionOPMLModel = subscriptionOPMLModel
     self.dependencies = dependencies
-    self.browseModel = browseModel
-    self.searchModel = searchModel
+    self.content = content
     self.playback = playback
     self.downloadStatus = downloadStatus
     self.finishedStatus = finishedStatus
@@ -409,7 +477,8 @@ struct LibraryShellView: View {
             episodeArtwork: playerEpisodeArtwork,
             metadataSeed: expandedPlayerPresentation.state.committed?.metadataSeed,
             playbackRate: playbackRate,
-            sleepRewind: sleepRewind
+            sleepRewind: sleepRewind,
+            actions: actions
           )
           .environment(\.listenOfferStarts, listenOfferStarts)
           .playerMorphAnchor(.bar)

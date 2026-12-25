@@ -404,6 +404,16 @@ public enum CompanionCatalogueBuilder: Sendable {
     )
   }
 
+  /// The widget stamp hashes for a graph with no account. The random token is the Keychain install
+  /// identity, which never leaves this device. Its `widget-device` domain keeps both fields outside
+  /// every `identityHashes(for:)` value, so a device stamp can never be read as an account's.
+  public static func deviceIdentityHashes(token: String) -> (account: String, server: String) {
+    (
+      hexDigest("widget-device\u{1F}account\u{1F}\(token)"),
+      hexDigest("widget-device\u{1F}server\u{1F}\(token)")
+    )
+  }
+
   private static func hexDigest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }

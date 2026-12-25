@@ -30,13 +30,16 @@ extension SmartListView {
         }
       }
       .pickerStyle(.inline)
-      Button(
-        SmartListSelectionPolicy.downloadAllTitle(isSearching: model.isSearching),
-        systemImage: MediaActionCopy.download.systemImage
-      ) {
-        requestDownloadAll(model)
+      // Download presence changes at every edge of every download; read here, it re-ran the screen.
+      IsolatedRead(value: { hasDownloadAllCandidates(model) }) { hasCandidates in
+        Button(
+          SmartListSelectionPolicy.downloadAllTitle(isSearching: model.isSearching),
+          systemImage: MediaActionCopy.download.systemImage
+        ) {
+          requestDownloadAll(model)
+        }
+        .disabled(selection.isPerforming || hasCandidates == false)
       }
-      .disabled(selection.isPerforming || hasDownloadAllCandidates(model) == false)
       Button(SmartListsPresentation.editRulesTitle, systemImage: "slider.horizontal.3") {
         editorRequest = SmartListEditorRequest(mode: .edit(listID: listID), template: .blank)
       }

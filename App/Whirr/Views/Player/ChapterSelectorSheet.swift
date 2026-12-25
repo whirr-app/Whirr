@@ -11,8 +11,10 @@ struct ChapterSelectorSheet: View {
   }
 
   let chapters: [PlaybackChapter]
-  let currentTime: Double
+  /// The playing chapter's index, not the playhead: see `ChapterSelectorList.currentChapterIndex`.
+  let currentChapterIndex: Int?
   let isFinished: Bool
+  let readListPosition: () -> Double
   /// The item's Audiobookshelf bookmarks; `nil` (an episode, a device-owned item) leaves the sheet
   /// as a chapter list with no switch.
   var bookmarksModel: AudioBookmarksModel? = nil
@@ -78,7 +80,8 @@ struct ChapterSelectorSheet: View {
       }
     } else {
       ChapterSelectorList(
-        chapters: chapters, currentTime: currentTime, isFinished: isFinished,
+        chapters: chapters, currentChapterIndex: currentChapterIndex, isFinished: isFinished,
+        readListPosition: readListPosition,
         onQueueAction: onQueueChapter.map { onQueueChapter in
           { row, action in
             onQueueChapter(action, ChapterQueueAction.queueChapter(row.chapter, displayTitle: row.title))
@@ -104,9 +107,18 @@ struct ChapterSelectorSheet: View {
 /// supplies its own scrolling, so a host places it directly inside a `NavigationStack` and owns
 /// only the title, close button, and dismissal order.
 struct ChapterSelectorList: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let chapters: [PlaybackChapter]
-  let currentTime: Double?
+  /// The playing chapter's index; nil when this title is not playing. An index rather than the
+  /// playhead, which republishes twice a second: a host passing the time rebuilds every row on
+  /// each engine tick. Hosts derive it with `PlayheadDerivedValueReader`.
+  let currentChapterIndex: Int?
   var isFinished = false
+  /// The playhead at list cadence (`PlaybackModel.listPositionSeconds`) for the current row's
+  /// progress. Only that row invokes it; the per-tick position would rebuild it on every tick.
+  let readListPosition: () -> Double
   /// Up Next actions for a chapter row's context menu. Nil where the title's chapters cannot be
   /// queued.
   var onQueueAction: ((ChapterSelectorRow, ChapterQueueAction) -> Void)?
@@ -117,14 +129,21 @@ struct ChapterSelectorList: View {
   var onQueueSelection: (([ChapterSelectorRow]) -> Void)? = nil
   let onSelect: (PlaybackChapter) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// Whether the list has been brought to the playing chapter. A host's index can arrive just
+  /// after the list appears, so the first one is scrolled to then; later chapter changes are not.
+  @State private var hasScrolledToCurrent = false
 
   private var rows: [ChapterSelectorRow] {
     ChapterSelectorPresentation.rows(
-      chapters: chapters, currentTime: currentTime, isFinished: isFinished)
+      chapters: chapters, currentIndex: currentChapterIndex, isFinished: isFinished)
   }
 
   var body: some View {
-    ScrollViewReader { proxy in
+    #if DEBUG
+      let _ = renderProbe?.count("ChapterSelectorList")
+    #endif
+    let rows = self.rows
+    return ScrollViewReader { proxy in
       List {
         ForEach(rows) { row in
           chapterRow(row)
@@ -141,16 +160,17 @@ struct ChapterSelectorList: View {
           )
         }
       }
-      .onAppear {
-        guard let currentRow = rows.first(where: \.isCurrent) else { return }
-        proxy.scrollTo(currentRow.id, anchor: .center)
+      .onChange(of: currentChapterIndex, initial: true) { _, index in
+        guard hasScrolledToCurrent == false, let index, chapters.indices.contains(index) else { return }
+        hasScrolledToCurrent = true
+        proxy.scrollTo(index, anchor: .center)
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
         if let chosen = selection.wrappedValue, let onQueueSelection {
           Button {
             onQueueSelection(chosen.rows(in: rows))
           } label: {
-            Text(ChapterSelection.addLabel(count: chosen.count))
+            Text(chosen.addLabel(in: rows))
               .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
           }
           // Stated, not inherited: the expanded player's own tint is near-white in dark appearance.
@@ -158,8 +178,20 @@ struct ChapterSelectorList: View {
           .disabled(chosen.count == 0)
           .padding(.horizontal, WhirrSpacing.medium)
           .padding(.vertical, WhirrSpacing.small)
-          // Rows scroll under the button; the bar keeps their text from showing through it.
-          .background(.bar)
+          // Fade scrolling rows into the sheet before they reach the glass capsule.
+          .background {
+            Rectangle()
+              .fill(.background)
+              .mask {
+                VStack(spacing: 0) {
+                  LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: WhirrSpacing.large)
+                  Color.black
+                }
+              }
+              .padding(.top, -WhirrSpacing.small)
+              .ignoresSafeArea(edges: .bottom)
+          }
           .accessibilityIdentifier(PlayerAccessibilityID.chapterQueueSelection)
           .transition(PlayerMotion.toastTransition(reduceMotion: reduceMotion))
         }
@@ -184,14 +216,16 @@ struct ChapterSelectorList: View {
   /// Select mode's row: a tap chooses it or lets it go, and its number says where it will queue.
   private func selectableRow(_ row: ChapterSelectorRow, number: Int?) -> some View {
     ChapterRow(
-      title: row.title,
+      title: row.displayTitle,
+      partLabel: row.partLabel,
+      readProgress: { row.progress(at: readListPosition()) },
       timingText: "\(row.startLabel) · \(row.durationLabel)",
       isCurrent: row.isCurrent,
       isCompleted: row.isCompleted,
       trailingIndicatorSystemImage: ChapterSelection.indicatorSymbol(number: number),
       accessibilityLabel: row.accessibilityLabel,
       accessibilityValue:
-        "\(row.startLabel), \(row.durationLabel), "
+        "\(row.startLabel), \(row.spokenDurationLabel), "
         + ChapterSelection.accessibilityValue(number: number),
       onSelect: { selection.wrappedValue?.toggle(row.id) }
     )
@@ -200,7 +234,9 @@ struct ChapterSelectorList: View {
 
   private func playableRow(_ row: ChapterSelectorRow) -> some View {
     ChapterRow(
-      title: row.title,
+      title: row.displayTitle,
+      partLabel: row.partLabel,
+      readProgress: { row.progress(at: readListPosition()) },
       timingText: "\(row.startLabel) · \(row.durationLabel)",
       isCurrent: row.isCurrent,
       isCompleted: row.isCompleted,
@@ -209,7 +245,7 @@ struct ChapterSelectorList: View {
         : row.isCompleted ? "checkmark.circle.fill" : nil,
       accessibilityLabel: row.accessibilityLabel,
       accessibilityValue:
-        "\(row.startLabel), \(row.durationLabel)"
+        "\(row.startLabel), \(row.spokenDurationLabel)"
         + (row.isCurrent ? ", currently playing" : row.isCompleted ? ", completed" : ""),
       onSelect: { onSelect(row.chapter) }
     )

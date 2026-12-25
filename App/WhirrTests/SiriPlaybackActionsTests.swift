@@ -248,6 +248,25 @@ struct SiriPlaybackActionsTests {
     _ = runtime
   }
 
+  @Test("podcasts-only admits voice pause and resume without an account")
+  func podcastsOnlyCompositionAdmitsVoicePauseAndResume() async throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let composition = RootComposition(
+      hardware: PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
+      mode: .automatic,
+      database: try AppDatabase.inMemory(),
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: false, podcastsOnlyModeEnabled: true),
+      applicationSupportDirectory: Self.temporaryDirectory(), watchCompanionRuntime: nil)
+
+    #expect(composition.environment.composition == .podcastsOnly)
+    let actions = try #require(composition.voicePlaybackActions)
+    // Both reach their own "nothing is loaded" answer instead of `.accountUnavailable`: the graph's
+    // predicate admitted them even though no account is authenticated.
+    #expect(actions.pausePlayback() == .unavailable(.noActivePlayback))
+    #expect(await actions.resumeLastPlayed() == .unavailable(.noBookmark))
+  }
+
   @Test("logout immediately removes the process-wide Siri route")
   func logoutUnbindsRouter() {
     let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())

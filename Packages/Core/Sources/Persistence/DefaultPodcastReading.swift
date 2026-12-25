@@ -4,7 +4,7 @@ import GRDB
 /// Database-backed podcast projection. Each observation executes one tracked SQL statement and
 /// maps its rows in memory; it never opens one query per episode.
 public struct DefaultPodcastReading: PodcastReading, Sendable {
-  private let database: AppDatabase
+  let database: AppDatabase
 
   public init(database: AppDatabase) {
     self.database = database

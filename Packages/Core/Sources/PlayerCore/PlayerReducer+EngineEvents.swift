@@ -14,7 +14,24 @@ extension PlayerReducer {
   /// magnitude wider than the rounding, far narrower than perceptible drift.
   private static let seekLandingEpsilon: Double = 0.05
 
+  private func isIntroLanding(_ localOffset: Double) -> Bool {
+    guard let target = podcastPass.positioningTarget else { return false }
+    return localOffset >= target - Self.seekLandingEpsilon
+      && localOffset <= target + Self.seekLandingTolerance
+  }
+
   public mutating func handle(_ event: AudioEngineEvent, now: Double) -> PlayerStepResult {
+    if positioningIntro {
+      switch event {
+      case .positionUpdated(let gen, let offset)
+      where gen == generation && isIntroLanding(offset):
+        // AVFoundation sometimes never delivers the seek's completion. A tick at the target is
+        // the same evidence the adapter accepts for an ordinary load's positioning.
+        return introPositioned(generation: gen, landed: true, now: now)
+      case .ready, .positionUpdated, .buffering: return .none
+      default: break
+      }
+    }
     let wasPlaying = state.phase == .playing
     guard isStaleSkipLanding(event) == false else {
       let result = applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: .none)
@@ -22,8 +39,9 @@ extension PlayerReducer {
       return armingSkipBoundary(result)
     }
     let previousPosition = state.globalPosition
-    let stepped = applySkipRule(
-      to: handleEngineEvent(event, now: now), event: event, from: previousPosition, now: now)
+    let tick = handleEngineEvent(event, now: now)
+    let stepped = applyPodcastOrAdSkip(
+      to: tick, event: event, from: previousPosition, wasPlaying: wasPlaying, now: now)
     let result = applySleepTimerTick(now: now, wasPlaying: wasPlaying, to: stepped)
     refreshPlayingChapterStop()
     return armingSkipBoundary(result)
@@ -66,6 +84,7 @@ extension PlayerReducer {
     switch event {
     case .ready(let gen):
       guard isCurrent(gen) else { return .none }
+      if let intro = positionPodcastIntro(now: now) { return intro }
       return resolveReady(now: now)
 
     case .buffering(let gen):
@@ -78,6 +97,7 @@ extension PlayerReducer {
 
     case .durationObserved(let gen, let localDuration):
       guard isCurrent(gen) else { return .none }
+      podcastPass.observe(localDuration, generation: generation)
       applyObservedExtent(localDuration)
       return .none
 
@@ -88,6 +108,9 @@ extension PlayerReducer {
       if let rejected = rejectingImplausibleClock(localOffset: localOffset) { return rejected }
       // Before the timeline can clamp it away. An offset past the declared duration means the
       // audio is longer than the manifest claimed.
+      if let end = podcastPass.measuredEnd, localOffset > end + Self.itemEndBoundaryTolerance {
+        podcastPass.measuredEnd = nil
+      }
       applyObservedExtent(localOffset)
       guard let item = state.item, let trackIndex = state.currentTrackIndex,
         let global = item.timeline.globalOffset(forTrackIndex: trackIndex, localOffset: localOffset)
@@ -171,7 +194,7 @@ extension PlayerReducer {
     gen == generation && state.phase != .ended
   }
 
-  private mutating func resolveReady(now: Double, positionUpdate: Double? = nil) -> PlayerStepResult {
+  mutating func resolveReady(now: Double, positionUpdate: Double? = nil) -> PlayerStepResult {
     // `.ready` is the engine's positive recovery signal, including after `.stalled`; resolving it
     // through the ordinary intent-aware path leaves a recovered stalled item paused until a fresh
     // preparation accepts a new play intent.
@@ -229,6 +252,7 @@ extension PlayerReducer {
     state.item = PlayerItem(
       id: item.id, episodeID: item.episodeID, timeline: grown, chapters: item.chapters,
       isStreaming: item.isStreaming)
+    state.item?.podcastCuts = item.podcastCuts
     repinSleepTimerAtItemEnd(movedFrom: previousEnd, to: grown.totalDuration)
   }
 }

@@ -83,6 +83,7 @@ files = [
   "App/Whirr/**/DirectoryPodcastDetailView.swift",
   "App/Whirr/**/PodcastShowContentView.swift",
   "App/Whirr/**/PodcastsView.swift",
+  "App/Whirr/**/PodcastsView+Content.swift",
 ]
 forbid = '\b760\b'
 text = "code-no-strings"
@@ -135,20 +136,16 @@ ok = ['.disabled(selection.isPerforming)']
 [[rule]]
 id = "show-page-scroll-state-is-reference-held"
 why = """\
-The wash offset and the header title's visibility change mid-scroll, so they live in reference types \
-(`PodcastShowWashOffset`, `PodcastShowBarTitleState`) that only the wash background and the bar title \
-read. A value-type `@State` of either on the screen rebuilds the whole `List` on every scroll frame \
-or at each crossing, which showed as a jolt as the title arrived."""
+The header title's visibility changes mid-scroll, so it lives in a reference type \
+(`PodcastShowBarTitleState`) that only the bar title reads. A value-type `@State` of it on the \
+screen rebuilds the whole `List` at each crossing, which showed as a jolt as the title arrived."""
 files = [
   "App/Whirr/**/PodcastShowView.swift",
   "App/Whirr/**/PodcastShowView+*.swift",
 ]
-forbid = '@State\s+(?:private\s+)?var\s+(?:washOffset\s*(?::\s*(?:CGFloat|Double|Float)\b|=\s*-?[0-9])|isHeaderTitleVisible\b)'
-example = [
-  '@State private var washOffset: CGFloat = 0',
-  '@State private var isHeaderTitleVisible = true',
-]
-ok = ['@State private var washOffset = PodcastShowWashOffset()']
+forbid = '@State\s+(?:private\s+)?var\s+isHeaderTitleVisible\b'
+example = '@State private var isHeaderTitleVisible = true'
+ok = ['@State private var barTitleState = PodcastShowBarTitleState()']
 
 [[rule]]
 id = "show-page-body-never-reads-header-title-visibility"
@@ -165,17 +162,15 @@ example = 'if barTitleState.isHeaderTitleVisible { header }'
 ok = ['{ barTitleState.setHeaderTitleVisible($0) }']
 
 [[rule]]
-id = "show-page-measures-scroll-without-geometry-reader"
+id = "show-page-wash-is-flat"
 why = """\
-The wash follows the scroll through `onScrollGeometryChange` and a clamped offset. `GeometryReader` \
-and preference keys cannot express that, and both cost a layout pass on a long episode list."""
-files = [
-  "App/Whirr/**/PodcastShowView.swift",
-  "App/Whirr/**/PodcastShowView+*.swift",
-]
-forbid = '\b(?:GeometryReader|PreferenceKey)\b'
-example = 'GeometryReader { proxy in header }'
-ok = ['.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in }']
+The show's wash is the page's colour, flat from top to bottom as the book detail page's canvas is. \
+A gradient fades it out under the header and needs the scroll to follow, which is the shape this \
+page replaced."""
+files = ["App/Whirr/**/PodcastShowView.swift"]
+forbid = '\b(?:LinearGradient|RadialGradient|Gradient\.Stop)\b'
+example = 'LinearGradient(colors: [wash.pageColor, .clear], startPoint: .top, endPoint: .bottom)'
+ok = ['(showPalette.headerWash?.pageColor ?? WhirrColorToken.editorialBackground.color)']
 
 [[rule]]
 id = "show-page-bar-title-is-never-inserted"
@@ -324,3 +319,59 @@ allow = ["App/Whirr/UIHarness+Queue.swift"]
 forbid = 'ListeningIdentity\.(?:podcastEpisode|audiobook|rssEpisode)\('
 example = 'ListeningIdentity.podcastEpisode(itemID: itemID, episodeID: episodeID)'
 ok = ['ListeningQueueActionPolicy.identity(itemID: itemID, episodeID: episodeID, category: .podcast)']
+
+# MARK: - Bring Your Shows
+
+[[rule]]
+id = "bring-your-shows-is-built-only-by-the-mode"
+why = """\
+Bring Your Shows is the podcasts-only Home's empty state. Only the mode's shell builds its content; \
+the connected Podcasts tab passes none, so it keeps the Add Podcast empty state."""
+files = ["App/Whirr/**/*.swift"]
+forbid = 'BringYourShowsContent\('
+allow = ["App/Whirr/Views/Library/LibraryShellView+PodcastsOnly.swift"]
+at_most = 1
+example = 'bringYourShows: BringYourShowsContent(model: model)'
+
+[[rule]]
+id = "account-free-services-build-no-abs-client"
+why = """\
+The podcasts-only bundle reaches no server structurally: the account-free composition never builds \
+a client of its own. The connected graph's client only passes through it, to the download \
+coordinator. Building one here would give the device-local mode a path to a server."""
+files = ["App/Whirr/PodcastBackgroundRefresh+AccountFreeServices.swift"]
+forbid = 'ABSClient\.production\('
+example = 'let client = ABSClient.production(baseURL: url)'
+ok = ['static func makeAccountFreeServices(client: ABSClient?, accountId: Int64?)']
+
+[[rule]]
+id = "show-page-observes-no-scroll"
+why = """\
+The page wash is flat, so nothing follows the scroll; the bar title is measured by the header. A \
+scroll observer would rebuild a list this long on every frame it moves."""
+files = ["App/Whirr/**/PodcastShowView.swift"]
+forbid = '\b(?:washOffset|onScrollGeometryChange)\b'
+example = ['.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in }', 'washOffset = 0']
+ok = ['barTitleState.setHeaderTitleVisible(true)']
+
+[[rule]]
+id = "show-page-has-one-header-title-writer"
+why = """\
+The header-title callback has the only write of the bar title's visibility. A second writer \
+reintroduces the jolt a competing source of truth gave the title as it arrived."""
+files = ["App/Whirr/**/PodcastShowView.swift"]
+forbid = 'barTitleState\.setHeaderTitleVisible\('
+allow = ["App/Whirr/**/PodcastShowView.swift"]
+at_most = 1
+example = 'barTitleState.setHeaderTitleVisible(visible)'
+
+[[rule]]
+id = "show-page-has-one-principal-toolbar-item"
+why = """\
+The bar title is one principal item that is always present and fades by opacity. A second principal \
+item lays out against the toolbar group mid-push, clipped, then reflowed."""
+files = ["App/Whirr/**/PodcastShowView.swift"]
+forbid = 'ToolbarItem\(placement: \.principal\)'
+allow = ["App/Whirr/**/PodcastShowView.swift"]
+at_most = 1
+example = 'ToolbarItem(placement: .principal) { PodcastShowBarTitle() }'

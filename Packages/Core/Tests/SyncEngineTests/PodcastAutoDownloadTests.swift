@@ -169,6 +169,63 @@ struct PodcastAutoDownloadTests {
     #expect(await planner.requests.isEmpty)
   }
 
+  @Test("a no-account pass runs without authentication")
+  func aNoAccountPassRunsWithoutAuthentication() async throws {
+    let lifecycle = FakeAccountLifecycle()
+    lifecycle.isAuthenticated = false
+    let selecting = FakePodcastAutoDownloadSelecting(candidates: [
+      Self.candidate(itemID: "item-1", episodeID: "ep-1")
+    ])
+    let planner = FakeAutomaticEpisodeDownloadPlanning()
+    let coordinator = Self.makeCoordinator(
+      selecting: selecting, planner: planner, accountLifecycle: lifecycle,
+      accountRequirement: .notRequired)
+
+    await coordinator.run()
+
+    #expect(await selecting.fetchCallCount == 1)
+    #expect(await planner.requests.map(\.episodeID) == ["ep-1"])
+  }
+
+  @Test("a no-account pass still refuses while an account removal is pending")
+  func aNoAccountPassRefusesWhileARemovalIsPending() async throws {
+    let lifecycle = FakeAccountLifecycle()
+    lifecycle.isAuthenticated = false
+    lifecycle.isRemovalPendingValue = true
+    let selecting = FakePodcastAutoDownloadSelecting(candidates: [
+      Self.candidate(itemID: "item-1", episodeID: "ep-1")
+    ])
+    let planner = FakeAutomaticEpisodeDownloadPlanning()
+    let coordinator = Self.makeCoordinator(
+      selecting: selecting, planner: planner, accountLifecycle: lifecycle,
+      accountRequirement: .notRequired)
+
+    await coordinator.run()
+
+    #expect(await selecting.fetchCallCount == 0)
+    #expect(await planner.requests.isEmpty)
+  }
+
+  @Test("a no-account pass still refuses in Low Power Mode")
+  func aNoAccountPassRefusesInLowPowerMode() async throws {
+    let lifecycle = FakeAccountLifecycle()
+    lifecycle.isAuthenticated = false
+    let networkConditions = FakeNetworkConditions()
+    networkConditions.isLowPowerMode = true
+    let selecting = FakePodcastAutoDownloadSelecting(candidates: [
+      Self.candidate(itemID: "item-1", episodeID: "ep-1")
+    ])
+    let planner = FakeAutomaticEpisodeDownloadPlanning()
+    let coordinator = Self.makeCoordinator(
+      selecting: selecting, planner: planner, accountLifecycle: lifecycle,
+      networkConditions: networkConditions, accountRequirement: .notRequired)
+
+    await coordinator.run()
+
+    #expect(await selecting.fetchCallCount == 0)
+    #expect(await planner.requests.isEmpty)
+  }
+
   @Test("an unauthenticated account, or one with a pending removal, does nothing")
   func unauthenticatedAndRemovalPendingPassesDoNothing() async throws {
     let loggedOutLifecycle = FakeAccountLifecycle()
@@ -375,6 +432,7 @@ struct PodcastAutoDownloadTests {
     podcastSettingsReading: any PodcastSettingsReading = FakePodcastSettingsReading(
       global: .defaults),
     lowDiskGating: any PodcastAutoDownloadLowDiskGating = FakeLowDiskGating(isPaused: false),
+    accountRequirement: PodcastAutoDownloadAccountRequirement = .required,
     policy: PodcastAutoDownloadPolicy = PodcastAutoDownloadPolicy(),
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
     now: @escaping @Sendable () -> Date = Date.init
@@ -388,6 +446,7 @@ struct PodcastAutoDownloadTests {
       lowDiskGating: lowDiskGating,
       diagnostics: diagnostics,
       accountId: 1,
+      accountRequirement: accountRequirement,
       policy: policy,
       now: now)
   }

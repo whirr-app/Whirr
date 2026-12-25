@@ -111,15 +111,19 @@ struct ItemDetailPlayButtonPresentationTests {
     #expect(
       ItemDetailPlayButtonPresentation.remainingLabel(
         positionSeconds: 14_760, durationSeconds: 26_760, playbackRate: 1.0)
-        == "3 hrs, 20 min left")
+        == "3h 20m left")
+    #expect(
+      ItemDetailPlayButtonPresentation.spokenRemainingLabel(
+        positionSeconds: 14_760, durationSeconds: 26_760, playbackRate: 1.0)
+        == "3 hr 20 min left")
     #expect(
       ItemDetailPlayButtonPresentation.remainingLabel(
         positionSeconds: 600, durationSeconds: 6_000, playbackRate: 1.15)
-        == "1 hr, 18 min left")
+        == "1h 18m left")
     #expect(
       ItemDetailPlayButtonPresentation.remainingLabel(
         positionSeconds: 3_600, durationSeconds: 7_500, playbackRate: 1.0)
-        == "1 hr, 5 min left")
+        == "1h 5m left")
   }
 
   /// The hero's stat is state, not fact. It has a lead only when it has a bar, and the lead is
@@ -129,7 +133,7 @@ struct ItemDetailPlayButtonPresentationTests {
     #expect(
       ItemDetailPlayButtonPresentation.heroStatLead(
         positionSeconds: 14_760, durationSeconds: 26_760, isFinished: false, playbackRate: 1.0)
-        == "3 hrs, 20 min left")
+        == "3h 20m left")
     #expect(
       ItemDetailPlayButtonPresentation.heroStatLead(
         positionSeconds: 0, durationSeconds: 26_760, isFinished: false, playbackRate: 1.0)

@@ -1,7 +1,7 @@
 {
   "container": "iCloud.com.remoteconcern.whirr",
   "purpose": "The record types and fields the Production CloudKit schema must contain. Production does not create a type or a field on demand: a save that carries one it lacks is rejected. PodcastCloudRecordLayoutTests compares this file with PodcastCloudRecordLayout, so adding a field fails that test until the schema is deployed and this file is updated.",
-  "status": "Recorded 2026-11-13 from PodcastCloudRecordLayout. trimSilencesOverride and voiceBoostOverride on PodcastFeedSettings were added on 2026-11-09, after the first Production deploy; the owner's deploy of them was not yet confirmed when this was written.",
+  "status": "Pending deployment: PodcastFeedSettings.introSeconds and outroSeconds. Recorded 2026-11-13 from PodcastCloudRecordLayout. trimSilencesOverride and voiceBoostOverride (added 2026-11-09) and episodeSortOrder (added 2026-12-08, PH.4b) on PodcastFeedSettings were in the Development schema when the owner deployed Development to Production on 2026-12-08, so Production now has all three.",
   "recordTypes": {
     "PodcastSubscription": {
       "schema": "integer",
@@ -32,6 +32,9 @@
       "notificationOverride": "encrypted string",
       "trimSilencesOverride": "encrypted string",
       "voiceBoostOverride": "encrypted string",
+      "introSeconds": "encrypted integer",
+      "outroSeconds": "encrypted integer",
+      "episodeSortOrder": "encrypted string",
       "writePhysicalMilliseconds": "encrypted integer",
       "writeLogicalCounter": "encrypted integer",
       "writeInstallationUUID": "encrypted string",

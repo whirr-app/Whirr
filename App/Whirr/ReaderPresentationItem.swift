@@ -19,6 +19,9 @@ struct ReaderPresentationItem: Identifiable, Equatable {
   /// The player's Read Along raised the reader: it follows the playing audio from the playhead,
   /// with no return point.
   var followsAudio = false
+  /// The player's Read from here had no request to hand over (its audio streamed or missing):
+  /// the reader takes one once the audiobook is here, asking for it first if needed.
+  var readsFromAudio = false
 
   var id: String { itemID }
 }

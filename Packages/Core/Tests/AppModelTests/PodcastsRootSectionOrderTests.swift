@@ -8,13 +8,14 @@ struct PodcastsRootSectionOrderTests {
 
   @Test("an empty preference is the built-in order")
   func emptyStoreIsTheDefaultOrder() {
-    #expect(PodcastsRootSectionOrder.ordered(in: "") == PodcastsRootSection.allCases)
+    #expect(PodcastsRootSectionOrder.ordered(in: "") == PodcastsRootSectionScope.connected.defaultOrder)
   }
 
   @Test("a stored order round-trips")
   func storedOrderRoundTrips() {
     let order: [PodcastsRootSection] = [
-      .yourShows, .smartLists, .continueListening, .latestEpisodes,
+      .yourShows, .smartLists, .continueListening, .upNext, .latestEpisodes, .recentlyFinished,
+      .savedForLater,
     ]
     let stored = PodcastsRootSectionOrder.stored(order)
     #expect(PodcastsRootSectionOrder.ordered(in: stored) == order)
@@ -24,24 +25,33 @@ struct PodcastsRootSectionOrderTests {
   func missingSectionsAreAppended() {
     #expect(
       PodcastsRootSectionOrder.ordered(in: "yourShows")
-        == [.yourShows, .continueListening, .latestEpisodes, .smartLists])
+        == [
+          .yourShows, .upNext, .continueListening, .recentlyFinished, .latestEpisodes, .smartLists,
+          .savedForLater,
+        ])
     #expect(
       PodcastsRootSectionOrder.ordered(in: "latestEpisodes,yourShows")
-        == [.latestEpisodes, .yourShows, .continueListening, .smartLists])
+        == [
+          .latestEpisodes, .yourShows, .upNext, .continueListening, .recentlyFinished, .smartLists,
+          .savedForLater,
+        ])
   }
 
   @Test("unknown and duplicate tokens are dropped rather than corrupting the order")
   func junkTokensAreDropped() {
     #expect(
       PodcastsRootSectionOrder.ordered(in: "yourShows,junk,yourShows, latestEpisodes ")
-        == [.yourShows, .latestEpisodes, .continueListening, .smartLists])
+        == [
+          .yourShows, .latestEpisodes, .upNext, .continueListening, .recentlyFinished, .smartLists,
+          .savedForLater,
+        ])
   }
 
   @Test("a stale or junk preference never hides a section")
   func everySectionAlwaysPresent() {
     for stored in ["", "junk", "yourShows", ",,", "continueListening,continueListening"] {
       #expect(
-        Set(PodcastsRootSectionOrder.ordered(in: stored)) == Set(PodcastsRootSection.allCases))
+        Set(PodcastsRootSectionOrder.ordered(in: stored)) == Set(PodcastsRootSectionScope.connected.defaultOrder))
     }
   }
 
@@ -50,40 +60,66 @@ struct PodcastsRootSectionOrderTests {
     let stored = PodcastsRootSectionOrder.stored([.yourShows, .continueListening, .latestEpisodes])
     #expect(
       PodcastsRootSectionOrder.ordered(in: stored)
-        == [.yourShows, .continueListening, .latestEpisodes, .smartLists])
+        == [
+          .yourShows, .continueListening, .latestEpisodes, .upNext, .recentlyFinished, .smartLists,
+          .savedForLater,
+        ])
+  }
+
+  @Test("an order stored before Up Next existed shows it last, never hides it")
+  func anOrderFromBeforeUpNextAppendsIt() {
+    let stored = PodcastsRootSectionOrder.stored([
+      .yourShows, .continueListening, .latestEpisodes, .smartLists,
+    ])
+    #expect(
+      PodcastsRootSectionOrder.ordered(in: stored)
+        == [
+          .yourShows, .continueListening, .latestEpisodes, .smartLists, .upNext, .recentlyFinished,
+          .savedForLater,
+        ])
   }
 
   @Test("a drag moves one section and leaves the others in place")
   func movingRewritesTheOrder() {
-    let stored = PodcastsRootSectionOrder.moving("", fromOffsets: IndexSet(integer: 3), toOffset: 0)
+    let stored = PodcastsRootSectionOrder.moving("", fromOffsets: IndexSet(integer: 6), toOffset: 0)
     #expect(
       PodcastsRootSectionOrder.ordered(in: stored)
-        == [.yourShows, .continueListening, .latestEpisodes, .smartLists])
+        == [
+          .yourShows, .upNext, .continueListening, .recentlyFinished, .latestEpisodes, .smartLists,
+          .savedForLater,
+        ])
   }
 
   @Test("a move is expressed against the current stored order, not the built-in one")
   func movingComposesWithAPreviousMove() {
-    let once = PodcastsRootSectionOrder.moving("", fromOffsets: IndexSet(integer: 3), toOffset: 0)
-    let twice = PodcastsRootSectionOrder.moving(once, fromOffsets: IndexSet(integer: 0), toOffset: 4)
+    let once = PodcastsRootSectionOrder.moving("", fromOffsets: IndexSet(integer: 6), toOffset: 0)
+    let twice = PodcastsRootSectionOrder.moving(once, fromOffsets: IndexSet(integer: 0), toOffset: 7)
     #expect(
-      PodcastsRootSectionOrder.ordered(in: twice)
-        == [.continueListening, .latestEpisodes, .smartLists, .yourShows])
+      PodcastsRootSectionOrder.ordered(in: twice) == PodcastsRootSectionScope.connected.defaultOrder)
   }
 
   @Test("a section steps one place without a drag")
   func steppingOnePlace() {
-    let stored = PodcastsRootSectionOrder.stored(PodcastsRootSection.allCases)
+    let stored = PodcastsRootSectionOrder.stored(PodcastsRootSectionScope.connected.defaultOrder)
     let up = PodcastsRootSectionOrder.stepping(stored, section: .latestEpisodes, by: -1)
-    #expect(PodcastsRootSectionOrder.ordered(in: up).first == .latestEpisodes)
+    #expect(
+      PodcastsRootSectionOrder.ordered(in: up)
+        == [
+          .upNext, .continueListening, .latestEpisodes, .recentlyFinished, .smartLists,
+          .savedForLater, .yourShows,
+        ])
     let down = PodcastsRootSectionOrder.stepping(stored, section: .latestEpisodes, by: 1)
     #expect(
       PodcastsRootSectionOrder.ordered(in: down)
-        == [.continueListening, .smartLists, .latestEpisodes, .yourShows])
+        == [
+          .upNext, .continueListening, .recentlyFinished, .smartLists, .latestEpisodes,
+          .savedForLater, .yourShows,
+        ])
   }
 
   @Test("stepping past either end is a no-op rather than a wrap")
   func steppingPastTheEndsDoesNothing() {
-    let order = PodcastsRootSection.allCases
+    let order = PodcastsRootSectionScope.connected.defaultOrder
     let stored = PodcastsRootSectionOrder.stored(order)
     #expect(
       PodcastsRootSectionOrder.ordered(
@@ -96,7 +132,7 @@ struct PodcastsRootSectionOrderTests {
 
   @Test("whether a section can step is answered from the same order the rows are drawn from")
   func canStepMatchesThePosition() {
-    let order = PodcastsRootSection.allCases
+    let order = PodcastsRootSectionScope.connected.defaultOrder
     let stored = PodcastsRootSectionOrder.stored(order)
     #expect(PodcastsRootSectionOrder.canStep(stored, section: order[0], by: -1) == false)
     #expect(PodcastsRootSectionOrder.canStep(stored, section: order[0], by: 1))

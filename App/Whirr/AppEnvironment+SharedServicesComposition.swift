@@ -5,13 +5,15 @@ import Persistence
 import SyncEngine
 
 extension AppEnvironment {
-  /// The cached server+account bundle, its client, and the smart-list, RSS and server-save
+  /// The cached bundle, its optional Audiobookshelf half, and the smart-list, RSS and server-save
   /// readings built over them. `makeSharedServicesComposition` is the runtime graph's only
   /// `sharedServices` call: a second call under the same key would be a cache hit and hide a
   /// duplicate composition, so `init` must never call it separately.
   struct SharedServicesComposition {
     let podcastServices: PodcastBackgroundRefreshHardware.SharedServices
-    let client: ABSClient
+    /// Nil in podcasts-only: the bundle was composed with no Audiobookshelf inputs, so it has no
+    /// client and no reachability monitor.
+    let audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfServices?
     let smartListServices: SmartListServices
     let rssPodcastReading: RSSPodcastReading
     let nativeEpisodeIDResolving: PersistenceNativeEpisodeIDResolver
@@ -20,21 +22,19 @@ extension AppEnvironment {
 
   @MainActor
   static func makeSharedServicesComposition(
-    serverConfig: ABSServerConfig,
-    account: AccountRecord?,
-    tokenStore: KeychainTokenStore,
-    customHeaderStore: KeychainCustomHeaderStore,
-    feedCredentialStore: KeychainFeedCredentialStore,
+    key: String,
+    audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs?,
+    feedCredentialStore: any FeedCredentialStoring,
     database: AppDatabase,
     diagnostics: DiagnosticsStore,
-    accountLifecycle: AccountLifecycleService,
+    accountLifecycle: any AccountLifecycle,
     appLifecycle: ScenePhaseAppLifecycle,
     networkConditions: NetworkConditionsReducer,
     podcastSettingsReading: any (PodcastSettingsReading & PodcastSettingsWriting),
-    nativePodcastSubscriptions: NativePodcastSubscriptionsPreference,
+    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
     notificationIntent: PodcastNotificationPreference,
-    applicationSupportDirectory: URL?,
-    clearCachedArtwork: @escaping @Sendable () async -> Void
+    notificationScheduler: any RSSLocalNotificationScheduling,
+    applicationSupportDirectory: URL?
   ) -> SharedServicesComposition {
     // `AccountServerTimeObserver` is the SyncEngine-owned `ServerDateObserving` conformance (ABSApi
     // may not import Persistence): each response's `Date` header feeds the per-account server-clock
@@ -43,11 +43,8 @@ extension AppEnvironment {
     // The account-lifetime download and auto-download services also come from this cache, shared
     // with `PodcastBackgroundRefreshHardware.handle()`, so a background wake builds no second copy.
     let podcastServices = PodcastBackgroundRefreshHardware.sharedServices(
-      key: Self.sharedServicesKey(server: serverConfig, accountID: account?.id),
-      server: serverConfig,
-      tokenAccount: try? account?.credentialTokenAccount,
-      tokenStore: tokenStore,
-      customHeaderStore: customHeaderStore,
+      key: key,
+      audiobookshelf: audiobookshelf,
       feedCredentialStore: feedCredentialStore,
       database: database,
       diagnostics: diagnostics,
@@ -57,31 +54,29 @@ extension AppEnvironment {
       podcastSettingsReading: podcastSettingsReading,
       nativePodcastSubscriptions: nativePodcastSubscriptions,
       notificationIntent: notificationIntent,
-      notificationScheduler: PodcastLocalNotificationCenter.shared,
-      accountId: account?.id,
-      applicationSupportDirectory: applicationSupportDirectory,
-      clearCachedArtwork: clearCachedArtwork)
-    let client = podcastServices.client
+      notificationScheduler: notificationScheduler,
+      applicationSupportDirectory: applicationSupportDirectory)
     // One instance for both consumers: the Smart Lists surfaces and the run model playback
     // composes below.
     let smartListServices = Self.makeSmartListServices(
-      database: database, nativeSubscriptions: nativePodcastSubscriptions, client: client,
-      showRefresh: podcastServices.showRefresh,
-      downloads: podcastServices.smartListDownloadReconciler)
+      database: database, nativeSubscriptions: nativePodcastSubscriptions,
+      client: podcastServices.audiobookshelf?.client,
+      showRefresh: podcastServices.audiobookshelf?.showRefresh,
+      downloads: podcastServices.accountFree.smartListDownloadReconciler)
     let rssPodcastReading = RSSPodcastReading(database: database)
     // Device-owned rows, so the resolver is live signed in or out; the account gate below is what
     // keeps a signed-out composition from reporting any server-save status.
     let nativeEpisodeIDResolving = PersistenceNativeEpisodeIDResolver(database: database)
 
     let nativeEpisodeServerSaveStatusReading: any NativeEpisodeServerSaveStatusReading =
-      account?.id == nil
+      audiobookshelf?.accountId == nil
       ? NoOpNativeEpisodeServerSaveStatusReading()
       : NativeEpisodeServerSaveStatusProjection(
         database: database, nativeSubscriptionsReading: nativePodcastSubscriptions)
 
     return SharedServicesComposition(
       podcastServices: podcastServices,
-      client: client,
+      audiobookshelf: podcastServices.audiobookshelf,
       smartListServices: smartListServices,
       rssPodcastReading: rssPodcastReading,
       nativeEpisodeIDResolving: nativeEpisodeIDResolving,

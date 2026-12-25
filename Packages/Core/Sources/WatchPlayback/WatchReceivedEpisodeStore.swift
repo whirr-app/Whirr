@@ -15,7 +15,7 @@ import WatchProtocol
 /// the whole store with it.
 public actor WatchReceivedEpisodeStore {
   public let rootURL: URL
-  public let accountStamp: WatchAccountStamp
+  nonisolated public let accountStamp: WatchAccountStamp
   public let installID: String
   public private(set) var appliedGeneration: UInt64
 

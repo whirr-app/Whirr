@@ -8,23 +8,25 @@ nonisolated enum NativePodcastShowsViewPresentation {
   }
 
   static let navigationTitle = "Followed"
-  static let sortMenuLabel = "Sort"
-  static let resetMenuActionLabel = AllShowsResetCopy.menuActionLabel
-  static let resetConfirmationTitle = AllShowsResetCopy.title
-  static let resetConfirmationMessage = AllShowsResetCopy.message
-  static let resetConfirmationConfirmLabel = AllShowsResetCopy.confirmLabel
-  static let resetConfirmationCancelLabel = AllShowsResetCopy.cancelLabel
+  static let sortMenuLabel = PodcastShowsViewPresentation.sortByMenuLabel
   /// Not the server's "Loading your shows…": neither source claims "your".
   static let loadingMessage = "Loading shows…"
   static let emptyTitle = "No Shows Yet"
   static let emptyMessage = "Follow a podcast to see it here."
   static let emptySystemImage = "antenna.radiowaves.left.and.right"
   static let unfollowConfirmationMessage =
-    "Its downloads and listening history will be deleted from this device. If it’s playing, playback will stop."
+    "Its downloads, archived episodes and listening history will be deleted from this device. If it’s playing, playback will stop."
   static let unfollowConfirmLabel = "Unfollow"
   static let unfollowSystemImage = "minus"
 
   static func showsUnfollowControl(isEditing: Bool) -> Bool { isEditing }
+
+  /// Whether the grid has finished loading, so Edit can be offered. Shared by the pushed page and
+  /// the shell, which declares the podcasts-only Shows tab's toolbar.
+  static func isEditingAllowed(for state: NativePodcastShowsModel.State) -> Bool {
+    if case .loaded = state { return true }
+    return false
+  }
 
   static func shouldEndEditing(showCount: Int) -> Bool { showCount == 0 }
 
@@ -51,8 +53,6 @@ nonisolated enum NativePodcastShowsViewPresentation {
   static let sortModeMenuOrder: [NativePodcastShowSortMode] = [
     .alphabetical, .mostRecent, .custom,
   ]
-
-  static func resetIsOffered(mode: NativePodcastShowSortMode) -> Bool { mode == .custom }
 
   static func placeholder(for state: NativePodcastShowsModel.State) -> AllShowsPlaceholder? {
     switch state {

@@ -28,6 +28,33 @@ extension PlaybackModel {
     try? await sync.stopSession()
   }
 
+  /// The mini player's Close Player: forgets the retained bookmark as well as stopping, so the
+  /// bar has nothing left to fall back to. Local to this device; iCloud keeps its last bookmark.
+  public func close() async {
+    // Claimed before the clear, so a start the listener makes while it is suspended owns what
+    // follows and is neither hidden nor stopped. The claim also fails a start still preparing,
+    // which then writes no bookmark and consumes no queue row.
+    playbackGeneration += 1
+    let closeGeneration = playbackGeneration
+    do {
+      try await bookmarkStore.clearBookmark()
+    } catch {
+      // Still closes: the listener asked for the bar to go. The bookmark may return next launch.
+      Self.log.error(
+        "Close could not clear the bookmark: \(String(describing: type(of: error)), privacy: .public)")
+    }
+    guard ownsGeneration(closeGeneration) else { return }
+    // Set directly: `refreshDisplayedBookmarkProjection()` does nothing until the
+    // native-subscriptions preference has loaded. `bookmarkTask` keeps running for the next start.
+    latestBookmark = nil
+    setDisplayedItem(nil)
+    refreshNowPlayingIdentity()
+    // `stop()` has no idle guard; from a retained-only bar it would still close the session.
+    if activeItemID != nil || loadedItemID != nil {
+      await stop()
+    }
+  }
+
   /// Stops an active device-owned RSS episode for the native-subscriptions switch. The final
   /// position must be written while the RSS identity is still installed: `stop()` clears
   /// identities before it asks the sync router to close. ABS playback never enters this
@@ -162,14 +189,10 @@ extension PlaybackModel {
 
   // MARK: - Logout preflight
 
-  /// Stops accepting new playback intents, stops local playback, and makes the bounded
-  /// server-close attempt (`PlaybackSyncing.quiesceForLogout`, wrapped in one bounded background
-  /// task). The model-level half of the process-wide logout boundary; does not call
-  /// `AccountLifecycle.logout()`. `quiesceForLogout` always returns normally, so a failed close
-  /// never blocks the removal that follows; `logout()`'s own throw (server-side confirmation only,
-  /// SECURITY.md rule 8) still propagates.
-  public func prepareForLogout() async {
-    let finalRSSProgress = currentRSSProgressForTeardown()
+  /// Synchronous fence for a displaced account. Never close a prior account's session
+  /// through a database that already belongs to its replacement.
+  public func retireForAccountChange() {
+    guard !isQuiescedForLogout else { return }
     cancelStalledRecovery()
     playbackGeneration += 1
     markQuiescedForLogout()
@@ -185,6 +208,17 @@ extension PlaybackModel {
     nativeSubscriptionsTask?.cancel()
     setDisplayedItem(nil)
     refreshNowPlayingIdentity()
+  }
+
+  /// Stops accepting new playback intents, stops local playback, and makes the bounded
+  /// server-close attempt (`PlaybackSyncing.quiesceForLogout`, wrapped in one bounded background
+  /// task). The model-level half of the process-wide logout boundary; does not call
+  /// `AccountLifecycle.logout()`. `quiesceForLogout` always returns normally, so a failed close
+  /// never blocks the removal that follows; `logout()`'s own throw (server-side confirmation only,
+  /// SECURITY.md rule 8) still propagates.
+  public func prepareForLogout() async {
+    let finalRSSProgress = currentRSSProgressForTeardown()
+    retireForAccountChange()
     await recordFinalRSSProgress(finalRSSProgress)
     await runBoundedCloseAttempt { [sync] in
       await sync.quiesceForLogout()

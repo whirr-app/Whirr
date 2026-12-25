@@ -13,10 +13,6 @@ struct WatchSetupView: View {
   /// The shell's shared artwork pipeline, passed to On Apple Watch. Optional so a preview or
   /// harness without an artwork composition still builds the screen.
   var coverClient: (any ArtworkServing)? = nil
-  @Environment(\.watchCopies) private var watchCopies
-  /// Default on, so an install that never opens this screen keeps the documented behaviour.
-  @AppStorage(WatchEpisodeSendPreferences.removesPlayedEpisodesKey)
-  private var removesPlayedEpisodes = true
   @State private var password = ""
   @State private var confirmingReconnect = false
   @FocusState private var passwordFocused: Bool
@@ -51,7 +47,7 @@ struct WatchSetupView: View {
         }
       }
 
-      podcastsSection
+      WatchEpisodeCopiesSection(coverClient: coverClient)
       troubleshootingSection(status)
     }
     .scrollDismissesKeyboard(.interactively)
@@ -290,38 +286,6 @@ struct WatchSetupView: View {
     prominentButton(model.buttonTitle(reconnecting: reconnecting), busy: model.isBusy) { submit() }
       .disabled(!canSubmit)
       .accessibilityIdentifier("watchSetup.connect")
-  }
-
-  @ViewBuilder
-  private var podcastsSection: some View {
-    if let watchCopies {
-      Section {
-        NavigationLink {
-          OnAppleWatchView(coverClient: coverClient)
-        } label: {
-          Label(OnAppleWatchPresentation.title, systemImage: "applewatch")
-        }
-        .accessibilityIdentifier("watchSetup.onAppleWatch")
-
-        Toggle(OnAppleWatchPresentation.removePlayedTitle, isOn: $removesPlayedEpisodes)
-          // The app tint is near-white in dark appearance, so an untinted switch draws white on
-          // white here. Every other Settings toggle names the brand navy.
-          .tint(AppChrome.brandTint)
-          .onChange(of: removesPlayedEpisodes) { _, _ in
-            // Plans both desired sets: followed-show episodes and Audiobookshelf titles.
-            WatchCompanionRuntime.shared.refreshEpisodeSend()
-          }
-          .accessibilityIdentifier("watchSetup.removePlayed")
-      } header: {
-        Text(OnAppleWatchPresentation.title)
-      } footer: {
-        Text(OnAppleWatchPresentation.removePlayedFooter)
-      }
-      .task {
-        watchCopies.start()
-        watchCopies.refreshWatchAvailability()
-      }
-    }
   }
 
   private func prominentButton(_ title: String, busy: Bool, action: @escaping () -> Void) -> some View {

@@ -99,6 +99,8 @@ struct MetadataOverflowControl: View, Equatable {
       SleepRewindSetUpTip.retire()
       sleepRewindSetUp?.open()
     }
+    // TipKit's default style reads faint and system-blue on the player; see `PlayerTipViewStyle`.
+    .tipViewStyle(PlayerTipViewStyle())
     // Aligns the drawn circle with the metadata column's trailing margin (the line the title's
     // leading edge sits on) by letting the touch target hang past it into the page gutter. Without
     // this the column's padding lands on the target's edge and the disc reads as tucked in.

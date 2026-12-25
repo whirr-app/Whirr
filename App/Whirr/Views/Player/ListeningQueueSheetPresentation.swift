@@ -131,9 +131,8 @@ nonisolated enum ListeningQueueSheetPresentation {
 
   static let title = "Up Next"
 
-  static let emptyTitle = "Nothing queued"
-  static let emptyMessage = "Use Play Next or Add to Up Next from a book or episode."
-  static let emptySymbol = "text.line.first.and.arrowtriangle.forward"
+  static let emptyTitle = "Nothing Up Next"
+  static let emptyMessage = "Use Play Next or Add to Up Next from any book or episode."
 
   static let clearedTitle = ListeningQueueCopy.cleared
   static let undoLabel = "Undo"
@@ -170,17 +169,17 @@ nonisolated enum ListeningQueueSheetPresentation {
     systemImage: "trash",
     role: .destructive)
 
-  /// What the row's ellipsis menu and its long press both list: the queue's own actions, then
+  /// What the row's long press lists: the queue's own actions, the leading swipes' jumps, then
   /// removal last, where a destructive entry belongs. With `displacedTitle`, the swap follows
   /// Play Now.
   static func rowContextActions(
-    for category: ItemMediaCategory, displacedTitle: String? = nil
+    for category: ItemMediaCategory, displacedTitle: String? = nil, jumps: [QueueJump] = []
   ) -> [MediaContextAction] {
     var actions = ListeningQueueViewPresentation.contextActions(for: category)
     if let displacedTitle {
       actions.insert(swapContextAction(displacedTitle: displacedTitle), at: 1)
     }
-    return actions + [removeContextAction]
+    return actions + jumps.map(\.contextAction) + [removeContextAction]
   }
 
   // MARK: - Play Now, Then Resume

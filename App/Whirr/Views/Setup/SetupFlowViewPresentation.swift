@@ -28,13 +28,15 @@ enum SetupFlowMotion {
     reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)
   }
 
-  nonisolated static func bouncesSuccessSymbol(reduceMotion: Bool) -> Bool {
+  /// Whether the success checkmark grows in and draws itself. Under Reduce Motion it is shown
+  /// whole and only the screen's fade remains.
+  nonisolated static func animatesSuccessMark(reduceMotion: Bool) -> Bool {
     reduceMotion == false
   }
 
-  /// How long "You're all set" stays before the shell replaces it: long enough to read and for
-  /// the checkmark's bounce to finish.
-  nonisolated static let successHold: Duration = .milliseconds(700)
+  /// How long "You're all set" stays before the shell replaces it: long enough for the checkmark
+  /// to finish drawing (about 0.55 s) and then be seen whole.
+  nonisolated static let successHold: Duration = .milliseconds(1_200)
 }
 
 /// What the form's step section shows, coarser than `SetupFlowModel.State`. A failed check stays
@@ -62,6 +64,25 @@ nonisolated enum SetupFlowStep: Hashable {
     case .savingLibrarySelection: self = .savingLibraries
     case .libraryDiscoveryFailed: self = .discoveryFailed
     case .authenticated: self = .success
+    }
+  }
+}
+
+/// A pending library selection can still have an idle model on the first frame.
+nonisolated enum SetupEntry {
+  case welcome, serverOnly, resuming
+
+  enum Surface: Equatable {
+    case welcome, resuming
+    case form(back: Bool)
+  }
+
+  func surface(step: SetupFlowStep, choseServer: Bool) -> Surface {
+    guard step == .serverEntry else { return .form(back: false) }
+    switch self {
+    case .serverOnly: return .form(back: false)
+    case .resuming: return .resuming
+    case .welcome: return choseServer ? .form(back: true) : .welcome
     }
   }
 }

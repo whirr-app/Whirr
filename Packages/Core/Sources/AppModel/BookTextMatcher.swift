@@ -55,11 +55,11 @@ public struct BookTextMatch: Sendable, Equatable {
 ///
 /// Pure. The text is user content: never log it.
 public enum BookTextMatcher {
-  /// Fewest shingles in the chain that finds the region (PU.0: 6).
+  /// Fewest shingles in the chain that finds the region (6).
   static let minimumChain = 6
-  /// Least share of the transcript the chain must span (PU.0: 25%).
+  /// Least share of the transcript the chain must span (25%).
   static let minimumCoverage = 0.25
-  /// Least alignment score per transcript word. In PU.0 true matches scored 0.90 or more and a
+  /// Least alignment score per transcript word. In testing, true matches scored 0.90 or more and a
   /// different translation's false ones 0.19 or less.
   static let confidenceFloor = 0.5
   /// A shingle more common than this says nothing about position.

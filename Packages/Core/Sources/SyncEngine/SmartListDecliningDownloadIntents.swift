@@ -66,6 +66,14 @@ public struct SmartListDecliningDownloadIntents: DownloadIntentsDecorator, Senda
     }
   }
 
+  /// Cancelling the audio half of a pair by hand declines the item as a whole removal does: smart
+  /// lists download audio, so it must not come straight back.
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {
+    try await declinedPurge(itemID: itemID, episodeID: nil, source: source) {
+      try await wrapped.purgeItemAudioDownload(itemID: itemID, source: source)
+    }
+  }
+
   public func purgeAllDownloads(source: DownloadPurgeSource) async throws {
     try await declinedPurge(itemID: nil, episodeID: nil, source: source) {
       try await wrapped.purgeAllDownloads(source: source)

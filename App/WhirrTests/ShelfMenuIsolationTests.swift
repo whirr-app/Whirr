@@ -43,10 +43,10 @@ struct ShelfMenuIsolationTests {
   }
 
   /// The two browse roots with card shelves. If either returns to a `List`, the scan above applies
-  /// to it again, so the container is pinned here.
+  /// to it again, so the container is pinned here, in the file that builds each page's stack.
   @Test("Home and Podcasts browse in a stack, not a list")
   func browseRootsAvoidTheListCell() throws {
-    for fileName in ["HomeView.swift", "PodcastsView.swift"] {
+    for fileName in ["HomeView.swift", "PodcastsView+Content.swift"] {
       let text = try ViewSourceScan.executableText(ofFileNamed: fileName)
       #expect(ViewSourceScan.occurrences(of: ["VStack("], in: text) > 0, "\(fileName)")
       #expect(ViewSourceScan.occurrences(of: Self.listMarkers, in: text) == 0, "\(fileName)")
@@ -59,7 +59,7 @@ struct ShelfMenuIsolationTests {
   @Test("Home keeps its shelves alive in an eager stack; Podcasts stays lazy")
   func homePageIsEagerAndPodcastsIsLazy() throws {
     let home = try ViewSourceScan.executableText(ofFileNamed: "HomeView.swift")
-    let podcasts = try ViewSourceScan.executableText(ofFileNamed: "PodcastsView.swift")
+    let podcasts = try ViewSourceScan.executableText(ofFileNamed: "PodcastsView+Content.swift")
     #expect(ViewSourceScan.occurrences(of: ["LazyVStack"], in: home) == 0)
     #expect(ViewSourceScan.occurrences(of: ["LazyVStack"], in: podcasts) > 0)
   }

@@ -9,7 +9,7 @@ import Testing
   private func url(_ name: String) -> URL { URL(fileURLWithPath: "/book/\(name).mp3") }
 
   private func track(_ name: String, _ start: Double, _ duration: Double) -> LookBackTrack {
-    LookBackTrack(fileURL: url(name), startOffset: start, duration: duration)
+    LookBackTrack(audio: .file(url(name)), startOffset: start, duration: duration)
   }
 
   private func span(_ start: Double, _ end: Double) -> TimeSpan { TimeSpan(start: start, end: end) }
@@ -17,14 +17,14 @@ import Testing
   @Test func aWindowInsideOneTrackIsOneSegmentOnTheFilesClock() {
     let tracks = [track("a", 0, 1_000), track("b", 1_000, 5_000)]
     let segments = LookBackPlan.segments(window: span(2_000, 2_900), tracks: tracks)
-    #expect(segments == [LookBackSegment(fileURL: url("b"), localWindow: span(1_000, 1_900), startOffset: 1_000)])
+    #expect(segments == [LookBackSegment(audio: .file(url("b")), localWindow: span(1_000, 1_900), startOffset: 1_000)])
     #expect(segments[0].bookWindow == span(2_000, 2_900))
   }
 
   @Test func aBoundaryInsideTheWindowSplitsItEarliestFirst() {
     let tracks = [track("b", 1_000, 5_000), track("a", 0, 1_000)]
     let segments = LookBackPlan.segments(window: span(400, 1_300), tracks: tracks)
-    #expect(segments.map(\.fileURL) == [url("a"), url("b")])
+    #expect(segments.map(\.audio) == [.file(url("a")), .file(url("b"))])
     #expect(segments.map(\.localWindow) == [span(400, 1_000), span(0, 300)])
   }
 
@@ -37,7 +37,7 @@ import Testing
   @Test func tracksShorterThanTheWindowEachGiveTheirWholeLength() {
     let tracks = [track("a", 0, 100), track("b", 100, 60), track("c", 160, 40), track("d", 200, 500)]
     let segments = LookBackPlan.segments(window: span(50, 250), tracks: tracks)
-    #expect(segments.map(\.fileURL) == [url("a"), url("b"), url("c"), url("d")])
+    #expect(segments.map(\.audio) == [.file(url("a")), .file(url("b")), .file(url("c")), .file(url("d"))])
     #expect(segments.map(\.localWindow) == [span(50, 100), span(0, 60), span(0, 40), span(0, 50)])
   }
 
@@ -72,7 +72,7 @@ import Testing
   @Test func aChunkAcrossATrackBoundaryIsOneCallPerFileNewestFirst() {
     let tracks = [track("a", 0, 1_000), track("b", 1_000, 1_000)]
     let chunks = LookBackPlan.chunks(playhead: 1_100, length: 300, tracks: tracks)
-    #expect(chunks.map(\.fileURL) == [url("b"), url("a"), url("a")])
+    #expect(chunks.map(\.audio) == [.file(url("b")), .file(url("a")), .file(url("a"))])
     #expect(chunks.map(\.bookWindow) == [span(1_000, 1_100), span(950, 1_000), span(800, 950)])
     #expect(chunks.map(\.localWindow) == [span(0, 100), span(950, 1_000), span(800, 950)])
   }
@@ -105,7 +105,7 @@ import Testing
   @Test func aLaterChunkAcrossATrackBoundaryIsOneCallPerFileEarliestFirst() {
     let tracks = [track("a", 0, 1_100), track("b", 1_100, 1_000)]
     let chunks = LookBackPlan.laterChunks(from: 1_000, to: 1_300, tracks: tracks)
-    #expect(chunks.map(\.fileURL) == [url("a"), url("b"), url("b")])
+    #expect(chunks.map(\.audio) == [.file(url("a")), .file(url("b")), .file(url("b"))])
     #expect(chunks.map(\.bookWindow) == [span(1_000, 1_100), span(1_100, 1_150), span(1_150, 1_300)])
     #expect(chunks.map(\.localWindow) == [span(1_000, 1_100), span(0, 50), span(50, 200)])
   }

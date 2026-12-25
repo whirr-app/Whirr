@@ -45,6 +45,11 @@ public enum PodcastBackupPresentation {
   public static let finishedTitle = "Backup Restored"
   public static let failedTitle = "Couldn’t Restore Backup"
 
+  /// The preview's first line, so both hosts of the restore flow date the file the same way.
+  public static func backupDate(_ date: Date) -> String {
+    "Backup from \(date.formatted(date: .abbreviated, time: .shortened))."
+  }
+
   public static func failureMessage(_ failure: PodcastBackupRestoreModel.Failure) -> String {
     switch failure {
     case .unreadable: "This file isn’t a Whirr podcast backup, or it’s damaged."
@@ -71,7 +76,8 @@ public enum PodcastBackupPresentation {
   }
 
   public static func hasChanges(_ outcome: NativePodcastRestoreOutcome) -> Bool {
-    outcome.showsAdded > 0 || outcome.statesApplied > 0 || outcome.savesAdded > 0 || outcome.bookmarkApplied
+    outcome.showsAdded > 0 || outcome.statesApplied > 0 || outcome.savesAdded > 0 || outcome.archivesAdded > 0
+      || outcome.bookmarkApplied
       || outcome.globalSettingsApplied || outcome.learnedAdsAdded > 0
   }
 
@@ -143,6 +149,7 @@ public enum PodcastBackupPresentation {
     var additions: [String] = []
     if outcome.showsAdded > 0 { additions.append(count(outcome.showsAdded, "show")) }
     if outcome.statesApplied > 0 { additions.append("progress for \(count(outcome.statesApplied, "episode"))") }
+    if outcome.archivesAdded > 0 { additions.append(count(outcome.archivesAdded, "archived episode")) }
     if outcome.savesAdded > 0 { additions.append(count(outcome.savesAdded, "saved episode")) }
     if outcome.learnedAdsAdded > 0 { additions.append(count(outcome.learnedAdsAdded, "learned ad")) }
     if smartLists > 0 { additions.append(count(smartLists, "smart list")) }

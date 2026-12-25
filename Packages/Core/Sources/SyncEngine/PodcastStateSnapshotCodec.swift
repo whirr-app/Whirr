@@ -122,7 +122,11 @@ public enum PodcastStateSnapshotCodec {
           ["inherit", "enabled", "disabled"].contains(settings.notificationOverride),
           (settings.keepLatest ?? 0) >= 0,
           settings.trimSilencesOverride.map({ TrimSilencesShowOverride(rawValue: $0) != nil }) ?? true,
-          settings.voiceBoostOverride.map({ VoiceBoostShowOverride(rawValue: $0) != nil }) ?? true
+          settings.voiceBoostOverride.map({ VoiceBoostShowOverride(rawValue: $0) != nil }) ?? true,
+          (settings.introSeconds == nil) == (settings.outroSeconds == nil),
+          PodcastCutSettings.range.contains(settings.introSeconds ?? 0),
+          PodcastCutSettings.range.contains(settings.outroSeconds ?? 0),
+          settings.episodeSortOrder.map({ FeedSettingsSnapshot.knownSortOrders.contains($0) }) ?? true
         else { throw PodcastStateSnapshotCodecError.invalidValue }
         if let rate = settings.rateStep, !ItemPlaybackSettingsRateBounds.supportedSteps.contains(rate) {
           throw PodcastStateSnapshotCodecError.invalidValue
@@ -189,6 +193,7 @@ public enum PodcastStateSnapshotCodec {
       if let url = episode.enclosureURL { try string(url, isURL: true) }
       try string(episode.title, maximum: 4096)
       try date(episode.publishedAt)
+      try date(episode.archivedAt)
       try date(episode.state?.updatedAt)
       if let duration = episode.duration, !duration.isFinite || duration < 0 {
         throw PodcastStateSnapshotCodecError.invalidValue

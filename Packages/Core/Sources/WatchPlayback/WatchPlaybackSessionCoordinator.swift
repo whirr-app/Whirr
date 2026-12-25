@@ -24,23 +24,26 @@ public enum WatchPlaybackCoordinatorError: Error, Sendable, Equatable {
 /// Prepares and drives the Watch's local playback: downloaded files, or direct-file streams with
 /// no server playback session. Progress is written by `WatchLocalProgressLifecycle` and
 /// uploaded as local sessions; the Watch never opens an ABS `/play` session.
+///
+/// One built without an account drives received copies only (ADR 0022) and refuses to stream.
 public actor WatchPlaybackSessionCoordinator {
-  private let account: WatchAccountRecord
-  private let service: any WatchCatalogueService & WatchPlaybackService & WatchDownloadService
+  private typealias Service = any WatchCatalogueService & WatchPlaybackService & WatchDownloadService
+
+  private let server: (account: WatchAccountRecord, service: Service)?
   private let audio: any WatchSessionAudio
   private var generation = 0
-
-  private var preparationFactory: WatchAudioPreparationFactory {
-    WatchAudioPreparationFactory(service: service, serverURL: account.serverURL)
-  }
 
   public init(
     account: WatchAccountRecord,
     service: any WatchCatalogueService & WatchPlaybackService & WatchDownloadService,
     audio: any WatchSessionAudio
   ) {
-    self.account = account
-    self.service = service
+    self.server = (account, service)
+    self.audio = audio
+  }
+
+  public init(audio: any WatchSessionAudio) {
+    self.server = nil
     self.audio = audio
   }
 
@@ -114,6 +117,7 @@ public actor WatchPlaybackSessionCoordinator {
     }
     guard position.isFinite, position >= 0 else { throw WatchLibraryError.invalidPage }
     try validate(rate: rate)
+    guard case (let account, let service)? = server else { throw WatchLibraryError.notAuthenticated }
     let tokenAccount = try account.tokenAccount()
     try Task.checkCancellation()
     generation &+= 1
@@ -124,6 +128,7 @@ public actor WatchPlaybackSessionCoordinator {
     guard detail.id == itemID else { throw WatchPlaybackCoordinatorError.mismatchedSession }
     let selected = descriptors.filter { $0.selection == selection }
     guard !selected.isEmpty else { throw WatchLibraryError.libraryUnavailable }
+    let preparationFactory = WatchAudioPreparationFactory(service: service, serverURL: account.serverURL)
     let preparation = try await preparationFactory.makeIndependentPreparation(
       descriptors: selected, account: tokenAccount, renewAuthorization: renewAuthorization)
     try check(token)

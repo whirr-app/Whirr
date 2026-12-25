@@ -47,6 +47,24 @@ struct RSSPodcastAutomationStoreTests {
     #expect(try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20) == [])
   }
 
+  @Test("selection skips an archived episode without backfilling outside keep-latest")
+  func selectionSkipsArchivedWithoutBackfill() async throws {
+    let fixture = try await Fixture(episodeCount: 4)
+    try await fixture.settings.setGlobalAutoDownloadEnabled(true)
+    try await fixture.settings.setGlobalKeepLatestCount(1)
+    let newest = try #require(
+      ListeningIdentity.rssEpisode(feedID: fixture.feedID, episodeID: "episode-4"))
+    let archive = EpisodeArchiveStore(database: fixture.database)
+    let change = try await archive.set([newest], archived: true)
+    let store = RSSPodcastAutoDownloadSelectionStore(
+      database: fixture.database, accountId: fixture.accountID)
+
+    #expect(try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20) == [])
+
+    _ = try await archive.undo(change)
+    #expect(try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20).map(\.episodeID) == ["episode-4"])
+  }
+
   @Test("mark-decided preserves automatic origin and advances its decision stamp")
   func automaticDecisionStamp() async throws {
     let fixture = try await Fixture(episodeCount: 1)

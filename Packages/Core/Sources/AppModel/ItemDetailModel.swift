@@ -15,6 +15,11 @@ public enum ReadAffordanceState: Sendable, Equatable {
   case downloading(progress: Double)
   case advertisedButUnavailable
   case protected
+
+  public var isDownloading: Bool {
+    if case .downloading = self { return true }
+    return false
+  }
 }
 
 /// Read-only item detail. ABS items start from `LibraryReading`'s persisted current projection
@@ -43,8 +48,11 @@ public final class ItemDetailModel {
       category: summary.category, hasReadableEbook: summary.hasReadableEbook)
     // `detailActionTitle` is nil purely by affordance state; the finished flag swaps which title,
     // never whether there is one, so `false` resolves visibility for finished items too.
+    // Keep both progress fills in their capsules during an EPUB transfer. Removing Read
+    // would move listening progress into the hero until the file arrives.
     let hasVisibleReadAction =
-      ReaderDetailCopy.detailActionTitle(for: readAffordance, isFinished: false) != nil
+      (capability == .audioAndEbook && readAffordance.isDownloading)
+      || ReaderDetailCopy.detailActionTitle(for: readAffordance, isFinished: false) != nil
     return ItemDetailActionLayout.resolve(
       capability: capability,
       hasVisibleReadAction: hasVisibleReadAction,

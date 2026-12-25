@@ -105,8 +105,7 @@ public final class EpisodeTranscriptModel {
   public enum HeldReason: Sendable, Equatable {
     /// Waiting its turn: ad skip holds the transcriber, or the app is not in the foreground.
     case queued
-    /// Paused by Low Power Mode or heat.
-    case paused
+    case paused(EpisodeTranscriptStatus.PauseReason)
   }
 
   /// `fraction` is how much of the file has been transcribed, from 0 to 1.
@@ -557,7 +556,7 @@ public final class EpisodeTranscriptModel {
     case .stopped(let covered): .offer(fraction: covered)
     case .waiting(.deferred, let covered): .needsAsset(fraction: covered)
     case .waiting(.queued, let covered): .held(.queued, fraction: covered)
-    case .waiting(.held, let covered): .held(.paused, fraction: covered)
+    case .waiting(.held(let reason), let covered): .held(.paused(reason), fraction: covered)
     case .generating(let covered): .generating(fraction: covered)
     case .complete: .ready
     case .failed: .failed

@@ -6,6 +6,8 @@ import Persistence
 nonisolated extension ListeningQueueSheetPresentation {
   struct RunRow: Sendable, Equatable, Identifiable {
     let id: String
+    /// The show, whose cover the row draws.
+    let itemID: String
     let title: String
     let subtitle: String
   }
@@ -32,13 +34,16 @@ nonisolated extension ListeningQueueSheetPresentation {
   private static func runRow(_ upcoming: SmartListRunModel.Upcoming) -> RunRow {
     let numbered = NumberedEpisodeTitle(upcoming.title)
     return RunRow(
-      id: upcoming.id, title: numbered.title,
+      id: upcoming.id, itemID: upcoming.itemID, title: numbered.title,
       subtitle: PodcastCopy.numbered(upcoming.showTitle, episodeNumber: numbered.number))
   }
 
   static func playingFromHeader(listName: String) -> String { "Playing from \(listName)" }
   static func queueHeader(listName: String) -> String { "Up Next after \(listName)" }
   static func stopLabel(listName: String) -> String { "Stop \(listName)" }
+
+  /// Run covers sit back with their muted text: the run's order is not the listener's to change.
+  static let runCoverOpacity = 0.6
 
   static let runEmptyMessage = "Nothing else to play from this list."
   static let stopHint = "Ends the list. Up Next plays when this episode finishes."

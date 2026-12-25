@@ -28,14 +28,14 @@ import Testing
   }
 
   @Test func remainingNamesTheSpeedOnlyWhenItIsNotNormal() {
-    #expect(PodcastCopy.remaining(seconds: 600) == "10 min left")
-    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 1) == "10 min left")
-    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 0.9) == "11 min left at 0.9×")
-    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 1.25) == "8 min left at 1.25×")
-    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: .nan) == "10 min left")
+    #expect(PodcastCopy.remaining(seconds: 600) == "10m left")
+    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 1) == "10m left")
+    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 0.9) == "11m left at 0.9×")
+    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: 1.25) == "8m left at 1.25×")
+    #expect(PodcastCopy.remaining(seconds: 600, playbackRate: .nan) == "10m left")
     // Ad subtraction can leave nothing ahead; zero is an answer, not an unknown length.
-    #expect(PodcastCopy.remaining(seconds: 0) == "0 min left")
-    #expect(PodcastCopy.remaining(seconds: -10) == "0 min left")
+    #expect(PodcastCopy.remaining(seconds: 0) == "0m left")
+    #expect(PodcastCopy.remaining(seconds: -10) == "0m left")
   }
 
   @Test func spokenRemainingNamesTheSpeedInWords() {

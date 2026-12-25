@@ -4,6 +4,66 @@ import Testing
 @testable import Persistence
 
 @Suite struct RSSEpisodeStateStoreTests {
+  @Test func retainedFinishedEpisodeRequiresACompletedDownload() async throws {
+    let (db, id) = try await seedEpisode(duration: nil)
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let store = RSSEpisodeStateStore(database: db)
+    _ = try await store.setFinished(episodeId: id, finished: true, now: date)
+    func entries() throws -> [SavedShelfItem] {
+      try db.read {
+        try DefaultSavedShelfReading.finished(
+          $0, account: 1, filter: nil,
+          includeRSS: true, limit: nil, now: date)
+      }
+    }
+    try db.write { connection in
+      try connection.execute(sql: "UPDATE rssFeed SET refreshGeneration = refreshGeneration + 1")
+      try connection.execute(sql: "UPDATE rssEpisode SET retained = 1")
+    }
+    #expect(try entries().isEmpty)
+    try db.write { connection in
+      var download = RSSDownloadRecord(
+        episodeId: id, state: .completed, relativePath: "episode",
+        decidedStamp: date, createdAt: date, updatedAt: date)
+      try download.insert(connection)
+    }
+    #expect(try entries().first?.isUnavailable == false)
+    try db.write { try $0.execute(sql: "DELETE FROM rssDownload") }
+    #expect(try entries().isEmpty)
+  }
+
+  @Test func peerFinishDoesNotUseMergeTime() async throws {
+    let (db, id) = try await seedEpisode(duration: nil)
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let heard = now.addingTimeInterval(-20)
+    let store = RSSEpisodeStateStore(database: db)
+    _ = try await store.recordTick(episodeId: id, position: 50, finished: false, capturedSequence: 0, now: now)
+    _ = try await store.applyPeerListen(
+      episodeId: id, position: 100, finished: true, listenedAt: heard, duration: nil, now: now)
+    let row = try await store.fetchState(episodeId: id)
+    #expect(row?.updatedAt == now)
+    #expect(row?.finishedAt == heard)
+  }
+
+  @Test func manualFinishIsIndependentOfListeningAndVisibility() async throws {
+    let (db, id) = try await seedEpisode(duration: nil)
+    let store = RSSEpisodeStateStore(database: db)
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    _ = try await store.setFinished(episodeId: id, finished: true, now: date)
+    _ = try await store.setHiddenFromContinueListening(episodeId: id, isHidden: true, now: date.addingTimeInterval(60))
+    #expect(try await store.fetchState(episodeId: id)?.finishedAt == date)
+    for enabled in [true, false] {
+      let entries = try db.read {
+        try DefaultSavedShelfReading.finished(
+          $0, account: 1, filter: nil,
+          includeRSS: enabled, limit: nil, now: date)
+      }
+      #expect(entries.count == (enabled ? 1 : 0))
+    }
+    _ = try await store.resetProgress(episodeId: id, now: date)
+    #expect(try await store.fetchState(episodeId: id)?.finishedAt == nil)
+  }
+
   @Test func firstTickCreatesTheRow() async throws {
     let (database, episodeId) = try await seedEpisode(duration: nil)
     let now = Date(timeIntervalSince1970: 100)

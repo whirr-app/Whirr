@@ -32,17 +32,86 @@ extension PodcastsView {
     let gridNeedsAttention = tiles.contains { $0.needsAttention }
     let gridMixesSources = PodcastsViewPresentation.gridMixesSources(
       tilesAreServerSourced: tiles.map(\.isServerSourced))
-    return showsGrid(
-      tiles, gridNeedsAttention: gridNeedsAttention, gridMixesSources: gridMixesSources
-    )
+    return Group {
+      if showsDensity == .list {
+        showRows(tiles, gridMixesSources: gridMixesSources)
+      } else {
+        showsGrid(tiles, gridNeedsAttention: gridNeedsAttention, gridMixesSources: gridMixesSources)
+      }
+    }
     .padding(.horizontal, pageColumnInset)
     .onAppear {
+      // Rows draw no wash; a switch back to a grid requests each tile's as it appears.
+      guard showsDensity != .list else { return }
       // Synchronous, so washes `PodcastsRootArrivalWarmup` already lifted into memory colour the
       // tiles in the update that first draws them; the page's preload task lands a frame later.
       homeWashProvider.seedCachedWashes(shows.map(\.washSubject))
       homeWashProvider.request(
-        shows.map(\.washSubject), intent: .bulk, displaySize: Self.cardSize, displayScale: displayScale,
+        shows.map(\.washSubject), intent: .bulk, displaySize: showCardSize, displayScale: displayScale,
         artworkRole: .homeCard)
+    }
+  }
+
+  /// The shared connected layout. The root has no Layout of its own: the shell's menu and the
+  /// pushed Your Shows page set one store.
+  var showsDensity: PodcastShowGridDensity { layout?.density ?? .standard }
+
+  /// Rows, as the Your Shows page's List draws them: a followed show states its totals, a server
+  /// show only its recent releases (see `PodcastLibraryActivity`). A server row's cover carries
+  /// the tile's source mark, under the same rule.
+  @ViewBuilder
+  private func showRows(_ tiles: [ShowTileFacts], gridMixesSources: Bool) -> some View {
+    let activity = showsActivity
+    let rows = ForEach(tiles) { tile in
+      showRow(
+        tile.show, activity: activity,
+        sourceMark: PodcastsViewPresentation.showTileSourceMark(
+          isServerSourced: tile.isServerSourced, gridMixesSources: gridMixesSources))
+    }
+    if PodcastsViewPresentation.showsGridIsLazy(filter: filter) {
+      LazyVStack(alignment: .leading, spacing: WhirrSpacing.medium) { rows }
+    } else {
+      VStack(alignment: .leading, spacing: WhirrSpacing.medium) { rows }
+    }
+  }
+
+  private var showsActivity: PodcastLibraryActivity {
+    PodcastLibraryActivity(
+      counts: libraryActivity,
+      needsAttention: { nativeShowsModel.needsAttention(itemID: $0) },
+      isRecentOnly: { PodcastsViewPresentation.showRowIsRecentOnly(itemID: $0, filter: filter) },
+      recentCount: {
+        PodcastsViewPresentation.showTileEpisodeBadgeCount(
+          episodeBadgeCounts.count(for: $0), filter: filter)
+      })
+  }
+
+  private func showRow(
+    _ show: ItemSummary, activity: PodcastLibraryActivity,
+    sourceMark: PodcastsViewPresentation.ShowTileSourceMark?
+  ) -> some View {
+    withShowMenu(
+      PodcastLibraryShowRow(
+        show: show, coverClient: coverClient, status: activity.label(show.serverItemId),
+        needsAttention: activity.needsAttention(show.serverItemId), sourceMark: sourceMark,
+        onSelect: { selectShow(show) }),
+      show: show)
+  }
+
+  /// One menu for a show's tile and its row, so both open the same placement. Open goes where a
+  /// tap does: under Downloads, the show's downloaded episodes.
+  private func withShowMenu(_ content: some View, show: ItemSummary) -> some View {
+    content.itemContextMenu(
+      ItemMenuSubject(show: show, coverClient: coverClient, playback: playback, actions: actions),
+      placement: .podcastsTabShowTile,
+      onOpen: { selectShow(show) },
+      onSearch: onSearch)
+  }
+
+  private func selectShow(_ show: ItemSummary) {
+    switch PodcastsViewPresentation.showTileEpisodeFilter(for: filter) {
+    case .downloaded: onSelectDownloadedShow(show)
+    default: onSelectShow(show)
     }
   }
 
@@ -66,7 +135,7 @@ extension PodcastsView {
       }
     } else {
       let columns = PodcastsViewPresentation.showGridRowColumnCount(
-        columnWidth: pageColumnWidth, tileWidth: showTileWidth)
+        columnWidth: pageColumnWidth, tileWidth: showTileWidth, isCompact: drawsCompactTiles)
       let rows = PodcastsViewPresentation.showGridRows(tiles, columns: columns)
         .map(ShowTileRow.init(tiles:))
       VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
@@ -143,8 +212,16 @@ extension PodcastsView {
   }
 
   private var showTileWidth: CGFloat {
-    PodcastsViewPresentation.showGridTileWidth(
-      isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    showsDensity.tileWidth(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+  }
+
+  private var drawsCompactTiles: Bool {
+    showsDensity.drawsCompactTiles(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+  }
+
+  /// The artwork a tile requests: Compact's smaller cover decodes less.
+  private var showCardSize: CGFloat {
+    drawsCompactTiles ? PodcastShowGridDensity.compactCardSize : Self.cardSize
   }
 
   /// An explicit column count, not `.adaptive(minimum:)`: `showGridColumnCount` computes it from
@@ -174,31 +251,25 @@ extension PodcastsView {
     isServerSourced: Bool,
     gridMixesSources: Bool
   ) -> some View {
-    PodcastShowTileView(
-      show: show, coverClient: coverClient, cardSize: Self.cardSize,
-      wash: homeWashProvider.wash(for: show.washSubject),
-      attentionRow: PodcastsViewPresentation.showTileAttentionRow(
-        needsAttention: needsAttention,
-        gridNeedsAttention: gridNeedsAttention),
-      sourceMark: PodcastsViewPresentation.showTileSourceMark(
-        isServerSourced: isServerSourced, gridMixesSources: gridMixesSources),
-      onSelect: {
-        switch PodcastsViewPresentation.showTileEpisodeFilter(for: filter) {
-        case .downloaded: onSelectDownloadedShow(show)
-        default: onSelectShow(show)
-        }
-      }
-    )
-    .onAppear {
-      homeWashProvider.request(
-        [show.washSubject], intent: .visible, displaySize: Self.cardSize, displayScale: displayScale,
-        artworkRole: .homeCard)
-    }
-    .itemContextMenu(
-      ItemMenuSubject(
-        show: show, coverClient: coverClient, playback: playback, actions: actions),
-      placement: .podcastsTabShowTile,
-      onOpen: { onSelectShow(show) },
-      onSearch: onSearch)
+    withShowMenu(
+      PodcastShowTileView(
+        show: show, coverClient: coverClient, cardSize: showCardSize,
+        wash: homeWashProvider.wash(for: show.washSubject),
+        attentionRow: PodcastsViewPresentation.showTileAttentionRow(
+          needsAttention: needsAttention,
+          gridNeedsAttention: gridNeedsAttention),
+        sourceMark: PodcastsViewPresentation.showTileSourceMark(
+          isServerSourced: isServerSourced, gridMixesSources: gridMixesSources),
+        isCompact: drawsCompactTiles,
+        episodeBadgeCount: PodcastsViewPresentation.showTileEpisodeBadgeCount(
+          episodeBadgeCounts.count(for: show.serverItemId), filter: filter),
+        onSelect: { selectShow(show) }
+      )
+      .onAppear {
+        homeWashProvider.request(
+          [show.washSubject], intent: .visible, displaySize: showCardSize, displayScale: displayScale,
+          artworkRole: .homeCard)
+      },
+      show: show)
   }
 }

@@ -66,6 +66,7 @@ struct ItemMenuPlacementTests {
   private static let expectedPlacements: [String: [String]] = [
     "AllShowsGrid.swift": [".podcastAllShowsPageTile"],
     "DownloadsView+List.swift": [".downloadsRow"],
+    "RecentlyFinishedView.swift": [".homeMoreRow", ".homeMoreRow"],
     "HomeMoreView.swift": [".homeMoreRow", ".homeMoreRow"],
     "HomeItemShelfCard.swift": ["context.itemCardPlacement"],
     "HomeSavedShelfCard.swift": [".homeItemCard"],
@@ -110,7 +111,7 @@ struct ItemMenuPlacementTests {
   }
 
   /// The shared episode row forwards its caller's placement, so each caller states its own.
-  @Test("the two hosts of the shared episode row state their placement")
+  @Test("the hosts of the shared episode row state their placement")
   func bothHostsOfTheEpisodeRowStateTheirPlacement() throws {
     let latest = try ViewSourceScan.executableText(ofViewNamed: "PodcastsView")
     let smartList = try ViewSourceScan.executableText(ofViewNamed: "SmartListView")

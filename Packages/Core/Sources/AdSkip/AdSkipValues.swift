@@ -29,12 +29,14 @@ public enum AdSkipRules {
   ///     kept at its own cut (`PostRollTail`).
   /// 14: host reads in an episode the listener has transcribed in full are served beside the
   ///     shipped ranges (`HostReadSpans`).
-  public static let revision = 14
+  /// 15: fill gaps beside confirmed audio matches and host reads added after the first fill.
+  /// 16: finish a detected post-roll with at most ten covered seconds left.
+  public static let revision = 16
 
   /// Revisions playback still serves while the current one is being computed. Each differs from
   /// the next only by what the later revision adds (see the list above), so they are served until
   /// the recompute replaces them.
-  public static let servedRevisions: Set<Int> = [6, 7, 8, 9, 10, 11, 12, 13, 14]
+  public static let servedRevisions: Set<Int> = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 }
 
 /// One transcribed word, with its time range in seconds from the start of the file.
@@ -127,6 +129,41 @@ public struct AdSkipAnalysisDeferred: Error, Sendable, Equatable {
   public init() {}
 }
 
+/// Where one track's audio is read from: a downloaded file, or a session stream resource that the
+/// App adapter reads a window of over the network.
+public enum TranscriptionAudio: Sendable, Hashable {
+  case file(URL)
+  /// A session stream resource, from the session's `/play`, with the length the server declared,
+  /// which the adapter checks the stream's own clock against. No header is stored anywhere in
+  /// Core: the App adapter stamps one at each read.
+  case stream(URL, mimeType: String?, duration: Double)
+}
+
+/// Thrown by the App adapter when a streamed read cannot reach the audio. Not a fault in the book,
+/// so the caller offers to try again.
+public struct TranscriptionAudioUnreachable: Error, Sendable, Equatable {
+  public enum Reason: Sendable, Equatable {
+    /// No route, a dropped or stalled connection.
+    case offline
+    /// The network is in Low Data Mode, which refuses this read.
+    case lowDataMode
+    /// No credential the server accepts, even after one renewal.
+    case signedOut
+  }
+
+  public let reason: Reason
+
+  public init(_ reason: Reason) {
+    self.reason = reason
+  }
+}
+
+/// Thrown by the App adapter when a stream's clock cannot be trusted, so its words would land at
+/// the wrong times: a downloaded copy is needed. Retrying would refuse it again.
+public struct TranscriptionStreamRefused: Error, Sendable, Equatable {
+  public init() {}
+}
+
 public protocol EpisodeTranscribing: Sendable {
   /// The words of `windows`: each window's padded slice
   /// (`TranscriptionWindows.slice(for:duration:)`) is transcribed from the downloaded file on the
@@ -134,6 +171,23 @@ public protocol EpisodeTranscribing: Sendable {
   /// (`TranscriptionWindows.words(_:keptBy:)`) are returned, in time order. The duration is the
   /// file's.
   func transcript(ofFileAt url: URL, windows: [TimeSpan]) async throws -> Transcript
+
+  /// The same, for audio that may be a stream. A requirement, not only an extension method, so a
+  /// call through `any EpisodeTranscribing` reaches a conformer's own implementation. Wrappers
+  /// forward it to their base.
+  func transcript(of audio: TranscriptionAudio, windows: [TimeSpan]) async throws -> Transcript
+}
+
+extension EpisodeTranscribing {
+  /// Files only: a conformer that cannot read a stream refuses it as unreachable.
+  public func transcript(of audio: TranscriptionAudio, windows: [TimeSpan]) async throws
+    -> Transcript
+  {
+    switch audio {
+    case .file(let url): try await transcript(ofFileAt: url, windows: windows)
+    case .stream: throw TranscriptionAudioUnreachable(.offline)
+    }
+  }
 }
 
 /// One decode of a downloaded file: its silences and its audio print, sharing one clock with the

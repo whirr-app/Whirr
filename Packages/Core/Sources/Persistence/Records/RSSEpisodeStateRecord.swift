@@ -12,6 +12,7 @@ public struct RSSEpisodeStateRecord: Codable, Equatable, Sendable, FetchableReco
   public var episodeId: Int64
   public var position: Double
   public var finished: Bool
+  public var finishedAt: Date?
   /// This device's dismissal of the episode from Continue Listening. Any later progress write
   /// clears it, mirroring the account-owned `mediaProgress.hideFromContinueListening`: resuming an
   /// episode is how you undo having dismissed it.

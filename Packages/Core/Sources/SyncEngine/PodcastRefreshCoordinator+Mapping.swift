@@ -96,7 +96,7 @@ extension PodcastRefreshCoordinator {
       return PodcastEpisodeProgressObservation(
         serverEpisodeId: episodeID,
         currentTime: winner.row.currentTime ?? 0,
-        isFinished: winner.row.isFinished,
+        isFinished: winner.row.isFinished, finishedAt: winner.row.finishedAt,
         hideFromContinueListening: winner.row.hideFromContinueListening,
         serverUpdatedAt: winner.row.lastUpdate,
         serverRow: ServerRowObservation(

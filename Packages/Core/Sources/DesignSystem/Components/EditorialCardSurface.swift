@@ -251,4 +251,21 @@ public enum PodcastEpisodeCardRowMetrics {
 
   /// The gap between one episode card and the next.
   public static var verticalInset: CGFloat { WhirrSpacing.xSmall }
+
+  /// The gap between rows in `style`. Plain rows touch: the hairline between them is the gap, and
+  /// each row pads its own top and bottom inside its tap shape.
+  public static func verticalInset(for style: ArtworkLedRowStyle) -> CGFloat {
+    switch style {
+    case .card: verticalInset
+    case .plain: 0
+    }
+  }
+
+  /// Where a plain row's hairline starts: under the copy column, past the artwork.
+  public static var plainSeparatorLeadingInset: CGFloat {
+    ArtworkLedRowMetrics.plainSeparatorLeadingInset
+  }
+
+  /// The plain row's play disc, drawn inside the full touch target.
+  public static var plainPlayDiameter: CGFloat { 34 }
 }

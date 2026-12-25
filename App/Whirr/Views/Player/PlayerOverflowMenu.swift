@@ -8,6 +8,9 @@ import SwiftUI
 /// `PlayerOverflowMenuPresentation.placement`); beside the title it has no siblings to borrow a
 /// treatment from, so it needs its own container (`MetadataOverflowTrigger`) or reads as stray.
 struct PlayerOverflowMenu<Trigger: View>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let itemID: String
   /// Non-nil when the player is showing a podcast episode, in which case every action here is
   /// scoped to that episode rather than to its show.
@@ -44,6 +47,9 @@ struct PlayerOverflowMenu<Trigger: View>: View {
   @ViewBuilder let trigger: () -> Trigger
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PlayerOverflowMenu")
+    #endif
     let menuActions = PlayerOverflowMenuPresentation.actions(
       downloadAction: actions.downloadAction(for: itemID, episodeID: episodeID),
       includesHistory: includesHistory,

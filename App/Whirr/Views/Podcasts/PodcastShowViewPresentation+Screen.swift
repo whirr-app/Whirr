@@ -53,11 +53,12 @@ nonisolated extension PodcastShowViewPresentation {
   /// What the show screen renders where the episode list would be. `nil` means "render the list".
   nonisolated enum ListPlaceholder: Equatable {
     case loading(message: String)
+    case failed(message: String)
     case empty(title: String, message: String, systemImage: String)
 
     var message: String {
       switch self {
-      case .loading(let message): message
+      case .loading(let message), .failed(let message): message
       case .empty(_, let message, _): message
       }
     }
@@ -123,12 +124,23 @@ nonisolated extension PodcastShowViewPresentation {
     switch state {
     case .loading, .refreshing:
       return .loading(message: state.copyText)
-    case .empty, .loaded, .staleOffline, .recoverableError, .partiallyDecoded:
+    case .recoverableError:
+      return .failed(message: state.copyText)
+    case .empty, .loaded, .staleOffline, .partiallyDecoded:
       let message = state.copyText.isEmpty ? PodcastShowModel.State.empty.copyText : state.copyText
       return .empty(
         title: PodcastShowListCopy.noEpisodesTitle,
         message: message,
         systemImage: PodcastShowListCopy.noEpisodesSystemImage)
     }
+  }
+}
+
+extension PodcastShowViewPresentation {
+  /// The episode search field stays out of the list until the toolbar magnifier reveals it, and
+  /// stays while it holds any text, even after the keyboard goes, so a filtered list always shows
+  /// what filtered it.
+  nonisolated static func showsEpisodeSearchField(isRevealed: Bool, query: String) -> Bool {
+    isRevealed || query.isEmpty == false
   }
 }

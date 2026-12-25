@@ -14,7 +14,8 @@ public enum SettingsCopy {
   public static let podcastsRowDetail = "Subscriptions, downloads and alerts"
   public static let nativePodcastSubscriptionsToggleTitle = "Follow Podcasts Directly"
   public static let nativePodcastSubscriptionsFooter =
-    "Follow RSS feeds in Whirr, independently of Audiobookshelf."
+    "Follow RSS feeds in Whirr, independently of Audiobookshelf. Search sends a query to Apple’s "
+    + "podcast directory only when you tick Include Podcast Directory."
   public static let podcastEpisodeNotificationsToggleTitle = "New Episode Notifications"
   public static let podcastEpisodeNotificationsFooter =
     "Requires Background App Refresh."
@@ -207,6 +208,21 @@ public enum SettingsCopy {
   /// so the group they sit in carries no header of its own.
   public static let homeScreenRowTitle = "Home"
   public static let homeScreenRowDetail = "Sections, order and taps"
+  /// The podcasts-only root's one server-facing row, which presents setup as a sheet. It is the
+  /// only Settings row that names what connecting adds rather than a screen.
+  public static let connectServerRowTitle = "Connect a Server"
+  public static let connectServerRowDetail = "Audiobookshelf library and account"
+  /// Beneath Connect a Server. The mode has no exit, so the footer says what connecting
+  /// does to the podcasts, matching the logout alert's sentence.
+  public static let connectServerFooter =
+    "Your podcasts stay on this iPhone. If you log out of a server, Whirr returns to them."
+  /// Sits beneath the Tip Jar. Opens the App Store's review sheet; Whirr never asks for a rating
+  /// itself.
+  public static let rateRowTitle = "Rate Whirr"
+  public static let rateRowDetail = "Leave an App Store rating"
+  // A literal URL that parses, pinned by `SettingsCopyTests`.
+  public static let writeReviewURL = URL(
+    string: "https://apps.apple.com/app/id6804774216?action=write-review")!
   /// The app ships open-source packages whose MIT/BSD-3 notices must accompany the binary.
   public static let acknowledgementsRowTitle = "Acknowledgements"
   public static let acknowledgementsRowDetail = "Open-source licences"
@@ -221,9 +237,16 @@ public enum SettingsCopy {
 
   public static let logoutTitle = "Log Out?"
   /// Account removal cancels every marked background transfer before it deletes rows and files,
-  /// so the warning covers a download still running as well as finished ones.
-  public static let logoutMessage =
-    "This signs you out, cancels any download still in progress, removes every downloaded book from this device, and discards any offline listening progress that hasn't yet synced to the server."
+  /// so the warning covers a download still running as well as finished ones. Followed podcasts
+  /// are device-owned and survive the removal; `returnsToPodcasts` adds where the app lands
+  /// afterwards, which is true only when the podcasts-only flag is set.
+  public static func logoutMessage(returnsToPodcasts: Bool) -> String {
+    let warning =
+      "This signs you out, cancels any download still in progress, removes every downloaded book from this device, and discards any offline listening progress that hasn't yet synced to the server."
+    let podcasts = "Your followed podcasts stay on this iPhone."
+    guard returnsToPodcasts else { return "\(warning) \(podcasts)" }
+    return "\(warning) \(podcasts) Whirr returns to your podcasts."
+  }
   public static let confirmLogout = "Log Out"
   public static let cancel = "Cancel"
 

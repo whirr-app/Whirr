@@ -300,7 +300,11 @@ struct PlaybackPrivacyCanaryTests {
 
     // The user-facing copy for this failure (SettingsCopy) is static text, asserted to contain
     // no interpolated token/path/id.
-    for copy in [SettingsCopy.logoutFailedTitle, SettingsCopy.logoutFailedMessage, SettingsCopy.logoutMessage] {
+    for copy in [
+      SettingsCopy.logoutFailedTitle, SettingsCopy.logoutFailedMessage,
+      SettingsCopy.logoutMessage(returnsToPodcasts: false),
+      SettingsCopy.logoutMessage(returnsToPodcasts: true),
+    ] {
       #expect(copy.contains(Self.canaryAccessToken) == false)
       #expect(copy.contains(Self.canaryRefreshToken) == false)
       #expect(copy.contains("https://") == false, "no raw URL in user-facing copy")

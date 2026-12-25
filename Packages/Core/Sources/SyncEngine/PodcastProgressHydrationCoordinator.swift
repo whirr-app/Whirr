@@ -140,7 +140,7 @@ public struct PodcastProgressHydrationCoordinator: Sendable {
           identity: PodcastProgressIdentity(
             serverItemID: serverItemID, serverEpisodeID: serverEpisodeID),
           currentTime: currentTime,
-          isFinished: row.isFinished,
+          isFinished: row.isFinished, finishedAt: row.finishedAt,
           hideFromContinueListening: row.hideFromContinueListening,
           serverUpdatedAt: row.lastUpdate,
           serverRow: ServerRowObservation(

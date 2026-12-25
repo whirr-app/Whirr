@@ -103,6 +103,44 @@ struct AVAudioEngineAdapterTests {
       "no radio to idle, and a long window is pure waste once a seek discards it")
   }
 
+  @Test func introPositioningReportsAnInterruptedSeekWithoutPlaying() {
+    let (engine, queue, factory, _) = makeSUT()
+    factory.deferSeekCompletions = true
+    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
+    engine.load(track: PlaybackTrack(index: 0, duration: 100), localOffset: 0, rate: 1, generation: 3)
+    var landed: Bool?
+    engine.positionAfterIntro(at: 45) { landed = $0 }
+    #expect(landed == nil)
+    factory.madeItems[0].completePendingSeeks(finished: false)
+    #expect(landed == false)
+    #expect(queue.rate == 0)
+  }
+
+  @Test func replayOfTheSameFrontItemPositionsAtZero() {
+    let (engine, _, factory, _) = makeSUT()
+    engine.configure(tracks: [PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!)])
+    let track = PlaybackTrack(index: 0, duration: 100)
+    engine.load(track: track, localOffset: 80, rate: 1, generation: 1)
+    engine.load(track: track, localOffset: 0, rate: 1, generation: 2)
+    #expect(factory.madeItems.count == 1)
+    #expect(factory.madeItems[0].seekCalls == [80, 0])
+  }
+
+  @Test func reusedItemReportsDurationBeforeReadiness() async {
+    let (engine, queue, factory, _) = makeSUT()
+    engine.configure(tracks: [
+      PlaybackTrackResource(trackIndex: 0, url: URL(string: "https://example.com/0.mp3")!),
+      PlaybackTrackResource(trackIndex: 1, url: URL(string: "https://example.com/1.mp3")!),
+    ])
+    var iterator = engine.events.makeAsyncIterator()
+    engine.load(track: PlaybackTrack(index: 0, duration: 10), localOffset: 0, rate: 1, generation: 1)
+    factory.madeItems[1].simulateReady(duration: 100)
+    queue.simulateAutoAdvance()
+    engine.load(track: PlaybackTrack(index: 1, duration: 110), localOffset: 0, rate: 1, generation: 2)
+    #expect(await iterator.next() == .durationObserved(generation: 2, localDuration: 100))
+    #expect(await iterator.next() == .ready(generation: 2))
+  }
+
   @Test("load reuses an item AVQueuePlayer already auto-advanced to, instead of recreating it")
   func loadReusesAutoAdvancedItem() {
     let (engine, queue, factory, _) = makeSUT()
@@ -515,7 +553,9 @@ struct AVAudioEngineAdapterTests {
     factory.madeItems[0].simulateReady()
     #expect(await iterator.next() == .ready(generation: 3))
 
+    factory.madeItems[0].duration = CMTime(seconds: 100, preferredTimescale: 600)
     factory.madeItems[0].completePendingSeeks()
+    #expect(await iterator.next() == .durationObserved(generation: 3, localDuration: 100))
 
     #expect(await iterator.next() == .ready(generation: 3), "the landing is its own readiness signal")
   }

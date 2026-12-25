@@ -6,8 +6,8 @@ import Testing
 @testable import Whirr
 
 /// The outbound CFI's shape and round trip. The page script runs
-/// only in a loaded spread, so the script itself and the HTML re-parse are covered on device
-/// (EL.5); these pin what Swift does with its result.
+/// only in a loaded spread, so the script itself and the HTML re-parse are covered on device.
+/// These pin what Swift does with its result.
 @MainActor
 @Suite struct ReadiumOutboundCFITests {
   private static let resource = Data(

@@ -67,6 +67,31 @@ struct WatchCatalogueCacheTests {
     #expect(authoritative.expectedAccountStamp == otherAccount)
   }
 
+  /// A Watch that has heard nothing from its phone is not told the phone has no account; one that
+  /// received a signed-out context is, until a signed-in phone resets the expected account.
+  @Test func onlyASignedOutContextSaysThePhoneHasNoAccount() throws {
+    let empty = try WatchCatalogueCache()
+    #expect(!empty.phoneIsSignedOut)
+    let signedOut = try WatchCatalogueSnapshot(
+      accountStamp: nil, generatedAt: Date(timeIntervalSinceReferenceDate: 50), items: [])
+    guard case .cleared(let cleared) = empty.applying(signedOut, now: Date(timeIntervalSinceReferenceDate: 50))
+    else {
+      Issue.record("signed-out context should clear")
+      return
+    }
+    #expect(cleared.phoneIsSignedOut)
+    #expect(!cleared.resetAccount(to: account).phoneIsSignedOut)
+    let signedIn = try WatchProtocolFixtures.snapshot(account: account, at: 60)
+    guard
+      case .accepted(let accepted) = cleared.resetAndApplyAuthoritative(
+        signedIn, now: Date(timeIntervalSinceReferenceDate: 60))
+    else {
+      Issue.record("signed-in context should be accepted")
+      return
+    }
+    #expect(!accepted.phoneIsSignedOut)
+  }
+
   @Test func staleSignedOutAndOldSignedInContextsCannotCrossWatermark() throws {
     let cache = try WatchCatalogueCache(expectedAccountStamp: account)
     let fresh = try WatchProtocolFixtures.snapshot(account: account, at: 500)

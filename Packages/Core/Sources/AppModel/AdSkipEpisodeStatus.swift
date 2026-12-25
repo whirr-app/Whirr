@@ -3,7 +3,8 @@ public enum AdSkipEpisodeStatus: Sendable, Equatable {
   /// Nothing to say: ad skip is off, the episode is not a downloaded file analysis covers, the
   /// conditions are not known yet, or its file cannot be read just now.
   case none
-  /// Analysis may run, and other episodes are ahead of this one.
+  /// Analysis may run, and other episodes are ahead of this one, or the last attempt failed and
+  /// another is due after a back-off.
   case queued
   /// The episode is being analysed, or is next.
   case checking
@@ -11,7 +12,7 @@ public enum AdSkipEpisodeStatus: Sendable, Equatable {
   case waiting(PlaybackAdAnalysisStatus.Hold)
   /// Analysed. `breaks` are the skips the listener would hear, which can be none.
   case ready(AdSkipBreaks)
-  /// Analysis gave up on the file under this transcriber.
+  /// Analysis gave up on the file under this transcriber, its retries spent.
   case failed
 }
 

@@ -26,6 +26,9 @@ struct CarPlayGraph {
   var playerState: () -> PlayerState
   var effectiveRate: (String?) -> Double
   var loadArtwork: CarPlayArtworkRequests<UIImage>.Load
+  /// The destinations this graph draws. The connected graph draws all four; a podcasts-only graph
+  /// has no books, so it draws Continue, Podcasts and Downloads only.
+  var tabs: [CarPlayTab] = CarPlayTab.allCases
   /// Play's listen offer for a book; nil where the graph offers none.
   var listenOffer: (String) -> (any CarPlayListenOffering)? = { _ in nil }
   /// The book Resume would start, read without starting it; nil for a podcast or nothing.
@@ -82,7 +85,7 @@ extension CarPlayEnvironment {
         let rate = composition.root.playbackRate
         let playback = composition.root.playback
         let run = composition.root.smartListRun
-        return CarPlayGraph(
+        var graph = CarPlayGraph(
           generation: generation,
           start: { browse.start() },
           snapshot: { browse.snapshot(for: $0) },
@@ -106,12 +109,7 @@ extension CarPlayEnvironment {
           playerState: { player.state },
           effectiveRate: { rate.effectiveRate(forItemID: $0) },
           loadArtwork: CarPlayArtworkLoader.load(client: composition.environment.artworkClient),
-          listenOffer: { itemID in
-            ListenOfferComposition.model(
-              itemID: itemID, playback: playback, environment: composition.environment,
-              leasing: actions.leased)
-          },
-          resumeBookID: { await actions.resumeBookID() },
+          tabs: CarPlayTabSet(composition: composition.environment.composition).tabs,
           isPlaybackIntended: { playback.isPlaybackIntended(for: $0) },
           isUnplayableOffline: { playback.isUnplayableOffline?($0.itemID, $0.episodeID) ?? false },
           smartListRows: { browse.smartListRows },
@@ -121,6 +119,17 @@ extension CarPlayEnvironment {
           closeSmartList: { browse.closeSmartList($0) },
           smartListRun: { run.run },
           stopSmartListRun: { await run.stop() })
+        // Format offers and Resume are book-only: a podcasts-only graph leaves both unset, so
+        // the car never builds a listen offer or reads a book to resume.
+        if composition.environment.composition == .runtime {
+          graph.listenOffer = { itemID in
+            ListenOfferComposition.model(
+              itemID: itemID, playback: playback, environment: composition.environment,
+              leasing: actions.leased)
+          }
+          graph.resumeBookID = { await actions.resumeBookID() }
+        }
+        return graph
       },
       presets: {
         PlaybackRatePresetConfiguration.decode(
@@ -128,5 +137,12 @@ extension CarPlayEnvironment {
         ).rates
       },
       limits: limits)
+  }
+}
+
+extension CarPlayTabSet {
+  /// The tabs one graph draws: podcasts-only has no Audiobookshelf library, so no Books.
+  init(composition: AppEnvironment.Composition) {
+    self = composition == .podcastsOnly ? .podcastsOnly : .connected
   }
 }

@@ -12,11 +12,12 @@ extension ItemContextMenuContent {
 
   /// The narrator link's label, or `nil` where the book offers none: only audio has a narrator.
   var bookNarratorLabel: String? {
-    capability.supportsPlayback && showsNarratorLink ? narratorLabel : nil
+    capability.supportsPlayback && showsNarratorLink && searchActionsAvailable ? narratorLabel : nil
   }
 
   var bookCreatorLabel: String? {
-    ItemContextMenuPresentation.creatorLabel(category: category, creator: author)
+    searchActionsAvailable
+      ? ItemContextMenuPresentation.creatorLabel(category: category, creator: author) : nil
   }
 
   /// A book's menu as data (`BookMenuPresentation`), narrowed by `bookSurface` the way an episode's

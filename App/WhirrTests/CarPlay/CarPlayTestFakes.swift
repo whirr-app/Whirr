@@ -85,6 +85,8 @@ final class CarPlayTestWorld {
   var smartListRows: [CarPlayBrowseRow] = []
   var smartListStates: [Int64: CarPlaySmartListState] = [:]
   var run: SmartListRunModel.ActiveRun?
+  /// The destinations the graph draws; the connected app's four unless a test says otherwise.
+  var tabs: [CarPlayTab] = CarPlayTab.allCases
 
   @ObservationIgnored private(set) var startCount = 0
   @ObservationIgnored private(set) var performed: [CarPlaySelection] = []
@@ -168,6 +170,7 @@ final class CarPlayTestWorld {
         await self?.recordArtwork(key)
         return UIImage()
       },
+      tabs: tabs,
       listenOffer: { [self] in offers[$0] },
       resumeBookID: { [self] in resumeBookID },
       isPlaybackIntended: { [self] in intendedItemIDs.contains($0) },
@@ -199,7 +202,7 @@ final class CarPlayTestWorld {
   static func episode(_ id: String, progress: Double? = nil) -> CarPlayBrowseRow {
     CarPlayBrowseRow(
       id: "latest|\(id)", identity: ListeningIdentity.podcastEpisode(itemID: "show", episodeID: id),
-      title: "Episode \(id)", subtitle: "Show · Today · 30 min", artwork: .none, progress: progress)
+      title: "Episode \(id)", subtitle: "Show · Today · 30m", artwork: .none, progress: progress)
   }
 
   static func smartList(_ id: Int64, isPlaying: Bool = false) -> CarPlayBrowseRow {
@@ -211,7 +214,7 @@ final class CarPlayTestWorld {
   static func listEpisode(_ id: String, listID: Int64) -> CarPlayBrowseRow {
     CarPlayBrowseRow(
       id: "smartlist|\(listID)|\(id)", identity: ListeningIdentity.podcastEpisode(itemID: "show", episodeID: id),
-      title: "Episode \(id)", subtitle: "Show · Today · 30 min", artwork: .none, listID: listID)
+      title: "Episode \(id)", subtitle: "Show · Today · 30m", artwork: .none, listID: listID)
   }
 
   static func show(_ id: String) -> CarPlayBrowseRow {

@@ -159,13 +159,36 @@ nonisolated extension PodcastsViewPresentation {
     let message: String
     let systemImage: String
     let actionLabel: String?
+    /// The podcasts-only empty Home's second way in: Add Podcast opens on its genre chips.
+    var secondaryActionLabel: String? = nil
   }
+
+  static let browseGenresActionLabel = "Browse by Genre"
+  static let openLibraryActionLabel = "Open Library"
+  static let editHomeSectionsActionLabel = "Edit Home Sections"
+
+  /// The podcasts-only Home when followed shows have nothing new or in progress.
+  static let caughtUpEmptyState = EmptyStateContent(
+    title: "You’re All Caught Up",
+    message: "New episodes from your shows will appear here. Every show is in Library.",
+    systemImage: "checkmark.circle",
+    actionLabel: openLibraryActionLabel)
+
+  /// The podcasts-only Home when the listener has hidden every section.
+  static let allSectionsHiddenEmptyState = EmptyStateContent(
+    title: "Home Sections Are Hidden",
+    message: "Choose which sections Home shows.",
+    systemImage: "rectangle.stack",
+    actionLabel: editHomeSectionsActionLabel)
+  /// The mode's primary action reopens Bring Your Shows (`BringYourShowsPresentation
+  /// .homeEmptyStateAction`), so it carries that sheet's name rather than the toolbar's Add Podcast.
+  static let bringYourShowsActionLabel = "Bring Your Shows"
 
   /// The CTA is present only while native subscriptions are enabled. Downloads never offers a CTA:
   /// that filter is filled by downloading an episode from either source, not by following a feed.
   /// Empty libraries surface importing through Add Podcast only when direct feeds are available.
   static func emptyState(
-    for filter: Filter, nativeSubscriptionsEnabled: Bool
+    for filter: Filter, nativeSubscriptionsEnabled: Bool, isPodcastsOnly: Bool = false
   ) -> EmptyStateContent {
     switch filter {
     case .all:
@@ -175,7 +198,10 @@ nonisolated extension PodcastsViewPresentation {
           ? "Add a podcast or import subscriptions from another app."
           : "Your podcasts will appear here.",
         systemImage: "antenna.radiowaves.left.and.right",
-        actionLabel: nativeSubscriptionsEnabled ? addPodcastActionLabel : nil)
+        actionLabel: nativeSubscriptionsEnabled
+          ? (isPodcastsOnly ? bringYourShowsActionLabel : addPodcastActionLabel) : nil,
+        secondaryActionLabel: isPodcastsOnly && nativeSubscriptionsEnabled
+          ? browseGenresActionLabel : nil)
     case .yourShows:
       EmptyStateContent(
         title: "No Shows Yet",
@@ -255,7 +281,24 @@ nonisolated extension PodcastsViewPresentation {
   /// fact about the show, reusing `PodcastSourceIdentity`'s `rss:`-namespace decode rather than
   /// a second source tag.
   static func showTileIsServerSourced(_ show: ItemSummary) -> Bool {
-    PodcastSourceIdentity(itemId: show.serverItemId)?.absItemId != nil
+    showIsServerSourced(itemID: show.serverItemId)
+  }
+
+  static func showIsServerSourced(itemID: String) -> Bool {
+    PodcastSourceIdentity(itemId: itemID)?.absItemId != nil
+  }
+
+  /// A List row states a show's totals only where its local episode list is complete and the
+  /// destination lists them: a server show's list usually is not, and Downloads opens only the
+  /// downloaded episodes (see `showsEpisodeBadges`).
+  static func showRowIsRecentOnly(itemID: String, filter: Filter) -> Bool {
+    filter == .downloaded || showIsServerSourced(itemID: itemID)
+  }
+
+  /// Followed totals count every followed show's whole feed, so the root reads them only while a
+  /// row states them.
+  static func showRowsReadLibraryActivity(density: PodcastShowGridDensity, filter: Filter) -> Bool {
+    density == .list && filter != .downloaded
   }
 
   /// Provenance is a mark on the cover, not a caption line, which would grow every tile; only the

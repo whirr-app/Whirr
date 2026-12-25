@@ -76,9 +76,12 @@ enum WidgetTapRouter {
       navigation.expandPlayer()
     case .listeningStats:
       navigation.collapsePlayer()
+      // Every section's stack resolves the Stats route, but the connected app's Home is the one
+      // that draws its card. The mode has no Home section: the tap lands on its Podcasts tab.
+      let section = navigation.drawnSections.contains(.home) ? NavigationModel.Section.home : .podcasts
       navigation.navigate(
         to: NavigationModel.Destination(
-          section: .home,
+          section: section,
           path: [HomeViewPresentation.detailRoute(for: .listeningStats, selectedFilter: context.homeFilter)]))
     case .latestEpisodes:
       navigation.collapsePlayer()
@@ -97,9 +100,10 @@ enum WidgetTapRouter {
   }
 }
 
-/// Holds the latest tap until the library shell is mounted. `presentation == .shell` alone is not
-/// enough: at a cold launch the shell presentation is already set while the library is still
-/// loading, and navigation applied then would sit unseen and surface later.
+/// Holds the latest tap until the library shell is mounted. The shell presentation alone is not
+/// enough: at a cold launch it is already set while the library is still loading, and navigation
+/// applied then would sit unseen and surface later. `RootView.isLibraryShellMounted` is the
+/// connected shell's answer; the podcasts-only shell has no library to wait for.
 @MainActor
 final class WidgetTapInbox {
   private(set) var pending: WidgetTapDestination?

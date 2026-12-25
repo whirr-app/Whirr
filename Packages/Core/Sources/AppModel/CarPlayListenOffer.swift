@@ -1,3 +1,5 @@
+import Persistence
+
 /// The car's listen offer copy. Alert titles are variants, longest
 /// first, as the car picks the one that fits.
 public enum CarPlayListenOfferCopy {
@@ -55,6 +57,15 @@ final class CarPlayLeasedPickUpAudio: ReaderPickUpAudio {
 
   func loadedPlayhead(itemID: String) async -> Double? {
     await inner.loadedPlayhead(itemID: itemID)
+  }
+
+  func observeAudioDownloadStatus(itemID: String) -> AsyncStream<ItemDownloadStatus> {
+    inner.observeAudioDownloadStatus(itemID: itemID)
+  }
+
+  func awaitLocalAudio(itemID: String) async {
+    guard holds() else { return }
+    await inner.awaitLocalAudio(itemID: itemID)
   }
 
   func playbackRate(itemID: String) -> Double {

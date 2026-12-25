@@ -87,6 +87,17 @@ public struct DefaultPlaybackBookmarkStoring: PlaybackBookmarkStoring, Sendable 
     }
   }
 
+  public func clearBookmark() async throws {
+    try await database.writeAsync { db in try Self.deleteBookmark(in: db) }
+  }
+
+  /// Deletes the account's row, if any. Takes a `Database` so `MergedPlaybackBookmarkReading` can
+  /// clear both surfaces in one write.
+  static func deleteBookmark(in db: Database) throws {
+    guard let accountId = try AccountRecord.fetchOne(db)?.id else { return }
+    try db.execute(sql: "DELETE FROM playbackBookmark WHERE accountId = ?", arguments: [accountId])
+  }
+
   static func timestampedBookmark(in db: Database) throws -> (
     bookmark: PlaybackBookmark, updatedAt: Date
   )? {

@@ -54,7 +54,7 @@ public struct ReaderPickUpOfferInputs: Sendable, Equatable {
   }
 }
 
-/// Whether opening a book offers to read on from where the audio stopped (§4.2).
+/// Whether opening a book offers to read on from where the audio stopped.
 public enum PickUpOfferPolicy {
   /// How far the audio may be behind the page and still be offered: the two fractions
   /// only roughly agree, and Go There's own guard catches a landing behind the page. Half a
@@ -65,7 +65,7 @@ public enum PickUpOfferPolicy {
     guard inputs.isAudioDownloaded, let listened = inputs.lastListenedAt else { return false }
     if let read = inputs.lastReadAt, read >= listened { return false }
     guard let audio = inputs.audioFraction else { return false }
-    // As for the listen offer, aligned places under the gap floor apart are one place.
+    // As for the listen offer: aligned places under the gap floor apart are one place.
     if inputs.isAligned, let ebook = inputs.ebookFraction, let duration = inputs.durationSeconds,
       duration > 0
     {

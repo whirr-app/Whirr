@@ -17,6 +17,8 @@ protocol AudioQueuePlayerControlling: AnyObject {
   /// Fires when iOS resets its media services, after which the player and every item on it are
   /// dead. Set once, at construction.
   var onMediaServicesReset: (@MainActor @Sendable () -> Void)? { get set }
+  /// Why the player is waiting, read when it starts to buffer; `nil` when it is not waiting.
+  var waitingReason: AudioWaitingReason? { get }
 
   /// The queue's remaining items, current item first (matches `AVQueuePlayer.items()`).
   func items() -> [AudioPlayerItemHandle]
@@ -86,6 +88,13 @@ protocol AudioPlayerItemHandle: AnyObject {
   /// Fires whenever the item's duration resolves or is revised, carrying it in seconds. An
   /// indefinite or invalid duration is never forwarded.
   var onDurationChanged: (@MainActor @Sendable (Double) -> Void)? { get set }
+  /// Fires on `AVPlayerItemNewErrorLogEntry`, with the HTTP status that entry recorded (`0` if
+  /// none). AVFoundation logs a rejected request here even when it keeps the item alive and only
+  /// waits, which is how a streamed item whose stamped credential expired mid-play goes silent.
+  var onErrorLogEntry: (@MainActor @Sendable (Int) -> Void)? { get set }
+
+  /// Latches `isUnusable` for a failure the adapter decided on itself, from the error log.
+  func markUnusable()
 
   /// Seeks the item. `toleranceBefore`/`toleranceAfter` bound how far AVFoundation may snap
   /// from the requested time; pass `.zero`/`.zero` for a sample-accurate landing (an audiobook
@@ -122,6 +131,25 @@ protocol AudioPlayerItemFactory {
 /// practice).
 enum AudioEngineAdapterError: Error {
   case unknownPlaybackFailure
+  /// The item's error log recorded a `401` for its stream: the stamped credential was refused.
+  case streamRequestUnauthorized
+}
+
+/// `AVPlayer.WaitingReason`, closed so it can enter a release log line as a fixed word.
+nonisolated enum AudioWaitingReason: String, Sendable {
+  case minimizeStalls
+  case evaluatingBufferingRate
+  case noItemToPlay
+  case other
+
+  init(_ reason: AVPlayer.WaitingReason) {
+    switch reason {
+    case .toMinimizeStalls: self = .minimizeStalls
+    case .evaluatingBufferingRate: self = .evaluatingBufferingRate
+    case .noItemToPlay: self = .noItemToPlay
+    default: self = .other
+    }
+  }
 }
 
 // MARK: - Production conformances
@@ -187,6 +215,9 @@ final class AVFoundationPlayerItemFactory: AudioPlayerItemFactory {
 final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
   let resource: PlaybackTrackResource
   let item: AVPlayerItem
+  #if DEBUG || PERF_INVESTIGATION
+    let skipTrace = SkipTrace()
+  #endif
   let trim: PlayerTrimMap?
   var trackIndex: Int { resource.trackIndex }
   var url: URL { resource.url }
@@ -201,6 +232,7 @@ final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
   var onFailedToPlayToEnd: (@MainActor @Sendable (Error, Int) -> Void)?
   var onDidPlayToEnd: (@MainActor @Sendable () -> Void)?
   var onDurationChanged: (@MainActor @Sendable (Double) -> Void)?
+  var onErrorLogEntry: (@MainActor @Sendable (Int) -> Void)?
 
   private var statusObservation: NSKeyValueObservation?
   private var hasAudioProcessorAttach = false
@@ -208,6 +240,7 @@ final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
   private var durationObservation: NSKeyValueObservation?
   private var endObserver: NSObjectProtocol?
   private var failedToEndObserver: NSObjectProtocol?
+  private var errorLogObserver: NSObjectProtocol?
 
   var isReady: Bool { item.status == .readyToPlay }
 
@@ -317,6 +350,19 @@ final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
         self.onFailedToPlayToEnd?(resolvedError, statusCode)
       }
     }
+
+    errorLogObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemNewErrorLogEntry, object: item, queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        self.onErrorLogEntry?(self.item.errorLog()?.events.last?.errorStatusCode ?? 0)
+      }
+    }
+  }
+
+  func markUnusable() {
+    isUnusable = true
   }
 
   /// Builds the `WHIRRENG failure` trace from fixed validated fields only. `errorComment` is
@@ -390,6 +436,9 @@ final class RealAudioPlayerItemHandle: NSObject, AudioPlayerItemHandle {
     if let failedToEndObserver {
       NotificationCenter.default.removeObserver(failedToEndObserver)
     }
+    if let errorLogObserver {
+      NotificationCenter.default.removeObserver(errorLogObserver)
+    }
   }
 }
 
@@ -414,6 +463,10 @@ final class RealAudioQueuePlayer: NSObject, AudioQueuePlayerControlling {
   var volume: Float {
     get { player.volume }
     set { player.volume = newValue }
+  }
+
+  var waitingReason: AudioWaitingReason? {
+    player.reasonForWaitingToPlay.map(AudioWaitingReason.init)
   }
 
   init(player: AVQueuePlayer = AVQueuePlayer()) {

@@ -65,17 +65,19 @@ extension ReaderModelTests {
           position: reported, href: "chapter-2", cssSelector: "#p3", cfi: "epubcfi(/6/6!/4/6)"))
     ]
     renderer.readingAnchorDelay = .milliseconds(20)
+    // The fake renderer answers on the main actor, which a loaded parallel run can starve for
+    // seconds, so the patient bound is far past any starvation and the late anchor never returns.
     let patient = ReaderIntentEmitter(
-      itemID: "item", progress: progress, renderer: renderer, anchorWait: .seconds(5))
+      itemID: "item", progress: progress, renderer: renderer, anchorWait: .seconds(60))
     try await patient.emit(ReadingSyncIntent(position: reported))
     #expect(await progress.writtenEbookLocations == ["epubcfi(/6/6!/4/6)"])
 
-    renderer.readingAnchorDelay = .seconds(5)
+    renderer.readingAnchorDelay = .seconds(3_600)
     let bounded = ReaderIntentEmitter(
       itemID: "item", progress: progress, renderer: renderer, anchorWait: .milliseconds(20))
     let started = ContinuousClock.now
     try await bounded.emit(ReadingSyncIntent(position: reported))
-    #expect(ContinuousClock.now - started < .seconds(2))
+    #expect(ContinuousClock.now - started < .seconds(60), "returned on the bound, not the anchor")
     #expect(await progress.writtenEbookLocations == ["epubcfi(/6/6!/4/6)", nil])
     #expect(await progress.writtenAnchors.count == 1, "a late anchor is not written either")
   }

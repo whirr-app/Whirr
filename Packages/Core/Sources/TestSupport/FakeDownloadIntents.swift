@@ -16,6 +16,7 @@ public final class FakeDownloadIntents: DownloadIntents, @unchecked Sendable {
     case pauseEbookDownload(itemID: String)
     case resumeEbookDownload(itemID: String)
     case purgeEbookDownload(itemID: String, source: DownloadPurgeSource)
+    case purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource)
     case pauseItemDownload(itemID: String)
     case resumeItemDownload(itemID: String)
     case purgeItemDownload(itemID: String, source: DownloadPurgeSource)
@@ -97,6 +98,11 @@ public final class FakeDownloadIntents: DownloadIntents, @unchecked Sendable {
 
   public func purgeEbookDownload(itemID: String, source: DownloadPurgeSource) async throws {
     callsBox.withValue { $0.append(.purgeEbookDownload(itemID: itemID, source: source)) }
+    if let error = errorBox.value { throw error }
+  }
+
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {
+    callsBox.withValue { $0.append(.purgeItemAudioDownload(itemID: itemID, source: source)) }
     if let error = errorBox.value { throw error }
   }
 

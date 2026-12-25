@@ -8,11 +8,6 @@ import Testing
 @Suite("Library offline prompt presentation", .timeLimit(.minutes(1)))
 struct LibraryOfflinePromptPresentationTests {
 
-  @Test("Collections ignores Downloaded, so it never shows the prompt")
-  func collectionsHidesThePrompt() {
-    #expect(Self.visible(mode: .collections) == false)
-  }
-
   @Test(
     "every browse mode but Collections shows an offered prompt",
     arguments: LibraryBrowsePresentation.Mode.allCases)

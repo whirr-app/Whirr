@@ -1,5 +1,7 @@
 import BackgroundTasks
 import Foundation
+import Persistence
+import TestSupport
 import Testing
 
 @testable import Whirr
@@ -53,6 +55,25 @@ struct AdSkipBackgroundAnalysisTests {
   }
 
   // MARK: - Overnight pass order
+
+  @Test func theOvernightTaskRecordsTransfersThroughTheAccountFreeBundleInTheMode() async throws {
+    // The cache is one process-wide slot; the App lane runs serially in one process.
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let database = try AppDatabase.inMemory()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "whirr-adskip-mode-\(UUID().uuidString)", isDirectory: true)
+
+    let services = try #require(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: database, networkConditions: FakeNetworkConditions(),
+        podcastsOnlyModeEnabled: true, applicationSupportDirectory: directory))
+
+    #expect(services.audiobookshelf == nil)
+    #expect(
+      services.accountFree.downloadCoordinator
+        === PodcastBackgroundRefreshHardware.cachedServices?.value.accountFree.downloadCoordinator)
+    await AdSkipBackgroundAnalysis.reconcileDeliveredTransfers(services: services)
+  }
 
   @Test func theOvernightPassDeliversThenRefreshesThenAnalysesThenTranscribes() async {
     let steps = StepRecorder()

@@ -30,6 +30,10 @@ struct PodcastEpisodeSwipeActionsModifier: ViewModifier {
         podcastEpisodeSwipeButtons(buttons.leading) { perform($0) }
       }
       .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        EpisodeArchiveButton(
+          itemID: episode.itemID, episodeID: episode.episodeID, isOffered: !isSelecting && hide == nil
+        )
+        .tint(.indigo)
         podcastEpisodeSwipeButtons(buttons.trailing) { perform($0) }
         ForEach(hideTitles, id: \.self) { title in
           Button {

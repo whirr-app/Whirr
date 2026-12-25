@@ -63,6 +63,76 @@ struct WashInkTests {
     #expect(CoverWash.neutral.darkTint == nil)
   }
 
+  // MARK: - The light appearance
+
+  /// Secondary copy on a light wash takes a dark shade of the cover's hue: the neutral token is a
+  /// cool slate, which reads dirty on a warm wash however well it measures. It clears AA on every
+  /// ground it lands on: the card, the page, and a control fill on either.
+  @Test("the light secondary ink clears AA on the card, the page and the control fill")
+  func lightSecondaryIsLegibleOnEveryGround() throws {
+    for wash in Self.hueCircle {
+      let ink = try #require(wash.lightSecondaryInk).rgbColor
+      let fill = try #require(wash.lightControlFill).rgbColor
+      for ground in [wash.light.rgbColor, wash.lightPage.rgbColor, fill] {
+        #expect(contrastRatio(ink, ground) >= 4.5)
+      }
+    }
+  }
+
+  @Test("the light secondary ink is a shade of the cover's own hue")
+  func lightSecondaryCarriesTheCoverHue() throws {
+    for wash in Self.hueCircle {
+      let ink = try #require(wash.lightSecondaryInk)
+      #expect(ink.oklabChroma > 0.015)
+      let drift = abs(ink.oklabHueDegrees - wash.light.oklabHueDegrees)
+      #expect(min(drift, 360 - drift) < 3)
+    }
+  }
+
+  /// The unselected chip and the play pill sit on a step-deeper shade of the wash, not a grey
+  /// film. It must stay clearly apart from the selected chip, which the accent fills.
+  @Test("the control fill is a step below both grounds and well above the accent")
+  func controlFillSitsBetweenTheGroundAndTheAccent() throws {
+    for wash in Self.hueCircle {
+      let fill = try #require(wash.lightControlFill)
+      let accent = try #require(wash.lightAccent)
+      let ground = min(wash.light.oklabLightness, wash.lightPage.oklabLightness)
+      #expect(fill.oklabLightness <= ground - CoverWash.lightControlFillStep + 0.005)
+      #expect(fill.oklabLightness >= accent.oklabLightness + 0.15)
+      let drift = abs(fill.oklabHueDegrees - wash.light.oklabHueDegrees)
+      #expect(min(drift, 360 - drift) < 3)
+    }
+  }
+
+  /// The play pill prints its label in the accent on the control fill: caption text, so 4.5:1.
+  @Test("the accent mark on the control fill clears AA for text")
+  func accentOnTheControlFillIsLegible() throws {
+    for wash in Self.hueCircle {
+      let fill = try #require(wash.lightControlFill).rgbColor
+      let accent = try #require(wash.lightAccent).rgbColor
+      #expect(contrastRatio(wash.lightControlMark(accent), fill) >= 4.5)
+    }
+  }
+
+  /// A wash with no hue has nothing to tint with, so its controls keep the shared grey.
+  @Test("a neutral wash keeps the shared ink and fill")
+  func neutralWashKeepsTheSharedInk() {
+    for wash in [CoverWash.neutral, .drainedNeutral] {
+      #expect(wash.lightSecondaryInk == nil)
+      #expect(wash.lightControlFill == nil)
+    }
+  }
+
+  @Test("the light tint applies only on a hued wash in the light appearance")
+  func lightTintScope() {
+    let wash = Self.hueCircle[10]
+    #expect(WashInk.lightWash(colorScheme: .light, wash: wash, increasedContrast: false) == wash)
+    #expect(WashInk.lightWash(colorScheme: .dark, wash: wash, increasedContrast: false) == nil)
+    #expect(WashInk.lightWash(colorScheme: .light, wash: nil, increasedContrast: false) == nil)
+    // Increase Contrast paints the neutral card in the wash's place, so the ink follows it.
+    #expect(WashInk.lightWash(colorScheme: .light, wash: wash, increasedContrast: true) == nil)
+  }
+
   @Test("the dark ink applies only on a wash in the dark appearance")
   func darkInkScope() {
     #expect(WashInk.drawsDarkInk(colorScheme: .dark, isOnWash: true))

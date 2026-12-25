@@ -20,7 +20,6 @@ extension WatchPlaybackController {
     try Task.checkCancellation()
     if handoffPosition == nil { await refreshSharedProgress() }
     try Task.checkCancellation()
-    guard let coordinator else { throw WatchLibraryError.notAuthenticated }
     let retainedRows = await progressStore?.allSessions() ?? []
     let shared = WatchResumeCandidates.row(for: selection, in: serverProgress)
     let start = WatchResumeCandidates.start(
@@ -68,7 +67,6 @@ extension WatchPlaybackController {
   /// candidate or the phone.
   func prepareNative(_ selection: WatchSelection, handoffPosition: Double?) async throws {
     let native = try await nativePreparation(selection, handoffPosition: handoffPosition)
-    guard let coordinator else { throw WatchLibraryError.notAuthenticated }
     try await coordinator.prepareOffline(
       native.preparation, position: native.start, rate: audio.selectedRate)
     streaming = false
@@ -104,7 +102,7 @@ extension WatchPlaybackController {
       WatchResumePosition.sharedSupersedes(local: local, shared: shared)
     else { return }
     // A title finished elsewhere replays from the beginning, as a fresh start of it would.
-    try await coordinator?.seek(to: shared.finished ? 0 : shared.position)
+    try await coordinator.seek(to: shared.finished ? 0 : shared.position)
   }
   /// A paused title holds no row; playing again opens one at the current position.
   func reopenRow() async {

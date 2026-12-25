@@ -144,7 +144,7 @@ extension MediaProgressDAO {
       accountId: conflict.accountId,
       identity: Self.identity(for: conflict),
       currentTime: conflict.serverCurrentTime,
-      isFinished: conflict.serverIsFinished,
+      isFinished: conflict.serverIsFinished, finishedAt: conflict.serverFinishedAt,
       ebookProgress: conflict.serverEbookProgress,
       ebookLocation: conflict.serverEbookLocation,
       hideFromContinueListening: false,

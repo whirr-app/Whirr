@@ -77,9 +77,14 @@ struct AuthRecoveryCompositionTests {
     let server = try ABSServerConfig(url: try #require(URL(string: "https://auth-recovery-bg-share.invalid")))
     let services = PodcastBackgroundRefreshHardware.sharedServices(
       key: AppEnvironment.sharedServicesKey(server: server, accountID: accountId),
-      server: server,
-      tokenAccount: try account.credentialTokenAccount,
-      tokenStore: try KeychainTokenStore(),
+      audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+        server: server,
+        tokenAccount: try account.credentialTokenAccount,
+        tokenStore: try KeychainTokenStore(),
+        customHeaderStore: InMemoryCustomHeaderStore(),
+        accountId: accountId,
+        clearCachedArtwork: {}),
+      feedCredentialStore: InMemoryFeedCredentialStore(),
       database: database,
       diagnostics: DiagnosticsStore(database: database),
       accountLifecycle: AccountLifecycleService(
@@ -89,9 +94,12 @@ struct AuthRecoveryCompositionTests {
       appLifecycle: environment.dependencies.appLifecycle,
       networkConditions: NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving()),
       podcastSettingsReading: PodcastSettingsStore(database: database, accountId: accountId),
-      accountId: accountId)
+      nativePodcastSubscriptions: NoOpNativePodcastSubscriptionsReading(),
+      notificationIntent: DisabledRSSNotificationIntent(),
+      notificationScheduler: NoOpRSSLocalNotificationScheduler())
 
-    #expect(services.authRecoveryEventBridge.model === model)
+    let audiobookshelf = try #require(services.audiobookshelf)
+    #expect(audiobookshelf.authRecoveryEventBridge.model === model)
   }
 
   @Test("rebuilding AppEnvironment against the same account never creates a second auth-recovery model")
@@ -282,9 +290,14 @@ struct AuthRecoveryCompositionTests {
     let server = try ABSServerConfig(url: try #require(URL(string: "https://auth-recovery-resume.invalid")))
     let services = PodcastBackgroundRefreshHardware.sharedServices(
       key: AppEnvironment.sharedServicesKey(server: server, accountID: accountId),
-      server: server,
-      tokenAccount: try account.credentialTokenAccount,
-      tokenStore: try KeychainTokenStore(),
+      audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+        server: server,
+        tokenAccount: try account.credentialTokenAccount,
+        tokenStore: try KeychainTokenStore(),
+        customHeaderStore: InMemoryCustomHeaderStore(),
+        accountId: accountId,
+        clearCachedArtwork: {}),
+      feedCredentialStore: InMemoryFeedCredentialStore(),
       database: database,
       diagnostics: DiagnosticsStore(database: database),
       accountLifecycle: AccountLifecycleService(
@@ -294,17 +307,20 @@ struct AuthRecoveryCompositionTests {
       appLifecycle: environment.dependencies.appLifecycle,
       networkConditions: NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving()),
       podcastSettingsReading: PodcastSettingsStore(database: database, accountId: accountId),
-      accountId: accountId)
+      nativePodcastSubscriptions: NoOpNativePodcastSubscriptionsReading(),
+      notificationIntent: DisabledRSSNotificationIntent(),
+      notificationScheduler: NoOpRSSLocalNotificationScheduler())
+    let audiobookshelf = try #require(services.audiobookshelf)
 
     // The identical `ResolutionCenter` that `AppEnvironment` composed, not a second one.
-    #expect(services.authRecoveryEventBridge.resolutionCenter === resolutionCenter)
+    #expect(audiobookshelf.authRecoveryEventBridge.resolutionCenter === resolutionCenter)
 
     let tokenAccount = try TokenAccount(
       serverURL: URL(string: "https://auth-recovery-resume.invalid")!, userID: "auth-recovery-resume-user")
-    await services.authRecoveryEventBridge.authEvent(.reauthenticationSucceeded(tokenAccount))
+    await audiobookshelf.authRecoveryEventBridge.authEvent(.reauthenticationSucceeded(tokenAccount))
     // A second delivery is idempotent. `ResolutionCenter` already guarantees that for repeated
     // calls.
-    await services.authRecoveryEventBridge.authEvent(.reauthenticationSucceeded(tokenAccount))
+    await audiobookshelf.authRecoveryEventBridge.authEvent(.reauthenticationSucceeded(tokenAccount))
 
     #expect(try downloadStore.fetch(downloadId: downloadId)?.state != .pausedAuth)
     let requeued = try database.read { db in

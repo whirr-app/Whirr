@@ -4,15 +4,19 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// The universal Up Next queue, raised from the player's Up Next quick action. A mixed ordered list
-/// of future items only (Now Playing is never a row), with tap-to-play-now, reorder, swipe remove,
-/// a per-row context menu, and an overflow Clear with its transient Undo.
+/// The universal Up Next queue, raised from the player's Up Next quick action and from Home. A mixed
+/// ordered list of future items only (Now Playing is a card above it, never a row), with
+/// tap-to-play-now, reorder, swipes, a long-press menu per row, and an overflow Clear with its
+/// transient Undo. It takes its colour from its anchor cover, never from its presenter (UN.2).
 ///
 /// Presentation is a plain `.sheet` styled by `ListeningQueuePresentation`; a custom overlay or
 /// second drag-dismiss would compete with the player's pull-down and `ScrollView`. The expanded
 /// player owns `ListeningQueueModel` and hands it in, since its post-Clear restore token must
 /// outlive this view's identity.
 struct ListeningQueueSheet: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let model: ListeningQueueModel
   let coverClient: any ArtworkServing
   let playback: PlaybackModel
@@ -25,29 +29,47 @@ struct ListeningQueueSheet: View {
   /// the shell after this sheet's native dismissal completes.
   var onPlayNowCommitted: (PlayerMetadataSeed) -> Void = { _ in }
   /// `.sheet` brings its own navigation bar and Close. `.inline` is the queue drawn in the expanded
-  /// player's upper region, on the ambient canvas, where the Up Next quick action closes it.
+  /// player's upper region, on the ambient canvas, where the Up Next quick action closes it. `.tab`
+  /// is the podcasts-only mode's Up Next tab, inside the shell's own stack.
   var style: Style = .sheet
+  /// Resolves the anchor and Next card washes. Without it (the harness) the queue is neutral.
+  var paletteService: CoverPaletteService? = nil
+  /// A followed show's artwork source, which a playback bookmark does not carry.
+  var followedShowArtworkSources: FollowedShowArtworkSources? = nil
+  /// Tapping the Now Playing card. Closes the queue when nil; Home also opens the player.
+  var onOpenNowPlaying: (() -> Void)? = nil
+  /// The empty tab's way out, to Latest Episodes. Only `.tab` shows it.
+  var onBrowseEpisodes: (() -> Void)? = nil
 
   enum Style: Equatable {
     case sheet
     case inline
+    /// The root of a shell tab. It must not add a `NavigationStack`: the shell's stack already
+    /// wraps it, and a nested one would take the pushes meant for the tab.
+    case tab
   }
 
-  /// Scopes the transient Undo to the presentation that cleared: the offer is invalidated on
-  /// dismissal, and `ListeningQueueModel.canUndoClear` (which must survive this view's identity)
-  /// has no dismissal signal of its own.
-  @State private var didClear = false
+  /// Scopes the transient Undo to the presentation that cleared and to the Undo window:
+  /// `ListeningQueueModel.canUndoClear` (which must survive this view's identity) is checked on
+  /// read and has no dismissal or expiry signal of its own, so this resets on disappear and once
+  /// the window closes.
+  @State var didClear = false
+  /// One per Clear, so a second Clear restarts the window rather than inheriting the first's.
+  @State private var clearCount = 0
   /// Bumped once per edit the listener completed here, so the sheet can tap for it. A counter
   /// rather than `model.items`: the queue also changes when playback consumes the head or a sync
   /// lands, and neither is the listener's edit to confirm. Two identical edits in a row are still
   /// two distinct values, so the second one taps.
   @State private var editTick = 0
-  @AccessibilityFocusState private var isUndoFocused: Bool
+  @AccessibilityFocusState var isUndoFocused: Bool
+  /// Washes by item: the anchor cover's and the Next card's (`ListeningQueueSheet+Wash.swift`).
+  @State var washes: [String: CoverWash] = [:]
+  @Environment(\.displayScale) var displayScale
   /// The active smart list run. Optional because the harness mounts the sheet without a shell.
   @Environment(SmartListRunModel.self) var smartListRun: SmartListRunModel?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.listenOfferStarts) private var listenOfferStarts
-  @Environment(\.offlineAvailability) private var offlineAvailability
+  @Environment(\.offlineAvailability) var offlineAvailability
 
   private var content: ListeningQueueSheetPresentation.Content {
     ListeningQueueSheetPresentation.content(
@@ -55,7 +77,13 @@ struct ListeningQueueSheet: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ListeningQueueSheet")
+    #endif
     container
+      .tint(accent)
+      .environment(\.coverAccent, accent)
+      .task(id: washRequest) { await resolveWashes(washRequest) }
       .alert(
         ListeningQueueSheetPresentation.errorAlertTitle,
         isPresented: Binding(
@@ -67,6 +95,12 @@ struct ListeningQueueSheet: View {
         Text(model.actionErrorMessage ?? "")
       }
       .sensoryFeedback(ItemActionHaptics.mutation, trigger: editTick)
+      .task(id: clearCount) {
+        guard didClear else { return }
+        try? await Task.sleep(for: ListeningQueueSheetPresentation.clearedPanelLifetime)
+        if Task.isCancelled == false { didClear = false }
+      }
+      .onDisappear { didClear = false }
       .task(id: playback.nowPlayingIdentity) {
         await model.refreshSeriesSuggestion(nowPlaying: playback.nowPlayingIdentity)
       }
@@ -80,19 +114,39 @@ struct ListeningQueueSheet: View {
   @ViewBuilder private var container: some View {
     switch style {
     case .sheet:
+      // Solid at every detent, in the system's own sheet colour, so `.medium` matches `.large`:
+      // the Now Playing and Next cards' washes over the system glass stacked two transparencies on
+      // whatever the sheet covers. No cover tint: it would clash with the cards' own washes.
       NavigationStack {
         contentBody
           .navigationTitle(ListeningQueueSheetPresentation.title)
           .navigationBarTitleDisplayMode(.inline)
           .toolbar {
+            // Not `navigationSubtitle`: the bar draws that vibrant over its glass, so it reads
+            // faint and its tone shifts as the sheet changes detent.
+            ToolbarItem(placement: .principal) {
+              titleStack(alignment: .center)
+            }
             ToolbarItem(placement: .topBarTrailing) {
               overflowMenu
             }
             ToolbarItem(placement: .topBarLeading) {
               Button(role: .close, action: onDismiss)
+                // Chrome stays neutral: `body` tints the whole tree with the cover's accent.
+                .tint(.primary)
             }
           }
       }
+      .presentationBackground(WhirrColorToken.surfacePrimary.color)
+    case .tab:
+      contentBody
+        .background { WhirrColorToken.editorialBackground.color.ignoresSafeArea() }
+        .toolbar {
+          // Beside the shell's Settings, which holds the outside edge.
+          ToolbarItem(placement: .topBarTrailing) {
+            overflowMenu
+          }
+        }
     case .inline:
       VStack(spacing: 0) {
         inlineTitleRow
@@ -102,12 +156,10 @@ struct ListeningQueueSheet: View {
     }
   }
 
-  /// The inline queue's stand-in for the navigation bar: its name, and the Clear overflow.
+  /// The inline queue's stand-in for the navigation bar: its name and total, and the overflow menu.
   private var inlineTitleRow: some View {
     HStack(spacing: WhirrSpacing.small) {
-      Text(ListeningQueueSheetPresentation.title)
-        .font(WhirrTypeToken.headline.font)
-        .accessibilityAddTraits(.isHeader)
+      titleStack(alignment: .leading)
       Spacer(minLength: 0)
       overflowMenu
     }
@@ -115,13 +167,45 @@ struct ListeningQueueSheet: View {
     .frame(minHeight: WhirrMetric.minimumTouchTarget)
   }
 
-  /// Inline rows sit on the player's ambient canvas rather than on a list's own background.
-  var rowBackground: Color? { style == .inline ? .clear : nil }
+  /// "Up Next" over "2 items · 6 hr 26 min", in the sheet's bar and the inline title row alike.
+  /// The total takes the queue's own secondary colour, so it reads the same at every detent.
+  private func titleStack(alignment: HorizontalAlignment) -> some View {
+    VStack(alignment: alignment, spacing: 0) {
+      Text(ListeningQueueSheetPresentation.title)
+        .font(WhirrTypeToken.headline.font)
+        .accessibilityAddTraits(.isHeader)
+      if let headerSummary {
+        Text(headerSummary.text)
+          .font(WhirrTypeToken.caption.font.monospacedDigit())
+          .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
+          .accessibilityLabel(headerSummary.accessibilityLabel)
+      }
+    }
+  }
+
+  /// Rows sit clear on what is behind them: the player's ambient canvas inline, the sheet's solid
+  /// background, the tab's editorial background. Only the Now Playing and Next rows paint cards.
+  var rowBackground: Color? { .clear }
+
+  var headerSummary: ListeningQueueSheetPresentation.HeaderSummary? {
+    model.state == .loaded
+      ? ListeningQueueSheetPresentation.headerSummary(
+        rows: ListeningQueueViewPresentation.rows(model.items))
+      : nil
+  }
+
+  var showsHeaderRow: Bool {
+    ListeningQueueSheetPresentation.showsHeaderRow(style: style, summary: headerSummary)
+  }
+
+  /// What sits above the queue: the tab's total, the Now Playing card outside the player, and the
+  /// hand-off line everywhere.
+  var hasLeadingSection: Bool { showsHeaderRow || showsNowPlayingCard || handOffLine != nil }
 
   @ViewBuilder private var contentBody: some View {
     let layout = ListeningQueueSheetPresentation.layout(
       content: content, run: smartListRun?.run, series: model.seriesSuggestion)
-    if layout.isSectioned {
+    if layout.isSectioned || hasLeadingSection {
       sectionedList(layout)
     } else {
       // Loading, empty, cleared and the list crossfade rather than cut.
@@ -142,10 +226,10 @@ struct ListeningQueueSheet: View {
     case .loading:
       LoadingStateView(message: ListeningQueueModel.State.loading.copyText)
     case .empty:
-      EmptyStateView(
-        title: ListeningQueueSheetPresentation.emptyTitle,
-        message: ListeningQueueSheetPresentation.emptyMessage,
-        systemImage: ListeningQueueSheetPresentation.emptySymbol)
+      // The symbol state centres itself; the editorial panel hangs from the top.
+      emptyPanel
+        .padding(.horizontal, WhirrSpacing.large)
+        .frame(maxHeight: .infinity, alignment: .top)
     case .cleared:
       clearedBanner
     case .rows:
@@ -153,156 +237,51 @@ struct ListeningQueueSheet: View {
     }
   }
 
-  /// The sheet stays open after Clear and offers the restore in place. VoiceOver focus moves to
-  /// Undo once, when the banner appears, and is never re-asserted, so a playback update behind the
-  /// sheet cannot make it interrupt repeatedly.
-  var clearedBanner: some View {
-    VStack(spacing: WhirrSpacing.small) {
-      Text(ListeningQueueSheetPresentation.clearedTitle)
-        .font(WhirrTypeToken.headline.font)
-        .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
-
-      Button(ListeningQueueSheetPresentation.undoLabel) {
-        Task { await model.undoClear() }
-      }
-      .buttonStyle(.bordered)
-      .frame(minWidth: WhirrMetric.minimumTouchTarget, minHeight: WhirrMetric.minimumTouchTarget)
-      .accessibilityHint(ListeningQueueSheetPresentation.undoHint)
-      .accessibilityFocused($isUndoFocused)
-      .accessibilityIdentifier(PlayerAccessibilityID.queueUndo)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .onAppear { isUndoFocused = true }
-  }
-
-  private var queueList: some View {
-    let rows = ListeningQueueViewPresentation.rows(model.items)
-    return List {
-      queueRows(rows)
-    }
-    .listStyle(.plain)
-    .scrollContentBackground(style == .inline ? .hidden : .automatic)
-    .contentMargins(.horizontal, style == .inline ? WhirrSpacing.xSmall : 0, for: .scrollContent)
-    .accessibilityIdentifier(PlayerAccessibilityID.queueList)
-  }
-
-  func queueRows(_ rows: [ListeningQueueViewPresentation.Row]) -> some View {
-    ForEach(rows) { row in
-      queueRow(row, total: rows.count)
-    }
-    .onMove { source, destination in
-      move(rows: rows, from: source, to: destination)
-    }
-    .listRowBackground(rowBackground)
-  }
-
-  private func queueRow(
-    _ row: ListeningQueueViewPresentation.Row, total: Int
-  ) -> some View {
-    let removeAction = ListeningQueueSheetPresentation.removeContextAction
-    let contextActions = ListeningQueueSheetPresentation.rowContextActions(
-      for: row.category,
-      displacedTitle: ListeningQueueSheetPresentation.displacedTitle(
-        row: row.identity, nowPlaying: playback.nowPlayingIdentity,
-        displayed: playback.displayedItem))
-    // A tombstone already reads as unavailable; an ebook opens the reader.
-    let isUnplayableOffline =
-      row.isSelectable
-      && offlineAvailability.isUnplayable(
-        itemID: row.identity.itemID, episodeID: row.identity.episodeID, category: row.category)
-
-    return ListeningQueueRowView(
-      primaryTitle: row.primaryTitle,
-      secondaryTitle: row.secondaryTitle,
-      mediaKind: row.mediaKind,
-      mediaKindLabel: row.mediaKindLabel,
-      isNext: row.isNext,
-      nextLabel: ListeningQueueSheetPresentation.nextLabel,
-      isTombstone: row.isSelectable == false,
-      unavailableLabel: ListeningQueueSheetPresentation.unavailableLabel,
-      statusLabel: isUnplayableOffline ? ItemDownloadCopy.unavailableOffline : nil,
-      positionText: ListeningQueueViewPresentation.positionText(
-        rank: row.position + 1, total: total),
-      moveEarlierLabel: ListeningQueueSheetPresentation.moveEarlierLabel,
-      canMoveEarlier: row.canMoveEarlier,
-      moveLaterLabel: ListeningQueueSheetPresentation.moveLaterLabel,
-      canMoveLater: row.canMoveLater,
-      removeLabel: ListeningQueueSheetPresentation.removeLabel,
-      contextMenuAccessibilityLabel: ListeningQueueSheetPresentation.rowActionsLabel,
-      contextMenuAccessibilityHint: ListeningQueueSheetPresentation.rowActionsHint,
-      contextActions: contextActions,
-      onSelect: { playNow(row) },
-      onMoveEarlier: { move(row, to: row.position - 1) },
-      onMoveLater: { move(row, to: row.position + 1) },
-      onRemove: { remove(row) },
-      onSelectAction: { action in
-        if action.id == removeAction.id {
-          remove(row)
-        } else {
-          switch action.id {
-          case "play-now": playNow(row)
-          case ListeningQueueSheetPresentation.swapActionID: playNow(row, swapping: true)
-          default: onOpen(row.identity, row.category)
-          }
-        }
-      },
-      cover: {
-        // The shared artwork pipeline and its concurrency cap, as every other list row uses it.
-        CoverImageView(
-          itemID: row.identity.itemID,
-          title: row.itemTitle,
-          displaySize: PlayerMetric.queueRowCoverSize,
-          client: coverClient,
-          source: row.providerArtworkSource,
-          author: row.itemAuthor,
-          role: .libraryThumbnail,
-          isDimmed: isUnplayableOffline,
-          revision: row.artworkRevision
-        )
-        .frame(width: PlayerMetric.queueRowCoverSize, height: PlayerMetric.queueRowCoverSize)
-      }
-    )
-    .swipeActions(edge: .trailing) {
-      // The removal hint lives here, not on the row: a swipe action is a real `Button` and can
-      // carry one, whereas the row's Move Earlier/Move Later custom actions cannot.
-      Button(role: removeAction.role == .destructive ? .destructive : nil) {
-        remove(row)
-      } label: {
-        Label(
-          removeAction.label,
-          systemImage: removeAction.systemImage)
-      }
-      // Tinted explicitly (as `podcastEpisodeSwipeButtons` does). The expanded player hands its
-      // content `.tint(Color.primary)` for the neutral transport controls, so an untinted swipe
-      // button inherits that instead of destructive red. `Color.primary` against the ambient dark
-      // presentation is the black-on-dark failure `CoverAmbientPalette` documents, and left the
-      // trash glyph unreadable on its own fill.
-      .tint(.red)
-      .accessibilityHint(removeAction.hint)
-    }
-    .accessibilityIdentifier(PlayerAccessibilityID.queueRow(identity: row.identity, rowID: row.id))
+  /// When Up Next starts for the playing audiobook. Read without the playhead, so neither the
+  /// menu nor the rows redraw on a tick.
+  var chapterHandOff: ListeningQueueSheetPresentation.ChapterHandOff? {
+    ListeningQueueSheetPresentation.chapterHandOff(
+      handOffItemID: playback.chapterHandOffItemID,
+      items: model.items, playingQueueChapter: playback.playingQueueChapter,
+      upNextAfterChapter: playback.upNextAfterChapter)
   }
 
   /// No confirmation. Clearing never touches Now Playing: nothing here stops or reloads the
   /// session, and the store only removes future rows.
   @ViewBuilder private var overflowMenu: some View {
-    if ListeningQueueSheetPresentation.showsClearAction(state: model.state) {
+    let showsClear = ListeningQueueSheetPresentation.showsClearAction(state: model.state)
+    let run = smartListRun?.run.map(ListeningQueueSheetPresentation.runSection(for:))
+    if showsClear || run != nil {
       Menu {
-        Button(role: .destructive) {
-          edit {
-            await model.clear()
-            didClear = true
+        if let run {
+          Button(role: .destructive) {
+            Task { await smartListRun?.stop() }
+          } label: {
+            Label(run.stopLabel, systemImage: "stop.circle")
           }
-        } label: {
-          Label(ListeningQueueSheetPresentation.clearLabel, systemImage: "trash")
+          .accessibilityHint(run.stopHint)
+          .accessibilityIdentifier(PlayerAccessibilityID.queueStopSmartList)
         }
-        .accessibilityHint(ListeningQueueSheetPresentation.clearHint)
-        .accessibilityIdentifier(PlayerAccessibilityID.queueClear)
+        if showsClear {
+          Button(role: .destructive) {
+            edit {
+              await model.clear()
+              didClear = true
+              clearCount += 1
+            }
+          } label: {
+            Label(ListeningQueueSheetPresentation.clearLabel, systemImage: "trash")
+          }
+          .accessibilityHint(ListeningQueueSheetPresentation.clearHint)
+          .accessibilityIdentifier(PlayerAccessibilityID.queueClear)
+        }
       } label: {
         Image(systemName: "ellipsis")
           .frame(
             minWidth: WhirrMetric.minimumTouchTarget, minHeight: WhirrMetric.minimumTouchTarget)
       }
+      // Chrome, like the close button: neutral, not the cover accent `body` tints the tree with.
+      .tint(.primary)
       .accessibilityLabel(ListeningQueueSheetPresentation.overflowLabel)
       .accessibilityHint(ListeningQueueSheetPresentation.overflowHint)
     }
@@ -312,11 +291,11 @@ struct ListeningQueueSheet: View {
   /// (`acknowledgeStarted`). This view never removes the row it just played, so a failed start
   /// leaves it where it was. The start names the row, since a book may hold several chapter rows.
   /// `swapping` also returns what was playing to the front of Up Next once the start succeeds.
-  private func playNow(_ row: ListeningQueueViewPresentation.Row, swapping: Bool = false) {
+  func playNow(_ row: ListeningQueueViewPresentation.Row, swapping: Bool = false) {
     guard row.isSelectable, let item = model.items.first(where: { $0.id == row.id }) else { return }
     let seed = ListeningQueueSheetPresentation.playerSeed(for: row)
     Task {
-      // A whole-book row asks first (format offers plan FR.6); a chapter row names its own place.
+      // A whole-book row asks first; a chapter row names its own place.
       let offers = item.chapter == nil ? listenOfferStarts : nil
       _ = await ListenOfferStarting.startReporting(
         offers, itemID: item.identity.itemID, episodeID: item.identity.episodeID,
@@ -340,11 +319,11 @@ struct ListeningQueueSheet: View {
     }
   }
 
-  private func remove(_ row: ListeningQueueViewPresentation.Row) {
+  func remove(_ row: ListeningQueueViewPresentation.Row) {
     edit { await model.remove(rowID: row.id) }
   }
 
-  private func move(_ row: ListeningQueueViewPresentation.Row, to position: Int) {
+  func move(_ row: ListeningQueueViewPresentation.Row, to position: Int) {
     edit { await model.move(rowID: row.id, to: position) }
   }
 
@@ -360,7 +339,7 @@ struct ListeningQueueSheet: View {
     }
   }
 
-  private func move(
+  func move(
     rows: [ListeningQueueViewPresentation.Row], from source: IndexSet, to destination: Int
   ) {
     guard let first = source.first, let row = rows.indices.contains(first) ? rows[first] : nil,

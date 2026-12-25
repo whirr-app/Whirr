@@ -12,6 +12,9 @@ import SwiftUI
 /// Rate changes go through `PlaybackRateCoordinator`, never a raw `.setRate`, as in
 /// `QuickActionsRow`: a raw intent changes the audio without recording the title's pin.
 struct MiniPlayerRegularWidthControls: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let playback: PlaybackModel
   let playbackRate: PlaybackRateCoordinator
@@ -27,6 +30,9 @@ struct MiniPlayerRegularWidthControls: View {
   @State private var pickTaps = 0
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("MiniPlayerRegularWidthControls")
+    #endif
     let quickActions = player.quickActions
     let liveItem = quickActions.item
     let isLiveItem =
@@ -146,10 +152,16 @@ struct MiniPlayerRegularWidthControls: View {
 /// The only part of the regular-width controls that reads the live countdown, so each tick
 /// redraws this label and not the menus around it.
 private struct MiniPlayerSleepTimerLabel: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let completion: SleepTimerMenuPresentation.Completion
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("MiniPlayerSleepTimerLabel")
+    #endif
     let label = SleepTimerMenuPresentation.activeLabel(
       for: player.quickActionsSleepTimer, completion: completion)
     MiniPlayerControlLabel(systemImage: "moon.zzz", text: label.compact ?? "")
@@ -185,12 +197,18 @@ private struct MiniPlayerControlLabel: View {
 /// only when the chapter actually changes, so the container rebuilds once per chapter rather than
 /// twice a second. Only a matching live item answers: a retained item has no playhead to place.
 struct MiniPlayerChapterTitleReader: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let playback: PlaybackModel
   let itemID: String
   @Binding var chapterTitle: String?
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("MiniPlayerChapterTitleReader")
+    #endif
     let state = player.state
     let liveItem = ExpandedPlayerPresentation.livePlayerItem(
       itemID: itemID, loadedItemID: playback.loadedItemID,

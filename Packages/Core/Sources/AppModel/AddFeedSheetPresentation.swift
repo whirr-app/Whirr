@@ -5,12 +5,25 @@ public enum AddFeedSheetPresentation {
   public static let addressFieldPrompt = "Podcast name or feed link"
   public static let idleTitle = "Find a Podcast"
   public static let idleMessage = "Search by a show's name, or paste its feed link to follow it."
+  public static let directoryDisclosure =
+    "Search and genre browsing use Apple's podcast directory."
   public static let previewingLabel = "Checking…"
   public static let followButtonLabel = "Follow"
   public static let followingLabel = "Following…"
   public static let followedLabel = "Following"
+  /// Replaces Follow on a directory page once the show is followed, since only the show itself
+  /// can play its episodes.
+  public static let openShowLabel = "Open Show"
   public static let directorySearchingLabel = "Searching…"
   public static let directoryEmptyTitle = "No podcasts found"
+  public static let directoryShowsSectionTitle = "Shows"
+  public static let directoryEpisodesSectionTitle = "Episodes"
+  public static let genrePickerLabel = "Browse by genre"
+
+  /// The one line a show's preview carries when an episode search result opened it.
+  public static func directoryPreviewEpisodeLine(_ title: String) -> String {
+    "From your search: \(title)"
+  }
   public static let extractedCredentialNotice =
     "Credentials were removed from the link and will be stored in this device's Keychain when you follow."
 
@@ -24,6 +37,10 @@ public enum AddFeedSheetPresentation {
       return "There's no podcast to follow at that link."
     case .noPublicFeed:
       return "Apple doesn't publish a feed for this show, so it can't be followed here."
+    case .feedTooLarge:
+      return "This podcast's feed is too large to load."
+    case .feedUnavailable:
+      return "That feed is private or no longer available."
     case .alreadyFollowing:
       return "You're already following this podcast."
     case .couldNotFollow:
@@ -37,8 +54,14 @@ public enum AddFeedSheetPresentation {
     switch error {
     case .unreachable:
       return "Couldn't reach this podcast. Check your connection and try again."
-    case .invalidAddress, .notAFeed, .noPublicFeed:
+    case .invalidAddress, .noPublicFeed:
+      return "This podcast's feed can't be followed here."
+    case .notAFeed:
       return "Couldn't load this podcast's feed. Try again."
+    case .feedTooLarge:
+      return "This podcast's feed is too large to load."
+    case .feedUnavailable:
+      return "This podcast's feed is private or no longer available."
     case .alreadyFollowing, .couldNotFollow:
       return "Couldn't follow this podcast. Try again."
     }
@@ -60,6 +83,10 @@ public enum AddFeedSheetPresentation {
 
   public static func followAccessibilityLabel(title: String) -> String { "Follow \(title)" }
   public static func followingAccessibilityLabel(title: String) -> String { "Following \(title)" }
+
+  public static func openShowAccessibilityHint(title: String) -> String {
+    "Opens \(title) in your shows, where its episodes play"
+  }
 
   public static func episodeCountText(_ count: Int) -> String {
     count == 1 ? "1 episode" : "\(count) episodes"

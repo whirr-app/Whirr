@@ -42,9 +42,39 @@ enum TranscriptComposition {
     await coordinator.start(
       localEpisodes: AdSkipComposition.makeLocalEpisodeReader(database: database)
         .observeLocalEpisodes(),
-      isAllowed: AdSkipAnalysisConditions.changesIgnoringCharging(),
+      conditionChanges: conditionChanges(),
+      readPauseReason: {
+        let info = ProcessInfo.processInfo
+        return pauseReason(lowPower: info.isLowPowerModeEnabled, thermal: info.thermalState)
+      },
       isForeground: foregroundChanges(),
       isPlaying: playingChanges())
+  }
+
+  nonisolated static func pauseReason(
+    lowPower: Bool, thermal: ProcessInfo.ThermalState
+  ) -> EpisodeTranscriptStatus.PauseReason? {
+    if lowPower { return .lowPowerMode }
+    return AdSkipAnalysisConditions.isTooHot(thermal) ? .thermal : nil
+  }
+
+  /// Re-read on the coordinator so an older notification cannot overwrite a newer live check.
+  private static func conditionChanges() -> AsyncStream<Void> {
+    let names: [Notification.Name] = [
+      .NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification,
+      UIApplication.didBecomeActiveNotification,
+    ]
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      let center = NotificationCenter.default
+      let observers = names.map { name in
+        center.addObserver(forName: name, object: nil, queue: nil) { _ in
+          continuation.yield(())
+        }
+      }
+      continuation.onTermination = { _ in
+        for observer in observers { center.removeObserver(observer) }
+      }
+    }
   }
 
   private static func makeCoordinator(database: AppDatabase) -> EpisodeTranscriptCoordinator? {

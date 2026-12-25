@@ -223,6 +223,34 @@ struct PodcastProgressHydrationTests {
       ])
   }
 
+  /// The recent shelf writes episode rows but no progress, so it must land before the
+  /// reconcile: an episode finished on another device would otherwise read as unplayed until the
+  /// next refresh, and a show-cover badge would count it.
+  /// A zero show budget too: the reconcile is not the budgeted per-show expansion.
+  @Test(
+    "a shelf episode finished elsewhere carries its progress after one refresh",
+    arguments: [20, 0])
+  func shelfEpisodeCarriesThisRefreshsProgress(showBudget: Int) async throws {
+    let harness = try await HydrationHarness(showBudget: showBudget, withShelf: true)
+    harness.enqueueLibraries([(id: "podcasts", name: "Podcasts", mediaType: "podcast")])
+    harness.enqueueEpisodeProgress(
+      show: "show-1", episode: "show-1-new", currentTime: 1_200, isFinished: true)
+    harness.enqueuePodcastPage(showIDs: ["show-1"])
+    harness.enqueueShelf(episodeIDs: ["show-1-new"], show: "show-1")
+
+    await harness.syncEngine.refresh()
+
+    #expect(
+      harness.http.requests.map(\.url.path) == [
+        "/api/libraries", "/api/me", "/api/libraries/podcasts/items",
+        "/api/libraries/podcasts/recent-episodes",
+      ])
+    #expect(
+      try harness.episodeProgressRows() == [
+        EpisodeProgress(episodeID: "show-1-new", currentTime: 1_200, isFinished: true)
+      ])
+  }
+
   // MARK: - Another device's reset
 
   static let observedAt = now.addingTimeInterval(-3_600)
@@ -386,7 +414,7 @@ private final class HydrationHarness: @unchecked Sendable {
   private(set) var accountID: Int64 = 0
   private var libraryID: Int64 = 0
 
-  init(showBudget: Int = 20) async throws {
+  init(showBudget: Int = 20, withShelf: Bool = false) async throws {
     database = try AppDatabase.inMemory()
     let server = try ABSServerConfig(url: try #require(URL(string: "https://sync.example.test")))
     let clientUUID = "hydration-client"
@@ -415,6 +443,8 @@ private final class HydrationHarness: @unchecked Sendable {
       diagnostics: FakeDiagnosticsRecording(),
       appLifecycle: FakeAppLifecycle(),
       clock: FakeSyncClock(now: PodcastProgressHydrationTests.now),
+      recentEpisodes: withShelf
+        ? RecentEpisodeRefreshCoordinator(database: database, client: client) : nil,
       podcastProgressHydration: coordinator)
 
     try await database.writeAsync { db in
@@ -470,13 +500,15 @@ private final class HydrationHarness: @unchecked Sendable {
       ]))
   }
 
-  func enqueueEpisodeProgress(show: String, episode: String, currentTime: Double) {
+  func enqueueEpisodeProgress(
+    show: String, episode: String, currentTime: Double, isFinished: Bool = false
+  ) {
     http.enqueue(
       Self.jsonResponse([
         "mediaProgresses": [
           [
             "libraryItemId": show, "episodeId": episode, "currentTime": currentTime,
-            "isFinished": false,
+            "isFinished": isFinished,
           ]
         ]
       ]))
@@ -494,6 +526,18 @@ private final class HydrationHarness: @unchecked Sendable {
         "total": showIDs.count,
         "limit": 100,
         "page": 0,
+      ]))
+  }
+
+  func enqueueShelf(episodeIDs: [String], show: String) {
+    http.enqueue(
+      Self.jsonResponse([
+        "episodes": episodeIDs.map {
+          [
+            "id": $0, "libraryItemId": show, "title": $0, "publishedAt": 1_785_107_100_000,
+            "duration": 1_200.0, "podcast": ["metadata": ["title": "A Show", "author": "A Host"]],
+          ] as [String: Any]
+        }
       ]))
   }
 

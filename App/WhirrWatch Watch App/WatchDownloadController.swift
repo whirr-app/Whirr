@@ -188,7 +188,7 @@ final class WatchDownloadController {
     let token = sessionEpoch
     let context = WatchABSEnqueueContext(
       service: service, account: account, store: downloadStore, manager: downloadManager,
-      budget: self.context?.storageBudget)
+      budget: model.episodes.storageBudget)
     do {
       let ids = try await enqueuer.enqueue(
         request, in: context, isCurrent: { [weak model] in model?.session.epoch == token },

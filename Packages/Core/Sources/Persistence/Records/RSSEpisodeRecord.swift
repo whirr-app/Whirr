@@ -35,6 +35,10 @@ public struct RSSEpisodeRecord: Codable, Equatable, Sendable, FetchableRecord,
   /// The item's own `<itunes:image>`, nil when the feed declares none or declares the show's art.
   /// Rows written before v103 hold nil until the feed's next full fetch.
   public var artworkURL: String?
+  /// The item's `<itunes:episodeType>`: `full`, `trailer` or `bonus`. Nil when undeclared.
+  public var episodeType: String?
+  /// The item's own RSS `<link>`, an absolute HTTP(S) URL; nil when undeclared.
+  public var linkURL: String?
 
   public init(
     id: Int64? = nil, feedId: Int64, identityKey: String, alternateIdentityKey: String? = nil,
@@ -44,7 +48,7 @@ public struct RSSEpisodeRecord: Codable, Equatable, Sendable, FetchableRecord,
     durationSeconds: Double? = nil, measuredDurationSeconds: Double? = nil,
     seasonNumber: Int? = nil, episodeNumber: Int? = nil,
     lastSeenGeneration: Int, retained: Bool = false, autoDownloadDecidedAt: Date? = nil,
-    artworkURL: String? = nil
+    artworkURL: String? = nil, episodeType: String? = nil, linkURL: String? = nil
   ) {
     self.id = id
     self.feedId = feedId
@@ -66,6 +70,8 @@ public struct RSSEpisodeRecord: Codable, Equatable, Sendable, FetchableRecord,
     self.retained = retained
     self.autoDownloadDecidedAt = autoDownloadDecidedAt
     self.artworkURL = artworkURL
+    self.episodeType = episodeType
+    self.linkURL = linkURL
   }
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {

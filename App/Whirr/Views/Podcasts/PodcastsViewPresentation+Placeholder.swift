@@ -26,12 +26,20 @@ nonisolated extension PodcastsViewPresentation {
     case loading
     case empty
     case error(action: PlaceholderAction)
+    /// The podcasts-only Home with followed shows and nothing to draw: offers Open Library.
+    case caughtUp
+    /// The podcasts-only Home with every section hidden: offers Edit Home Sections.
+    case allSectionsHidden
 
-    /// Loading and empty promise pull-to-refresh. The error has an explicit Retry button and
-    /// therefore remains interactive.
-    var allowsHitTesting: Bool {
-      if case .error = self { return true }
-      return false
+    /// Loading and a bare empty state let every touch through to the scroll host for
+    /// pull-to-refresh. A placeholder with buttons must take hits, or they never fire: the error's
+    /// Retry, and an empty state offering actions. Its clear space still passes pulls through.
+    func allowsHitTesting(emptyStateHasActions: Bool) -> Bool {
+      switch self {
+      case .loading: false
+      case .empty: emptyStateHasActions
+      case .error, .caughtUp, .allSectionsHidden: true
+      }
     }
 
     var action: PlaceholderAction? {
@@ -104,6 +112,23 @@ nonisolated extension PodcastsViewPresentation {
       if hasIncludedPodcastLibrary, shows == .error { return .error(action: .retry) }
       return .empty
     }
+  }
+
+  /// The podcasts-only Home refines an `.empty` decided from what actually draws. Followed shows
+  /// do not count as Home content there: Library holds the collection, and Your Shows starts
+  /// hidden, so a listener whose feeds are all quiet would otherwise get a blank page.
+  /// Precedence: loading and error stand; an unread followed-shows projection is loading, never
+  /// empty (it would offer onboarding to someone who follows shows); no follows keeps the
+  /// first-run empty state; then every section hidden; then nothing to play.
+  static func podcastsOnlyPlaceholder(
+    _ base: Placeholder?,
+    followedShowCount: Int?,
+    visibleSectionsAreEmpty: Bool
+  ) -> Placeholder? {
+    guard base == .empty else { return base }
+    guard let followedShowCount else { return .loading }
+    guard followedShowCount > 0 else { return .empty }
+    return visibleSectionsAreEmpty ? .allSectionsHidden : .caughtUp
   }
 
   private static func nativeShows(in state: NativePodcastShowsModel.State) -> [ItemSummary] {

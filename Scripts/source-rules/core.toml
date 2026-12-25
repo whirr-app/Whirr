@@ -79,7 +79,10 @@ files = [
 ]
 text = "code-no-strings"
 forbid = 'ContinuousClock\(\)|SuspendingClock\(\)|\.measure \{'
-allow = ["Packages/Core/Tests/PersistenceTests/SmartListEpisodesReadingBenchmarkTests.swift"]
+allow = [
+  "Packages/Core/Tests/PersistenceTests/DefaultRSSSearchReadingBenchmarkTests.swift",
+  "Packages/Core/Tests/PersistenceTests/SmartListEpisodesReadingBenchmarkTests.swift",
+]
 example = 'let elapsed = await clock.measure { await work() }'
 
 [[rule]]
@@ -360,3 +363,12 @@ files = [
 ]
 forbid = 'volumeAvailableCapacity|systemFreeSize|activeInputModes'
 example = 'let free = try url.resourceValues(forKeys: [.volumeAvailableCapacityKey])'
+
+[[rule]]
+id = "rss-archive-has-one-production-writer"
+why = "Only EpisodeArchiveStore may change membership so undo revisions and notification suppression stay atomic."
+files = ["Packages/Core/Sources/**/*.swift", "App/Whirr/**/*.swift"]
+exclude = ["Packages/Core/Sources/Persistence/Schema/**"]
+forbid = '(?i:(?:insert(?: or \w+)? into|update|delete from)\s+rssEpisodeArchive)'
+allow = ["Packages/Core/Sources/Persistence/EpisodeArchiveStore.swift"]
+example = 'DELETE FROM rssEpisodeArchive'

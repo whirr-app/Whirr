@@ -30,6 +30,9 @@ struct SavedForLaterView: View {
   let onPresentReader: (String, String, ItemMediaCategory) -> Void
   let onSelectEpisode: (String, String) -> Void
   let onSearch: (String) -> Void
+  /// False in podcasts-only mode, where every saved entry is an episode and the media-type chips
+  /// would offer types that cannot exist.
+  let showsMediaFilter: Bool
 
   init(
     makeModel: @escaping () -> SavedForLaterListModel,
@@ -42,7 +45,8 @@ struct SavedForLaterView: View {
     onSelectItem: @escaping (ItemSummary) -> Void,
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void,
     onSelectEpisode: @escaping (String, String) -> Void,
-    onSearch: @escaping (String) -> Void
+    onSearch: @escaping (String) -> Void,
+    showsMediaFilter: Bool = true
   ) {
     self.makeModel = makeModel
     self.coverClient = coverClient
@@ -55,6 +59,7 @@ struct SavedForLaterView: View {
     self.onPresentReader = onPresentReader
     self.onSelectEpisode = onSelectEpisode
     self.onSearch = onSearch
+    self.showsMediaFilter = showsMediaFilter
     _homeWashProvider = State(
       initialValue: HomeWashProvider(
         service: paletteService,
@@ -240,14 +245,14 @@ struct SavedForLaterView: View {
       // Withdrawn while selecting: selection is already a modal state (the tab bar, back button
       // and player accessory all go), and re-filtering mid-selection would drop whatever left the
       // visible set with no way to get it back.
-      if !editMode.isEditing {
+      if !editMode.isEditing, showsMediaFilter {
         filterPicker
           .plainListRow(top: HomePodcastsBrowseLayout.filterRowTopSpacing)
       }
       switch model.state {
       case .loaded:
         ForEach(model.entries) { entry in
-          savedRow(entry)
+          savedRow(entry, showsSeparator: entry.id != model.entries.last?.id)
         }
       case .loading:
         // In the list, under the filter, so the first load arrives in the shelf's own shape.
@@ -326,22 +331,24 @@ struct SavedForLaterView: View {
   /// controls away (open button, play button, swipes, menu) and leaves the card as it was, so
   /// nothing reflows and no metadata disappears. Every row is tagged whether or not a selection
   /// is running; the tag is inert while `List(selection:)` is nil.
-  @ViewBuilder private func savedRow(_ entry: SavedShelfItem) -> some View {
+  @ViewBuilder private func savedRow(_ entry: SavedShelfItem, showsSeparator: Bool) -> some View {
     let isSelecting = editMode.isEditing
     Group {
       if let episode = entry.episode, !entry.isUnavailable {
-        episodeRow(entry, episode: episode, isSelecting: isSelecting)
+        episodeRow(
+          entry, episode: episode, isSelecting: isSelecting, showsSeparator: showsSeparator)
       } else if let summary = entry.itemSummary, entry.episode == nil, !entry.isUnavailable {
-        itemRow(entry, summary: summary, isSelecting: isSelecting)
+        itemRow(
+          entry, summary: summary, isSelecting: isSelecting, showsSeparator: showsSeparator)
       } else {
-        unavailableRow(entry, isSelecting: isSelecting)
+        unavailableRow(entry, isSelecting: isSelecting, showsSeparator: showsSeparator)
       }
     }
     .tag(entry.identity)
   }
 
   private func itemRow(
-    _ entry: SavedShelfItem, summary: ItemSummary, isSelecting: Bool
+    _ entry: SavedShelfItem, summary: ItemSummary, isSelecting: Bool, showsSeparator: Bool
   ) -> some View {
     let title = entry.subjectTitle.isEmpty ? summary.title : entry.subjectTitle
     let subtitle = entry.contextTitle ?? summary.author
@@ -359,7 +366,13 @@ struct SavedForLaterView: View {
       title: title,
       subtitle: subtitle,
       metadata: metadata,
-      accessibilityLabel: [title, subtitle, metadata].compactMap { $0 }.joined(separator: ", "),
+      accessibilityLabel: [
+        title, subtitle,
+        HomeRowPresentation.badgeLabel(
+          for: entry.category, hasReadableEbook: summary.hasReadableEbook),
+        durationText.map { _ in PodcastCopy.spokenDuration(seconds: summary.durationSeconds) },
+      ].compactMap { $0 }.joined(separator: ", "),
+      showsSeparator: showsSeparator,
       offlineTitle: OfflineTitle(itemID: summary.serverItemId, category: entry.category),
       coverAuthor: summary.author,
       inlineContent: {
@@ -430,7 +443,8 @@ struct SavedForLaterView: View {
   }
 
   private func episodeRow(
-    _ entry: SavedShelfItem, episode: HomePodcastEpisode, isSelecting: Bool
+    _ entry: SavedShelfItem, episode: HomePodcastEpisode, isSelecting: Bool,
+    showsSeparator: Bool
   ) -> some View {
     let isPlaying = PodcastsViewPresentation.isPlaying(
       episode: episode,
@@ -445,6 +459,7 @@ struct SavedForLaterView: View {
       isPlaying: isPlaying,
       isSelecting: isSelecting,
       dimsWhenUnavailableOffline: true,
+      showsSeparator: showsSeparator,
       onSelect: {
         onSelectEpisode(episode.itemID, episode.episodeID)
       },
@@ -476,7 +491,9 @@ struct SavedForLaterView: View {
       carriesMenuTwin: false)
   }
 
-  private func unavailableRow(_ entry: SavedShelfItem, isSelecting: Bool) -> some View {
+  private func unavailableRow(
+    _ entry: SavedShelfItem, isSelecting: Bool, showsSeparator: Bool
+  ) -> some View {
     let itemID = entry.identity.itemID
     let coverTitle = entry.contextTitle ?? entry.subjectTitle
     let coverAuthor = entry.episode?.showAuthor ?? entry.itemSummary?.author
@@ -492,6 +509,7 @@ struct SavedForLaterView: View {
       metadata: unavailableMetadata,
       accessibilityLabel: [entry.subjectTitle, subtitle, unavailableMetadata]
         .compactMap { $0 }.joined(separator: ", "),
+      showsSeparator: showsSeparator,
       coverTitle: coverTitle,
       coverAuthor: coverAuthor,
       inlineContent: {

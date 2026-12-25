@@ -2,11 +2,8 @@ import AppModel
 import DesignSystem
 import SwiftUI
 
-/// The reading position and chapter estimate written above the progress rail while the chrome
-/// shows, where the page's running footer gives way to the bar. While a finger is on the rail it
-/// names the page a release would land on instead, with that page's chapter in place of the
-/// estimate: the chapter is what a reader aims a scrub at, and the estimate belongs to a page they
-/// have not reached.
+/// Shows the reading position above the rail. While dragging, the preview also names
+/// the destination chapter when space permits.
 struct ReaderProgressReadout: Equatable {
   struct Line: Equatable {
     let position: String
@@ -19,16 +16,13 @@ struct ReaderProgressReadout: Equatable {
   var isScrubbing = false
 
   static func make(progress: ReaderProgressDisplay) -> ReaderProgressReadout {
-    make(progress: progress, trailing: progress.chapterTimeRemainingText, isScrubbing: false)
+    let position = ReaderCopy.readoutPosition(
+      percentText: progress.percentText, page: progress.page, pageCount: progress.pageCount,
+      isCompact: true)
+    return ReaderProgressReadout(lines: [Line(position: position, trailing: nil)])
   }
 
-  static func make(scrubbing preview: ReaderProgressDisplay) -> ReaderProgressReadout {
-    make(progress: preview, trailing: preview.chapterTitle, isScrubbing: true)
-  }
-
-  private static func make(
-    progress: ReaderProgressDisplay, trailing: String?, isScrubbing: Bool
-  ) -> ReaderProgressReadout {
+  static func make(scrubbing progress: ReaderProgressDisplay) -> ReaderProgressReadout {
     let full = ReaderCopy.readoutPosition(
       percentText: progress.percentText, page: progress.page, pageCount: progress.pageCount,
       isCompact: false)
@@ -37,11 +31,11 @@ struct ReaderProgressReadout: Equatable {
       isCompact: true)
     let positions = full == compact ? [full] : [full, compact]
     var lines: [Line] = []
-    if let trailing {
+    if let trailing = progress.chapterTitle {
       lines += positions.map { Line(position: $0, trailing: trailing) }
     }
     lines += positions.map { Line(position: $0, trailing: nil) }
-    return ReaderProgressReadout(lines: lines, isScrubbing: isScrubbing)
+    return ReaderProgressReadout(lines: lines, isScrubbing: true)
   }
 }
 
@@ -64,7 +58,7 @@ struct ReaderProgressReadoutView: View {
         .lineLimit(1)
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: readout.isScrubbing ? .leading : .center)
     .font(WhirrTypeToken.caption2.font)
     .monospacedDigit()
     .contentTransition(ReaderChromeMotion.readoutTransition(reduceMotion: reduceMotion))

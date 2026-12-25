@@ -371,7 +371,7 @@ import Testing
     let id = try await insertABS(harness, origin: .manual, ino: "100")
     await harness.coordinator.schedule()
 
-    // The adapter's cancel has run but the row is not yet `.deleting`: the race window between the two.
+    // The adapter's cancel has run but the row is not yet `.deleting`.
     await fail(harness, .abs(rowID: id), code: NSURLErrorCancelled)
     #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryNotBefore == nil)
     try await harness.coordinator.cancelDownload(downloadId: id)

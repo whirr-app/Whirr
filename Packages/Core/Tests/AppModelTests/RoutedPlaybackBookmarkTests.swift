@@ -119,6 +119,25 @@ struct RoutedPlaybackBookmarkTests {
     #expect(loadPositions.last == 42)
   }
 
+  /// Close claims a new generation before it stops, so the stop runs with no current loaded
+  /// target. The final position must still come from the live playhead, as a plain stop's does,
+  /// and the position write must not put the cleared marker back.
+  @Test("closing an RSS episode persists its final position and leaves no bookmark")
+  func closePersistsFinalRSSPositionAndLeavesNoBookmark() async throws {
+    let harness = try await Harness()
+    await harness.model.start(itemID: harness.itemID, episodeID: "episode")
+    harness.player.state.globalPosition = 42
+
+    await harness.model.close()
+
+    #expect(
+      try await RSSEpisodeStateStore(database: harness.database).fetchState(
+        episodeId: harness.episodeRowID)?.position == 42)
+    #expect(try await harness.bookmarks.fetchBookmarkedEpisodeId() == nil)
+    #expect(harness.model.displayedItem == nil)
+    #expect(harness.model.activeItemID == nil)
+  }
+
   @Test("RSS logout persists the final position before clearing the local session")
   func logoutPersistsFinalRSSPositionBeforeTeardown() async throws {
     let harness = try await Harness()

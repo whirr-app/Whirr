@@ -177,6 +177,30 @@ import Testing
     #expect(read.keepLatest == 3)
   }
 
+  @Test func feedSettingsCarryTheEpisodeSortAndReadAnUnknownOneAsAbsent() throws {
+    for order in ["default", "newestFirst", "oldestFirst"] {
+      let original = FeedSettingsSnapshot(
+        autoDownload: "inherit", keepLatest: nil, deleteAfterPlayed: nil, rateStep: nil, includeInLatest: true,
+        notificationOverride: "inherit", episodeSortOrder: order, stamp: try stamp(5_000))
+      let decoded = try PodcastCloudRecordCodec.decodeFeedSettings(
+        try PodcastCloudRecordCodec.encode(feedSettings: original, recordName: "v1.settings.x.y"))
+      #expect(decoded == original)
+    }
+    let older = FeedSettingsSnapshot(
+      autoDownload: "inherit", keepLatest: nil, deleteAfterPlayed: nil, rateStep: nil, includeInLatest: true,
+      notificationOverride: "inherit", stamp: try stamp(5_000))
+    let fields = try PodcastCloudRecordCodec.encode(feedSettings: older, recordName: "v1.settings.x.y")
+    #expect(fields.encrypted["episodeSortOrder"] == nil)
+    #expect(try PodcastCloudRecordCodec.decodeFeedSettings(fields).episodeSortOrder == nil)
+
+    var encrypted = fields.encrypted
+    encrypted["episodeSortOrder"] = .string("sideways")
+    let future = PodcastCloudRecordFields(
+      recordType: fields.recordType, recordName: fields.recordName, plaintext: fields.plaintext,
+      encrypted: encrypted)
+    #expect(try PodcastCloudRecordCodec.decodeFeedSettings(future).episodeSortOrder == nil)
+  }
+
   @Test func episodeStateRoundTripsWithItsIdentityEvidence() throws {
     let identity = PodcastCloudEpisodeIdentityFields(
       identityKey: "key-a", alternateIdentityKey: "key-b", guid: "guid-1",

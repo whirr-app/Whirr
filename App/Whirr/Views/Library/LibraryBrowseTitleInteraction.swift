@@ -1,5 +1,6 @@
 import ABSApi
 import AppModel
+import DesignSystem
 import Persistence
 import SwiftUI
 
@@ -7,6 +8,9 @@ import SwiftUI
 /// `ItemListRow` or a regular-width cover tile. The label remains owned by each layout because its
 /// artwork and metadata geometry differ; the menu and spoken label do not.
 struct LibraryBrowseTitleInteractionModifier: ViewModifier {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let item: ItemSummary
   let coverClient: any ArtworkServing
   let finishedStatus: FinishedStatusStore
@@ -17,6 +21,9 @@ struct LibraryBrowseTitleInteractionModifier: ViewModifier {
   let onSearch: (String) -> Void
 
   func body(content: Content) -> some View {
+    #if DEBUG
+      let _ = renderProbe?.count("LibraryBrowseTitleInteractionModifier")
+    #endif
     harnessTimedSpan("Tile.interactions") { interactions(content: content) }
   }
 

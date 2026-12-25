@@ -26,8 +26,9 @@ struct DownloadingItemRow: View {
     let detail = DownloadsInProgressPresentation.detail(for: row)
     let label = DownloadsInProgressPresentation.accessibilityLabel(for: row)
 
-    // The completed rows' card, so both sections read as one list. The cover carries no revision:
+    // The completed rows' row, so both sections read as one list. The cover carries no revision:
     // Home's projection, which the other rows read theirs from, leaves in-progress items out.
+    // The hairline is drawn under the whole row, not the summary, so it runs past the control.
     WideCompactCard(
       item: washSubject,
       provider: washProvider,
@@ -37,6 +38,7 @@ struct DownloadingItemRow: View {
       metadata: detail,
       accessibilityLabel: label,
       eyebrow: entry.subtitle,
+      showsSeparator: false,
       coverTitle: entry.kind == .episode ? entry.subtitle : nil,
       coverAuthor: entry.kind == .audiobook ? entry.subtitle : nil,
       inlineContent: { EmptyView() },
@@ -59,6 +61,7 @@ struct DownloadingItemRow: View {
           .accessibilityLabel(action.label)
         }
       }
+      .plainRowSeparator(isShown: true)
       .accessibilityElement(children: .combine)
       .accessibilityLabel(label)
       .swipeActions(edge: .trailing, allowsFullSwipe: false) {

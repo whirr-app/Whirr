@@ -466,6 +466,28 @@ extension AdSkipCoordinatorTests {
     return (harness, a, b)
   }
 
+  @Test func aConfirmedPlugAtTwoEighteenClosesTheGapAfterAnAd() async throws {
+    let harness = try Harness()
+    let source = Self.plugged("a", lead: 20)
+    let a = harness.episode("a", transcript: source)
+    harness.listener.set(a.identity, source)
+    // The prior match ends at 127.9 s. The plug at 138 s is too short for repetition.
+    let words =
+      Self.programme("b", count: 216) + Self.ad + Self.programme("gap", count: 20)
+      + Self.plug + Self.programme("bx")
+    let b = harness.episode("b", transcript: Self.transcript(words))
+    await harness.run([a, b, harness.episode("c", transcript: Self.withAd("c"))])
+    #expect(try await harness.ranges("b").count == 1)
+    await mark(harness, a, 10, 18)
+
+    let rows = try await harness.ranges("b")
+    try #require(rows.count == 3, "\(rows)")
+    #expect(rows[0].endTime == rows[1].startTime && rows[1].endTime == rows[2].startTime)
+    #expect(rows[1].creativeId == nil && !rows[1].fromStore)
+    #expect(abs(rows[2].startTime - 138) < 1)
+    #expect(await harness.coordinator.transcriptAdRanges(for: b.identity).count == 1)
+  }
+
   @Test func aShortMarkReachesAnotherEpisodeByItsAudioOnBattery() async throws {
     let (harness, a, b) = try await pluggedPair()
     await harness.coordinator.setAllowed(false)

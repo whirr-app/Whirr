@@ -730,14 +730,14 @@ import Testing
 
   // MARK: - Failures and revisions
 
-  @Test func aFailedFileIsRecordedAndRetriedOnlyUnderANewTranscriber() async throws {
+  @Test func aFailedFileIsRecordedAndRetriedAtOnceUnderANewTranscriber() async throws {
     let harness = try Harness()
     let a = harness.episode("a")
     harness.audio.fail(a.fileURL, Unexpected())
     await harness.run([a])
     #expect(try await harness.episodes.allEpisodes().map(\.state) == [.failed])
 
-    // Another pass with the same transcriber does not retry.
+    // Another pass with the same transcriber waits out the back-off.
     await harness.coordinator.prioritize(a.identity)
     await harness.coordinator.waitUntilIdle()
     #expect(harness.audio.calls.withLock { $0.count } == 1)

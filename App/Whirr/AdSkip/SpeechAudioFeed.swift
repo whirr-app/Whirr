@@ -5,9 +5,10 @@ import CoreMedia
 import Foundation
 import Speech
 
-/// Reads a slice of a downloaded file, converts it to the analyser's format and stamps each buffer
-/// on the player's clock: the feed `SpeechEpisodeTranscriber` and the transcript session share. One
-/// read at a time, so a caller can pace it; not `Sendable`, since it owns the reader and converter.
+/// Reads a slice of a downloaded file or a session stream, converts it to the analyser's format and
+/// stamps each buffer on the player's clock: the feed `SpeechEpisodeTranscriber` and the transcript
+/// session share. One read at a time, so a caller can pace it; not `Sendable`, since it owns the
+/// reader and converter.
 ///
 /// The slice is read through `AVAssetReader` on the asset the player builds, not `AVAudioFile`,
 /// because the two disagree on where a time is. A file joined from parts carries packets whose
@@ -58,6 +59,54 @@ nonisolated struct SpeechAudioFeed {
     let duration = try await asset.load(.duration)
     guard duration.isNumeric else { throw Failure.unreadable }
     return try SpeechAudioFeed(asset: asset, track: track, duration: duration.seconds, target: target, slice: slice)
+  }
+
+  /// A session stream resource opened for reading: the whole remote track inside a composition at
+  /// time zero. `AVAssetReader` refuses a remote `AVURLAsset`, but reads a composition of one,
+  /// range-fetching only the slice, on the file's own clock. Inserting
+  /// only the slice would put a second edit between the reader and that clock.
+  struct Stream: @unchecked Sendable {
+    fileprivate let asset: AVAsset
+    fileprivate let track: AVAssetTrack
+    /// The track's length as AVFoundation reads it from the stream: an estimate for an MP3 with no
+    /// Xing header, which the caller checks against the server's.
+    let duration: Double
+  }
+
+  enum StreamFailure: Error, Equatable {
+    /// The stream loaded with no audio track. An MP3 refused for want of a credential can arrive
+    /// like this, with no error at all, so the caller treats it as a possible authentication
+    /// failure.
+    case noAudioTrack
+  }
+
+  /// Opens a session stream resource with the player's asset options and `headers`. Low Data Mode
+  /// refuses the read; cellular is allowed, as it is for streaming.
+  static func openStream(url: URL, headers: [String: String], mimeType: String?) async throws -> Stream {
+    var options = AVFoundationPlayerItemFactory.assetOptions(headers: headers, mimeType: mimeType)
+    options[AVURLAssetAllowsConstrainedNetworkAccessKey] = false
+    let remote = AVURLAsset(url: url, options: options)
+    guard let source = try await remote.loadTracks(withMediaType: .audio).first else {
+      throw StreamFailure.noAudioTrack
+    }
+    let duration = try await remote.load(.duration)
+    guard duration.isNumeric, duration > .zero else { throw Failure.unreadable }
+    let composition = AVMutableComposition()
+    guard
+      let inserted = composition.addMutableTrack(
+        withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw Failure.unreadable }
+    try inserted.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: .zero)
+    guard let frozen = composition.copy() as? AVComposition,
+      let track = try await frozen.loadTracks(withMediaType: .audio).first
+    else { throw Failure.unreadable }
+    return Stream(asset: frozen, track: track, duration: duration.seconds)
+  }
+
+  /// Reads `slice` of an opened stream, as `open(url:target:slice:)` reads a file.
+  static func open(_ stream: Stream, target: AVAudioFormat, slice: TimeSpan) throws -> SpeechAudioFeed {
+    try SpeechAudioFeed(
+      asset: stream.asset, track: stream.track, duration: stream.duration, target: target, slice: slice)
   }
 
   private init(

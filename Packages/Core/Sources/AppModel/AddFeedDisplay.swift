@@ -22,8 +22,20 @@ public enum AddFeedError: Error, Sendable, Equatable {
   case notAFeed
   /// A pasted show link resolved to a show the directory lists without a public feed.
   case noPublicFeed
+  /// The feed is larger than the app will download or parse.
+  case feedTooLarge
+  /// The host refused the feed or says it is gone.
+  case feedUnavailable
   case alreadyFollowing
   case couldNotFollow
+
+  /// Whether the same request can succeed on another attempt, so the surface may offer one.
+  public var canRetry: Bool {
+    switch self {
+    case .unreachable, .notAFeed, .couldNotFollow: true
+    case .invalidAddress, .noPublicFeed, .feedTooLarge, .feedUnavailable, .alreadyFollowing: false
+    }
+  }
 }
 
 extension AddFeedError {
@@ -32,6 +44,8 @@ extension AddFeedError {
     case .invalidURL: self = .invalidAddress
     case .unreachable: self = .unreachable
     case .notAFeed: self = .notAFeed
+    case .tooLarge: self = .feedTooLarge
+    case .unavailable: self = .feedUnavailable
     }
   }
 }
@@ -52,5 +66,32 @@ public struct DirectoryPodcastDisplay: Sendable, Equatable, Identifiable {
     artworkURL = result.artworkURL
     metadataText = AddFeedSheetPresentation.directoryMetadataText(
       genre: result.genre, episodeCount: result.episodeCount)
+  }
+}
+
+/// One episode result row. It opens its show's preview rather than playing anything: the result
+/// carries no enclosure, and Follow happens on the show's page.
+public struct DirectoryPodcastEpisodeDisplay: Sendable, Equatable, Identifiable {
+  public var id: String { episodeID }
+  public let episodeID: String
+  /// The show's feed URL, which is also the preview this row opens.
+  public let feedURL: URL
+  public let title: String
+  public let showTitle: String
+  public let artworkURL: URL?
+  /// Published date and length, whichever the directory stated.
+  public let metadataText: String?
+
+  init(_ result: PodcastDirectoryEpisodeResult) {
+    episodeID = result.id
+    feedURL = result.feedURL
+    title = result.title
+    showTitle = result.showTitle
+    artworkURL = result.artworkURL
+    let parts = [
+      result.publishedAt.map(PodcastCopy.podcastPublishedDate),
+      result.duration.flatMap { $0 > 0 ? PodcastCopy.duration(seconds: $0) : nil },
+    ].compactMap(\.self)
+    metadataText = parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
 }

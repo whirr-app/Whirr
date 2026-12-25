@@ -125,6 +125,8 @@ actor FakeRecentSearchStoring: RecentSearchStoring {
   private var continuations: [AsyncStream<[RecentSearchQuery]>.Continuation] = []
 
   func recordedQueries() -> [String] { recordedQueriesValue }
+  /// What the store holds now, after any `clear`, most recent first.
+  func currentQueries() -> [String] { current.map(\.displayQuery) }
 
   func record(query: String) async throws {
     recordedQueriesValue.append(query)

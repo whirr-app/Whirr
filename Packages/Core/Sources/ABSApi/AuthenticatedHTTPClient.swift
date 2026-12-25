@@ -35,6 +35,10 @@ actor AuthenticatedHTTPClient: HTTPClienting {
   /// and re-save rotated credentials into the cleared store. A fresh login builds a fresh client.
   private var isInvalidatedForLogout = false
 
+  /// Whether a definitive rejection has latched this account (rule 4a). Read by the cheap stream
+  /// stamp, which never sends, so it would otherwise hand out the token the server just refused.
+  var isReauthenticationRequired: Bool { reauthenticationRequired }
+
   init(
     transport: any HTTPClienting,
     requestBuilder: RequestBuilder,

@@ -55,11 +55,10 @@ struct SleepRewindPresentationTests {
 
   // MARK: - Look Back button
 
-  /// `isDownloaded` comes from the download store, which answers for a restored book before it
-  /// loads, so a streamed restored book shows no button either.
-  @Test func lookBackIsOfferedForADownloadedBookOnly() {
-    #expect(SleptThroughPresentation.offersLookBack(isDownloaded: true))
-    #expect(SleptThroughPresentation.offersLookBack(isDownloaded: false) == false)
+  /// Every book, downloaded or streamed, restored or loaded: a streamed one reads its session
+  /// stream, and a restored one loads on the tap.
+  @Test func lookBackIsOfferedForEveryBook() {
+    #expect(SleptThroughPresentation.offersLookBack())
   }
 
   // MARK: - Look Back tip

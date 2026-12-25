@@ -21,6 +21,19 @@ nonisolated enum SkipIntervalConfiguration {
     return stored
   }
 
+  static func forwardButton(seconds: Int, skipsAd: Bool) -> (
+    image: String, badge: String?, label: String, hint: String
+  ) {
+    if skipsAd {
+      return ("goforward", "AD", "Skip ad", "Moves playback to the end of the ad break.")
+    }
+    return (
+      systemImage(seconds: seconds, forward: true), nil,
+      accessibilityLabel(seconds: seconds, forward: true),
+      accessibilityHint(seconds: seconds, forward: true)
+    )
+  }
+
   static func systemImage(seconds: Int, forward: Bool) -> String {
     let base = forward ? "goforward" : "gobackward"
     let resolved = resolvedSeconds(seconds, forward: forward)

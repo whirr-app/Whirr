@@ -175,14 +175,17 @@ import Testing
     #expect(transcriber.windows.isEmpty)
   }
 
-  @Test func listenFromHereIsNotOfferedWithoutTheAudio() async {
+  /// Offered without the audio, which is
+  /// asked for when chosen (`ReaderModelAudioRecoveryTests`). Nothing is probed meanwhile.
+  @Test func listenFromHereIsOfferedWithoutTheAudioButProbesNothing() async {
     let reader = await PickUpReader(transcriber: narrating(scenario)) { audio in
       audio.isDownloaded = false
     }
 
-    #expect(reader.model.canListenFromHere == false)
+    #expect(reader.model.canListenFromHere)
     reader.model.listenFromHere()
-    #expect(reader.model.pickUpTask == nil)
+    await waitUntil { reader.model.pickUp == .needsAudio }
+    #expect(reader.audio.loadRequests.isEmpty)
   }
 
   @Test func contentsEntriesPairWithAudioChaptersForTheFirstProbe() async {
@@ -190,7 +193,7 @@ import Testing
     // The audio opens with 100 s of credits the book lacks; its chapters are titled as the book's.
     source = LookBackSource(
       itemID: source.itemID,
-      tracks: [LookBackTrack(fileURL: scenario.fileURL, startOffset: 0, duration: 2_500)],
+      tracks: [LookBackTrack(audio: .file(scenario.fileURL), startOffset: 0, duration: 2_500)],
       chapters: [
         .init(start: 0, title: "Opening Credits"), .init(start: 100, title: "Chapter 1"),
         .init(start: 1_540, title: "Chapter 2"),

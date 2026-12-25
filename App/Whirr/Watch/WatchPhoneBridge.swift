@@ -74,6 +74,11 @@ final class WatchPhoneBridge: NSObject, WCSessionDelegate {
   var storePlayingReport: @MainActor (WatchPlayingReport) -> Void = { _ in }
   /// Receives the Watch's latest status report once it has passed the account check.
   var storeStatusReport: @MainActor (WatchStatusReport) -> Void = { _ in }
+  /// Receives a playing report from a Watch with no account, stamped for its install. The runtime
+  /// checks the stamp against the install its copies are for.
+  var storeDevicePlayingReport: @MainActor (WatchPlayingReport) -> Void = { _ in }
+  /// Keeps the app's capabilities from any decodable status report, whatever its account.
+  var storeCapabilities: @MainActor (WatchStatusReport) -> Void = { _ in }
   var refreshCatalogue: @MainActor () -> Void = {}
   var pendingProgressInbox: @MainActor () -> WatchPendingProgressInbox? = { nil }
 
@@ -387,7 +392,13 @@ final class WatchPhoneBridge: NSObject, WCSessionDelegate {
   nonisolated func session(
     _: WCSession, activationDidCompleteWith _: WCSessionActivationState, error _: Error?
   ) {
-    Task { @MainActor [weak self] in self?.watchAvailabilityChanged() }
+    Task { @MainActor [weak self] in
+      self?.watchAvailabilityChanged()
+      // The delivered context is readable only now. A bind replays it too, but a phone with no
+      // account never binds, and its Watch's capabilities and playing report still count.
+      self?.replayReceivedStatusReport()
+      self?.replayReceivedPlayingReport()
+    }
   }
 
   nonisolated func sessionWatchStateDidChange(_: WCSession) {

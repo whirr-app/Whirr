@@ -126,7 +126,15 @@ final class WatchSessionController {
         ])
       message = "Watch setup could not be restored. Reconnect using your iPhone."
       WatchRSSDiagnostics.log("restore_message", ["text": message ?? ""])
+      // Received copies need no account. Storage that cannot be read yet is left for the retry
+      // after unlock, so the ledger is not settled from a guess.
+      if context == nil, !Self.isUnreadableStorage(error) { model.episodes.accountSignedOut() }
     }
+  }
+
+  private static func isUnreadableStorage(_ error: any Error) -> Bool {
+    if case WatchLibraryError.storageFailure = error { return true }
+    return false
   }
 
   func installSetupCredentials(_ credentials: WatchSetupCredentials) async throws {
@@ -209,8 +217,6 @@ final class WatchSessionController {
   private struct AccountStores {
     let downloads: WatchDownloadStore
     let progress: WatchOfflineProgressStore
-    let budget: WatchStorageBudget
-    let received: (store: WatchReceivedEpisodeStore?, journal: WatchNativeProgressJournal?)
   }
 
   func configure(
@@ -223,7 +229,7 @@ final class WatchSessionController {
     let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("WatchAccounts", isDirectory: true).appendingPathComponent(
         stamp.accountIdentityHash, isDirectory: true)
-    let stores = try await makeStores(root: root, stamp: stamp)
+    let stores = try makeStores(root: root, stamp: stamp)
     let coordinator = WatchPlaybackSessionCoordinator(account: record, service: service, audio: audio)
     let manager = try makeDownloadManager(
       record: record, root: root, stamp: stamp, service: service, store: stores.downloads)
@@ -238,14 +244,15 @@ final class WatchSessionController {
     model.absRequests.accountReady()
   }
 
-  private func makeStores(root: URL, stamp: WatchAccountStamp) async throws -> AccountStores {
-    let budget = WatchStorageBudget()
+  /// The download store records its usage in the Watch's one ledger, which the device-owned
+  /// received copies share (ADR 0022).
+  private func makeStores(root: URL, stamp: WatchAccountStamp) throws -> AccountStores {
     let downloads = try WatchDownloadStore(
-      rootURL: root.appendingPathComponent("Downloads"), accountStamp: stamp, storageBudget: budget)
+      rootURL: root.appendingPathComponent("Downloads"), accountStamp: stamp,
+      storageBudget: model.episodes.storageBudget)
     let progress = try WatchOfflineProgressStore(
       rootURL: root.appendingPathComponent("Progress"), accountStamp: stamp)
-    let received = await receivedEpisodeStores(root: root, stamp: stamp, budget: budget)
-    return AccountStores(downloads: downloads, progress: progress, budget: budget, received: received)
+    return AccountStores(downloads: downloads, progress: progress)
   }
 
   /// The providers capture the service and the token account, and nothing else.
@@ -294,11 +301,10 @@ final class WatchSessionController {
     context = WatchSessionContext(
       account: record, authenticatedStamp: stamp, epoch: epoch, libraryClient: libraryClient,
       service: service, coordinator: coordinator, downloadStore: stores.downloads,
-      progressStore: stores.progress, downloadManager: manager, storageBudget: stores.budget,
-      receivedEpisodes: stores.received.store, nativeJournal: stores.received.journal)
+      progressStore: stores.progress, downloadManager: manager)
     account = record
-    // The stores are published, so a pending offer can be admitted and the phone told what the
-    // Watch holds. ABS never waits on this: a store that could not open leaves it out.
+    // The download store has recorded its bytes, so the device stores can open and the phone be
+    // told what the Watch holds.
     model.episodes.accountReady()
     model.downloadsController.restoreLabels(for: stamp)
     if let bookmark = model.playback.savedBookmark(), bookmark.accountStamp == stamp {
@@ -307,37 +313,58 @@ final class WatchSessionController {
     }
   }
 
-  /// Publishes an already built service graph without the account store. `configure` needs the
-  /// Keychain and a production service; the host regressions drive the controllers through this.
+  /// With no account, a bookmark the Watch install wrote for a received copy is restored, as
+  /// `publishContext` restores an account's (ADR 0022).
+  func restoreDeviceBookmark(_ stamp: WatchAccountStamp) {
+    guard context == nil, retainedSelection == nil, let bookmark = model.playback.savedBookmark(),
+      bookmark.accountStamp == stamp, case .nativeFeed = bookmark.selection
+    else { return }
+    retainedPosition = bookmark.position
+    retainedSelection = bookmark.selection
+  }
+
+  /// Publishes an already built service graph without the account store, standing in for a
+  /// finished restore. `configure` needs the Keychain and a production service; the host
+  /// regressions drive the controllers through this.
   func adopt(_ context: WatchSessionContext) {
     model.offlineSync.resetForAccount()
     self.context = context
     account = context.account
-  }
-
-  /// Opens the account's native-RSS stores. Each is optional: a failed open (before first unlock, a
-  /// write failure) must leave the Audiobookshelf session working with the feature out for now.
-  private func receivedEpisodeStores(
-    root: URL, stamp: WatchAccountStamp, budget: WatchStorageBudget
-  ) async -> (store: WatchReceivedEpisodeStore?, journal: WatchNativeProgressJournal?) {
-    guard let installID = await model.episodes.currentInstallID() else { return (nil, nil) }
-    let directory = root.appendingPathComponent("ReceivedEpisodes", isDirectory: true)
-    let store = try? WatchReceivedEpisodeStore(
-      rootURL: directory, accountStamp: stamp, installID: installID, budget: budget)
-    let journal = try? WatchNativeProgressJournal(
-      fileURL: directory.appendingPathComponent("native-progress.json"), accountStamp: stamp)
-    return (store, journal)
+    initialized = true
   }
 
   /// Removes the departing account's downloads. Its `Progress` directory stays: listening the
   /// bounded logout upload could not deliver is uploaded when the same account signs in again.
-  /// Received RSS copies go too: they are a re-sendable cache fenced by this account.
+  /// Received RSS copies are the Watch's own and stay (ADR 0022).
   private func removeLocalDownloads(_ stamp: WatchAccountStamp) {
-    let hash = stamp.accountIdentityHash
-    let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("WatchAccounts", isDirectory: true).appendingPathComponent(hash, isDirectory: true)
-    for directory in ["Downloads", "Transfers", "ReceivedEpisodes", "ABSRequests"] {
-      try? FileManager.default.removeItem(at: root.appendingPathComponent(directory, isDirectory: true))
+    Self.removeDownloads(under: model.episodes.accountsRoot.appendingPathComponent(stamp.accountIdentityHash))
+    model.episodes.storageBudget.record(0, for: .audiobookshelf)
+  }
+
+  /// Audiobookshelf downloads a signed-out Watch still holds, as when its Keychain pair was lost.
+  /// They count against the budget received copies share, and with no account no other control
+  /// can remove them.
+  var orphanedDownloadBytes: Int64 {
+    context == nil ? model.episodes.storageBudget.reservedBytes(for: .audiobookshelf) : 0
+  }
+
+  /// Removes every account's downloads while signed out; progress folders stay, as at sign-out.
+  func removeOrphanedDownloads() {
+    guard context == nil, !busy else { return }
+    let accounts =
+      (try? FileManager.default.contentsOfDirectory(
+        at: model.episodes.accountsRoot, includingPropertiesForKeys: nil)) ?? []
+    for account in accounts { Self.removeDownloads(under: account) }
+    // Their titles go too, as at sign-out, so a later sign-in lists none of them.
+    model.downloadsController.clearAllLabels()
+    model.episodes.storageBudget.record(0, for: .audiobookshelf)
+    // The freed space can admit received copies: tell the phone, and apply any waiting offer.
+    model.episodes.accountSignedOut()
+  }
+
+  private static func removeDownloads(under account: URL) {
+    for directory in ["Downloads", "Transfers", "ABSRequests"] {
+      try? FileManager.default.removeItem(at: account.appendingPathComponent(directory, isDirectory: true))
     }
   }
 
@@ -361,8 +388,8 @@ final class WatchSessionController {
       do { try await libraryClient?.logout() } catch {
         guard let accountStore, try await accountStore.load() == nil else { throw error }
       }
-      // One last native progress report, then the copies this account fenced. Only a
-      // confirmed sign-out reaches here, so a failed logout keeps them.
+      // One last native progress report; received copies stay. Only a confirmed sign-out
+      // reaches here.
       await model.episodes.signOut()
       model.absRequests.signOut()
       // Only this explicit, confirmed flow removes downloads.

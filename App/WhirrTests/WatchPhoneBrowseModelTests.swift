@@ -351,6 +351,33 @@ struct WatchPhoneBrowseModelTests {
     #expect(titles == ["Why It Will Backfire", "Why It Will Backfire Too", "12. Dozen"])
   }
 
+  @Test("archived episodes leave the Watch's episode lists but stay In Progress")
+  func archivedEpisodesAreHidden() async throws {
+    let showID = try #require(PodcastSourceIdentity.abs(itemId: "show"))
+    let model = WatchPhoneBrowseModel(
+      library: makeLibrary(items: [item(showID.itemId, title: "Show", category: .podcast)]),
+      nativeShows: makeShows(items: []),
+      podcasts: makePodcasts(episodes: [
+        showID.itemId: [
+          episode("archived", title: "Archived", date: Date(timeIntervalSince1970: 200), played: true, archived: true),
+          episode("kept", title: "Kept", date: Date(timeIntervalSince1970: 100)),
+        ]
+      ]), readTimeoutNanoseconds: 1_000_000_000)
+    model.bind(accountStamp: stamp)
+    let request = try WatchBrowseRequest(
+      accountStamp: stamp, scope: .episodes(show: .audiobookshelf(itemID: showID.itemId)), pageSize: 10)
+    let reply = await model.reply(for: request)
+    var titles: [String] = []
+    for case .episode(let row) in reply.page?.rows ?? [] { titles.append(row.title) }
+    #expect(titles == ["Kept"])
+
+    let started = try WatchBrowseRequest(
+      accountStamp: stamp, scope: .latestEpisodes, pageSize: 10, played: .inProgress)
+    var inProgress: [String] = []
+    for case .episode(let row) in await model.reply(for: started).page?.rows ?? [] { inProgress.append(row.title) }
+    #expect(inProgress == ["Archived"])
+  }
+
   private func makeLibrary(items: [ItemSummary]) -> FakeLibraryReading {
     let library = FakeLibraryReading()
     library.stubBrowseList(items)
@@ -374,12 +401,13 @@ struct WatchPhoneBrowseModelTests {
 
   private func episode(
     _ id: String, title: String, date: Date?, played: Bool = false, finished: Bool = false,
-    episodeNumber: String? = nil
+    episodeNumber: String? = nil, archived: Bool = false
   ) -> PodcastEpisodeSummary {
     PodcastEpisodeSummary(
       id: id, title: title, subtitle: nil, episodeDescription: nil, seasonNumber: nil,
       episodeNumber: episodeNumber, episodeType: nil, durationSeconds: 120, sizeBytes: nil,
       publishedAt: date, progressSeconds: played ? 10 : 0,
-      isPlayed: played || finished, isFinished: finished, downloadStatus: .notDownloaded, isAvailableOnServer: true)
+      isPlayed: played || finished, isFinished: finished, downloadStatus: .notDownloaded, isAvailableOnServer: true,
+      isArchived: archived)
   }
 }

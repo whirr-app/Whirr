@@ -38,11 +38,16 @@ public struct NativePodcastBackupContents: Sendable, Equatable {
     public var notificationOverride: String
     public var trimSilencesOverride: String
     public var voiceBoostOverride: String
+    /// `RSSEpisodeSortOrder` raw value; nil is the show's default.
+    public var episodeSortOrder: String?
+    public var introSeconds: Int
+    public var outroSeconds: Int
 
     public init(
       autoDownload: String, keepLatest: Int?, deleteAfterPlayed: Bool?, rateStep: Int?, includeInLatest: Bool,
       notificationOverride: String, trimSilencesOverride: String = TrimSilencesShowOverride.inherit.rawValue,
-      voiceBoostOverride: String = VoiceBoostShowOverride.inherit.rawValue
+      voiceBoostOverride: String = VoiceBoostShowOverride.inherit.rawValue,
+      episodeSortOrder: String? = nil, introSeconds: Int = 0, outroSeconds: Int = 0
     ) {
       self.autoDownload = autoDownload
       self.keepLatest = keepLatest
@@ -52,6 +57,9 @@ public struct NativePodcastBackupContents: Sendable, Equatable {
       self.notificationOverride = notificationOverride
       self.trimSilencesOverride = trimSilencesOverride
       self.voiceBoostOverride = voiceBoostOverride
+      self.episodeSortOrder = episodeSortOrder
+      self.introSeconds = introSeconds
+      self.outroSeconds = outroSeconds
     }
   }
 
@@ -81,10 +89,12 @@ public struct NativePodcastBackupContents: Sendable, Equatable {
     /// `nil` means no state row, which is distinct from a present zero-position row.
     public var state: EpisodeState?
     public var savedAt: Date?
+    public var archivedAt: Date?
 
     public init(
       feedURL: String, identityKey: String, alternateIdentityKey: String?, guid: String?, enclosureURL: String?,
-      title: String?, publishedAt: Date?, duration: Double?, state: EpisodeState?, savedAt: Date?
+      title: String?, publishedAt: Date?, duration: Double?, state: EpisodeState?, savedAt: Date?,
+      archivedAt: Date? = nil
     ) {
       self.feedURL = feedURL
       self.identityKey = identityKey
@@ -96,6 +106,7 @@ public struct NativePodcastBackupContents: Sendable, Equatable {
       self.duration = duration
       self.state = state
       self.savedAt = savedAt
+      self.archivedAt = archivedAt
     }
   }
 
@@ -164,7 +175,8 @@ public struct NativePodcastBackupReader: Sendable {
         SELECT feed.feedURL, feed.title, feed.author, feed.subscribedAt, feed.customSortIndex,
                settings.feedId AS settingsFeedId, settings.autoDownload, settings.keepLatest,
                settings.deleteAfterPlayed, settings.rateStep, settings.includeInLatest,
-               settings.notificationOverride, settings.trimSilencesOverride, settings.voiceBoostOverride
+               settings.notificationOverride, settings.trimSilencesOverride, settings.voiceBoostOverride,
+               settings.episodeSortOrder, settings.introSeconds, settings.outroSeconds
         FROM rssFeed AS feed
         LEFT JOIN rssFeedSettings AS settings ON settings.feedId = feed.id
         ORDER BY feed.id
@@ -179,10 +191,12 @@ public struct NativePodcastBackupReader: Sendable {
             autoDownload: row["autoDownload"], keepLatest: row["keepLatest"],
             deleteAfterPlayed: row["deleteAfterPlayed"], rateStep: row["rateStep"],
             includeInLatest: row["includeInLatest"], notificationOverride: row["notificationOverride"],
-            trimSilencesOverride: row["trimSilencesOverride"], voiceBoostOverride: row["voiceBoostOverride"]))
+            trimSilencesOverride: row["trimSilencesOverride"], voiceBoostOverride: row["voiceBoostOverride"],
+            episodeSortOrder: RSSEpisodeSortOrder.parse(row["episodeSortOrder"])?.rawValue,
+            introSeconds: row["introSeconds"], outroSeconds: row["outroSeconds"]))
     }
 
-    // Only episodes someone interacted with: state, a save, or the bookmark. Feed catalogue rows
+    // Only episodes someone interacted with: state, an archive, a save, or the bookmark. Feed catalogue rows
     // come back with the next refresh.
     let episodes = try Row.fetchAll(
       db,
@@ -192,12 +206,13 @@ public struct NativePodcastBackupReader: Sendable {
                COALESCE(episode.durationSeconds, episode.measuredDurationSeconds) AS duration,
                state.episodeId AS stateEpisodeId, state.position, state.finished,
                state.hideFromContinueListening, state.updatedAt AS stateUpdatedAt,
-               saved.savedAt
+               saved.savedAt, archive.archivedAt
         FROM rssEpisode AS episode
         JOIN rssFeed AS feed ON feed.id = episode.feedId
         LEFT JOIN rssEpisodeState AS state ON state.episodeId = episode.id
         LEFT JOIN rssSavedShelfEntry AS saved ON saved.rssEpisodeId = episode.id
-        WHERE state.episodeId IS NOT NULL OR saved.rssEpisodeId IS NOT NULL
+        LEFT JOIN rssEpisodeArchive AS archive ON archive.episodeId = episode.id
+        WHERE archive.archivedAt IS NOT NULL OR state.episodeId IS NOT NULL OR saved.rssEpisodeId IS NOT NULL
            OR episode.id = (SELECT episodeId FROM rssPlaybackBookmark WHERE id = 0)
         ORDER BY episode.id
         """
@@ -212,7 +227,7 @@ public struct NativePodcastBackupReader: Sendable {
           : NativePodcastBackupContents.EpisodeState(
             position: row["position"], finished: row["finished"],
             dismissed: row["hideFromContinueListening"], updatedAt: row["stateUpdatedAt"]),
-        savedAt: row["savedAt"])
+        savedAt: row["savedAt"], archivedAt: row["archivedAt"])
     }
 
     let bookmark = try Row.fetchOne(

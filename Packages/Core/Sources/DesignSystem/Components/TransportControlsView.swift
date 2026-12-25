@@ -15,6 +15,7 @@ public struct TransportControlsView: View {
   public let skipForwardAccessibilityLabel: String
   public let skipForwardAccessibilityHint: String
   public let skipForwardSystemImage: String
+  public let skipForwardBadge: String?
   public let onPlayPauseTap: () -> Void
   public let onSkipBackTap: () -> Void
   public let onSkipForwardTap: () -> Void
@@ -47,6 +48,7 @@ public struct TransportControlsView: View {
     skipForwardAccessibilityLabel: String,
     skipForwardAccessibilityHint: String,
     skipForwardSystemImage: String,
+    skipForwardBadge: String? = nil,
     onPlayPauseTap: @escaping () -> Void,
     onSkipBackTap: @escaping () -> Void,
     onSkipForwardTap: @escaping () -> Void,
@@ -61,6 +63,7 @@ public struct TransportControlsView: View {
     self.skipForwardAccessibilityLabel = skipForwardAccessibilityLabel
     self.skipForwardAccessibilityHint = skipForwardAccessibilityHint
     self.skipForwardSystemImage = skipForwardSystemImage
+    self.skipForwardBadge = skipForwardBadge
     self.onPlayPauseTap = onPlayPauseTap
     self.onSkipBackTap = onSkipBackTap
     self.onSkipForwardTap = onSkipForwardTap
@@ -83,7 +86,7 @@ public struct TransportControlsView: View {
 
       transportButton(
         systemImage: skipForwardSystemImage, symbolSize: skipSymbolSize, frameSize: skipButtonSize,
-        action: onSkipForwardTap
+        badge: skipForwardBadge, action: onSkipForwardTap
       )
       .accessibilityLabel(skipForwardAccessibilityLabel)
       .accessibilityHint(skipForwardAccessibilityHint)
@@ -127,6 +130,7 @@ public struct TransportControlsView: View {
 
   private func transportButton(
     systemImage: String, symbolSize: CGFloat, frameSize: CGFloat, tint: Color? = nil,
+    badge: String? = nil,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
@@ -137,10 +141,29 @@ public struct TransportControlsView: View {
             ? .identity
             : .symbolEffect(.replace, options: .speed(PlayerMetric.transportSymbolTransitionSpeed))
         )
+        .overlay { SkipSymbolBadge(text: badge) }
         .frame(width: frameSize, height: frameSize)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .foregroundStyle(tint ?? .primary)
+  }
+}
+
+/// Size the lettering from the unnumbered arrow so it follows both transport sizes.
+/// The arrowhead sits above the ring, putting its centre slightly below the symbol midpoint.
+struct SkipSymbolBadge: View {
+  let text: String?
+
+  var body: some View {
+    if let text {
+      GeometryReader { geometry in
+        Text(verbatim: text)
+          .font(.system(size: geometry.size.width * 0.39, weight: .bold).width(.condensed))
+          .fixedSize()
+          .position(x: geometry.size.width / 2, y: geometry.size.height * 0.54)
+      }
+      .accessibilityHidden(true)
+    }
   }
 }

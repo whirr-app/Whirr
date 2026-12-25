@@ -15,6 +15,9 @@ import SyncEngine
 struct SettingsView<
   ManageDownloadsDestination: View, ResolutionCenterDestination: View
 >: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let onLoggedOut: () -> Void
   /// The scheme the presenting shell is showing. See `AppAppearance.colorScheme(ambient:)`:
   /// Settings applies a concrete scheme to its content, so "System" must arrive already resolved.
@@ -63,6 +66,12 @@ struct SettingsView<
   /// settings stack's `path` does not describe a view-pushed screen. See `DownloadSettingsView`.
   private let manageDownloadsDestination: () -> ManageDownloadsDestination
   private let resolutionCenterDestination: () -> ResolutionCenterDestination
+  /// Which mode's Settings this is. Row and control presence is decided in
+  /// `SettingsViewPresentation.isShown(_:mode:)`.
+  private let mode: SettingsMode
+  /// The graph's setup flow, presented as a sheet by the podcasts-only row that connects a server.
+  /// Nil in compositions that have none to offer, which hides the row.
+  private let setupFlow: SetupFlowModel?
   /// Settings › About › Report a Problem reads through these. Default to no-op sources and a
   /// scratch directory for the harness; the shell passes the real ones.
   private let problemReportSources: ProblemReportSources
@@ -80,6 +89,7 @@ struct SettingsView<
   @State private var deferredArtworkCache = DeferredModel<ArtworkCacheModel>()
   @State private var deferredLibrarySelection = DeferredModel<LibrarySelectionSettingsModel>()
   @State private var nativeSubscriptionsEnabled = true
+  @State private var isConnectServerPresented = false
   private let adSkip = AdSkipSettingsModel.shared
 
   private var settingsModel: SettingsModel {
@@ -152,6 +162,8 @@ struct SettingsView<
       .appendingPathComponent("Diagnostics", isDirectory: true),
     @ViewBuilder manageDownloadsDestination: @escaping () -> ManageDownloadsDestination,
     @ViewBuilder resolutionCenterDestination: @escaping () -> ResolutionCenterDestination,
+    mode: SettingsMode = .connected,
+    setupFlow: SetupFlowModel? = nil,
     onLoggedOut: @escaping () -> Void
   ) {
     self.onLoggedOut = onLoggedOut
@@ -190,11 +202,16 @@ struct SettingsView<
     self.serverPodcastAutomationSettingsWriting = serverPodcastAutomationSettingsWriting
     self.manageDownloadsDestination = manageDownloadsDestination
     self.resolutionCenterDestination = resolutionCenterDestination
+    self.mode = mode
+    self.setupFlow = setupFlow
     self.problemReportSources = problemReportSources
     self.problemReportExportDirectory = problemReportExportDirectory
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SettingsView")
+    #endif
     Form {
       ForEach(SettingsSection.allCases, id: \.self) { section in
         switch section {
@@ -223,6 +240,15 @@ struct SettingsView<
     .toolbarColorScheme(contentColorScheme, for: .navigationBar)
     .navigationTitle("Settings")
     .navigationBarTitleDisplayMode(.inline)
+    // Setup, raised from the mode's one server-facing row. `RootView` owns the `.authenticated`
+    // observer: it rebuilds the graph, and the replacement model's dismissed Settings presentation
+    // takes this sheet with it.
+    .sheet(isPresented: $isConnectServerPresented) {
+      if let setupFlow {
+        SetupFlowView(model: setupFlow, onLoggedOut: onLoggedOut)
+          .adaptiveSheetPresentation(role: .large)
+      }
+    }
     .task {
       await resolutionModel.refresh()
       await librarySelectionModel.load()
@@ -268,123 +294,202 @@ struct SettingsView<
   private var destinationsSection: some View {
     Section {
       ForEach(SettingsDestination.allCases, id: \.self) { destination in
-        switch destination {
-        case .playback:
-          NavigationLink {
-            PlaybackSettingsView(playbackRate: playbackRate)
-          } label: {
-            settingsRow(
-              title: "Playback",
-              detail: SettingsCopy.playbackRowDetail,
-              systemImage: "play.circle"
-            )
-          }
-        case .podcasts:
-          NavigationLink {
-            PodcastSettingsView(
-              reading: podcastSettingsReading, writing: podcastSettingsWriting,
-              nativeSettingsAccess: nativePodcastSettingsAccess,
-              podcastReading: podcastReading, podcastRefreshing: podcastRefreshing,
-              playbackRate: playbackRate, playback: playback,
-              nativeSubscriptionsReading: nativePodcastSubscriptionsReading,
-              nativeSubscriptionsWriting: nativePodcastSubscriptionsWriting,
-              notificationModel: podcastNotificationSettingsModel,
-              nativeFeedManaging: nativeFeedManaging,
-              subscriptionOPMLModel: subscriptionOPMLModel,
-              listeningStatsModel: listeningStatsModel,
-              serverMutationCapability: serverPodcastMutationCapabilityReading,
-              automationSettingsWriting: serverPodcastAutomationSettingsWriting)
-          } label: {
-            settingsRow(
-              title: "Podcasts", detail: SettingsCopy.podcastsRowDetail,
-              systemImage: "antenna.radiowaves.left.and.right")
-          }
-          // Greys out on the same positive evidence that hides the Podcasts tab: nothing here
-          // applies without an included podcast library on this device.
-          .disabled(
-            SettingsViewPresentation.isPodcastsDestinationEnabled(
-              snapshot: librarySelectionModel.snapshot,
-              nativeSubscriptionsEnabled: nativeSubscriptionsEnabled) == false
-          )
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsPodcastsLink)
-        case .reduceAds:
-          if adSkip.isVisible {
-            NavigationLink {
-              AdSkipSettingsView(model: adSkip)
-            } label: {
-              settingsRow(
-                title: AdSkipSettingsCopy.title,
-                detail: AdSkipSettingsCopy.rowDetail(
-                  isEnabled: adSkip.isEnabled, asset: adSkip.asset, progress: adSkip.progress,
-                  pauseReason: adSkip.pauseReason),
-                systemImage: "forward.end",
-                trailingValue: adSkip.isEnabled ? AdSkipSettingsCopy.on : AdSkipSettingsCopy.off)
-            }
-            .accessibilityIdentifier(ScreenAccessibilityID.settingsReduceAdsLink)
-          }
-        case .downloads:
-          NavigationLink {
-            DownloadSettingsView(
-              model: settingsModel, resolution: resolutionModel,
-              artworkCache: artworkCacheModel,
-              manageDownloadsDestination: manageDownloadsDestination,
-              resolutionCenterDestination: resolutionCenterDestination)
-          } label: {
-            // The badge also shows here so an unresolved conflict or paused transfer is visible
-            // without opening the screen.
-            settingsRow(
-              title: SettingsCopy.downloadsRowTitle,
-              detail: SettingsCopy.downloadsRowDetail,
-              systemImage: "arrow.down.circle",
-              badgeCount: resolutionModel.openCount)
-          }
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsDownloadsLink)
-        case .homeScreen:
-          NavigationLink {
-            HomeSettingsView()
-          } label: {
-            settingsRow(
-              title: SettingsCopy.homeScreenRowTitle, detail: SettingsCopy.homeScreenRowDetail,
-              systemImage: "house")
-          }
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsHomeScreenLink)
-        case .libraries:
-          NavigationLink {
-            LibrarySelectionSettingsView(model: librarySelectionModel)
-          } label: {
-            settingsRow(
-              title: SettingsCopy.librarySelectionTitle,
-              detail: SettingsCopy.librarySelectionRowDetail,
-              systemImage: "books.vertical",
-              trailingValue: librarySelectionModel.selectionRowValue,
-              trailingValuePlaceholder: SettingsCopy.librarySelectionCountPlaceholder)
-          }
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsLibrariesLink)
-        case .appleWatch:
-          if WatchCompanionRuntime.shared.setupModel.offersSettingsEntry {
-            NavigationLink {
-              WatchSetupView(model: WatchCompanionRuntime.shared.setupModel, coverClient: coverClient)
-            } label: {
-              settingsRow(
-                title: "Apple Watch", detail: WatchCompanionRuntime.shared.setupModel.linkStatus.rowLabel,
-                systemImage: "applewatch")
-            }
-            .accessibilityIdentifier("settings.appleWatch")
-          }
-        case .serverAccount:
-          NavigationLink {
-            ServerAccountSettingsView(
-              model: serverAccountModel, serverAddressesModel: serverAddressesModel,
-              onLogout: performLogout)
-          } label: {
-            settingsRow(
-              title: ServerAccountSettingsCopy.destinationTitle,
-              detail: ServerAccountSettingsCopy.destinationDetail,
-              systemImage: "server.rack")
-          }
-          .accessibilityIdentifier(ScreenAccessibilityID.settingsServerAccountLink)
+        if SettingsViewPresentation.isShown(destination, mode: mode) {
+          destinationRow(destination)
         }
       }
+    } footer: {
+      if let footer = SettingsViewPresentation.destinationsFooter(
+        mode: mode, canConnectServer: setupFlow != nil)
+      {
+        Text(footer)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func destinationRow(_ destination: SettingsDestination) -> some View {
+    switch destination {
+    case .playback:
+      playbackRow
+    case .podcasts:
+      podcastsRow
+    case .reduceAds:
+      reduceAdsRow
+    case .downloads:
+      downloadsRow
+    case .homeScreen:
+      homeScreenRow
+    case .libraries:
+      librariesRow
+    case .appleWatch:
+      appleWatchRow
+    case .serverAccount:
+      serverAccountRow
+    case .audiobookshelf:
+      audiobookshelfRow
+    }
+  }
+
+  private var playbackRow: some View {
+    NavigationLink {
+      PlaybackSettingsView(playbackRate: playbackRate, mode: mode)
+    } label: {
+      settingsRow(
+        title: "Playback",
+        detail: SettingsCopy.playbackRowDetail,
+        systemImage: "play.circle"
+      )
+    }
+  }
+
+  private var podcastsRow: some View {
+    NavigationLink {
+      PodcastSettingsView(
+        reading: podcastSettingsReading, writing: podcastSettingsWriting,
+        nativeSettingsAccess: nativePodcastSettingsAccess,
+        podcastReading: podcastReading, podcastRefreshing: podcastRefreshing,
+        playbackRate: playbackRate, playback: playback,
+        nativeSubscriptionsReading: nativePodcastSubscriptionsReading,
+        nativeSubscriptionsWriting: nativePodcastSubscriptionsWriting,
+        notificationModel: podcastNotificationSettingsModel,
+        nativeFeedManaging: nativeFeedManaging,
+        subscriptionOPMLModel: subscriptionOPMLModel,
+        listeningStatsModel: listeningStatsModel,
+        serverMutationCapability: serverPodcastMutationCapabilityReading,
+        automationSettingsWriting: serverPodcastAutomationSettingsWriting,
+        mode: mode)
+    } label: {
+      settingsRow(
+        title: "Podcasts", detail: SettingsCopy.podcastsRowDetail,
+        systemImage: "antenna.radiowaves.left.and.right")
+    }
+    // Greys out on the same positive evidence that hides the Podcasts tab: nothing here applies
+    // without an included podcast library on this device.
+    .disabled(
+      SettingsViewPresentation.isPodcastsDestinationEnabled(
+        snapshot: librarySelectionModel.snapshot,
+        nativeSubscriptionsEnabled: nativeSubscriptionsEnabled) == false
+    )
+    .accessibilityIdentifier(ScreenAccessibilityID.settingsPodcastsLink)
+  }
+
+  @ViewBuilder
+  private var reduceAdsRow: some View {
+    if adSkip.isVisible {
+      NavigationLink {
+        AdSkipSettingsView(model: adSkip)
+      } label: {
+        settingsRow(
+          title: AdSkipSettingsCopy.title,
+          detail: AdSkipSettingsCopy.rowDetail(
+            isEnabled: adSkip.isEnabled, asset: adSkip.asset, progress: adSkip.progress,
+            pauseReason: adSkip.pauseReason),
+          systemImage: "forward.end",
+          trailingValue: adSkip.isEnabled ? AdSkipSettingsCopy.on : AdSkipSettingsCopy.off)
+      }
+      .accessibilityIdentifier(ScreenAccessibilityID.settingsReduceAdsLink)
+    }
+  }
+
+  private var downloadsRow: some View {
+    NavigationLink {
+      DownloadSettingsView(
+        model: settingsModel, resolution: resolutionModel,
+        artworkCache: artworkCacheModel,
+        manageDownloadsDestination: manageDownloadsDestination,
+        resolutionCenterDestination: resolutionCenterDestination,
+        mode: mode)
+    } label: {
+      // The badge also shows here so an unresolved conflict or paused transfer is visible
+      // without opening the screen.
+      settingsRow(
+        title: SettingsCopy.downloadsRowTitle,
+        detail: SettingsCopy.downloadsRowDetail,
+        systemImage: "arrow.down.circle",
+        badgeCount: resolutionModel.openCount)
+    }
+    .accessibilityIdentifier(ScreenAccessibilityID.settingsDownloadsLink)
+  }
+
+  private var homeScreenRow: some View {
+    NavigationLink {
+      HomeSettingsView()
+    } label: {
+      settingsRow(
+        title: SettingsCopy.homeScreenRowTitle, detail: SettingsCopy.homeScreenRowDetail,
+        systemImage: "house")
+    }
+    .accessibilityIdentifier(ScreenAccessibilityID.settingsHomeScreenLink)
+  }
+
+  private var librariesRow: some View {
+    NavigationLink {
+      LibrarySelectionSettingsView(model: librarySelectionModel)
+    } label: {
+      settingsRow(
+        title: SettingsCopy.librarySelectionTitle,
+        detail: SettingsCopy.librarySelectionRowDetail,
+        systemImage: "books.vertical",
+        trailingValue: librarySelectionModel.selectionRowValue,
+        trailingValuePlaceholder: SettingsCopy.librarySelectionCountPlaceholder)
+    }
+    .accessibilityIdentifier(ScreenAccessibilityID.settingsLibrariesLink)
+  }
+
+  /// Drawn while a Watch is paired. Podcasts-only has no account to link, so its row leads to the
+  /// screen for the episodes this phone sends (ADR 0022).
+  @ViewBuilder
+  private var appleWatchRow: some View {
+    let setup = WatchCompanionRuntime.shared.setupModel
+    if setup.offersSettingsEntry {
+      NavigationLink {
+        if mode == .podcastsOnly {
+          WatchPodcastsOnlyView(model: setup, coverClient: coverClient)
+        } else {
+          WatchSetupView(model: setup, coverClient: coverClient)
+        }
+      } label: {
+        settingsRow(
+          title: "Apple Watch",
+          detail: mode == .podcastsOnly ? WatchPodcastsOnlyPresentation.rowDetail : setup.linkStatus.rowLabel,
+          systemImage: "applewatch")
+      }
+      .accessibilityIdentifier("settings.appleWatch")
+    }
+  }
+
+  private var serverAccountRow: some View {
+    NavigationLink {
+      ServerAccountSettingsView(
+        model: serverAccountModel, serverAddressesModel: serverAddressesModel,
+        onLogout: performLogout,
+        logoutMessage: setupFlow?.logoutMessage
+          ?? SettingsCopy.logoutMessage(returnsToPodcasts: false))
+    } label: {
+      settingsRow(
+        title: ServerAccountSettingsCopy.destinationTitle,
+        detail: ServerAccountSettingsCopy.destinationDetail,
+        systemImage: "server.rack")
+    }
+    .accessibilityIdentifier(ScreenAccessibilityID.settingsServerAccountLink)
+  }
+
+  /// Presents setup as a sheet rather than pushing it, so Settings stays the surface underneath and
+  /// a failed sign-in can simply be dismissed back onto it.
+  @ViewBuilder
+  private var audiobookshelfRow: some View {
+    if setupFlow != nil {
+      Button {
+        isConnectServerPresented = true
+      } label: {
+        settingsRow(
+          title: SettingsCopy.connectServerRowTitle,
+          detail: SettingsCopy.connectServerRowDetail,
+          systemImage: "server.rack")
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier(ScreenAccessibilityID.settingsAudiobookshelfLink)
     }
   }
 
@@ -419,6 +524,13 @@ struct SettingsView<
             title: TipJarCopy.title, detail: TipJarCopy.rowDetail, systemImage: "heart")
         }
       }
+      Link(destination: SettingsCopy.writeReviewURL) {
+        settingsRow(
+          title: SettingsCopy.rateRowTitle,
+          detail: SettingsCopy.rateRowDetail,
+          systemImage: "star")
+      }
+      .foregroundStyle(.primary)
       NavigationLink {
         ProblemReportView(
           sources: problemReportSources, exportDirectory: problemReportExportDirectory)

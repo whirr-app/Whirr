@@ -223,9 +223,9 @@ struct LibraryCollectionsPresentationTests {
 
   @Test("every list refresh is followed by a pinned-list pass, so new members download")
   func listRefreshesRunThePinnedListPass() throws {
-    // One site in `AppEnvironment.init` (the sync traversal) and one in the Collections fill.
+    // One site in the Audiobookshelf runtime (the sync traversal) and one in the Collections fill.
     let sources = [
-      "App/Whirr/AppEnvironment.swift",
+      "App/Whirr/AppEnvironment+AudiobookshelfRuntime.swift",
       "App/Whirr/AppEnvironment+LibraryCollectionsComposition.swift",
     ]
     var refreshSites = 0

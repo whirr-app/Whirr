@@ -308,72 +308,197 @@ struct LibraryShellPresentationTests {
 
   @Test("the settings shortcut appears on content roots but not settings itself")
   func settingsShortcutVisibility() {
-    #expect(LibraryShellPresentation.showsSettingsShortcut(in: .home))
-    #expect(LibraryShellPresentation.showsSettingsShortcut(in: .podcasts))
-    #expect(LibraryShellPresentation.showsSettingsShortcut(in: .library))
-    #expect(LibraryShellPresentation.showsSettingsShortcut(in: .search))
-    #expect(LibraryShellPresentation.showsSettingsShortcut(in: .settings) == false)
+    for section in NavigationModel.Section.allCases {
+      #expect(
+        LibraryShellPresentation.showsSettingsShortcut(in: section) == (section != .settings),
+        "\(section)")
+    }
   }
 
-  @Test("Home, Library and Podcasts keep a large title that never collapses; the others keep the default")
+  @Test("shelf roots keep a large title that never collapses; the others keep the default")
   func shelfRootsUseInlineLargeTitles() {
-    #expect(LibraryShellPresentation.usesInlineLargeTitle(in: .home))
-    #expect(LibraryShellPresentation.usesInlineLargeTitle(in: .library))
-    #expect(LibraryShellPresentation.usesInlineLargeTitle(in: .podcasts))
+    for section in [
+      NavigationModel.Section.home, .library, .podcasts, .shows, .downloads, .upNext,
+    ] {
+      #expect(LibraryShellPresentation.usesInlineLargeTitle(in: section), "\(section)")
+    }
     #expect(LibraryShellPresentation.usesInlineLargeTitle(in: .search) == false)
     #expect(LibraryShellPresentation.usesInlineLargeTitle(in: .settings) == false)
   }
 
   @Test("only Search drops its root title from the bar")
   func onlySearchHidesRootTitle() {
-    #expect(LibraryShellPresentation.hidesRootTitle(in: .search))
-    #expect(LibraryShellPresentation.hidesRootTitle(in: .home) == false)
-    #expect(LibraryShellPresentation.hidesRootTitle(in: .library) == false)
-    #expect(LibraryShellPresentation.hidesRootTitle(in: .podcasts) == false)
-    #expect(LibraryShellPresentation.hidesRootTitle(in: .settings) == false)
+    for section in NavigationModel.Section.allCases {
+      #expect(
+        LibraryShellPresentation.hidesRootTitle(in: section) == (section == .search),
+        "\(section)")
+    }
   }
 
   @Test("Settings carries no shell status glyphs, so its close button keeps the leading edge")
   func settingsHasNoShellStatus() {
-    #expect(LibraryShellPresentation.showsShellStatus(in: .settings) == false)
-    #expect(LibraryShellPresentation.showsShellStatus(in: .home))
-    #expect(LibraryShellPresentation.showsShellStatus(in: .library))
-    #expect(LibraryShellPresentation.showsShellStatus(in: .podcasts))
-    #expect(LibraryShellPresentation.showsShellStatus(in: .search))
+    for section in NavigationModel.Section.allCases {
+      #expect(
+        LibraryShellPresentation.showsShellStatus(in: section) == (section != .settings),
+        "\(section)")
+    }
   }
+
+  // MARK: - The podcasts-only shell
+
+  private static let tabSets: [NavigationModel.TabSet] = [.connected, .podcastsOnly]
+
+  @Test("the mode draws Home, Library, Up Next and Search, and its tab table agrees")
+  func podcastsOnlyTabTable() {
+    let tabs = PodcastsOnlyShellPresentation.tabs
+
+    // Search is drawn beside the table with the search role, not from it.
+    #expect(tabs.map(\.section) + [.search] == NavigationModel.TabSet.podcastsOnly.sections)
+    #expect(tabs.map(\.title) == ["Home", "Library", "Up Next"])
+    #expect(
+      tabs.map(\.systemImage) == [
+        "house", "books.vertical", ListeningQueueSheetPresentation.upNextSymbol,
+      ])
+    #expect(tabs.compactMap(\.navigationTitle) == ["Home", "Library", "Up Next"])
+    #expect(PodcastsOnlyShellPresentation.searchTitle == "Search")
+    #expect(PodcastsOnlyShellPresentation.searchSystemImage == "magnifyingglass")
+    #expect(
+      NavigationModel.TabSet.connected.sections == [
+        .home, .library, .podcasts, .search, .settings,
+      ])
+  }
+
+  @Test("the mode's Library tab gives one Arrange control to the shell, between Add Podcast and the gear")
+  func podcastsOnlyLibraryToolbarOrder() {
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .shows, tabSet: .podcastsOnly, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.addFeed, .arrange, .settings])
+  }
+
+  @Test("the mode's Up Next tab leaves only the gear to the shell; its ⋯ is the screen's own")
+  func podcastsOnlyUpNextToolbarOrder() {
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .upNext, tabSet: .podcastsOnly, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.settings])
+  }
+
+  @Test("Search has the funnel in the connected set and only the gear in the mode")
+  func searchToolbarOrderFollowsTheTabSet() {
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .search, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.filter, .settings])
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .search, tabSet: .podcastsOnly, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.settings])
+  }
+
+  @Test("no set draws Downloads, so neither asks the shell for its toolbar")
+  func downloadsHasNoToolbar() {
+    for tabSet in Self.tabSets {
+      #expect(
+        LibraryShellPresentation.rootToolbarTrailingOrder(
+          in: .downloads, tabSet: tabSet, nativeSubscriptionsEnabled: true, isSelecting: false
+        ).isEmpty, "\(tabSet)")
+    }
+  }
+
+  @Test("the connected set never draws the mode's Library tab, so it contributes no toolbar")
+  func connectedSetHasNoToolbarForTheModeTab() {
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .shows, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false
+      ).isEmpty)
+  }
+
+  @Test("the creator and narrator search actions are offered wherever a Search tab exists")
+  func searchActionsFollowTheTabSet() {
+    #expect(GlobalSearchActionsPresentation.isAvailable(tabSet: .connected))
+    #expect(GlobalSearchActionsPresentation.isAvailable(tabSet: .podcastsOnly))
+  }
+
+  @Test("the Podcasts root's Saved for Later heading opens podcasts only when connected")
+  func rootSavedForLaterRoute() {
+    #expect(
+      PodcastsViewPresentation.savedForLaterRoute(isPodcastsOnly: false)
+        == .homeMore(section: .savedForLater, filter: .podcasts))
+    #expect(
+      PodcastsViewPresentation.savedForLaterRoute(isPodcastsOnly: true)
+        == .homeMore(section: .savedForLater, filter: .all))
+  }
+
+  @Test("the Library tab opens Downloads, Saved for Later and Recently Finished from rows above the shows")
+  func libraryShortcutRows() {
+    let rows = PodcastsLibraryShortcutPresentation.rows
+
+    #expect(rows.map(\.title) == ["Downloads", "Saved for Later", "Recently Finished"])
+    #expect(
+      rows.map(\.route) == [
+        .homeMore(section: .downloaded, filter: .all),
+        .homeMore(section: .savedForLater, filter: .all),
+        .podcastRecentlyFinished,
+      ])
+  }
+
+  @Test("the Library's Your Shows heading counts the whole collection and hides at zero")
+  func libraryShowsHeadingCount() {
+    #expect(PodcastsLibraryShortcutPresentation.showsHeadingTitle == "Your Shows")
+    #expect(PodcastsLibraryShortcutPresentation.showsCountLabel(0) == nil)
+    #expect(PodcastsLibraryShortcutPresentation.showsCountLabel(1) == "1 show")
+    #expect(PodcastsLibraryShortcutPresentation.showsCountLabel(200) == "200 shows")
+  }
+
+  @Test("with no follows the shortcut rows stay reachable above a pass-through empty state")
+  func libraryShortcutsReachableWithNoFollows() throws {
+    #expect(PodcastsLibraryShortcutPresentation.rows.isEmpty == false)
+    let empty = try #require(NativePodcastShowsViewPresentation.placeholder(for: .empty))
+    // The header is drawn whatever the follow count; the empty state must not take its taps.
+    #expect(empty.allowsHitTesting == false)
+    #expect(NativePodcastShowsViewPresentation.placeholder(for: .loading)?.allowsHitTesting == false)
+  }
+
+  // MARK: - Toolbar orders
 
   @Test("the Library toolbar keeps Settings on the outside trailing edge")
   func libraryToolbarOrder() {
     #expect(
       LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .library, nativeSubscriptionsEnabled: true, isSelecting: false)
+        in: .library, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
         == [.select, .filter, .settings])
     #expect(
       LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .home, nativeSubscriptionsEnabled: true, isSelecting: false)
+        in: .home, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
         == [.settings])
     #expect(
       LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .podcasts, nativeSubscriptionsEnabled: true, isSelecting: false)
+        in: .podcasts, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.addFeed, .layout, .settings])
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .podcasts, tabSet: .connected, nativeSubscriptionsEnabled: false, isSelecting: false)
+        == [.layout, .settings])
+    // The mode's Home is the same section; its layout lives on its Library tab.
+    #expect(
+      LibraryShellPresentation.rootToolbarTrailingOrder(
+        in: .podcasts, tabSet: .podcastsOnly, nativeSubscriptionsEnabled: true, isSelecting: false)
         == [.addFeed, .settings])
-    #expect(
-      LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .podcasts, nativeSubscriptionsEnabled: false, isSelecting: false)
-        == [.settings])
   }
 
   @Test("Authors and Series keep the independent library funnel available")
   func entityBrowseToolbarOrder() {
     #expect(
       LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .library, nativeSubscriptionsEnabled: true, isSelecting: false)
+        in: .library, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
         == [.select, .filter, .settings])
   }
 
   @Test("the Library toolbar places Select before the filter")
   func librarySelectPrecedesFilter() {
     let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-      in: .library, nativeSubscriptionsEnabled: true, isSelecting: false)
+      in: .library, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
     #expect(order.contains(.select))
     guard let selectIndex = order.firstIndex(of: .select),
       let filterIndex = order.firstIndex(of: .filter)
@@ -387,13 +512,17 @@ struct LibraryShellPresentationTests {
   @Test("Settings is last in every non-empty toolbar order")
   func settingsIsLastInEveryNonEmptyToolbarOrder() {
     for section in NavigationModel.Section.allCases {
-      for nativeSubscriptionsEnabled in [true, false] {
-        let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-          in: section,
-          nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-          isSelecting: false)
-        guard order.isEmpty == false else { continue }
-        #expect(order.last == .some(.settings), "\(section) puts a control outside Settings: \(order)")
+      for tabSet in Self.tabSets {
+        for nativeSubscriptionsEnabled in [true, false] {
+          let order = LibraryShellPresentation.rootToolbarTrailingOrder(
+            in: section, tabSet: tabSet,
+            nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+            isSelecting: false)
+          guard order.isEmpty == false else { continue }
+          #expect(
+            order.last == .some(.settings),
+            "\(tabSet) \(section) puts a control outside Settings: \(order)")
+        }
       }
     }
   }
@@ -401,14 +530,16 @@ struct LibraryShellPresentationTests {
   @Test("selection suppresses every section's root toolbar order")
   func selectingSuppressesEveryRootToolbarOrder() {
     for section in NavigationModel.Section.allCases {
-      for nativeSubscriptionsEnabled in [true, false] {
-        #expect(
-          LibraryShellPresentation.rootToolbarTrailingOrder(
-            in: section,
-            nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-            isSelecting: true
-          ).isEmpty,
-          "\(section) exposes shell toolbar controls while selecting")
+      for tabSet in Self.tabSets {
+        for nativeSubscriptionsEnabled in [true, false] {
+          #expect(
+            LibraryShellPresentation.rootToolbarTrailingOrder(
+              in: section, tabSet: tabSet,
+              nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+              isSelecting: true
+            ).isEmpty,
+            "\(tabSet) \(section) exposes shell toolbar controls while selecting")
+        }
       }
     }
   }
@@ -420,38 +551,61 @@ struct LibraryShellPresentationTests {
   func searchToolbarOrder() {
     #expect(
       LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: .search, nativeSubscriptionsEnabled: true, isSelecting: false) == [.filter, .settings])
+        in: .search, tabSet: .connected, nativeSubscriptionsEnabled: true, isSelecting: false)
+        == [.filter, .settings])
   }
 
   /// Wherever both appear, the funnel sits inboard of the gear. This is asserted across every
-  /// section, not just the two known ones, so a later section cannot introduce a third order.
+  /// section and both sets, not just the two known ones, so a later section cannot introduce a
+  /// third order.
   @Test("the filter is always inboard of Settings, in every section that has both")
   func filterAlwaysPrecedesSettings() {
     for section in NavigationModel.Section.allCases {
-      let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: section, nativeSubscriptionsEnabled: true, isSelecting: false)
-      guard let filterIndex = order.firstIndex(of: .filter),
-        let settingsIndex = order.firstIndex(of: .settings)
-      else { continue }
-      #expect(filterIndex < settingsIndex, "\(section) puts Settings inboard of the filter")
+      for tabSet in Self.tabSets {
+        let order = LibraryShellPresentation.rootToolbarTrailingOrder(
+          in: section, tabSet: tabSet, nativeSubscriptionsEnabled: true, isSelecting: false)
+        guard let filterIndex = order.firstIndex(of: .filter),
+          let settingsIndex = order.firstIndex(of: .settings)
+        else { continue }
+        #expect(
+          filterIndex < settingsIndex, "\(tabSet) \(section) puts Settings inboard of the filter")
+      }
     }
   }
 
-  /// Add Podcast sits outboard of the gear when `PodcastsView` declares it in its own `.toolbar`
-  /// and the shell declares the gear elsewhere. It is the same two-level split that mirrors
-  /// Search's funnel, so it is pinned across every section, as the funnel is.
+  /// Add Podcast sits inboard of the gear, wherever a section has both. It is pinned across every
+  /// section and both sets, as the funnel is.
   @Test("Add Podcast is always inboard of Settings, in every section that has both")
   func addFeedAlwaysPrecedesSettings() {
     for section in NavigationModel.Section.allCases {
-      for nativeSubscriptionsEnabled in [true, false] {
+      for tabSet in Self.tabSets {
+        for nativeSubscriptionsEnabled in [true, false] {
+          let order = LibraryShellPresentation.rootToolbarTrailingOrder(
+            in: section, tabSet: tabSet,
+            nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+            isSelecting: false)
+          guard let addIndex = order.firstIndex(of: .addFeed),
+            let settingsIndex = order.firstIndex(of: .settings)
+          else { continue }
+          #expect(
+            addIndex < settingsIndex,
+            "\(tabSet) \(section) puts Settings inboard of Add Podcast")
+        }
+      }
+    }
+  }
+
+  /// Shows' Arrange menu sits between Add Podcast and the gear.
+  @Test("Shows' Arrange menu is outboard of Add Podcast, in every order that has it")
+  func showsControlsPrecedeAddFeedAndSettings() {
+    for section in NavigationModel.Section.allCases {
+      for tabSet in Self.tabSets {
         let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-          in: section,
-          nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-          isSelecting: false)
-        guard let addIndex = order.firstIndex(of: .addFeed),
-          let settingsIndex = order.firstIndex(of: .settings)
-        else { continue }
-        #expect(addIndex < settingsIndex, "\(section) puts Settings inboard of Add Podcast")
+          in: section, tabSet: tabSet, nativeSubscriptionsEnabled: true, isSelecting: false)
+        guard let arrangeIndex = order.firstIndex(of: .arrange) else { continue }
+        if let addIndex = order.firstIndex(of: .addFeed) {
+          #expect(arrangeIndex > addIndex, "\(tabSet) \(section) puts Arrange outboard of Add Podcast")
+        }
       }
     }
   }
@@ -460,20 +614,27 @@ struct LibraryShellPresentationTests {
   /// membership from the order above, because `ForEach` is not usable inside
   /// `ToolbarContentBuilder`. That holds only while every section's order is a subsequence of
   /// `allCases`. Otherwise the shell would silently render an arrangement other than the one
-  /// requested. This test checks that assumption.
+  /// requested. This test checks that assumption in both sets.
   @Test("every section's toolbar order is one the shell can actually render, in that order")
   func toolbarOrdersAreExpressibleByTheShell() {
     let canonical = LibraryShellPresentation.RootToolbarTrailingItem.allCases
     for section in NavigationModel.Section.allCases {
-      let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-        in: section, nativeSubscriptionsEnabled: true, isSelecting: false)
-      var remaining = canonical[...]
-      for item in order {
-        guard let index = remaining.firstIndex(of: item) else {
-          Issue.record("\(section) asks for \(order), which is not a subsequence of \(canonical)")
-          break
+      for tabSet in Self.tabSets {
+        for nativeSubscriptionsEnabled in [true, false] {
+          let order = LibraryShellPresentation.rootToolbarTrailingOrder(
+            in: section, tabSet: tabSet,
+            nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+            isSelecting: false)
+          var remaining = canonical[...]
+          for item in order {
+            guard let index = remaining.firstIndex(of: item) else {
+              Issue.record(
+                "\(tabSet) \(section) asks for \(order), which is not a subsequence of \(canonical)")
+              break
+            }
+            remaining = remaining[remaining.index(after: index)...]
+          }
         }
-        remaining = remaining[remaining.index(after: index)...]
       }
     }
   }

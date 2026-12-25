@@ -64,7 +64,7 @@ extension SceneRegistry.Effects {
         // The Watch context dedup timestamp is held in memory for the life of the process and
         // written through here, once, instead of on every catalogue publication.
         WatchCompanionRuntime.shared.persistContextTimestamp()
-        PodcastBackgroundRefreshHardware.scheduleIfAuthenticated()
+        PodcastBackgroundRefreshHardware.scheduleIfRefreshIsEligible()
         AdSkipBackgroundAnalysis.schedule()
       })
   }

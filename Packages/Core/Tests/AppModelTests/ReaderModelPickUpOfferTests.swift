@@ -12,7 +12,7 @@ import Testing
 @Suite struct ReaderModelPickUpOfferTests {
   let scenario = PickUpScenario()
 
-  private static let listenedLast = ReaderPickUpOfferInputs(
+  static let listenedLast = ReaderPickUpOfferInputs(
     lastListenedAt: Date(timeIntervalSince1970: 2_000),
     lastReadAt: Date(timeIntervalSince1970: 1_000), audioFraction: 0.4, ebookFraction: 0.1,
     isAudioDownloaded: true, durationSeconds: 3_600)

@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Foundation
 import Persistence
 import Testing
@@ -41,6 +42,13 @@ struct PodcastEpisodeRowParityTests {
   private static let swipeFreeLayouts: [String: String] = [
     "PodcastsView+LatestEpisodes.swift": "latestEpisodePairRow("
   ]
+
+  /// Latest Episodes and a smart list draw the plain row, with the show's colour left to the
+  /// artwork, as every other list does (`artwork-rows-plain-in-lists` in the source rules).
+  @Test("the cross-show episode lists draw the plain row")
+  func crossShowEpisodeListsDrawThePlainRow() {
+    #expect(PodcastEpisodeCardWithMenu.style == .plain)
+  }
 
   @Test("every episode list gives its rows the same shared treatments")
   func everyEpisodeListAppliesTheSharedTreatments() throws {

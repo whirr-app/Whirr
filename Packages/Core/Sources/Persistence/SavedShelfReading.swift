@@ -7,7 +7,9 @@ import GRDB
 public struct SavedShelfItem: Sendable, Equatable, Identifiable {
   public var id: SavedShelfIdentity { identity }
   public let identity: SavedShelfIdentity
-  public let savedAt: Date
+  /// The sort date for this mixed-media card. Finished shelves project the finish time here.
+  public let activityDate: Date
+  public var savedAt: Date { activityDate }
   public let subjectTitle: String
   public let contextTitle: String?
   public let category: ItemMediaCategory
@@ -26,7 +28,7 @@ public struct SavedShelfItem: Sendable, Equatable, Identifiable {
     isUnavailable: Bool
   ) {
     self.identity = identity
-    self.savedAt = savedAt
+    self.activityDate = savedAt
     self.subjectTitle = subjectTitle
     self.contextTitle = contextTitle
     self.category = category
@@ -58,8 +60,8 @@ public struct NoOpSavedShelfReading: SavedShelfReading, Sendable {
 /// The account-scoped Saved for Later read store. Its projections retain item and
 /// episode tombstones: a saved identity remains visible and removable after reversible deletion.
 public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
-  private let database: AppDatabase
-  private let accountId: Int64?
+  let database: AppDatabase
+  let accountId: Int64?
 
   public init(database: AppDatabase, accountId: Int64) {
     self.database = database
@@ -94,48 +96,7 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
           let rows = try Row.fetchAll(
             db,
             sql: """
-              SELECT
-                saved.id AS savedID,
-                saved.savedAt AS savedAt,
-                saved.podcastEpisodeId AS episodeRowID,
-                saved.subjectTitle AS savedSubjectTitle,
-                saved.contextTitle AS savedContextTitle,
-                item.serverItemId AS itemID,
-                item.mediaKind AS itemMediaKind,
-                item.title AS itemTitle,
-                item.author AS itemAuthor,
-                item.durationSeconds AS itemDurationSeconds,
-                item.ebookFormat AS itemEbookFormat,
-                item.addedAt AS itemAddedAt,
-                item.seriesName AS itemSeriesName,
-                item.narratorName AS itemNarratorName,
-                item.expandedMetadataFetchedAt AS itemExpandedMetadataFetchedAt,
-                item.serverUpdatedAt AS itemServerUpdatedAt,
-                item.itemDescription AS itemDescription,
-                item.numAudioFiles AS itemNumAudioFiles,
-                item.softDeleted AS itemSoftDeleted,
-                itemProgress.currentTime AS itemProgressSeconds,
-                episode.serverEpisodeId AS episodeID,
-                episode.title AS episodeTitle,
-                episode.subtitle AS episodeSubtitle,
-                episode.publishedAt AS episodePublishedAt,
-                episode.durationSeconds AS episodeDurationSeconds,
-                episode.softDeleted AS episodeSoftDeleted,
-                episodeProgress.currentTime AS episodeProgressSeconds,
-                episodeProgress.isFinished AS episodeProgressIsFinished,
-                rssEpisode.feedId AS rssFeedID,
-                rssEpisode.identityKey AS rssEpisodeID,
-                rssEpisode.title AS rssEpisodeTitle,
-                rssEpisode.publishedAt AS rssPublishedAt,
-                rssEpisode.durationSeconds AS rssDurationSeconds,
-                rssEpisode.lastSeenGeneration AS rssLastSeenGeneration,
-                rssFeed.title AS rssFeedTitle,
-                rssFeed.author AS rssFeedAuthor,
-                rssFeed.feedURL AS rssFeedURL,
-                rssFeed.artworkURL AS rssArtworkURL,
-                rssFeed.refreshGeneration AS rssRefreshGeneration,
-                rssState.position AS rssProgressSeconds,
-                rssState.finished AS rssProgressIsFinished
+              \(Self.mixedColumns)
               FROM (
                 SELECT id, accountId, itemId, podcastEpisodeId, NULL AS nativeRSS,
                        NULL AS rssEpisodeId, savedAt, subjectTitle, contextTitle
@@ -145,24 +106,7 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
                        1 AS nativeRSS, rssEpisodeId, savedAt, subjectTitle, contextTitle
                 FROM rssSavedShelfEntry
               ) AS saved
-              LEFT JOIN item
-                ON item.id = saved.itemId
-                AND item.accountId = saved.accountId
-              LEFT JOIN podcastEpisode AS episode
-                ON episode.id = saved.podcastEpisodeId
-                AND episode.itemId = saved.itemId
-                AND episode.accountId = saved.accountId
-              LEFT JOIN mediaProgress AS itemProgress
-                ON itemProgress.itemId = saved.itemId
-                AND itemProgress.accountId = saved.accountId
-                AND itemProgress.podcastEpisodeId IS NULL
-              LEFT JOIN mediaProgress AS episodeProgress
-                ON episodeProgress.itemId = saved.itemId
-                AND episodeProgress.accountId = saved.accountId
-                AND episodeProgress.podcastEpisodeId = saved.podcastEpisodeId
-              LEFT JOIN rssEpisode ON rssEpisode.id = saved.rssEpisodeId
-              LEFT JOIN rssFeed ON rssFeed.id = rssEpisode.feedId
-              LEFT JOIN rssEpisodeState AS rssState ON rssState.episodeId = saved.rssEpisodeId
+              \(Self.mixedJoins)
               WHERE (
                   (rssEpisode.id IS NOT NULL AND (\(nativePredicate)))
                   OR (item.id IS NOT NULL AND (\(categoryPredicate)))
@@ -227,9 +171,80 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
         .removeDuplicates())
   }
 
-  private static func makeItem(_ row: Row) -> SavedShelfItem? {
+  static let mixedColumns = """
+    SELECT
+      saved.id AS savedID,
+      saved.savedAt AS savedAt,
+      saved.podcastEpisodeId AS episodeRowID,
+      saved.subjectTitle AS savedSubjectTitle,
+      saved.contextTitle AS savedContextTitle,
+      item.serverItemId AS itemID,
+      item.mediaKind AS itemMediaKind,
+      item.title AS itemTitle,
+      item.author AS itemAuthor,
+      item.durationSeconds AS itemDurationSeconds,
+      item.ebookFormat AS itemEbookFormat,
+      item.addedAt AS itemAddedAt,
+      item.seriesName AS itemSeriesName,
+      item.narratorName AS itemNarratorName,
+      item.expandedMetadataFetchedAt AS itemExpandedMetadataFetchedAt,
+      item.serverUpdatedAt AS itemServerUpdatedAt,
+      item.itemDescription AS itemDescription,
+      item.numAudioFiles AS itemNumAudioFiles,
+      item.softDeleted AS itemSoftDeleted,
+      itemProgress.currentTime AS itemProgressSeconds,
+      episode.serverEpisodeId AS episodeID,
+      episode.title AS episodeTitle,
+      episode.subtitle AS episodeSubtitle,
+      episode.publishedAt AS episodePublishedAt,
+      episode.durationSeconds AS episodeDurationSeconds,
+      episode.softDeleted AS episodeSoftDeleted,
+      episodeProgress.currentTime AS episodeProgressSeconds,
+      episodeProgress.isFinished AS episodeProgressIsFinished,
+      rssEpisode.feedId AS rssFeedID,
+      rssEpisode.identityKey AS rssEpisodeID,
+      rssEpisode.title AS rssEpisodeTitle,
+      rssEpisode.artworkURL AS episodeArtworkURL,
+      rssEpisode.publishedAt AS rssPublishedAt,
+      rssEpisode.durationSeconds AS rssDurationSeconds,
+      rssEpisode.lastSeenGeneration AS rssLastSeenGeneration,
+      rssFeed.title AS rssFeedTitle,
+      rssFeed.author AS rssFeedAuthor,
+      rssFeed.feedURL AS rssFeedURL,
+      rssFeed.artworkURL AS rssArtworkURL,
+      rssFeed.refreshGeneration AS rssRefreshGeneration,
+      rssState.position AS rssProgressSeconds,
+      rssState.finished AS rssProgressIsFinished
+    """
+
+  static let mixedJoins = """
+    LEFT JOIN item
+      ON item.id = saved.itemId
+      AND item.accountId = saved.accountId
+    LEFT JOIN podcastEpisode AS episode
+      ON episode.id = saved.podcastEpisodeId
+      AND episode.itemId = saved.itemId
+      AND episode.accountId = saved.accountId
+    LEFT JOIN mediaProgress AS itemProgress
+      ON itemProgress.itemId = saved.itemId
+      AND itemProgress.accountId = saved.accountId
+      AND itemProgress.podcastEpisodeId IS NULL
+    LEFT JOIN mediaProgress AS episodeProgress
+      ON episodeProgress.itemId = saved.itemId
+      AND episodeProgress.accountId = saved.accountId
+      AND episodeProgress.podcastEpisodeId = saved.podcastEpisodeId
+    LEFT JOIN rssEpisode ON rssEpisode.id = saved.rssEpisodeId
+    LEFT JOIN rssFeed ON rssFeed.id = rssEpisode.feedId
+    LEFT JOIN rssEpisodeState AS rssState ON rssState.episodeId = saved.rssEpisodeId
+    """
+
+  static func makeItem(_ row: Row) -> SavedShelfItem? {
+    makeItem(row, includesRetained: false)
+  }
+
+  static func makeItem(_ row: Row, includesRetained: Bool) -> SavedShelfItem? {
     if let feedID = row["rssFeedID"] as Int64? {
-      return makeNativeEpisodeItem(row, feedID: feedID)
+      return makeNativeEpisodeItem(row, feedID: feedID, includesRetained: includesRetained)
     }
     guard let itemID = row["itemID"] as String? else { return nil }
     let itemMediaKind: String = row["itemMediaKind"]
@@ -300,7 +315,7 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
   /// A device-owned episode: the feed stands in for the show and `rssEpisodeState` for progress.
   /// Availability mirrors the listening queue's tombstone rule: an episode the feed no longer
   /// lists is unavailable, but the saved row still shows and remains removable.
-  private static func makeNativeEpisodeItem(_ row: Row, feedID: Int64) -> SavedShelfItem? {
+  private static func makeNativeEpisodeItem(_ row: Row, feedID: Int64, includesRetained: Bool) -> SavedShelfItem? {
     guard
       let itemID = PodcastSourceIdentity.rss(feedId: feedID)?.itemId,
       let episodeID = row["rssEpisodeID"] as String?
@@ -323,7 +338,8 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
       progressSeconds: PlaybackPositionListProjection.quantizedSeconds((row["rssProgressSeconds"] as Double?) ?? 0),
       isFinished: (row["rssProgressIsFinished"] as Bool?) ?? false,
       artworkURL: (row["rssArtworkURL"] as String?).flatMap(URL.init(string:)),
-      artworkFeedURL: (row["rssFeedURL"] as String?).flatMap(URL.init(string:)))
+      artworkFeedURL: (row["rssFeedURL"] as String?).flatMap(URL.init(string:)),
+      episodeArtworkURL: (row["episodeArtworkURL"] as String?).flatMap(URL.init(string:)))
     return SavedShelfItem(
       identity: .rssEpisode(itemID: itemID, episodeID: episodeID),
       savedAt: row["savedAt"],
@@ -332,7 +348,7 @@ public struct DefaultSavedShelfReading: SavedShelfReading, Sendable {
       category: .podcast,
       itemSummary: nil,
       episode: episode,
-      isUnavailable: lastSeenGeneration < refreshGeneration)
+      isUnavailable: !includesRetained && lastSeenGeneration < refreshGeneration)
   }
 
   private static func preferredTitle(live: String?, fallback: String?) -> String {

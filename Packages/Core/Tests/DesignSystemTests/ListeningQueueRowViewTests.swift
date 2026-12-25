@@ -277,6 +277,32 @@ struct ListeningQueueRowViewTests {
         == ArtworkLedRowMetrics.artworkAlignment)
   }
 
+  // MARK: - Time, progress and the controls a row draws
+
+  @Test func timeFactIsReadBeforeThePosition() {
+    let row = makeRow(detail: ListeningQueueRowDetail(timeText: "31m left", progressFraction: 0.4))
+    #expect(row.accessibilityValue == "J.R.R. Tolkien. Audiobook. 31m left. Position 2 of 4")
+  }
+
+  @Test func nextRowStillReadsNextBesideItsPosition() {
+    let row = makeRow(isNext: true, detail: ListeningQueueRowDetail(timeText: "48 min"))
+    #expect(row.accessibilityValue == "J.R.R. Tolkien. Audiobook. Next. 48 min. Position 2 of 4")
+  }
+
+  /// Without the ellipsis a bare `.contextMenu` is the only visible route, which VoiceOver does
+  /// not reliably reach, so the caller's actions move to the rotor. The moves are already there.
+  @Test func hiddenEllipsisPutsTheCallersActionsOnTheRotor() {
+    let playNow = MediaContextAction(
+      id: "play-now", label: "Play Now", hint: "", systemImage: "play")
+    let visible = makeRow(contextActions: [playNow])
+    let hidden = makeRow(
+      detail: ListeningQueueRowDetail(showsActionsButton: false), contextActions: [playNow])
+
+    #expect(visible.rotorActions.isEmpty)
+    #expect(hidden.rotorActions.map(\.id) == ["play-now"])
+    #expect(hidden.menuEntries.map(\.id) == ["move-earlier", "move-later", "play-now"])
+  }
+
   private func makeRow(
     primaryTitle: String = "The Fellowship",
     secondaryTitle: String = "J.R.R. Tolkien",
@@ -287,6 +313,7 @@ struct ListeningQueueRowViewTests {
     isTombstone: Bool = false,
     unavailableLabel: String = "No longer available",
     statusLabel: String? = nil,
+    detail: ListeningQueueRowDetail = ListeningQueueRowDetail(),
     positionText: String = "Position 2 of 4",
     moveEarlierLabel: String = "Move earlier",
     canMoveEarlier: Bool = true,
@@ -312,6 +339,7 @@ struct ListeningQueueRowViewTests {
       isTombstone: isTombstone,
       unavailableLabel: unavailableLabel,
       statusLabel: statusLabel,
+      detail: detail,
       positionText: positionText,
       moveEarlierLabel: moveEarlierLabel,
       canMoveEarlier: canMoveEarlier,

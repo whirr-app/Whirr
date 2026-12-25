@@ -6,8 +6,7 @@ import WatchProtocol
 
 /// What the Watch holds, and the inventory that tells the phone.
 extension WatchEpisodeSync {
-  /// Coalesces changes into one inventory; a restoring or signed-out Watch has nothing to report
-  /// yet, except the signed-out report itself.
+  /// Coalesces changes into one inventory; a restoring Watch has nothing to report yet.
   func scheduleInventory() {
     guard accountState != .unknown else {
       WatchRSSDiagnostics.log("inventory_scheduled", ["skipped": "account_unknown"])
@@ -46,7 +45,7 @@ extension WatchEpisodeSync {
     rssDownloads.scheduleReconcile()
   }
 
-  /// Whether `selection` is a native-feed episode whose file this account holds ready. An
+  /// Whether `selection` is a native-feed episode whose file the Watch holds ready. An
   /// Audiobookshelf title plays from its own downloads, so it is never "ready" here.
   func hasReadyCopy(_ selection: WatchSelection) -> Bool {
     guard let native = WatchNativeSelection(selection) else { return false }
@@ -100,7 +99,7 @@ extension WatchEpisodeSync {
       Self.note("inventory_unavailable")
       return false
     }
-    let store: WatchReceivedEpisodeStore? = accountState == .signedIn ? receivedEpisodeStore : nil
+    let store = await ensureDeviceStores()?.store
     let entries: [WatchReceivedEpisode]
     let acknowledged: UInt64
     if let store {
@@ -111,15 +110,15 @@ extension WatchEpisodeSync {
       entries = []
       acknowledged = 0
     }
-    let budget = store == nil ? nil : context?.storageBudget
     // The Audiobookshelf half rides the same inventory, and only from a signed-in Watch.
-    let abs = store == nil ? nil : await model?.absRequests.inventoryHalf(includingProgress: isAppActive())
+    let abs =
+      accountState == .signedIn
+      ? await model?.absRequests.inventoryHalf(includingProgress: isAppActive()) : nil
     guard
       let inventory = try? WatchEpisodeInventoryPlan.make(
         installID: installID, sequence: sequence, acknowledgedGeneration: acknowledged,
         acceptsCopies: store != nil, entries: entries, abs: abs,
-        totalBytes: budget?.totalBytes ?? Self.defaultBudgetBytes,
-        usedBytes: budget?.usedBytes ?? 0, observedAt: clock())
+        totalBytes: storageBudget.totalBytes, usedBytes: storageBudget.usedBytes, observedAt: clock())
     else {
       WatchRSSDiagnostics.log(
         "inventory_not_sent", ["reason": "plan_invalid", "sequence": String(sequence)])

@@ -60,11 +60,14 @@ struct PlayerMorphGeometryTests {
     "the bar can be landed on only in the shell with the accessory up",
     arguments: [
       (NavigationModel.Presentation.shell, true, true),
+      // The podcasts-only surface mounts the same accessory, so it morphs too.
+      (.podcastsOnly, true, true),
       // Logout: `resetForLogout()` moves to `.setup` and collapses with the slide.
       (.setup, true, false),
       (.removalPending, true, false),
       // Nothing playing, or a selection screen holding the bottom bar: no accessory.
       (.shell, false, false),
+      (.podcastsOnly, false, false),
       (.setup, false, false),
     ])
   func canLandRule(
@@ -366,6 +369,41 @@ struct PlayerMorphGeometryTests {
       snapshot(
         bar: barKey, page: key(showOnly, .highFidelity(displaySize: 380, displayScale: 3))
       ).coversMatch == false)
+  }
+
+  @Test("a settled page fallback can fly into the same show standing in on the bar")
+  func fallbackFlight() throws {
+    let show = ArtworkSource.rss(
+      try #require(
+        RSSArtworkSource(
+          feedID: 7, artworkURL: URL(string: "https://img.example.test/show.jpg")!)))
+    let geometry = PlayerMorphGeometry()
+    let bar = PlayerMorphAnchorView(frame: Self.barCover)
+    let page = PlayerMorphAnchorView(frame: Self.pageCover)
+    let thumbnail = UIImage()
+    let full = UIImage()
+    let barDraw = DrawnArtwork()
+    let pageDraw = DrawnArtwork()
+    bar.configure(geometry: geometry, role: .barCover, coverKey: Self.barKey, drawnCover: barDraw)
+    page.configure(geometry: geometry, role: .pageCover, coverKey: Self.pageKey, drawnCover: pageDraw)
+    _ = barDraw.noteDisplay(
+      primary: nil, fallback: nil, standIn: thumbnail, for: Self.barKey, fallbackSource: show)
+    _ = pageDraw.noteDisplay(
+      primary: nil, fallback: full, standIn: nil, for: Self.pageKey, fallbackSource: show)
+    func snapshot() -> PlayerMorphGeometry.Snapshot {
+      .init(
+        bar: Self.bar, barCover: Self.barCover, barCoverKey: bar.coverKey,
+        pageCover: Self.pageCover, pageCoverKey: page.coverKey,
+        barCoverImage: bar.drawnCoverImage, pageCoverImage: page.drawnCoverImage)
+    }
+    let flight = snapshot()
+    #expect(flight.coversMatch)
+    #expect(flight.pageCoverKey?.source == show)
+    #expect(flight.pageCoverImage === full)
+    #expect(flight.barCoverImage === thumbnail)
+    barDraw.note(UIImage(), for: Self.barKey)
+    #expect(snapshot().coversMatch == false)
+    #expect(flight.barCoverImage === thumbnail)
   }
 
   @Test("a cover with no published key never matches")

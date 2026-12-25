@@ -10,7 +10,7 @@ struct ProblemReportComposerTests {
   static let signedIn = ProblemReportEnvironment(
     appVersion: "1.0", buildNumber: "3", systemName: "iOS", systemVersion: "26.0",
     deviceModel: "iPhone18,1", localeIdentifier: "en_GB", isLowPowerModeEnabled: true,
-    freeDiskBytes: 40_400_000_000, serverVersion: "2.35.1")
+    thermalState: .serious, freeDiskBytes: 40_400_000_000, serverVersion: "2.35.1")
 
   static var signedOut: ProblemReportEnvironment {
     var environment = signedIn
@@ -110,6 +110,7 @@ struct ProblemReportComposerTests {
     #expect(section.contains("Whirr version: 1.0 (3)"))
     #expect(section.contains("Device: iPhone18,1"))
     #expect(section.contains("Low Power Mode: on"))
+    #expect(section.contains("Thermal state: serious"))
     #expect(section.contains("Free space: about 40 GB"))
     #expect(section.contains("Server version: 2.35.1"))
 

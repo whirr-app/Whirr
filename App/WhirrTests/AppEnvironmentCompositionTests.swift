@@ -34,6 +34,7 @@ struct AppEnvironmentCompositionTests {
       environment.dependencies.deviceStorageCapacityReading
         is NoOpDeviceStorageCapacityReading)
     #expect(environment.dependencies.homeReading is NoOpHomeReading)
+    #expect(environment.dependencies.canPlayPlayback == false)
     #expect(fakeCenter.setterCallCount == 10)
   }
 
@@ -162,8 +163,9 @@ struct AppEnvironmentCompositionTests {
     #expect(environment.dependencies.playbackSync is StreamConfiguringPlaybackSyncing)
     #expect(environment.dependencies.artworkCacheAccess is ArtworkCacheService)
     #expect((environment.dependencies.sync is SetupSyncCoordinator) == false)
-    #expect((environment.dependencies.playbackSync is SetupPlaybackSync) == false)
+    #expect((environment.dependencies.playbackSync is InertPlaybackSync) == false)
     #expect((environment.dependencies.artworkCacheAccess is NoOpArtworkCacheAccess) == false)
+    #expect(environment.dependencies.canPlayPlayback)
   }
 
   @Test("the removal graph builds from the inert platform baseline")
@@ -187,13 +189,14 @@ struct AppEnvironmentCompositionTests {
     #expect(environment.composition == .removalPending)
     // `platform(...)` carries the no-op boundaries this graph is allowed to use.
     #expect(environment.dependencies.sync is SetupSyncCoordinator)
-    #expect(environment.dependencies.playbackSync is SetupPlaybackSync)
+    #expect(environment.dependencies.playbackSync is InertPlaybackSync)
     #expect(environment.dependencies.artworkCacheAccess is NoOpArtworkCacheAccess)
     #expect(environment.dependencies.downloadIntents is NoOpDownloadIntents)
     #expect(environment.dependencies.downloadReading is NoOpDownloadReading)
     #expect(environment.dependencies.serverAccountReading is NoOpServerAccountReading)
     #expect(environment.dependencies.librarySelectionReading is NoOpLibrarySelectionStore)
     #expect(environment.dependencies.librarySelectionWriting is NoOpLibrarySelectionStore)
+    #expect(environment.dependencies.canPlayPlayback == false)
     // The one slot the removal graph overrides, so the launch gate is readable synchronously.
     #expect(environment.dependencies.isRemovalPendingSynchronously())
   }
@@ -213,6 +216,328 @@ struct AppEnvironmentCompositionTests {
     #expect(environment.dependencies.sync is SetupSyncCoordinator)
     #expect(environment.dependencies.artworkCacheAccess is NoOpArtworkCacheAccess)
     #expect(environment.dependencies.serverAccountReading is NoOpServerAccountReading)
+  }
+
+  // MARK: - Podcasts-only mode
+
+  /// `launchComposition` is the App-side agreement with `RootModel`. It takes account state as
+  /// values so every row of the matrix can be pinned here, including the authenticated rows that
+  /// would otherwise need a readable Keychain token. The environment tests below build the graphs
+  /// for the rows that need no token.
+  @Test("the launch composition matrix")
+  func launchCompositionMatrix() {
+    typealias Row = (
+      removal: Bool, mode: AppEnvironment.Mode, authenticated: Bool,
+      selection: LibrarySelectionMode?, flag: Bool, expected: AppEnvironment.Composition
+    )
+    let rows: [Row] = [
+      (false, .automatic, false, nil, false, .setup),
+      (false, .automatic, false, nil, true, .podcastsOnly),
+      (false, .automatic, true, .pending, true, .setup),
+      (false, .automatic, true, .pending, false, .setup),
+      (false, .automatic, true, .all, true, .runtime),
+      (false, .runtime, false, nil, true, .runtime),
+      (true, .automatic, true, .all, true, .removalPending),
+    ]
+
+    for row in rows {
+      #expect(
+        AppEnvironment.launchComposition(
+          removalIsPending: row.removal,
+          mode: row.mode,
+          isAuthenticated: row.authenticated,
+          selectionMode: row.selection,
+          podcastsOnlyModeEnabled: row.flag) == row.expected,
+        "\(row)")
+    }
+  }
+
+  @Test("the podcasts-only flag composes the runtime graph with no Audiobookshelf context")
+  func podcastsOnlyFlagWithoutAnAccountComposesTheMode() async throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+    let database = try AppDatabase.inMemory()
+
+    let environment = Self.environment(
+      hardware: hardware,
+      mode: .automatic,
+      database: database,
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: false, podcastsOnlyModeEnabled: true))
+
+    #expect(environment.composition == .podcastsOnly)
+    #expect(environment.dependencies.isPodcastsOnlyModeEnabled)
+
+    // Proxies: no server-bound model or engine exists.
+    #expect(environment.authRecoveryModel == nil)
+    #expect(environment.connectivityModel == nil)
+    #expect(environment.endpointSwitchCoordinator == nil)
+    #expect(environment.serverAddressesModel == nil)
+    #expect(environment.dependencies.sync is SetupSyncCoordinator)
+    #expect(environment.dependencies.account is AccountLifecycleService)
+    #expect(environment.dependencies.podcastRefreshing is RoutingPodcastRefreshing)
+
+    // DeviceServices row.
+    #expect(
+      environment.dependencies.itemPlaybackSettingsReading is RoutingItemPlaybackSettingsAccess)
+    #expect(environment.dependencies.podcastSettingsReading is NativePodcastSettingsStore)
+    #expect(environment.dependencies.podcastSettingsWriting is NativePodcastSettingsStore)
+    #expect(await environment.dependencies.nativePodcastSubscriptionsReading.isEnabled())
+    #expect(
+      environment.dependencies.nativePodcastSubscriptionsWriting
+        is NotificationDisarmingNativePodcastSubscriptions)
+
+    // ReaderBoundaries row: the pause analyser keeps its routing settings with no account.
+    #expect(environment.trimSilencesShowSettings != nil)
+    #expect(environment.voiceBoostShowSettings != nil)
+
+    // DownloadAutomation row.
+    #expect(environment.dependencies.listeningQueueStoring is QueueAutoDownload)
+    #expect(environment.dependencies.savedShelfStoring is SavedShelfAutoDownload)
+    #expect(environment.dependencies.savedShelfReading != nil)
+    #expect(environment.dependencies.carPlayBrowseSources.queue is ListeningQueueStore)
+
+    // Storage row: the ceiling is enforced over the device-owned downloads.
+    let storageCeilingChild = try #require(
+      Mirror(reflecting: environment).children
+        .first(where: { $0.label == "storageCeilingCoordinator" })?.value)
+    #expect(
+      Mirror(reflecting: storageCeilingChild).children.first?.value is StorageCeilingCoordinator)
+
+    // DownloadIntents row: Up Next over the accountless queue, Smart Lists, then the coordinator.
+    let upNext = try #require(
+      environment.dependencies.downloadIntents as? UpNextDecliningDownloadIntents)
+    let smartDeclining = try #require(upNext.wrapped as? SmartListDecliningDownloadIntents)
+    #expect(smartDeclining.wrapped is DownloadCoordinator)
+
+    // Playback row: the RSS coordinator behind the stream-configuring decorator.
+    #expect(environment.dependencies.playbackSync is StreamConfiguringPlaybackSyncing)
+
+    // ItemDetail row. The inert server-bound members are pinned in
+    // `podcastsOnlyCompositionNoOpSlotsAreServerBound`.
+    let listeningStats = try #require(
+      environment.dependencies.listeningStatsAccess as? MergedListeningStatsProvider)
+    #expect(await listeningStats.refreshListeningStats(trigger: .explicit, beforeFetch: {}))
+
+    // LibraryCache row: real artwork cache, no metadata backfill.
+    #expect(environment.dependencies.artworkCacheAccess is ArtworkCacheService)
+
+    // Smart Lists keep their surfaces with no client.
+    #expect(environment.smartListServices != nil)
+
+    // Slots.
+    #expect(
+      environment.dependencies.rssFeedRefreshCoordinator is RSSRefreshAutomationCoordinator)
+    #expect(
+      environment.dependencies.nativeContinueListeningReading is RSSContinueListeningReading)
+    #expect(environment.dependencies.homeReading is DefaultHomeReading)
+    #expect(environment.dependencies.downloadReading is DefaultDownloadReading)
+    #expect(environment.dependencies.rssDownloadsReading is DefaultRSSDownloadsReading)
+    #expect(environment.dependencies.playbackContinuation is SmartListContinuation)
+    #expect(environment.dependencies.smartListRun != nil)
+    #expect(environment.dependencies.trim != nil)
+
+    // The shared-services cache holds the account-free bundle under the mode's key.
+    let cached = try #require(PodcastBackgroundRefreshHardware.cachedServices)
+    #expect(cached.key == PodcastBackgroundRefreshHardware.podcastsOnlyKey)
+    #expect(cached.value.audiobookshelf == nil)
+
+    // The launch decision agrees and lands on Podcasts, not Home.
+    let root = RootModel(dependencies: environment.dependencies)
+    #expect(root.navigation.presentation == .podcastsOnly)
+    #expect(root.navigation.section == .podcasts)
+    #expect(root.navigation.drawnSections == [.podcasts, .shows, .upNext, .search])
+    #expect(root.browseModel == nil)
+    #expect(root.searchModel == nil)
+    #expect(root.nativeSubscriptionsEnabled)
+  }
+
+  @Test("a pending removal outranks the podcasts-only flag")
+  func pendingRemovalOutranksTheFlag() {
+    let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+    let environment = Self.environment(
+      hardware: hardware,
+      mode: .automatic,
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: true, podcastsOnlyModeEnabled: true))
+
+    #expect(environment.composition == .removalPending)
+    #expect(environment.dependencies.isPodcastsOnlyModeEnabled == false)
+    #expect(
+      RootModel(dependencies: environment.dependencies).navigation.presentation == .removalPending)
+  }
+
+  @Test("without the flag an unauthenticated launch still composes setup")
+  func flagOffWithoutAnAccountStaysInSetup() {
+    let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+    let environment = Self.environment(
+      hardware: hardware,
+      mode: .automatic,
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: false, podcastsOnlyModeEnabled: false))
+
+    #expect(environment.composition == .setup)
+    #expect(environment.dependencies.isPodcastsOnlyModeEnabled == false)
+    #expect(RootModel(dependencies: environment.dependencies).navigation.presentation == .setup)
+  }
+
+  @Test("an account row without a readable token goes to setup even with the flag set")
+  func accountRowWithoutATokenOutranksTheFlag() throws {
+    let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+    let database = try AppDatabase.inMemory()
+    // A restore keeps the row and the flag but not the device-only Keychain token.
+    let account = try AccountDAO(database: database).save(
+      AccountRecord(
+        clientUUID: "orphaned-row",
+        serverBaseURL: "https://orphaned-row.invalid",
+        serverUserId: "orphaned-user",
+        serverVersion: "2.35.1",
+        defaultLibraryId: "orphaned-library"))
+    let environment = Self.environment(
+      hardware: hardware,
+      mode: .automatic,
+      database: database,
+      accountState: AccountLaunchState(
+        account: account, removalIsPending: false, podcastsOnlyModeEnabled: true))
+
+    #expect(environment.composition == .setup)
+    #expect(environment.dependencies.isPodcastsOnlyModeEnabled == false)
+    #expect(RootModel(dependencies: environment.dependencies).navigation.presentation == .setup)
+  }
+
+  // MARK: - Podcasts-only counterparts
+
+  @Test("podcasts-only composes the real download and storage services, not setup's inert ones")
+  func podcastsOnlyCompositionUsesRealDownloads() {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    #expect(environment.composition == .podcastsOnly)
+    #expect(environment.dependencies.downloadIntents is UpNextDecliningDownloadIntents)
+    #expect(environment.dependencies.downloadReading is DefaultDownloadReading)
+    #expect(environment.dependencies.storageReading is DefaultStorageReading)
+    #expect(
+      environment.dependencies.deviceStorageCapacityReading
+        is FileSystemDeviceStorageCapacityReader)
+    #expect(environment.dependencies.homeReading is DefaultHomeReading)
+    #expect(environment.dependencies.canPlayPlayback)
+  }
+
+  @Test("podcasts-only keeps the selection and notification extras setup adds")
+  func podcastsOnlyCompositionKeepsSelectionAndNotificationExtras() {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    #expect(environment.dependencies.librarySelectionReading is LibrarySelectionStore)
+    #expect(environment.dependencies.librarySelectionWriting is LibrarySelectionStore)
+    #expect(environment.dependencies.librarySelectionDiscovery is LibrarySelectionDiscoveryService)
+    #expect(
+      environment.dependencies.rssNotificationLifecycle is RSSNotificationLifecycleCoordinator)
+    #expect(environment.dependencies.sync is SetupSyncCoordinator)
+    #expect((environment.dependencies.artworkCacheAccess is NoOpArtworkCacheAccess) == false)
+  }
+
+  @Test("podcasts-only leaves the account-owned show order inert")
+  func podcastsOnlyCompositionLeavesShowOrderingInert() async {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    var iterator = environment.dependencies.podcastShowOrdering.observeShows().makeAsyncIterator()
+    #expect(await iterator.next() == nil)
+  }
+
+  @Test("podcasts-only builds the device-owned auto-download store and settings")
+  func podcastsOnlyCompositionBuildsTheDeviceAutoDownload() {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    #expect(environment.dependencies.podcastSettingsReading is NativePodcastSettingsStore)
+    #expect(environment.dependencies.podcastSettingsWriting is NativePodcastSettingsStore)
+    #expect(environment.dependencies.downloadIntents is UpNextDecliningDownloadIntents)
+    let cached = PodcastBackgroundRefreshHardware.cachedServices
+    #expect(cached?.key == PodcastBackgroundRefreshHardware.podcastsOnlyKey)
+    #expect(cached?.value.audiobookshelf == nil)
+  }
+
+  @Test("podcasts-only composes the native Continue Listening reader")
+  func podcastsOnlyCompositionBuildsTheNativeContinueListeningReader() {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    #expect(environment.dependencies.nativeContinueListeningReading is RSSContinueListeningReading)
+  }
+
+  @Test("podcasts-only builds the car's lists from the device's own readers")
+  func podcastsOnlyCompositionBuildsNativeCarPlaySources() async throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let sources = Self.podcastsOnlyEnvironment().dependencies.carPlayBrowseSources
+
+    // The queue, followed shows and RSS downloads are the mode's real sources.
+    #expect(sources.queue is ListeningQueueStore)
+    #expect(sources.followedPodcasts is RSSPodcastReading)
+    #expect(sources.followedDownloads is DefaultRSSDownloadsReading)
+    // The Audiobookshelf-only members have no source, so a page from each is empty.
+    #expect(try await sources.audiobooks.audiobookPage(after: nil, limit: 5).rows.isEmpty)
+    #expect(try await sources.entities.entityPage(kind: .author, after: nil, limit: 5).rows.isEmpty)
+    #expect(try await sources.serverPodcasts.showPage(after: nil, limit: 5).rows.isEmpty)
+    #expect(try await sources.serverDownloads.downloadedAudioPage(after: nil, limit: 5).rows.isEmpty)
+  }
+
+  // The mode composes no-op subscription reading and writing that answer "on" without reading
+  // the stored preference. The private suite seeds that preference OFF, so a composition that
+  // consulted it would report disabled.
+  @Test("podcasts-only holds native subscriptions on")
+  func podcastsOnlyCompositionHoldsNativeSubscriptionsOn() async {
+    let suiteName = "test-\(UUID())"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer {
+      PodcastBackgroundRefreshHardware.cachedServices = nil
+      defaults.removePersistentDomain(forName: suiteName)
+    }
+    defaults.set(false, forKey: NativePodcastSubscriptionsPreference.storageKey)
+    let environment = Self.podcastsOnlyEnvironment(defaults: defaults)
+    #expect(await environment.dependencies.nativePodcastSubscriptionsReading.isEnabled())
+  }
+
+  @Test("podcasts-only's no-op slots are exactly the server-bound ones")
+  func podcastsOnlyCompositionNoOpSlotsAreServerBound() {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let dependencies = Self.podcastsOnlyEnvironment().dependencies
+
+    // Server-bound members, and only those.
+    #expect(dependencies.sync is SetupSyncCoordinator)
+    #expect(dependencies.resolutionCenterAccess is NoOpResolutionCenterAccess)
+    #expect(dependencies.extrasAccess is NoOpItemDetailExtrasAccess)
+    #expect(dependencies.historyAccess is NoOpListeningHistoryProviding)
+    #expect(dependencies.ebookDelivery is NoOpEbookDelivering)
+    #expect(dependencies.authorSeriesReading is NoOpAuthorSeriesReading)
+    #expect(dependencies.libraryCollections.reading is NoOpLibraryCollectionReading)
+    #expect(dependencies.serverAccountReading is NoOpServerAccountReading)
+    #expect(dependencies.nativeEpisodeServerSaving is NoOpNativeEpisodeServerSaving)
+    #expect(
+      dependencies.nativeEpisodeServerSaveBatchSaving is NoOpNativeEpisodeServerSaveBatchSaving)
+    #expect(
+      dependencies.nativeEpisodeServerSaveRecovering is NoOpNativeEpisodeServerSaveRecovering)
+    #expect(
+      dependencies.nativeEpisodeServerSaveStatusReading
+        is NoOpNativeEpisodeServerSaveStatusReading)
+    #expect(
+      dependencies.serverPodcastMutationCapabilityReading
+        is NoOpServerPodcastMutationCapabilityReading)
+    #expect(
+      dependencies.serverPodcastAutomationSettingsWriting
+        is NoOpServerPodcastAutomationSettingsWriting)
+    #expect(dependencies.podcastShowOrdering is NoOpPodcastShowOrdering)
+    #expect(dependencies.recentSearchStore is NoOpRecentSearchStoring)
+
+    // Podcast-facing members must never appear in that list.
+    #expect((dependencies.podcastReading is NoOpPodcastReading) == false)
+    #expect((dependencies.podcastRefreshing is NoOpPodcastRefreshing) == false)
+    #expect((dependencies.downloadReading is NoOpDownloadReading) == false)
+    #expect((dependencies.homeReading is NoOpHomeReading) == false)
+    #expect(dependencies.savedShelfReading != nil)
+    #expect((dependencies.savedShelfStoring is NoOpSavedShelfStore) == false)
+    #expect((dependencies.listeningQueueStoring is NoOpListeningQueueStore) == false)
   }
 
   // MARK: - Item detail extras/history (detail-screen-redesign)
@@ -410,9 +735,14 @@ struct AppEnvironmentCompositionTests {
     let server = try ABSServerConfig(url: try #require(URL(string: account.serverBaseURL)))
     let services = PodcastBackgroundRefreshHardware.sharedServices(
       key: AppEnvironment.sharedServicesKey(server: server, accountID: accountId),
-      server: server,
-      tokenAccount: nil,
-      tokenStore: try KeychainTokenStore(),
+      audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+        server: server,
+        tokenAccount: nil,
+        tokenStore: try KeychainTokenStore(),
+        customHeaderStore: InMemoryCustomHeaderStore(),
+        accountId: accountId,
+        clearCachedArtwork: {}),
+      feedCredentialStore: InMemoryFeedCredentialStore(),
       database: database,
       diagnostics: DiagnosticsStore(database: database),
       accountLifecycle: AccountLifecycleService(
@@ -422,15 +752,18 @@ struct AppEnvironmentCompositionTests {
       appLifecycle: environment.dependencies.appLifecycle,
       networkConditions: NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving()),
       podcastSettingsReading: PodcastSettingsStore(database: database, accountId: accountId),
-      accountId: accountId)
-    #expect(services.downloadCoordinator === downloadCoordinator)
-    #expect(services.client.boundAccount == expectedAccount)
+      nativePodcastSubscriptions: NoOpNativePodcastSubscriptionsReading(),
+      notificationIntent: DisabledRSSNotificationIntent(),
+      notificationScheduler: NoOpRSSLocalNotificationScheduler())
+    let audiobookshelf = try #require(services.audiobookshelf)
+    #expect(services.accountFree.downloadCoordinator === downloadCoordinator)
+    #expect(audiobookshelf.client.boundAccount == expectedAccount)
 
     // The refusal is local: it comes before the Keychain read, so no request is built.
     let replacement = try TokenAccount(
       credentialNamespace: "account:replacement-client", userID: "replacement-user")
     await #expect(throws: APIError.cancelled) {
-      _ = try await services.client.listLibraries(account: replacement)
+      _ = try await audiobookshelf.client.listLibraries(account: replacement)
     }
   }
 
@@ -704,9 +1037,14 @@ struct AppEnvironmentCompositionTests {
       url: try #require(URL(string: "https://bg-share-composition.invalid")))
     let services = PodcastBackgroundRefreshHardware.sharedServices(
       key: AppEnvironment.sharedServicesKey(server: server, accountID: accountId),
-      server: server,
-      tokenAccount: try account.credentialTokenAccount,
-      tokenStore: try KeychainTokenStore(),
+      audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+        server: server,
+        tokenAccount: try account.credentialTokenAccount,
+        tokenStore: try KeychainTokenStore(),
+        customHeaderStore: InMemoryCustomHeaderStore(),
+        accountId: accountId,
+        clearCachedArtwork: {}),
+      feedCredentialStore: InMemoryFeedCredentialStore(),
       database: database,
       diagnostics: DiagnosticsStore(database: database),
       accountLifecycle: AccountLifecycleService(
@@ -716,19 +1054,22 @@ struct AppEnvironmentCompositionTests {
       appLifecycle: environment.dependencies.appLifecycle,
       networkConditions: NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving()),
       podcastSettingsReading: PodcastSettingsStore(database: database, accountId: accountId),
-      accountId: accountId)
+      nativePodcastSubscriptions: NoOpNativePodcastSubscriptionsReading(),
+      notificationIntent: DisabledRSSNotificationIntent(),
+      notificationScheduler: NoOpRSSLocalNotificationScheduler())
 
-    #expect(services.downloadCoordinator === downloadCoordinator)
-    #expect(services.podcastAutoDownload != nil)
-    #expect(services.podcastAutoDownloadReaper != nil)
+    let audiobookshelf = try #require(services.audiobookshelf)
+    #expect(services.accountFree.downloadCoordinator === downloadCoordinator)
+    #expect(audiobookshelf.podcastAutoDownload != nil)
+    #expect(audiobookshelf.podcastAutoDownloadReaper != nil)
     let connectivityModel = try #require(environment.connectivityModel)
-    #expect(services.connectivityModel === connectivityModel)
+    #expect(audiobookshelf.connectivityModel === connectivityModel)
 
     // The observer passed to `ABSClient.production` is kept in this bundle for inspection. Its
     // forwarding path must reach the cached monitor the model projects. A second monitor would
     // leave this state at `.unknown`.
-    await services.serverReachabilityObserver.reachabilityEvent(.responded)
-    #expect(services.serverReachabilityMonitor.current == .reachable)
+    await audiobookshelf.serverReachabilityObserver.reachabilityEvent(.responded)
+    #expect(audiobookshelf.serverReachabilityMonitor.current == .reachable)
 
     // The monitor gates recovery probing on the foreground, and this bundle outlives every
     // `AppEnvironment` rebuilt over it. The scene adapter it was built with must be the one
@@ -764,14 +1105,16 @@ struct AppEnvironmentCompositionTests {
       for: resolved,
       networkConditions: NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving()))
 
-    #expect(services.downloadCoordinator === downloadCoordinator)
+    #expect(services.accountFree.downloadCoordinator === downloadCoordinator)
   }
 
   @Test("a background entry with no account composes nothing")
   func backgroundServicesWithoutAnAccountComposeNothing() throws {
     let database = try AppDatabase.inMemory()
 
-    #expect(PodcastBackgroundRefreshHardware.backgroundServices(database: database) == nil)
+    #expect(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: database, podcastsOnlyModeEnabled: false) == nil)
   }
 
   @Test(
@@ -799,9 +1142,14 @@ struct AppEnvironmentCompositionTests {
     func resolve() throws -> PodcastBackgroundRefreshHardware.SharedServices {
       PodcastBackgroundRefreshHardware.sharedServices(
         key: key,
-        server: server,
-        tokenAccount: try account.credentialTokenAccount,
-        tokenStore: try KeychainTokenStore(),
+        audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+          server: server,
+          tokenAccount: try account.credentialTokenAccount,
+          tokenStore: try KeychainTokenStore(),
+          customHeaderStore: InMemoryCustomHeaderStore(),
+          accountId: accountId,
+          clearCachedArtwork: {}),
+        feedCredentialStore: InMemoryFeedCredentialStore(),
         database: database,
         diagnostics: DiagnosticsStore(database: database),
         accountLifecycle: AccountLifecycleService(
@@ -812,20 +1160,126 @@ struct AppEnvironmentCompositionTests {
         networkConditions: NetworkConditionsReducer(
           path: RealPathObserving(), power: RealPowerObserving()),
         podcastSettingsReading: PodcastSettingsStore(database: database, accountId: accountId),
-        accountId: accountId,
+        nativePodcastSubscriptions: NoOpNativePodcastSubscriptionsReading(),
+        notificationIntent: DisabledRSSNotificationIntent(),
+        notificationScheduler: NoOpRSSLocalNotificationScheduler(),
         applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
           "whirr-cold-launch-\(UUID().uuidString)", isDirectory: true))
     }
 
     let services = try resolve()
-    #expect(services.podcastAutoDownload != nil)
-    #expect(services.podcastAutoDownloadReaper != nil)
+    #expect(services.audiobookshelf?.podcastAutoDownload != nil)
+    #expect(services.audiobookshelf?.podcastAutoDownloadReaper != nil)
 
     // A second, overlapping cold wake under the same key never builds a competing
     // `DownloadCoordinator`. It joins the one already cached.
     let again = try resolve()
-    #expect(again.downloadCoordinator === services.downloadCoordinator)
-    #expect(again.podcastAutoDownload === services.podcastAutoDownload)
+    #expect(again.accountFree.downloadCoordinator === services.accountFree.downloadCoordinator)
+    #expect(again.audiobookshelf?.podcastAutoDownload === services.audiobookshelf?.podcastAutoDownload)
+  }
+
+  // MARK: - Account-free shared services
+
+  /// The bundle a launch with no server composes: no Audiobookshelf half at all, but a real
+  /// download coordinator and the device-owned automatic-download pass and reaper.
+  @Test("the account-free bundle builds with no server and vends the RSS automation")
+  func accountFreeBundleBuildsWithoutAudiobookshelf() throws {
+    // The cache is one process-wide slot; the App lane runs serially in one process.
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let database = try AppDatabase.inMemory()
+    let defaults = try #require(UserDefaults(suiteName: "podcasts-only-\(UUID().uuidString)"))
+    let tokenStore = try KeychainTokenStore()
+    let accountLifecycle = AccountLifecycleService(
+      tokenStore: tokenStore, accountDAO: AccountDAO(database: database),
+      accountEndpointDAO: AccountEndpointDAO(database: database),
+      accountRemover: AccountRemover(database: database))
+    let appLifecycle = ScenePhaseAppLifecycle(backgroundTaskProviding: FakeBackgroundTaskProviding())
+    func resolve() -> PodcastBackgroundRefreshHardware.SharedServices {
+      PodcastBackgroundRefreshHardware.sharedServices(
+        key: PodcastBackgroundRefreshHardware.podcastsOnlyKey,
+        audiobookshelf: nil,
+        feedCredentialStore: InMemoryFeedCredentialStore(),
+        database: database,
+        diagnostics: DiagnosticsStore(database: database),
+        accountLifecycle: accountLifecycle,
+        appLifecycle: appLifecycle,
+        networkConditions: NetworkConditionsReducer(
+          path: RealPathObserving(), power: RealPowerObserving()),
+        podcastSettingsReading: NativePodcastSettingsStore(database: database),
+        nativePodcastSubscriptions: NativePodcastSubscriptionsPreference(defaults: defaults),
+        notificationIntent: PodcastNotificationPreference(defaults: defaults),
+        notificationScheduler: NoOpRSSLocalNotificationScheduler(),
+        applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
+          "whirr-podcasts-only-\(UUID().uuidString)", isDirectory: true))
+    }
+
+    let services = resolve()
+    #expect(services.audiobookshelf == nil)
+    // The coordinator, the RSS pass and its reaper are non-optional members, so their existence is
+    // the type system's guarantee; a second resolve proves they are the cached instances rather
+    // than a competing construction.
+    let again = resolve()
+    #expect(again.accountFree.downloadCoordinator === services.accountFree.downloadCoordinator)
+    #expect(
+      again.accountFree.rssPodcastAutoDownload === services.accountFree.rssPodcastAutoDownload)
+    #expect(
+      again.accountFree.rssPodcastAutoDownloadReaper
+        === services.accountFree.rssPodcastAutoDownloadReaper)
+  }
+
+  /// A connected bundle whose account row has not resolved still builds the device-owned pass, but
+  /// never the server-owned one.
+  @Test("a connected bundle with no account id builds the RSS automation only")
+  func connectedBundleWithoutAnAccountBuildsTheRSSAutomation() throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let database = try AppDatabase.inMemory()
+    let defaults = try #require(UserDefaults(suiteName: "no-account-\(UUID().uuidString)"))
+    let server = try ABSServerConfig(
+      url: try #require(URL(string: "https://connected-no-account.invalid")))
+    let key = "connected-no-account-\(UUID().uuidString)"
+    func resolve() throws -> PodcastBackgroundRefreshHardware.SharedServices {
+      PodcastBackgroundRefreshHardware.sharedServices(
+        key: key,
+        audiobookshelf: PodcastBackgroundRefreshHardware.AudiobookshelfInputs(
+          server: server,
+          tokenAccount: nil,
+          tokenStore: try KeychainTokenStore(),
+          customHeaderStore: InMemoryCustomHeaderStore(),
+          accountId: nil,
+          clearCachedArtwork: {}),
+        feedCredentialStore: InMemoryFeedCredentialStore(),
+        database: database,
+        diagnostics: DiagnosticsStore(database: database),
+        accountLifecycle: AccountLifecycleService(
+          tokenStore: try KeychainTokenStore(), accountDAO: AccountDAO(database: database),
+          accountEndpointDAO: AccountEndpointDAO(database: database),
+          accountRemover: AccountRemover(database: database)),
+        appLifecycle: ScenePhaseAppLifecycle(backgroundTaskProviding: FakeBackgroundTaskProviding()),
+        networkConditions: NetworkConditionsReducer(
+          path: RealPathObserving(), power: RealPowerObserving()),
+        podcastSettingsReading: NativePodcastSettingsStore(database: database),
+        nativePodcastSubscriptions: NativePodcastSubscriptionsPreference(defaults: defaults),
+        notificationIntent: PodcastNotificationPreference(defaults: defaults),
+        notificationScheduler: NoOpRSSLocalNotificationScheduler())
+    }
+
+    let services = try resolve()
+    let audiobookshelf = try #require(services.audiobookshelf)
+    #expect(audiobookshelf.podcastAutoDownload == nil)
+    #expect(audiobookshelf.podcastAutoDownloadReaper == nil)
+    // The server-save seams stay inert with no account id.
+    #expect(audiobookshelf.nativeEpisodeServerSaving is NoOpNativeEpisodeServerSaving)
+    #expect(
+      audiobookshelf.serverPodcastAutomationSettingsWriting
+        is NoOpServerPodcastAutomationSettingsWriting)
+    // The RSS pass and reaper are non-optional members of the account-free bundle, so this graph
+    // always has them; a second resolve proves they are the cached instances.
+    let again = try resolve()
+    #expect(
+      again.accountFree.rssPodcastAutoDownload === services.accountFree.rssPodcastAutoDownload)
+    #expect(
+      again.accountFree.rssPodcastAutoDownloadReaper
+        === services.accountFree.rssPodcastAutoDownloadReaper)
   }
 
   // MARK: - Playback origin routing
@@ -851,7 +1305,9 @@ struct AppEnvironmentCompositionTests {
     #expect(routed is RoutingPlaybackSyncing)
 
     let legs = Mirror(reflecting: routed).children
-    #expect(legs.first { $0.label == "absSyncing" }?.value is PlaybackSessionCoordinator)
+    let backend = try #require(
+      legs.first { $0.label == "accountBackend" }?.value as? PlaybackSessionCoordinator)
+    #expect(backend === environment.runtimePlayback?.accountCoordinator)
     #expect(legs.first { $0.label == "rssSyncing" }?.value is RSSPlaybackCoordinator)
   }
 
@@ -1144,7 +1600,9 @@ struct AppEnvironmentCompositionTests {
     hardware: PlaybackHardware,
     mode: AppEnvironment.Mode = .runtime,
     database: AppDatabase? = nil,
-    applicationSupportDirectory: URL? = nil
+    accountState: AccountLaunchState? = nil,
+    applicationSupportDirectory: URL? = nil,
+    defaults: UserDefaults = .standard
   ) -> AppEnvironment {
     let database = database ?? (try! AppDatabase.inMemory())
     let directory =
@@ -1155,7 +1613,18 @@ struct AppEnvironmentCompositionTests {
       hardware: hardware,
       mode: mode,
       database: database,
-      applicationSupportDirectory: directory)
+      accountState: accountState,
+      applicationSupportDirectory: directory,
+      defaults: defaults)
+  }
+
+  private static func podcastsOnlyEnvironment(defaults: UserDefaults = .standard) -> AppEnvironment {
+    Self.environment(
+      hardware: PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
+      mode: .automatic,
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: false, podcastsOnlyModeEnabled: true),
+      defaults: defaults)
   }
 }
 

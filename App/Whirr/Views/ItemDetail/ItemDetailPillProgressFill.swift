@@ -4,8 +4,8 @@ import SwiftUI
 /// The progress a Listen or Read capsule carries on a title with both formats: the part already
 /// listened to or read is a shade of the capsule's own fill, from the leading edge.
 ///
-/// `.glassProminent` draws its tint as one flat colour (a gradient tint renders as its base, seen in
-/// the DF.0 spike), and anything layered on its label stops at the style's content insets, so
+/// `.glassProminent` draws its tint as one flat colour (a gradient tint renders as its base)
+/// and anything layered on its label stops at the style's content insets, so
 /// these two capsules leave glass for `ItemDetailProgressCapsuleStyle`. Both shades
 /// are opaque and the label is never covered, so its ink only has to clear AA on both, which
 /// `shade(for:)` guarantees.

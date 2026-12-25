@@ -21,14 +21,16 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
   public let episodeArtworkURL: URL?
   /// The ABS show's server `updatedAt`, which revisions the cover the card draws.
   public let showServerUpdatedAt: Date?
-  /// "Jul 27, 2026 · 39 min · Ep 247": the row's date/duration text, joined, ended by the number
+  /// "Jul 27, 2026 · 39m · Ep 247": the row's date/duration text, joined, ended by the number
   /// lifted from the title when there was one. `metadataLine` is what the card renders; this stays
   /// the raw join.
   public var metadataText: String {
     PodcastCopy.trailingNumbered(dateDurationText, episodeNumber: episodeNumber)
   }
-  /// "Jul 27, 2026 · 39 min", without the number.
+  /// "Jul 27, 2026 · 39m", without the number.
   private let dateDurationText: String
+  /// `dateDurationText` with the length read as words, for VoiceOver.
+  private let spokenDateDurationText: String
   /// The number lifted from the title; it always ends the line, after any remainder.
   private let episodeNumber: Int?
   /// `metadataText`, with "· 12 min left" appended while the episode is genuinely part-played.
@@ -44,12 +46,12 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
   /// `metadataLine` as VoiceOver reads it: the same figure, with the rate in words.
   public var metadataAccessibilityLabel: String {
     guard remainingProgressFraction != nil, let remainingAudioSeconds else {
-      return PodcastCopy.spokenTrailingNumbered(dateDurationText, episodeNumber: episodeNumber)
+      return PodcastCopy.spokenTrailingNumbered(spokenDateDurationText, episodeNumber: episodeNumber)
     }
     let remaining = PodcastCopy.spokenRemaining(
       seconds: remainingAudioSeconds, playbackRate: playbackRate)
     return PodcastCopy.spokenTrailingNumbered(
-      "\(dateDurationText), \(remaining)", episodeNumber: episodeNumber)
+      "\(spokenDateDurationText), \(remaining)", episodeNumber: episodeNumber)
   }
   /// The progress bar's fill fraction, present only when part-played (`0 < fraction < 1`, not
   /// marked finished). Unstarted and finished episodes (including overrun progress) render no bar,
@@ -65,10 +67,14 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
   /// Full show notes, paragraphs preserved. The inverse of row policy (`subtitle`, then the
   /// description): the card prefers the description and falls back to `subtitle`. Publisher
   /// boilerplate is split off into `supplementaryNotes` (see `PodcastShowNotes`).
-  public let notes: String?
+  public var notes: String? { notesText.map { String($0.characters) } }
+  /// `notes` with the feed's links (`FeedHTML.attributedParagraphs`), which is what the card draws.
+  public let notesText: AttributedString?
   /// Membership plugs, sponsor reads, socials, and credits folded out of `notes`, for the card to
   /// draw behind a disclosure. `nil` when nothing folded.
-  public let supplementaryNotes: String?
+  public var supplementaryNotes: String? { supplementaryNotesText.map { String($0.characters) } }
+  /// `supplementaryNotes` with the feed's links.
+  public let supplementaryNotesText: AttributedString?
   public let deviceDownloadText: String
   public let isDownloadSizeKnown: Bool
   /// The raw device-transfer state, so the card view can draw the show row's glyph-per-state
@@ -121,6 +127,8 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
     episodeArtworkURL = context.episodeArtworkURL
     showServerUpdatedAt = context.showServerUpdatedAt
     dateDurationText = "\(row.dateText) · \(row.durationText)"
+    spokenDateDurationText =
+      "\(row.dateText), \(PodcastCopy.spokenDuration(seconds: episode.durationSeconds))"
     episodeNumber = numbered.number
     self.playbackRate = playbackRate
 
@@ -132,10 +140,12 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
       isFinished: episode.isFinished)
 
     let showNotes =
-      (FeedHTML.paragraphs(episode.episodeDescription)
-      ?? FeedHTML.paragraphs(episode.subtitle)).map { PodcastShowNotes($0, boilerplate: boilerplate) }
-    notes = showNotes.flatMap { $0.primary.isEmpty ? nil : $0.primary }
-    supplementaryNotes = showNotes?.supplementary
+      (FeedHTML.attributedParagraphs(episode.episodeDescription)
+      ?? FeedHTML.attributedParagraphs(episode.subtitle)).map {
+        PodcastShowNotes($0, boilerplate: boilerplate)
+      }
+    notesText = showNotes.flatMap { $0.primaryText.characters.isEmpty ? nil : $0.primaryText }
+    supplementaryNotesText = showNotes?.supplementaryText
 
     isDownloadSizeKnown = episode.isDownloadSizeKnown
     deviceDownloadText = ItemDownloadCopy.text(
@@ -170,27 +180,24 @@ public struct PodcastEpisodeCardPresentation: Sendable, Equatable {
   public func atPosition(_ progressSeconds: Double, skipping breaks: AdSkipBreaks? = nil) -> Self {
     var moved = self
     (moved.remainingProgressFraction, moved.remainingAudioSeconds) = Self.remaining(
-      progressSeconds: progressSeconds, durationSeconds: durationSeconds, isFinished: isFinished)
-    if let breaks, let durationSeconds, let remaining = moved.remainingAudioSeconds {
-      let skipped = breaks.skippedSeconds(
-        resumingAt: progressSeconds, duration: durationSeconds)
-      moved.remainingAudioSeconds = max(0, remaining - skipped)
-    }
+      progressSeconds: progressSeconds, durationSeconds: durationSeconds, isFinished: isFinished,
+      skipping: breaks)
     return moved
   }
 
-  private static func remaining(
-    progressSeconds: Double, durationSeconds: Double?, isFinished: Bool
+  /// The shelf and sheet share the media fraction and the playable audio left before speed adjustment.
+  public static func remaining(
+    progressSeconds: Double, durationSeconds: Double?, isFinished: Bool,
+    skipping breaks: AdSkipBreaks? = nil
   ) -> (fraction: Double?, audioSeconds: Double?) {
     guard isFinished == false, let durationSeconds,
       let fraction = HomeRowPresentation.progressFraction(
         progressSeconds: progressSeconds, durationSeconds: durationSeconds),
       fraction > 0, fraction < 1
     else { return (nil, nil) }
-    return (
-      fraction,
-      ItemDetailDurationPresentation.remainingSeconds(
-        durationSeconds: durationSeconds, progressSeconds: progressSeconds)
-    )
+    let remaining = ItemDetailDurationPresentation.remainingSeconds(
+      durationSeconds: durationSeconds, progressSeconds: progressSeconds)
+    let skipped = breaks?.skippedSeconds(resumingAt: progressSeconds, duration: durationSeconds) ?? 0
+    return (fraction, remaining.map { max(0, $0 - skipped) })
   }
 }

@@ -57,7 +57,7 @@ extension AdSkipCoordinator {
         })
     else { return false }
     guard case .success(.decoded(let decoded)) = result else {
-      try await saveFailure(episode, fingerprint: fingerprint, result: result)
+      try await saveFailure(episode, fingerprint: fingerprint, prior: row, result: result)
       return false
     }
 
@@ -80,9 +80,12 @@ extension AdSkipCoordinator {
         written.append(transcriptName)
         plans.transcriptCoverages[transcriptName] = TranscriptCoverage(
           duration: decoded.duration, spans: [], silences: decoded.silences)
-        record = newRecord(
+        var decodedRecord = newRecord(
           episode, fingerprint: fingerprint, state: .decoded, transcriptFileName: transcriptName,
           audioPrintFileName: printName)
+        // A retry's decode succeeding says nothing of the transcription that failed after it.
+        decodedRecord.failureCount = priorFailures(row)
+        record = decodedRecord
       }
       let saved = try await dependencies.episodes.save(record, ranges: ranges)
       dependencies.transcripts.delete(fileNames: saved.replacedFileNames)
@@ -121,7 +124,12 @@ extension AdSkipCoordinator {
         })
     else { return false }
     guard case .success(.transcribed(let transcript)) = result else {
-      try await saveFailure(episode, fingerprint: fingerprint, result: result)
+      // A failed extra window does not invalidate the previous analysis of this file.
+      if row.state == .analysed, row.fingerprint == fingerprint, let id = row.id {
+        try await saveFailedRefresh(row, id: id, result: result)
+      } else {
+        try await saveFailure(episode, fingerprint: fingerprint, prior: row, result: result)
+      }
       return false
     }
 
@@ -141,6 +149,9 @@ extension AdSkipCoordinator {
       updated.transcriptFileName = newName
       updated.transcriberRevision = dependencies.transcriberRevision
       updated.analysedAt = dependencies.now()
+      updated.failureCount = 0
+      // The row may predate the flag the queue just stored; only the recompute clears it.
+      updated.refreshPending = row.state == .analysed
       var ranges: [AdSkipRange] = []
       if let id = row.id { ranges = try await dependencies.episodes.ranges(forEpisodeId: id) }
       let saved = try await dependencies.episodes.save(updated, ranges: ranges)
@@ -190,24 +201,43 @@ extension AdSkipCoordinator {
     }
   }
 
-  /// Records the episode as failed, dropping its files; a later transcriber retries it.
+  /// Records the episode as failed, dropping its files and counting the failure against `prior`'s;
+  /// it is retried after a back-off, and under a later transcriber once the retries run out.
   private func saveFailure(
     _ episode: AdSkipLocalEpisode, fingerprint: AdSkipFileFingerprint,
-    result: Result<WorkOutcome, Error>
+    prior: AdSkipEpisodeRecord?, result: Result<WorkOutcome, Error>
   ) async throws {
-    if case .failure(let error) = result {
-      Self.log.notice(
-        "Ad-skip analysis failed: \(String(describing: type(of: error)), privacy: .public)")
-    }
-    let saved = try await dependencies.episodes.save(
-      newRecord(
-        episode, fingerprint: fingerprint, state: .failed, transcriptFileName: nil,
-        audioPrintFileName: nil),
-      ranges: [])
+    Self.logFailure(result)
+    var failed = newRecord(
+      episode, fingerprint: fingerprint, state: .failed, transcriptFileName: nil,
+      audioPrintFileName: nil)
+    failed.failureCount = priorFailures(prior) + 1
+    let saved = try await dependencies.episodes.save(failed, ranges: [])
     dependencies.transcripts.delete(fileNames: saved.replacedFileNames)
     plans.invalidateAudioPlans()
     // No recompute follows a failure, so nothing else would tell an open card.
     statusChanges.signal()
+  }
+
+  /// Counts a failed refresh against the analysed row, which keeps its transcript and ranges and
+  /// waits out the same back-off a first analysis does.
+  private func saveFailedRefresh(
+    _ row: AdSkipEpisodeRecord, id: Int64, result: Result<WorkOutcome, Error>
+  ) async throws {
+    Self.logFailure(result)
+    var retry = row
+    retry.failureCount = priorFailures(row) + 1
+    retry.transcriberRevision = dependencies.transcriberRevision
+    retry.analysedAt = dependencies.now()
+    retry.refreshPending = true
+    let ranges = try await dependencies.episodes.ranges(forEpisodeId: id)
+    _ = try await dependencies.episodes.save(retry, ranges: ranges)
+    statusChanges.signal()
+  }
+
+  private static func logFailure(_ result: Result<WorkOutcome, Error>) {
+    guard case .failure(let error) = result else { return }
+    log.notice("Ad-skip analysis failed: \(String(describing: type(of: error)), privacy: .public)")
   }
 
   private func newRecord(

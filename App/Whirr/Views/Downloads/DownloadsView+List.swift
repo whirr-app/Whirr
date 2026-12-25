@@ -88,7 +88,7 @@ extension DownloadsView {
           washProvider: homeWashProvider, coverClient: coverClient)
 
         ForEach(downloadedHomeItems) { item in
-          downloadRow(item, storageRow: storageRowsByID[item.serverItemId])
+          downloadRows(item, storageRow: storageRowsByID[item.serverItemId])
         }
 
         if nativeSubscriptionsEnabled {
@@ -141,12 +141,19 @@ extension DownloadsView {
         downloadedItemIDs = Set(itemIDs)
       }
     }
-    .onChange(of: observedRSSFeeds, initial: true) { _, feeds in
+    // Keyed on membership; the action reads the feeds, which is not a dependency of `body`.
+    .onChange(of: observedRSSFeedIDs, initial: true) { _, _ in
       mirrorRowMembership(wasEmpty: rssFeeds.isEmpty) {
-        rssFeeds = feeds
+        rssFeeds = nativeSubscriptionsEnabled ? rssDownloadsModel.feeds : []
       }
     }
     .accessibilityIdentifier(ScreenAccessibilityID.storageList)
+  }
+
+  /// Dormant while native subscriptions are off: the model, and the observation it opens, is not
+  /// resolved at all.
+  var observedRSSFeedIDs: [Int64] {
+    nativeSubscriptionsEnabled ? rssDownloadsModel.feedIDs : []
   }
 
   func mirrorRowMembership(wasEmpty: Bool, _ write: () -> Void) {
@@ -157,10 +164,21 @@ extension DownloadsView {
     withAnimation(DownloadsViewPresentation.rowRemovalMotion(reduceMotion: reduceMotion), write)
   }
 
-  /// Dormant while native subscriptions are off: the model, and the observation it opens, is not
-  /// resolved at all.
-  var observedRSSFeeds: [RSSDownloadedFeed] {
-    nativeSubscriptionsEnabled ? rssDownloadsModel.feeds : []
+  /// A downloaded title's row and, beneath an open show, its episode rows. Siblings in the `List`,
+  /// not children of the header, so each episode keeps its own swipe
+  /// (`DownloadsViewPresentation.PodcastExpansion`).
+  @ViewBuilder
+  func downloadRows(_ item: HomeItem, storageRow: StorageModel.ItemRow?) -> some View {
+    downloadRow(item, storageRow: storageRow)
+    if item.category == .podcast, selectionEditMode.isEditing == false,
+      expandedPodcastIDs.contains(item.serverItemId)
+    {
+      DownloadedPodcastEpisodesView(
+        itemID: item.serverItemId,
+        model: podcastShowModel(item.serverItemId),
+        onRequestDelete: { pendingDeletion = $0 }
+      )
+    }
   }
 
   @ViewBuilder
@@ -172,6 +190,11 @@ extension DownloadsView {
         totalBytes: $0.completedBytes, removedEpisodeBytes: $0.tombstonedEpisodeBytes)
     }
     let isPodcast = item.category == .podcast
+    let metadata =
+      isPodcast
+      ? DownloadsViewPresentation.showMetadata(
+        episodeCount: storageRow?.completedEpisodeCount ?? 0, sizeText: sizeText)
+      : [mediaTypeText, sizeText].compactMap { $0 }.joined(separator: " · ")
     let isExpanded = expandedPodcastIDs.contains(item.serverItemId)
     let isDeleting = storageRow?.isDeleting == true
     let isSelecting = selectionEditMode.isEditing
@@ -184,11 +207,14 @@ extension DownloadsView {
       coverClient: coverClient,
       title: presentation.title,
       subtitle: rowText.subtitle,
-      metadata: [mediaTypeText, sizeText].compactMap { $0 }.joined(separator: " · "),
-      accessibilityLabel: [presentation.accessibilityLabel, sizeText]
+      metadata: metadata,
+      // A show's count and size, as its metadata line prints them; a book's size.
+      accessibilityLabel: [presentation.accessibilityLabel, isPodcast ? metadata : sizeText]
         .compactMap { $0 }
         .joined(separator: ", "),
       eyebrow: rowText.eyebrow,
+      // A show header draws its hairline under the chevron too (`downloadsShowHeader`).
+      showsSeparator: isPodcast == false || isSelecting,
       coverTitle: item.title,
       coverAuthor: item.author,
       inlineContent: { EmptyView() },
@@ -198,52 +224,11 @@ extension DownloadsView {
         occurrence: "downloads-\(bookZoomOccurrenceID.uuidString)/\(item.serverItemId)")
     ) { summaryRow in
       if isSelecting {
-        // While selecting, the disclosure goes the way the open button and swipes do: the folder
-        // is ticked as a whole. The list cell owns the tap, so a nested disclosure would not
-        // receive one anyway.
+        // While selecting, the show's episodes go the way the open button and swipes do: the show
+        // is ticked as a whole.
         summaryRow.contentShape(Rectangle())
       } else if isPodcast {
-        DisclosureGroup(
-          isExpanded: Binding(
-            get: { expandedPodcastIDs.contains(item.serverItemId) },
-            set: { expanded in
-              if expanded {
-                expandedPodcastIDs.insert(item.serverItemId)
-              } else {
-                expandedPodcastIDs.remove(item.serverItemId)
-              }
-            }
-          )
-        ) {
-          DownloadedPodcastEpisodesView(
-            itemID: item.serverItemId,
-            model: podcastShowModel(item.serverItemId),
-            onRequestDelete: { pendingDeletion = $0 }
-          )
-          .padding(.leading, DownloadsViewPresentation.episodeContentLeadingInset)
-        } label: {
-          summaryRow
-            // Keep the show's action on the disclosure label rather than its container. SwiftUI
-            // applies container swipe actions to every disclosed child row, which otherwise gives
-            // an episode both the show's Delete action and its own episode Delete action.
-            .downloadDeleteSwipeAction(
-              label: "Remove downloads for \(item.title)",
-              hint: "Asks for confirmation before removing.",
-              isDeleting: isDeleting,
-              carriesMenuTwin: false
-            ) {
-              storageModel.requestPurge(itemId: item.serverItemId, title: item.title)
-            }
-            .modifier(downloadRowMenu(item, isDeleting: isDeleting))
-        }
-        .accessibilityHint(
-          isExpanded ? "Collapses downloaded episodes." : "Expands downloaded episodes."
-        )
-        .onAppear {
-          // Opens the show's episode observation now, so the folder has its episodes (and a real
-          // height) when a first expansion animates.
-          podcastShowModel(item.serverItemId)
-        }
+        podcastHeader(summaryRow, item: item, isExpanded: isExpanded, isDeleting: isDeleting)
       } else {
         Button {
           if bookZoomTransition?.selectBook(
@@ -273,6 +258,45 @@ extension DownloadsView {
     // Tagged in both states; the tag is inert while `List(selection:)` is nil.
     .tag(DownloadsViewPresentation.SelectionID.absItem(item.serverItemId))
     .selectionDisabled(!eligibleSelectionIDs.contains(.absItem(item.serverItemId)))
+  }
+
+  /// A show's header: a tap opens or closes its episode rows. The swipe is installed whether it is
+  /// open or not (`DownloadsViewPresentation.installsPodcastDeleteSwipeAction`).
+  func podcastHeader(
+    _ summaryRow: some View, item: HomeItem, isExpanded: Bool, isDeleting: Bool
+  ) -> some View {
+    Button {
+      toggleExpansion(of: item.serverItemId)
+    } label: {
+      summaryRow.downloadsShowHeader(isExpanded: isExpanded)
+    }
+    .buttonStyle(.plain)
+    .accessibilityValue(DownloadsViewPresentation.expansionValue(isExpanded: isExpanded))
+    .accessibilityHint(DownloadsViewPresentation.expansionHint(isExpanded: isExpanded))
+    .downloadDeleteSwipeAction(
+      label: "Remove downloads for \(item.title)",
+      hint: "Asks for confirmation before removing.",
+      isDeleting: isDeleting,
+      carriesMenuTwin: false
+    ) {
+      storageModel.requestPurge(itemId: item.serverItemId, title: item.title)
+    }
+    .modifier(downloadRowMenu(item, isDeleting: isDeleting))
+    .onAppear {
+      // Opens the show's episode observation now, so its episodes are there (with a real height)
+      // when it first opens.
+      podcastShowModel(item.serverItemId)
+    }
+  }
+
+  func toggleExpansion(of itemID: String) {
+    withAnimation(DownloadsViewPresentation.expansionMotion(reduceMotion: reduceMotion)) {
+      if expandedPodcastIDs.contains(itemID) {
+        expandedPodcastIDs.remove(itemID)
+      } else {
+        expandedPodcastIDs.insert(itemID)
+      }
+    }
   }
 
   /// The shared item menu, closing with this screen's confirmed Delete (the swipe's menu twin) in
@@ -306,12 +330,16 @@ extension DownloadsView {
   var visibleDownloadRows: [DownloadsViewPresentation.Row] {
     DownloadsViewPresentation.mergedRows(
       absItemIDs: DownloadsViewPresentation.absItemIDs(from: storageModel.rows),
-      rssFeedIDs: nativeSubscriptionsEnabled ? rssDownloadsModel.feeds.map(\.id) : [],
+      // Membership only: the feeds themselves change at every 2% of a transfer.
+      rssFeedIDs: nativeSubscriptionsEnabled ? rssDownloadsModel.feedIDs : [],
       nativeSubscriptionsEnabled: nativeSubscriptionsEnabled)
   }
 }
 
 struct DownloadRowMenuModifier: ViewModifier {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let item: HomeItem
   let coverClient: any ArtworkServing
   let playback: PlaybackModel
@@ -322,6 +350,9 @@ struct DownloadRowMenuModifier: ViewModifier {
   let onSearch: (String) -> Void
 
   func body(content: Content) -> some View {
+    #if DEBUG
+      let _ = renderProbe?.count("DownloadRowMenuModifier")
+    #endif
     content.itemContextMenu(
       ItemMenuSubject(
         item: item, coverClient: coverClient, playback: playback, actions: actions),

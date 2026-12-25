@@ -10,8 +10,11 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct VoicePlaybackActionsTests {
 
-  @Test func signedOutAccountOwnsNoVoicePlaybackAction() async {
-    let harness = Self.makeHarness(isAuthenticated: false)
+  @Test func graphThatCannotPlayRefusesEveryVoicePlaybackAction() async {
+    let harness = Self.makeHarness(canPlayPlayback: false)
+    // The account is not the gate any more: an authenticated account cannot make a graph that
+    // was composed without playback play.
+    harness.account.isAuthenticated = true
     harness.bookmarks.stubFetchBookmark(Self.bookmark(title: "Private title"))
 
     #expect(
@@ -31,6 +34,15 @@ import Testing
     #expect(harness.bookmarks.fetchBookmarkCallCount == 0)
     #expect(Self.startCalls(harness.sync).isEmpty)
     #expect(harness.player.intents.isEmpty)
+  }
+
+  @Test func graphThatCanPlayAdmitsPauseAndResumeWithNoAccount() async {
+    // Podcasts-only: the account lifecycle is unauthenticated, and the graph still plays.
+    let harness = Self.makeHarness(canPlayPlayback: true)
+    harness.account.isAuthenticated = false
+
+    #expect(harness.actions.pausePlayback() == .unavailable(.noActivePlayback))
+    #expect(await harness.actions.resumeLastPlayed() == .unavailable(.noBookmark))
   }
 
   @Test func logoutQuiescenceRejectsActionsEvenWhileTheLifecycleStillReportsAuthenticated() async {
@@ -118,7 +130,7 @@ import Testing
       sync: sync, account: account, bookmarkStore: bookmarks)
     let player = playback.player
     let actions = VoicePlaybackActions(
-      playback: playback.model, player: playback.player, account: account,
+      playback: playback.model, player: playback.player, canPlayPlayback: true,
       bookmarkStore: bookmarks)
 
     let result = await actions.resumeLastPlayed()
@@ -396,7 +408,7 @@ import Testing
 
   /// Audiobookshelf keys bookmarks by library item, so an episode, or a device-owned feed item,
   /// takes none; nothing is written for one.
-  @Test func addBookmarkRefusesAnIdlePlayerAnEpisodeAndASignedOutAccount() async {
+  @Test func addBookmarkRefusesAnIdlePlayerAnEpisodeAndAGraphThatCannotPlay() async {
     let idle = Self.makeHarness()
     #expect(await idle.actions.addBookmark(title: nil) == .unavailable(.noActivePlayback))
 
@@ -404,11 +416,11 @@ import Testing
     await Self.loadPlayback(episode, episodeID: "episode-1")
     #expect(await episode.actions.addBookmark(title: nil) == .unavailable(.notBookmarkable))
 
-    let signedOut = Self.makeHarness(isAuthenticated: false)
-    #expect(await signedOut.actions.addBookmark(title: nil) == .unavailable(.accountUnavailable))
-    #expect(signedOut.actions.navigateChapter(forward: true) == .unavailable(.accountUnavailable))
+    let cannotPlay = Self.makeHarness(canPlayPlayback: false)
+    #expect(await cannotPlay.actions.addBookmark(title: nil) == .unavailable(.accountUnavailable))
+    #expect(cannotPlay.actions.navigateChapter(forward: true) == .unavailable(.accountUnavailable))
 
-    for harness in [idle, episode, signedOut] {
+    for harness in [idle, episode, cannotPlay] {
       #expect(harness.audioBookmarks.addCalls.isEmpty)
     }
   }
@@ -429,15 +441,15 @@ import Testing
   }
 
   private static func makeHarness(
-    isAuthenticated: Bool = true, audioBookmarks wiresBookmarks: Bool = true
+    canPlayPlayback: Bool = true, audioBookmarks wiresBookmarks: Bool = true
   ) -> Harness {
     let account = FakeAccountLifecycle()
-    account.isAuthenticated = isAuthenticated
+    account.isAuthenticated = canPlayPlayback
     let bookmarks = FakePlaybackBookmarkStoring()
     let audioBookmarks = FakeAudioBookmarkIntents()
     let playback = PlaybackModelHarness(account: account, bookmarkStore: bookmarks)
     let actions = VoicePlaybackActions(
-      playback: playback.model, player: playback.player, account: account,
+      playback: playback.model, player: playback.player, canPlayPlayback: canPlayPlayback,
       bookmarkStore: bookmarks, audioBookmarks: wiresBookmarks ? audioBookmarks : nil,
       defaultBookmarkTitle: { position, chapters in
         "default \(position) in \(chapters.count) chapters"

@@ -6,8 +6,8 @@ import ReaderCore
 /// shared; following itself is `ReadAlongModel`'s.
 @MainActor
 extension ReaderModel {
-  /// Offered when the book's audio is on the phone, the renderer can follow it and the app
-  /// supplied the recogniser.
+  /// Offered when the book has an audiobook, on the phone or not, the renderer can
+  /// follow it and the app supplied the recogniser.
   public var canReadAlong: Bool {
     canListenFromHere && pickUpDependencies?.readAlong != nil && readAlongRenderer != nil
   }
@@ -22,7 +22,7 @@ extension ReaderModel {
   /// `fromPage` false is the player's Read Along, which follows the audio wherever it is.
   func startReadAlong(fromPage: Bool) {
     guard canReadAlong, readAlong?.isActive != true else { return }
-    start(.readAlong(fromPage: fromPage))
+    startWhenAudioReady(.readAlong(fromPage: fromPage))
   }
 
   /// Ends following for good and drops the model with the book text. Called from `close()`.

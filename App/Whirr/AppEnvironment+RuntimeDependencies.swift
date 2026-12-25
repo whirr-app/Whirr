@@ -6,13 +6,16 @@ import PodcastFeeds
 import SyncEngine
 
 extension AppEnvironment {
-  /// The authenticated runtime graph's `AppDependencies`, the counterpart of
+  /// The runtime graph's `AppDependencies`, the counterpart of
   /// `makeSetupDependencies`/`makeRemovalDependencies`. Every service is composed by the caller;
   /// this only routes them into their slots.
   ///
   /// Unlike those two graphs, this one builds through the full `init` rather than
   /// `AppDependencies.platform`: every runtime-owned slot is non-defaulted, so a live service
   /// added or dropped here is a compile error rather than a silent no-op.
+  ///
+  /// `audiobookshelf` is the one optional context. Nil is podcasts-only: every Audiobookshelf-only
+  /// slot gets a named no-op and every other slot is built exactly as the connected app builds it.
   @MainActor
   static func makeRuntimeDependencies(
     database: AppDatabase,
@@ -21,10 +24,11 @@ extension AppEnvironment {
     lifecycle: ScenePhaseAppLifecycle,
     diagnosticsStore: DiagnosticsStore,
     networkConditions: NetworkConditionsReducer,
-    accountLifecycle: AccountLifecycleService,
-    syncEngine: SyncEngine,
+    accountLifecycle: any AccountLifecycle,
+    audiobookshelf: AudiobookshelfContext?,
     libraryReading: DefaultLibraryReading,
     removalIsPending: Bool,
+    podcastsOnlyModeEnabled: Bool,
     podcastServices: PodcastBackgroundRefreshHardware.SharedServices,
     playback: PlaybackComposition,
     libraryCache: LibraryCacheComposition,
@@ -34,14 +38,10 @@ extension AppEnvironment {
     downloadCoordinator: DownloadCoordinator,
     handDownloadIntents: any DownloadIntents,
     downloadPreferences: any DownloadPreferences,
-    resolutionCenter: ResolutionCenter,
-    extrasAccess: ItemDetailExtrasService,
-    historyAccess: ListeningHistoryCoordinator,
-    listeningStatsAccess: MergedListeningStatsProvider,
-    ebookDelivery: EbookDeliveryService,
+    itemDetailServices: ItemDetailServicesComposition,
     rssPodcastReading: RSSPodcastReading,
-    podcastShowRefresh: PodcastRefreshCoordinator,
-    nativePodcastSubscriptions: NativePodcastSubscriptionsPreference,
+    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
+    nativePodcastSubscriptionsWriting: any NativePodcastSubscriptionsWriting,
     notificationIntent: PodcastNotificationPreference,
     notificationLifecycle: RSSNotificationLifecycleCoordinator,
     itemPlaybackSettingsAccess: any (ItemPlaybackSettingsReading & ItemPlaybackSettingsWriting),
@@ -49,13 +49,34 @@ extension AppEnvironment {
     trimSilencesShowSettings: RoutingTrimSilencesShowSettingsAccess?,
     nativeEpisodeServerSaveStatusReading: any NativeEpisodeServerSaveStatusReading,
     nativeEpisodeIDResolving: PersistenceNativeEpisodeIDResolver,
-    authorSeriesService: AuthorSeriesService,
-    libraryCollections: LibraryCollectionsAccess,
-    serverAccountReading: ServerAccountReadingService,
     librarySelectionStore: LibrarySelectionStore,
+    librarySelectionDiscovery: any LibrarySelectionDiscovering,
     feedCredentialStore: KeychainFeedCredentialStore,
     sleepRewind: SleepRewindDependencies
   ) -> AppDependencies {
+    let runtime = audiobookshelf?.runtime
+    let services = audiobookshelf?.services
+    let accountLifecycleSlot: any AccountLifecycle =
+      (runtime?.accountLifecycle as (any AccountLifecycle)?) ?? accountLifecycle
+    let syncSlot: any SyncCoordinating =
+      (runtime?.syncEngine as (any SyncCoordinating)?) ?? SetupSyncCoordinator()
+    let resolutionCenterSlot: any ResolutionCenterAccess =
+      (runtime?.resolutionCenter as (any ResolutionCenterAccess)?) ?? NoOpResolutionCenterAccess()
+    let podcastShowRefreshSlot: any PodcastRefreshing =
+      (runtime?.podcastShowRefresh as (any PodcastRefreshing)?) ?? NoOpPodcastRefreshing()
+    let authorSeriesSlot: any AuthorSeriesReading =
+      (runtime?.authorSeriesService as (any AuthorSeriesReading)?) ?? NoOpAuthorSeriesReading()
+    let serverAccountReadingSlot: any ServerAccountReading =
+      (runtime?.serverAccountReading as (any ServerAccountReading)?) ?? NoOpServerAccountReading()
+    let requestReachabilityProbe: @Sendable () -> Void
+    if let services {
+      requestReachabilityProbe = {
+        Task { await services.serverReachabilityMonitor.triggerDetectionProbe() }
+      }
+    } else {
+      requestReachabilityProbe = {}
+    }
+
     let playbackSyncing = playback.playbackSyncing
     let itemProgressCoordinator = playback.itemProgressCoordinator
     let rssEpisodeStore = playback.rssEpisodeStore
@@ -70,8 +91,8 @@ extension AppEnvironment {
 
     let rssFeedStore = RSSFeedStore(database: database)
     return AppDependencies(
-      account: accountLifecycle,
-      sync: syncEngine,
+      account: accountLifecycleSlot,
+      sync: syncSlot,
       library: libraryReading,
       player: hardware.player,
       playbackSync: playbackSyncing,
@@ -90,9 +111,10 @@ extension AppEnvironment {
       // removal-only composition), but passed explicitly rather than left to the parameter
       // default, so the gate `RootModel.init` consults is visibly wired on every path.
       isRemovalPendingSynchronously: { removalIsPending },
-      requestReachabilityProbe: {
-        Task { await podcastServices.serverReachabilityMonitor.triggerDetectionProbe() }
-      },
+      isPodcastsOnlyModeEnabled: podcastsOnlyModeEnabled,
+      // This factory builds the connected runtime and the podcasts-only graph; both may play.
+      canPlayPlayback: true,
+      requestReachabilityProbe: requestReachabilityProbe,
       downloadReading: DefaultDownloadReading(database: database),
       storageReading: storageReading,
       rssDownloadsReading: DefaultRSSDownloadsReading(database: database),
@@ -102,10 +124,10 @@ extension AppEnvironment {
       itemProgressIntents: itemProgressCoordinator,
       downloadPreferences: downloadPreferences,
       artworkCacheAccess: artworkCacheAccess,
-      resolutionCenterAccess: resolutionCenter,
-      extrasAccess: extrasAccess,
-      historyAccess: historyAccess,
-      listeningStatsAccess: listeningStatsAccess,
+      resolutionCenterAccess: resolutionCenterSlot,
+      extrasAccess: itemDetailServices.extrasAccess,
+      historyAccess: itemDetailServices.historyAccess,
+      listeningStatsAccess: itemDetailServices.listeningStatsAccess,
       audioBookmarkIntents: playback.audioBookmarkCoordinator,
       // `HomeModel`'s three-section read boundary: a `ValueObservation`-backed stream against this
       // same `database`, like `DefaultDownloadReading`/`DefaultStorageReading` above, so it needs
@@ -127,11 +149,11 @@ extension AppEnvironment {
         abs: DefaultPodcastReading(database: database),
         rss: rssPodcastReading),
       podcastRefreshing: RoutingPodcastRefreshing(
-        abs: podcastShowRefresh,
+        abs: podcastShowRefreshSlot,
         rss: NativePodcastSubscriptionsGatedRefreshing(
-          child: podcastServices.rssPodcastRefreshing,
+          child: podcastServices.accountFree.rssPodcastRefreshing,
           reading: nativePodcastSubscriptions)),
-      rssFeedRefreshCoordinator: podcastServices.rssFeedRefreshCoordinator,
+      rssFeedRefreshCoordinator: podcastServices.accountFree.rssFeedRefreshCoordinator,
       makePodcastEpisodeIntents: { playback in
         PlaybackPodcastEpisodeIntents(
           playback: playback,
@@ -190,38 +212,46 @@ extension AppEnvironment {
       // `AppDependencies` slots.
       searchReading: DefaultSearchReading(database: database),
       recentSearchStore: recentSearchStore,
-      authorSeriesReading: authorSeriesService,
-      libraryCollections: libraryCollections,
-      serverAccountReading: serverAccountReading,
+      authorSeriesReading: authorSeriesSlot,
+      libraryCollections: runtime?.libraryCollections ?? .unavailable,
+      serverAccountReading: serverAccountReadingSlot,
       librarySelectionReading: librarySelectionStore,
       nativePodcastSubscriptionsReading: nativePodcastSubscriptions,
       accountIdentityReading: DefaultAccountIdentityReading(database: database),
       nativePodcastSubscriptionsWriting: NotificationDisarmingNativePodcastSubscriptions(
-        writing: nativePodcastSubscriptions, notifications: notificationLifecycle),
-      nativeEpisodeServerSaving: podcastServices.nativeEpisodeServerSaving,
-      nativeEpisodeServerSaveBatchSaving: podcastServices.nativeEpisodeServerSaveBatchSaving,
-      nativeEpisodeServerSaveRecovering: podcastServices.nativeEpisodeServerSaveRecovering,
+        writing: nativePodcastSubscriptionsWriting, notifications: notificationLifecycle),
+      nativeEpisodeServerSaving: services?.nativeEpisodeServerSaving
+        ?? NoOpNativeEpisodeServerSaving(),
+      nativeEpisodeServerSaveBatchSaving: services?.nativeEpisodeServerSaveBatchSaving
+        ?? NoOpNativeEpisodeServerSaveBatchSaving(),
+      nativeEpisodeServerSaveRecovering: services?.nativeEpisodeServerSaveRecovering
+        ?? NoOpNativeEpisodeServerSaveRecovering(),
       nativeEpisodeServerSaveStatusReading: nativeEpisodeServerSaveStatusReading,
       nativeEpisodeIDResolving: nativeEpisodeIDResolving,
-      serverPodcastMutationCapabilityReading:
-        podcastServices.serverPodcastMutationCapabilityReading,
-      serverPodcastAutomationSettingsWriting:
-        podcastServices.serverPodcastAutomationSettingsWriting,
-      ebookDelivery: ebookDelivery,
+      serverPodcastMutationCapabilityReading: services?.serverPodcastMutationCapabilityReading
+        ?? NoOpServerPodcastMutationCapabilityReading(),
+      serverPodcastAutomationSettingsWriting: services?.serverPodcastAutomationSettingsWriting
+        ?? NoOpServerPodcastAutomationSettingsWriting(),
+      ebookDelivery: itemDetailServices.ebookDelivery,
       notificationIntentReading: notificationIntent,
       notificationIntentWriting: notificationIntent,
       localNotificationAuthorizer: PodcastLocalNotificationCenter.shared,
       rssNotificationLifecycle: notificationLifecycle,
       nativePodcastShowsReading: rssPodcastReading,
+      // One read for both sources, so a grid that mixes them gets one consistent emission.
+      podcastShowActivityReading: CombinedPodcastShowActivityReading(
+        database: database, accountId: audiobookshelf?.account?.id),
       rssEpisodeArtworkReading: DefaultRSSEpisodeArtworkReading(database: database),
+      rssSearchReading: DefaultRSSSearchReading(database: database),
       nativeFeedRecoveryReading: rssFeedStore,
       librarySelectionWriting: librarySelectionStore,
+      librarySelectionDiscovery: librarySelectionDiscovery,
       nativeFeedFollowing: RSSFeedFollowing(
         store: rssFeedStore, credentialStore: feedCredentialStore),
       nativeFeedManaging: RSSFeedManaging(
         store: rssFeedStore, credentialStore: feedCredentialStore,
         credentialUpdateHandler: downloadCoordinator,
-        refreshing: podcastServices.rssPodcastRefreshing,
+        refreshing: podcastServices.accountFree.rssPodcastRefreshing,
         notificationLifecycle: notificationLifecycle,
         downloadFileCleaner: downloadCoordinator),
       nativeSubscriptionOPMLExporter: RSSSubscriptionOPMLExporter(

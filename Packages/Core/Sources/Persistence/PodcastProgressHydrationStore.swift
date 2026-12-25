@@ -18,6 +18,7 @@ public struct PodcastProgressReconciliationObservation: Sendable, Equatable {
   public let identity: PodcastProgressIdentity
   public let currentTime: Double
   public let isFinished: Bool
+  public let finishedAt: Date?
   public let hideFromContinueListening: Bool
   public let serverUpdatedAt: Date?
   /// `nil` when the caller has no row-identity information, which is never reset evidence.
@@ -26,7 +27,7 @@ public struct PodcastProgressReconciliationObservation: Sendable, Equatable {
   public init(
     identity: PodcastProgressIdentity,
     currentTime: Double,
-    isFinished: Bool,
+    isFinished: Bool, finishedAt: Date? = nil,
     hideFromContinueListening: Bool,
     serverUpdatedAt: Date?,
     serverRow: ServerRowObservation? = nil
@@ -34,6 +35,7 @@ public struct PodcastProgressReconciliationObservation: Sendable, Equatable {
     self.identity = identity
     self.currentTime = currentTime
     self.isFinished = isFinished
+    self.finishedAt = finishedAt
     self.hideFromContinueListening = hideFromContinueListening
     self.serverUpdatedAt = serverUpdatedAt
     self.serverRow = serverRow
@@ -141,16 +143,17 @@ public struct PodcastProgressHydrationStore: Sendable {
           try MediaProgressDAO.upsertServerProgress(
             db, accountId: accountId, identity: identity,
             currentTime: observation.currentTime, isFinished: observation.isFinished,
+            finishedAt: observation.finishedAt,
             serverUpdatedAt: observation.serverUpdatedAt)
           try MediaProgressDAO.deleteConflict(db, accountId: accountId, identity: identity)
         case .recordConflict(let detectedAt):
           try MediaProgressDAO.upsertConflict(
             db, accountId: accountId, identity: identity,
             serverCurrentTime: observation.currentTime,
-            serverIsFinished: observation.isFinished,
+            serverIsFinished: observation.isFinished, serverFinishedAt: observation.finishedAt,
             serverUpdatedAt: observation.serverUpdatedAt, detectedAt: detectedAt)
         case .keepLocal:
-          break
+          try MediaProgressDAO.fillEpisodeFinish(db, context: context, date: observation.finishedAt)
         }
         if hasUnacknowledgedVisibilityOperation == false {
           try MediaProgressDAO.applyServerVisibility(

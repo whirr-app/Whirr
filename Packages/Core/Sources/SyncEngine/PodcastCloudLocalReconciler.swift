@@ -300,6 +300,12 @@ public enum PodcastCloudLocalReconciler {
       let notificationOverride: String = row["notificationOverride"]
       let trimSilences: String = row["trimSilencesOverride"]
       let voiceBoost: String = row["voiceBoostOverride"]
+      let sortOrder: String =
+        (row["episodeSortOrder"] as String?) ?? FeedSettingsSnapshot.defaultSortOrder
+      let intro: Int = row["introSeconds"]
+      let outro: Int = row["outroSeconds"]
+      let hasCuts = intro != 0 || outro != 0
+      let defaultSort = FeedSettingsSnapshot.defaultSortOrder
       let inherit = TrimSilencesShowOverride.inherit.rawValue
       // The Trim Silences and Voice Boost parts join only when set, so an unaccepted stamp derived
       // from a row that predates them is unchanged.
@@ -307,6 +313,8 @@ public enum PodcastCloudLocalReconciler {
         "\(autoDownload)|\(keepLatest.map(String.init) ?? "-")|\(deleteAfterPlayed.map(String.init) ?? "-")|"
         + "\(rateStep.map(String.init) ?? "-")|\(includeInLatest)|\(notificationOverride)"
         + (trimSilences != inherit || voiceBoost != inherit ? "|\(trimSilences)|\(voiceBoost)" : "")
+        + (sortOrder != defaultSort ? "|\(sortOrder)" : "")
+        + (hasCuts ? "|cuts:\(intro):\(outro)" : "")
 
       let stamp: PodcastCloudMutationStamp
       if let accepted = try accepted(recordName).flatMap({ try? PodcastCloudRecordCodec.decodeFeedSettings($0) }) {
@@ -314,7 +322,9 @@ public enum PodcastCloudLocalReconciler {
           accepted.deleteAfterPlayed == deleteAfterPlayed, accepted.rateStep == rateStep,
           accepted.includeInLatest == includeInLatest, accepted.notificationOverride == notificationOverride,
           (accepted.trimSilencesOverride ?? inherit) == trimSilences,
-          (accepted.voiceBoostOverride ?? inherit) == voiceBoost
+          (accepted.voiceBoostOverride ?? inherit) == voiceBoost,
+          (accepted.introSeconds ?? 0) == intro, (accepted.outroSeconds ?? 0) == outro,
+          (accepted.episodeSortOrder ?? defaultSort) == sortOrder
         {
           return nil
         }
@@ -324,7 +334,7 @@ public enum PodcastCloudLocalReconciler {
         guard
           autoDownload != "inherit" || keepLatest != nil || deleteAfterPlayed != nil || rateStep != nil
             || includeInLatest == false || notificationOverride != "inherit"
-            || trimSilences != inherit || voiceBoost != inherit
+            || trimSilences != inherit || voiceBoost != inherit || sortOrder != defaultSort || hasCuts
         else { return nil }
         stamp = try unacceptedStamp(
           at: row["subscribedAt"], recordName: recordName, value: value)
@@ -333,7 +343,8 @@ public enum PodcastCloudLocalReconciler {
         feedSettings: FeedSettingsSnapshot(
           autoDownload: autoDownload, keepLatest: keepLatest, deleteAfterPlayed: deleteAfterPlayed,
           rateStep: rateStep, includeInLatest: includeInLatest, notificationOverride: notificationOverride,
-          trimSilencesOverride: trimSilences, voiceBoostOverride: voiceBoost, stamp: stamp),
+          trimSilencesOverride: trimSilences, voiceBoostOverride: voiceBoost,
+          episodeSortOrder: sortOrder, introSeconds: intro, outroSeconds: outro, stamp: stamp),
         recordName: recordName)
     }
 

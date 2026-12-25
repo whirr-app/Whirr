@@ -14,6 +14,9 @@ enum ReaderPanel: Equatable {
 }
 
 struct ReaderView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.colorScheme) var systemColorScheme
   @Environment(\.dismiss) private var dismiss
@@ -28,10 +31,6 @@ struct ReaderView: View {
   @State var isCustomisePending = false
   /// The open book's passage for the appearance sample, read when Customise opens.
   @State var sampleText: String?
-  /// The page's frame in global coordinates, measured for the rail.
-  @State private var pageFrame: CGRect = .zero
-  /// Where the bottom bar placed the rail's leading edge, in global coordinates.
-  @State private var railLeading: CGFloat?
   /// The page a release would land on while a finger is on the rail. Held past the release until
   /// the seek reports its landing, so the readout never flicks back to the page being left.
   @State private var scrubPreview: ReaderProgressDisplay?
@@ -68,6 +67,9 @@ struct ReaderView: View {
   let goesToAudio: Bool
   /// Whether this opening follows the audio at once: the player's Read Along raised it.
   let followsAudio: Bool
+  /// Whether this opening runs Read from here once reading: the player had no request to hand
+  /// over, as its audio was streamed or not on the phone.
+  let readsFromAudio: Bool
   /// The player, for the read-along pill's transport.
   let playback: PlaybackModel?
 
@@ -91,10 +93,12 @@ struct ReaderView: View {
     pickUpRequest: ReaderPickUpRequest? = nil,
     mayOfferPickUp: Bool = false,
     goesToAudio: Bool = false,
-    followsAudio: Bool = false
+    followsAudio: Bool = false,
+    readsFromAudio: Bool = false
   ) {
     self.title = title
     self.followsAudio = followsAudio && pickUpRequest == nil
+    self.readsFromAudio = readsFromAudio && pickUpRequest == nil
     self.playback = playback
     self.mayOfferPickUp = mayOfferPickUp && pickUpRequest == nil
     self.goesToAudio = goesToAudio && pickUpRequest == nil
@@ -148,35 +152,26 @@ struct ReaderView: View {
   }
 
   var body: some View {
-    // The stack exists for its bars: the chrome is the system's own glass toolbar, drawn over a
-    // page that ignores the safe area those bars add, so showing them never moves or reflows it.
+    #if DEBUG
+      let _ = renderProbe?.count("ReaderView")
+    #endif
     NavigationStack {
       readerPage
-        // Measured for the rail, which a bottom-bar item cannot stretch across on its own.
-        .onGeometryChange(for: CGRect.self) {
-          $0.frame(in: .global)
-        } action: {
-          pageFrame = $0
-        }
         .toolbar { readerToolbar }
-        .toolbarVisibility(
-          ReaderPresentation.toolbarVisibility(chromeVisible: model.isChromeVisible),
-          for: .bottomBar
-        )
-        // With no scroll view under Readium for the bar to track, it otherwise draws an opaque
-        // band behind the glass controls.
-        .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
-        // Inside the stack so the bottom safe area includes the toolbar: the offer rides above
-        // the bar while the chrome shows and drops to the home indicator when it hides.
-        // The return toast stacks above the read-along pill.
+        // The controls share an overlay with the offers so they never reflow the page.
         .overlay(alignment: .bottom) {
           VStack(spacing: 8) {
             returnOffer
             readAlongPill
+            if model.isChromeVisible {
+              readerControls
+                .transition(.opacity)
+            }
           }
         }
         .overlay(alignment: .top) { pickUpBanner }
     }
+    .readerAudioDialog(model: model, isReading: isReading)
     .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: model.returnPoint)
     .animation(ReaderChromeMotion.animation(reduceMotion: reduceMotion), value: model.pickUp)
     .animation(
@@ -212,7 +207,7 @@ struct ReaderView: View {
       onThemeChange(theme)
       await model.open(
         initialTarget: initialTarget, mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio,
-        followsAudio: followsAudio)
+        followsAudio: followsAudio, readsFromAudio: readsFromAudio)
       if let pickUpRequest { model.readFromHere(pickUpRequest) }
       syncAppearanceDraft(with: model.preferences)
       onThemeChange(theme)
@@ -369,96 +364,102 @@ struct ReaderView: View {
           .accessibilityIdentifier(ReaderAccessibilityID.back)
       }
     }
+  }
 
-    ToolbarItem(placement: .bottomBar) {
-      ReaderProgressRail(
-        progressFraction: model.progressDisplay.percentage,
-        accessibilityLabel: ReaderCopy.readingProgress,
-        accessibilityValue: ReaderCopy.progressAccessibilityValue(
-          percentText: model.progressDisplay.percentText,
-          pageText: model.progressDisplay.pageText),
-        theme: theme,
-        onAdjust: { direction in
-          turnPage(direction == .increment ? .right : .left)
-        },
-        onSeek: { fraction in
-          Task { await model.seek(toTotalProgression: fraction) }
-        },
-        onScrub: { preview in
-          if let preview {
-            isScrubSettling = false
-            scrubPreview = model.scrubPreview(forTotalProgression: preview.fraction)
-          } else {
-            isScrubSettling = true
-          }
-        }
-      )
-      .modifier(
-        ReaderRailReadoutPlacement(
-          readout: scrubPreview.map { ReaderProgressReadout.make(scrubbing: $0) }
-            ?? ReaderProgressReadout.make(progress: model.progressDisplay),
-          palette: palette)
-      )
-      // Keeps the track's ends and the readout clear of the capsule's rounded ends.
-      .padding(.horizontal, ReaderPresentation.railCapsuleInset)
-      .frame(
-        width: ReaderPresentation.railWidth(
-          containerWidth: pageFrame.width, showsFinishOffer: model.isFinishOfferVisible,
-          railLeading: railLeading, pageTrailing: pageFrame.maxX)
-      )
-      // Whole points, so the rail's settling passes end rather than chase sub-point offsets.
-      .onGeometryChange(for: CGFloat.self) {
-        $0.frame(in: .global).minX.rounded()
-      } action: {
-        railLeading = $0
-      }
-      .accessibilityIdentifier(ReaderAccessibilityID.progress)
-    }
+  private var readerControls: some View {
+    HStack(spacing: 12) {
+      progressRail
+        .frame(height: 44)
+        .glassEffect(.regular, in: .capsule)
 
-    if model.isFinishOfferVisible {
-      ToolbarItem(placement: .bottomBar) {
+      if model.isFinishOfferVisible {
         Button {
           Task { await model.markFinished() }
         } label: {
-          Label(ReaderCopy.markAsFinished, systemImage: "checkmark.circle")
-            .labelStyle(.titleAndIcon)
+          readerActionLabel(ReaderCopy.markAsFinished, systemImage: "checkmark.circle")
         }
+        .glassEffect(.regular, in: .circle)
         .accessibilityLabel(ReaderCopy.markBookAsFinished)
         .accessibilityHint(ReaderCopy.markAsFinishedHint)
         .accessibilityIdentifier(ReaderAccessibilityID.finishOffer)
       }
-    }
 
-    ToolbarSpacer(.fixed, placement: .bottomBar)
-
-    if ReaderPresentation.showsAppearanceButton(isFinishOfferVisible: model.isFinishOfferVisible) {
-      ToolbarItem(placement: .bottomBar) {
+      HStack(spacing: 0) {
         Button(action: beginAppearanceEdit) {
-          Label(ReaderCopy.appearance, systemImage: ReaderMenuAction.appearance.systemImage)
+          readerActionLabel(ReaderCopy.appearance, systemImage: "textformat.size")
         }
-        .accessibilityIdentifier(ReaderMenuAction.appearance.accessibilityIdentifier)
-      }
-    }
+        .accessibilityIdentifier(ReaderAccessibilityID.appearance)
 
-    ToolbarItem(placement: .bottomBar) {
-      Menu {
-        let actions = ReaderPresentation.menuActions(
-          isSearchable: isSearchable, isFinishOfferVisible: model.isFinishOfferVisible,
-          canListenFromHere: isReading && model.canListenFromHere,
-          canReadAlong: isReading && model.canReadAlong)
-        ForEach(actions, id: \.self) { action in
-          Button {
-            perform(action)
-          } label: {
-            Label(menuTitle(for: action), systemImage: action.systemImage)
-          }
-          .accessibilityIdentifier(action.accessibilityIdentifier)
-        }
-      } label: {
-        Label(ReaderCopy.readerMenu, systemImage: "ellipsis")
+        readerMenu
       }
-      .accessibilityIdentifier(ReaderAccessibilityID.menu)
+      .glassEffect(.regular, in: .capsule)
     }
+    .buttonStyle(.plain)
+    .font(.title3)
+    .padding(.horizontal, 20)
+    .padding(.bottom, 8)
+  }
+
+  private var progressRail: some View {
+    ReaderProgressRail(
+      progressFraction: model.progressDisplay.percentage,
+      accessibilityLabel: ReaderCopy.readingProgress,
+      accessibilityValue: ReaderCopy.progressAccessibilityValue(
+        percentText: model.progressDisplay.percentText,
+        pageText: model.progressDisplay.pageText),
+      theme: theme,
+      onAdjust: { direction in
+        turnPage(direction == .increment ? .right : .left)
+      },
+      onSeek: { fraction in
+        Task { await model.seek(toTotalProgression: fraction) }
+      },
+      onScrub: { preview in
+        if let preview {
+          isScrubSettling = false
+          scrubPreview = model.scrubPreview(forTotalProgression: preview.fraction)
+        } else {
+          isScrubSettling = true
+        }
+      }
+    )
+    .modifier(
+      ReaderRailReadoutPlacement(
+        readout: scrubPreview.map { ReaderProgressReadout.make(scrubbing: $0) }
+          ?? ReaderProgressReadout.make(progress: model.progressDisplay),
+        palette: palette)
+    )
+    // Keeps the track's ends and the readout clear of the capsule's rounded ends.
+    .padding(.horizontal, ReaderPresentation.railCapsuleInset)
+    .frame(minWidth: 88, maxWidth: 560)
+    .accessibilityIdentifier(ReaderAccessibilityID.progress)
+  }
+
+  private func readerActionLabel(_ title: String, systemImage: String) -> some View {
+    Label(title, systemImage: systemImage)
+      .labelStyle(.iconOnly)
+      .frame(width: 48, height: 48)
+      .contentShape(Rectangle())
+  }
+
+  private var readerMenu: some View {
+    Menu {
+      let actions = ReaderPresentation.menuActions(
+        isSearchable: isSearchable,
+        canListenFromHere: isReading && model.canListenFromHere,
+        canReadAlong: isReading && model.canReadAlong)
+      ForEach(actions, id: \.self) { action in
+        Button {
+          perform(action)
+        } label: {
+          Label(menuTitle(for: action), systemImage: action.systemImage)
+        }
+        .accessibilityIdentifier(action.accessibilityIdentifier)
+      }
+    } label: {
+      readerActionLabel(ReaderCopy.readerMenu, systemImage: "ellipsis")
+    }
+    .accessibilityIdentifier(ReaderAccessibilityID.menu)
   }
 
   @ViewBuilder
@@ -478,12 +479,14 @@ struct ReaderView: View {
 
   @ViewBuilder
   private var pickUpBanner: some View {
-    if let status = model.pickUp, isReading {
+    // The audiobook's question is a dialog, not a banner.
+    if let status = model.pickUp, status != .needsAudio, isReading {
       ReaderPickUpBanner(
         status: status,
         gap: model.pickUpOfferGap,
         onInstall: { model.installPickUpAsset() },
         onGoThere: { model.goThere() },
+        onRetryAudio: { model.retryAudioDownload() },
         onDismiss: { model.dismissPickUp() }
       )
       .padding(.top, 8)
@@ -516,7 +519,6 @@ struct ReaderView: View {
     switch action {
     case .contents: ReaderCopy.contents
     case .search: ReaderCopy.search
-    case .appearance: ReaderCopy.appearance
     case .listenFromHere: ReaderCopy.listenFromHere
     case .readAlong: ReaderCopy.readAlong
     }
@@ -526,7 +528,6 @@ struct ReaderView: View {
     switch action {
     case .contents: isShowingTOC = true
     case .search: isShowingSearch = true
-    case .appearance: beginAppearanceEdit()
     case .listenFromHere: model.listenFromHere()
     case .readAlong: model.startReadAlong()
     }

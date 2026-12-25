@@ -90,15 +90,18 @@ final class AdSkipCardStatusModel {
 
   /// Follows the status until cancelled. The line runs it from its own task, so it lasts exactly
   /// as long as the line is on screen.
-  func follow() async {
+  /// Home only needs playable ranges. Avoid power and battery observers for each shelf card.
+  func follow(includingPauseReasons: Bool = true) async {
     guard let source else { return }
     // Opened before the first read, so a change during that read is not missed.
     let changes = source.changes()
-    let reasons = source.pauseReasons()
     await withTaskGroup(of: Void.self) { group in
-      group.addTask { [weak self] in
-        for await reason in reasons {
-          await self?.note(pauseReason: reason)
+      if includingPauseReasons {
+        let reasons = source.pauseReasons()
+        group.addTask { [weak self] in
+          for await reason in reasons {
+            await self?.note(pauseReason: reason)
+          }
         }
       }
       group.addTask { [weak self] in

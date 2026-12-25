@@ -19,7 +19,7 @@ enum PlayerAccessibilityID {
   static let expandedByline = "player.expanded.byline"
   static let expandedMore = "player.expanded.more"
   static let expandedStatusBanner = "player.expanded.statusBanner"
-  /// The ad-skip receipt floating above the transport controls, and its Undo.
+  /// The ad-skip receipt between the timeline clocks, and its Undo.
   static let adSkipReceipt = "player.expanded.adSkipReceipt"
   static let adSkipUndo = "player.expanded.adSkipUndo"
   static let adSkipStatus = "player.expanded.adSkipStatus"

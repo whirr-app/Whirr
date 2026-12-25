@@ -132,6 +132,7 @@ final class WatchPhoneSetupModel {
   private let readInstallState: InstallStateReader
   private let defaults: UserDefaults
   private let record: WatchLinkRecord
+  let capabilityRecord: WatchAppCapabilityRecord
   private(set) var account: AccountRecord?
   var reading: (any ServerAccountReading)?
   var setupAttemptEpoch = 0
@@ -155,6 +156,7 @@ final class WatchPhoneSetupModel {
     readInstallState = installState
     self.defaults = defaults
     self.record = record ?? WatchLinkRecord(defaults: defaults)
+    capabilityRecord = WatchAppCapabilityRecord(defaults: defaults)
   }
 
   /// Re-reads the transport prerequisite. Safe to call from the view's `task` and from the
@@ -242,6 +244,7 @@ final class WatchPhoneSetupModel {
   /// so this is the path that keeps an open screen's "Confirmed …" line fresh. It never clears the
   /// record: only a live definitive answer does that.
   func acceptStatusReport(_ report: WatchStatusReport) {
+    capabilityRecord.record(report)
     guard let account, let stamp = try? Self.accountStamp(for: account) else { return }
     let hash = stamp.accountIdentityHash
     let outcome = WatchStatusReportAcceptance.outcome(
@@ -254,17 +257,13 @@ final class WatchPhoneSetupModel {
     lastConfirmed = WatchLinkConfirmation(health: entry.health, at: entry.confirmedAt)
   }
 
-  /// What the Watch's last status report said it can do, read from the same record as
-  /// `lastConfirmed`. The record has no capabilities until a report arrives, which reads as
-  /// `.unknown`; a probe answer or a completed setup never supplies them. A transport state that
-  /// says the app is gone overrides whatever the install last reported.
+  /// What the Watch's last status report said it can do, whatever account it named: received
+  /// copies belong to the Watch install (ADR 0022), so this holds with no account bound. Nothing
+  /// stored until a report arrives reads as `.unknown`; a probe answer or a completed setup never
+  /// supplies capabilities. A transport state that says the app is gone overrides whatever the
+  /// install last reported.
   var watchAppReadiness: WatchAppReadiness {
-    guard let account, let stamp = try? Self.accountStamp(for: account) else {
-      return WatchAppReadiness(installState: installState, capabilities: nil)
-    }
-    return WatchAppReadiness(
-      installState: installState,
-      capabilities: record.load(accountIdentityHash: stamp.accountIdentityHash)?.capabilities)
+    WatchAppReadiness(installState: installState, capabilities: capabilityRecord.load())
   }
 
   /// The Audiobookshelf dimension, read from the same record plus the report's account fact.

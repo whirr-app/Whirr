@@ -25,10 +25,7 @@ extension DownloadsView {
     var ids = Set(
       selectableItems.map { DownloadsViewPresentation.SelectionID.absItem($0.serverItemId) })
     if nativeSubscriptionsEnabled {
-      for feed in rssDownloadsModel.feeds
-      where feed.episodes.contains(where: { $0.state != .deleting }) {
-        ids.insert(.rssFeed(feed.id))
-      }
+      ids.formUnion(rssDownloadsModel.selectableFeedIDs.map { .rssFeed($0) })
     }
     return ids
   }

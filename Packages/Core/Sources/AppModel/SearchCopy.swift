@@ -16,6 +16,8 @@ public enum SearchCopy {
 
   public static let idlePrompt = "Search your library."
   public static let queryTooShortMessage = "Keep typing to search."
+  /// A link is never searched: a feed address can carry a private token.
+  public static let linkMessage = "Links aren’t searched. Search by title or name instead."
   public static let emptyResultsTitle = "No Results"
 
   public static func emptyResultsMessage(for query: String) -> String {

@@ -17,7 +17,12 @@ public final class ListeningStatsModel {
   public static let nativeRepublishInterval: TimeInterval = 60
 
   /// `nil` until a snapshot exists for the account.
-  public private(set) var summary: ListeningStatsSummary?
+  public private(set) var summary: ListeningStatsSummary? {
+    didSet { hasSummary = summary != nil }
+  }
+  /// Whether `summary` exists, for a page that only places the card. Reading `summary` there would
+  /// re-run the page for every new figure, about once a minute while something plays.
+  public private(set) var hasSummary = false
   /// `true` after a refresh failed, until one succeeds.
   public private(set) var isStale = false
   public private(set) var isRefreshing = false

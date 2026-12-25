@@ -13,42 +13,72 @@ extension AppEnvironment {
   /// the head of the runtime graph, before `sharedServices`.
   struct DeviceServicesComposition {
     let networkConditions: NetworkConditionsReducer
-    let nativePodcastSubscriptions: NativePodcastSubscriptionsPreference
+    /// The reading every consumer sees. Podcasts-only supplies the default-on no-op instead of the
+    /// stored preference, so the mode's shows and refresh stay available whatever the connected
+    /// app last stored.
+    let nativePodcastSubscriptions: any NativePodcastSubscriptionsReading
+    /// The writing slot. Podcasts-only supplies a no-op, so nothing in the mode can persist a change
+    /// to the stored preference the connected app will read again.
+    let nativePodcastSubscriptionsWriting: any NativePodcastSubscriptionsWriting
+    /// The reading's current value without awaiting, for `SmartListContinuation`'s synchronous
+    /// availability closures.
+    let nativeSubscriptionsEnabledNow: @Sendable () -> Bool
     let notificationIntent: PodcastNotificationPreference
     let notificationLifecycle: RSSNotificationLifecycleCoordinator
     let podcastSettingsAccess: any (PodcastSettingsReading & PodcastSettingsWriting)
     let itemPlaybackSettingsAccess: any (ItemPlaybackSettingsReading & ItemPlaybackSettingsWriting)
   }
 
+  /// Takes the owner rather than `AudiobookshelfContext`: this factory runs before the
+  /// shared-services bundle exists, and the context is built from that bundle.
   @MainActor
   static func makeDeviceServicesComposition(
     database: AppDatabase,
-    account: AccountRecord?
+    owner: RuntimeOwner,
+    defaults: UserDefaults,
+    networkConditions: NetworkConditionsReducer
   ) -> DeviceServicesComposition {
-    let networkConditions = NetworkConditionsReducer(path: RealPathObserving(), power: RealPowerObserving())
-    // Device-owned by design: logout rebuilds the account graph without deleting the preference
-    // or RSS rows. This same instance gates show refresh, all-feed refresh, and the shell.
-    let nativePodcastSubscriptions = NativePodcastSubscriptionsPreference(
-      defaults: UserDefaults.standard)
-    let notificationIntent = PodcastNotificationPreference(defaults: UserDefaults.standard)
+    let notificationIntent = PodcastNotificationPreference(defaults: defaults)
     let notificationLifecycle = RSSNotificationLifecycleCoordinator(
       ledger: RSSNotificationLedgerStore(database: database),
       scheduler: PodcastLocalNotificationCenter.shared)
 
-    // The real `PodcastSettingsStore` when an account id is known (always true on this runtime
-    // path), else the `NoOp` boundary. Built before `sharedServices` because that call needs it
-    // to construct the shared `PodcastAutoDownloadCoordinator`.
+    // Device-owned by design: logout rebuilds the account graph without deleting the preference
+    // or RSS rows. The mode holds subscriptions on without reading or writing that preference.
+    let nativePodcastSubscriptions: any NativePodcastSubscriptionsReading
+    let nativePodcastSubscriptionsWriting: any NativePodcastSubscriptionsWriting
+    let nativeSubscriptionsEnabledNow: @Sendable () -> Bool
+    if owner.isPodcastsOnly {
+      nativePodcastSubscriptions = NoOpNativePodcastSubscriptionsReading()
+      nativePodcastSubscriptionsWriting = NoOpNativePodcastSubscriptionsWriting()
+      nativeSubscriptionsEnabledNow = { true }
+    } else {
+      let preference = NativePodcastSubscriptionsPreference(defaults: defaults)
+      nativePodcastSubscriptions = preference
+      nativePodcastSubscriptionsWriting = preference
+      nativeSubscriptionsEnabledNow = { preference.isEnabledNow }
+    }
+
+    // The account's `PodcastSettingsStore` on the connected path; the device-owned store in
+    // podcasts-only. Built before `sharedServices` because that call needs it to construct the
+    // shared `PodcastAutoDownloadCoordinator`.
     let podcastSettingsAccess: any (PodcastSettingsReading & PodcastSettingsWriting)
-    if let accountId = account?.id {
+    if owner.isPodcastsOnly {
+      podcastSettingsAccess = NativePodcastSettingsStore(database: database)
+    } else if let accountId = owner.account?.id {
       podcastSettingsAccess = PodcastSettingsStore(database: database, accountId: accountId)
     } else {
       podcastSettingsAccess = NoOpPodcastSettingsAccess()
     }
 
-    // The account-scoped per-title speed store. Without an account there are no overrides, which
-    // the no-op access reports correctly.
+    // The account-scoped per-title speed store. The mode routes the typed RSS identities to the
+    // device-owned feed settings and leaves the Audiobookshelf half inert.
     let itemPlaybackSettingsAccess: any (ItemPlaybackSettingsReading & ItemPlaybackSettingsWriting)
-    if let accountId = account?.id {
+    if owner.isPodcastsOnly {
+      itemPlaybackSettingsAccess = RoutingItemPlaybackSettingsAccess(
+        abs: NoOpItemPlaybackSettingsAccess(),
+        rss: RSSFeedSettingsStore(database: database))
+    } else if let accountId = owner.account?.id {
       let absPlaybackSettings = ItemPlaybackSettingsStore(
         database: database, accountId: accountId)
       let rssPlaybackSettings = RSSFeedSettingsStore(database: database)
@@ -63,6 +93,8 @@ extension AppEnvironment {
     return DeviceServicesComposition(
       networkConditions: networkConditions,
       nativePodcastSubscriptions: nativePodcastSubscriptions,
+      nativePodcastSubscriptionsWriting: nativePodcastSubscriptionsWriting,
+      nativeSubscriptionsEnabledNow: nativeSubscriptionsEnabledNow,
       notificationIntent: notificationIntent,
       notificationLifecycle: notificationLifecycle,
       podcastSettingsAccess: podcastSettingsAccess,

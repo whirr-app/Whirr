@@ -1,4 +1,5 @@
 import ABSApi
+import AdSkip
 import Foundation
 import PlayerCore
 import SyncEngine
@@ -35,6 +36,30 @@ struct StreamConfiguringPlaybackSyncingTests {
       queuePlayer: FakeQueuePlayer(), itemFactory: FakeItemFactory(),
       session: AudioSessionConfigurator(session: FakeAudioSessionControlling()))
     return (StreamConfiguringPlaybackSyncing(underlying: underlying, engine: engine), underlying)
+  }
+
+  @Test func retiredAccountCannotConfigureAnInFlightStart() async {
+    let (sut, underlying) = makeSUT()
+    underlying.holdStartSession()
+    let pending = Task { try await sut.startSession(itemID: "old", episodeID: nil) }
+    await underlying.waitForCalls { $0.contains(.startSession(itemID: "old", episodeID: nil)) }
+    sut.retire()
+    underlying.releaseStartSession(with: .success(PlaybackFixture.prepared(itemID: "old")))
+    await #expect(throws: CancellationError.self) { try await pending.value }
+  }
+
+  /// The account can retire while Look Back's stamp is in flight; the stamp it gets back belongs
+  /// to an account that has gone.
+  @Test func aDecoratorRetiredDuringLookBacksStampHandsOutNoHeader() async throws {
+    let (sut, underlying) = makeSUT()
+    underlying.stubRenewStreamAuthorization(try await makeStreamAuthorization(accessToken: "tok-old"))
+    underlying.streamAuthorizationGate.hold()
+    let url = URL(string: "https://books.example.test/api/items/item-1/file/101")!
+    let pending = Task { try await sut.lookBackHeaders(for: url, renewing: false) }
+    await underlying.streamAuthorizationGate.waitUntilParked()
+    sut.retire()
+    underlying.streamAuthorizationGate.release()
+    await #expect(throws: TranscriptionAudioUnreachable(.signedOut)) { try await pending.value }
   }
 
   @Test("a streamed session's Bearer header reaches every configured track resource")

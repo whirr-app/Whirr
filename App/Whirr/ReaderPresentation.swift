@@ -7,7 +7,6 @@ import SwiftUI
 enum ReaderMenuAction: Hashable, CaseIterable {
   case contents
   case search
-  case appearance
   /// Plays the book's audio from the first word on screen.
   case listenFromHere
   /// Follows the audio over the page.
@@ -17,7 +16,6 @@ enum ReaderMenuAction: Hashable, CaseIterable {
     switch self {
     case .contents: "list.bullet"
     case .search: "magnifyingglass"
-    case .appearance: "textformat.size"
     case .listenFromHere: "headphones"
     case .readAlong: "text.book.closed"
     }
@@ -27,7 +25,6 @@ enum ReaderMenuAction: Hashable, CaseIterable {
     switch self {
     case .contents: ReaderAccessibilityID.toc
     case .search: ReaderAccessibilityID.search
-    case .appearance: ReaderAccessibilityID.appearance
     case .listenFromHere: ReaderAccessibilityID.listenFromHere
     case .readAlong: ReaderAccessibilityID.readAlong
     }
@@ -64,54 +61,8 @@ enum ReaderPresentation {
     chromeVisible == false
   }
 
-  /// The bottom bar's items are system toolbar items, so the chrome toggle is the bar's own
-  /// visibility rather than views moving in and out. The close button is inserted with the chrome.
-  static func toolbarVisibility(chromeVisible: Bool) -> Visibility {
-    chromeVisible ? .visible : .hidden
-  }
-
-  /// The bottom bar's width left to the rail once the menu (and the finish offer, while it shows)
-  /// take theirs. Capped so a wide iPad bar does not turn a hairline into a ruler.
-  static func railWidth(containerWidth: CGFloat, showsFinishOffer: Bool) -> CGFloat {
-    // The bar's margins, the menu button, and the spacer. On an iPhone 18 Pro a 104-point
-    // reservation had the system fold the rail into an overflow menu instead of drawing it; 140
-    // draws it with even margins. The finish offer's and appearance button's allowances are
-    // unchecked on a device.
-    let reserved: CGFloat =
-      140 + (showsFinishOffer ? 210 : 0)
-      + (showsAppearanceButton(isFinishOfferVisible: showsFinishOffer) ? appearanceButtonWidth : 0)
-    return min(max(containerWidth - reserved, 88), 560)
-  }
-
-  /// The rail's width, also kept within the room between where the bar placed the rail and the
-  /// page's trailing edge, both in global coordinates.
-  ///
-  /// The system can confine the bottom bar to part of the page (one half of a half-open iPhone
-  /// Duo), and nothing reports that region. The bar places an overflowing rail at the region's
-  /// leading edge and centres one that fits. The measurement feeds back into the width, but it
-  /// settles: a rail too wide narrows to the region in one pass, and a narrowed rail centred in a
-  /// wider bar reports more room each pass until the 560-point cap or the region stops it. Whole
-  /// points end the passes.
-  static func railWidth(
-    containerWidth: CGFloat, showsFinishOffer: Bool, railLeading: CGFloat?, pageTrailing: CGFloat
-  ) -> CGFloat {
-    let width = railWidth(containerWidth: containerWidth, showsFinishOffer: showsFinishOffer)
-    guard let railLeading else { return width }
-    return max(min(width, (pageTrailing - railLeading).rounded(.down)), 88)
-  }
-
-  /// The rail's inset inside its glass capsule, taken from the rail's width rather than added to
-  /// it, so the reservation above still decides whether the system folds the rail away.
-  static let railCapsuleInset: CGFloat = 14
-
-  /// The appearance button's share of the bar, beside the menu in the same glass group.
-  static let appearanceButtonWidth: CGFloat = 48
-
-  /// Appearance is the menu's one frequent, in-place action, so it gets its own button, except
-  /// while the finish offer shows: a phone bar has no room for both beside a usable rail.
-  static func showsAppearanceButton(isFinishOfferVisible: Bool) -> Bool {
-    isFinishOfferVisible == false
-  }
+  /// Keeps the track and readout clear of the glass capsule's rounded ends.
+  static let railCapsuleInset: CGFloat = 18
 
   /// The customise page's sample stands in for a page the full-height sheet covers. At half
   /// height the page shows above the sheet, so the sample would only crowd out the controls.
@@ -122,15 +73,12 @@ enum ReaderPresentation {
   }
 
   static func menuActions(
-    isSearchable: Bool, isFinishOfferVisible: Bool, canListenFromHere: Bool = false,
+    isSearchable: Bool, canListenFromHere: Bool = false,
     canReadAlong: Bool = false
   ) -> [ReaderMenuAction] {
     var actions: [ReaderMenuAction] = isSearchable ? [.contents, .search] : [.contents]
     if canListenFromHere { actions.append(.listenFromHere) }
     if canReadAlong { actions.append(.readAlong) }
-    if showsAppearanceButton(isFinishOfferVisible: isFinishOfferVisible) == false {
-      actions.append(.appearance)
-    }
     return actions
   }
 

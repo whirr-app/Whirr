@@ -39,6 +39,7 @@ public final class AuthorSeriesBrowseModel {
   private static let pageSize = 50
   private let reading: any AuthorSeriesReading
   private var items: [ItemSummary] = []
+  private var shelfItems: [ItemSummary]?
   @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
   @ObservationIgnored private var loadMoreTask: Task<AuthorSeriesBrowsePage?, Never>?
   @ObservationIgnored private var entitiesTask: Task<Void, Never>?
@@ -81,10 +82,12 @@ public final class AuthorSeriesBrowseModel {
   }
 
   /// The filtered item projection is owned by `LibraryBrowseModel` and pushed in, so the three
-  /// Library modes agree on the filter and don't each run the whole-library query.
-  public func updateItems(_ items: [ItemSummary]) {
-    guard items != self.items else { return }
+  /// Library modes agree on the filter and don't each run the whole-library query. `shelf` is the
+  /// unfiltered library while a filter is active, which a row's whole-shelf count is drawn from.
+  public func updateItems(_ items: [ItemSummary], shelf: [ItemSummary]? = nil) {
+    guard items != self.items || shelf != shelfItems else { return }
     self.items = items
+    shelfItems = shelf
     regroup()
   }
 
@@ -158,7 +161,7 @@ public final class AuthorSeriesBrowseModel {
   /// entity fetch alone: a full entity list filtered down to nothing is a filtered-empty screen.
   private func regroup() {
     groups = LibraryEntityGrouping.groups(
-      kind: kind, entities: entities, items: items, filters: filters)
+      kind: kind, entities: entities, items: items, shelfItems: shelfItems, filters: filters)
     guard groups.isEmpty else {
       state = .loaded
       return

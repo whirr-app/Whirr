@@ -33,7 +33,10 @@ struct ItemDetailDurationLine: View {
     {
       ItemDetailStatLineBody(
         lead: lead, progressFraction: drawsProgress ? progressFraction : nil,
-        alignment: alignment)
+        alignment: alignment,
+        spokenLead: ItemDetailPlayButtonPresentation.spokenRemainingLabel(
+          positionSeconds: positionSeconds, durationSeconds: item.durationSeconds,
+          playbackRate: playback.effectiveRate(for: item.serverItemId)))
     }
   }
 }
@@ -46,6 +49,8 @@ struct ItemDetailStatLineBody: View {
   let lead: String
   let progressFraction: Double?
   let alignment: HeroColumnAlignment
+  /// `lead` in words for VoiceOver, where it prints "3h 20m"; `nil` reads `lead` as printed.
+  var spokenLead: String? = nil
 
   @Environment(\.ambientProgressFill) private var progressFill
 
@@ -86,5 +91,6 @@ struct ItemDetailStatLineBody: View {
     Text(lead)
       .fontWeight(.semibold)
       .foregroundStyle(WhirrMetadataProminence.heroStatLead.adaptiveStyle)
+      .accessibilityLabel(spokenLead ?? lead)
   }
 }

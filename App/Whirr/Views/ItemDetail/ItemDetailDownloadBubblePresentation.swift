@@ -149,6 +149,84 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
     }
   }
 
+  // MARK: - A partial pair names the missing format
+
+  /// The resting control for a title with audio and an ebook, one of them local. A bin would say
+  /// "everything is here"; this names what is not.
+  struct PartialPair: Equatable {
+    /// The format the tap offers to download.
+    let missing: ItemDownloadFormat
+    /// The missing medium's glyph, the same one its menu entry draws.
+    let mediaSymbol: String
+    /// The download mark badged onto `mediaSymbol`.
+    let badgeSymbol: String
+    let accessibilityLabel: String
+    let accessibilityHint: String
+  }
+
+  /// Nil unless the item rests with exactly one of its two formats local. The two partial states
+  /// differ by glyph shape, never by fill or colour.
+  /// Main-actor because it draws the glyph from the context menu's own entry.
+  @MainActor
+  static func partialPair(for kind: DownloadControlKind, options: [DownloadOption]) -> PartialPair? {
+    guard kind == .completed, options.count == 1, let missing = options.first?.format,
+      missing != .both
+    else { return nil }
+    let local: ItemDownloadFormat = missing == .audio ? .ebook : .audio
+    let localLabel = ItemDownloadCopy.formatLabel(for: local)
+    let missingLabel = ItemDownloadCopy.formatLabel(for: missing)
+    return PartialPair(
+      missing: missing,
+      mediaSymbol: ItemContextMenuPresentation.downloadFormatEntry(missing).systemImage,
+      badgeSymbol: systemImage(for: .notDownloaded) ?? "arrow.down",
+      accessibilityLabel: "\(localLabel) downloaded. \(MediaActionCopy.download.title) \(missingLabel)",
+      accessibilityHint: "Also offers to remove the \(local == .audio ? "audiobook" : "eBook").")
+  }
+
+  /// Whether the bubble can render. A mixed-format item picks its glyph from the format status,
+  /// whose placeholder reads as "neither", so it also waits for that; a partial pair would
+  /// otherwise draw the bin for a frame before naming its missing format.
+  static func isReadyToShow(
+    hasResolvedStatus: Bool, hasResolvedFormatStatus: Bool, category: ItemMediaCategory,
+    hasReadableEbook: Bool
+  ) -> Bool {
+    guard hasResolvedStatus else { return false }
+    let picksGlyphFromFormats = category == .audiobook && hasReadableEbook
+    return picksGlyphFromFormats == false || hasResolvedFormatStatus
+  }
+
+  // MARK: - A transfer beside a completed format
+
+  /// `removalFormat` is `ItemDownloadModel.removalFormat`: the one format a Cancel or Remove acts
+  /// on beside a completed sibling. Naming it says the completed format is safe.
+  static func primaryActionLabel(
+    for kind: DownloadControlKind, removalFormat: ItemDownloadFormat?
+  ) -> String {
+    let label = primaryActionLabel(for: kind)
+    guard let removalFormat, kind == .waitingForWiFi || kind == .queued else { return label }
+    return "\(label) \(ItemDownloadCopy.formatLabel(for: removalFormat))"
+  }
+
+  @MainActor
+  static func secondaryActionLabel(
+    for kind: DownloadControlKind, removalFormat: ItemDownloadFormat?
+  ) -> String? {
+    guard let label = ItemDetailViewPresentation.secondaryActionLabel(for: kind) else { return nil }
+    guard let removalFormat else { return label }
+    return removalFormat == .audio
+      ? MediaActionCopy.removeAudiobookDownload.title : MediaActionCopy.removeEbookDownload.title
+  }
+
+  static func failureTitle(removalFormat: ItemDownloadFormat?) -> String {
+    guard let removalFormat else { return failureTitle }
+    return "\(ItemDownloadCopy.formatLabel(for: removalFormat)) download failed"
+  }
+
+  static func accessibilityLabel(statusText: String, removalFormat: ItemDownloadFormat?) -> String {
+    guard let removalFormat else { return statusText }
+    return "\(ItemDownloadCopy.formatLabel(for: removalFormat)). \(statusText)"
+  }
+
   /// Whether a `.direct` bubble should also expose a secondary "Remove" action. Paused-family
   /// states have an in-flight download to remove; `notDownloaded` has nothing yet, so it offers
   /// only "Download".

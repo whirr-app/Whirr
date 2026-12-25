@@ -11,6 +11,7 @@ public struct AdSkipLocalEpisode: Sendable, Equatable {
   /// The show's title as stored (ABS `item.title`, RSS `rssFeed.title`): a sponsor phrase may open
   /// with it ("The Rest Is Money is powered by…").
   public var showTitle: String?
+  public var episodeTitle: String?
   /// Other identities that are copies of this episode: for an RSS episode, its Audiobookshelf
   /// copies recorded in `nativeEpisodeServerSaveAttempt`. Sorted, deduplicated.
   public var linkedIdentities: [AdSkipEpisodeIdentity]
@@ -21,12 +22,13 @@ public struct AdSkipLocalEpisode: Sendable, Equatable {
 
   public init(
     identity: AdSkipEpisodeIdentity, fileURL: URL, languageTag: String?, showTitle: String?,
-    linkedIdentities: [AdSkipEpisodeIdentity], feedFingerprint: String? = nil
+    linkedIdentities: [AdSkipEpisodeIdentity], feedFingerprint: String? = nil, episodeTitle: String? = nil
   ) {
     self.identity = identity
     self.fileURL = fileURL
     self.languageTag = languageTag
     self.showTitle = showTitle
+    self.episodeTitle = episodeTitle
     self.linkedIdentities = linkedIdentities
     self.feedFingerprint = feedFingerprint
   }
@@ -110,7 +112,7 @@ public struct AdSkipLocalEpisodeReader: Sendable {
                item.serverItemId AS serverItemId,
                podcastEpisode.serverEpisodeId AS serverEpisodeId,
                item.podcastLanguage AS language,
-               item.title AS title,
+               item.title AS title, podcastEpisode.title AS episodeTitle,
                item.podcastFeedFingerprint AS feedFingerprint,
                MIN(download.destinationRelativePath) AS path
         FROM download
@@ -127,7 +129,8 @@ public struct AdSkipLocalEpisodeReader: Sendable {
           episodeID: row["serverEpisodeId"]),
         fileURL: root.appendingPathComponent(row["path"] as String),
         languageTag: row["language"], showTitle: row["title"], linkedIdentities: [],
-        feedFingerprint: PodcastFeedIdentity.validatedFingerprint(row["feedFingerprint"]))
+        feedFingerprint: PodcastFeedIdentity.validatedFingerprint(row["feedFingerprint"]),
+        episodeTitle: row["episodeTitle"])
     }
   }
 
@@ -140,7 +143,7 @@ public struct AdSkipLocalEpisodeReader: Sendable {
                episode.identityKey AS identityKey,
                download.relativePath AS path,
                feed.language AS language,
-               feed.title AS title,
+               feed.title AS title, episode.title AS episodeTitle,
                feed.podcastFeedFingerprint AS feedFingerprint
         FROM rssDownload AS download
         JOIN rssEpisode AS episode ON episode.id = download.episodeId
@@ -179,7 +182,8 @@ public struct AdSkipLocalEpisodeReader: Sendable {
         fileURL: root.appendingPathComponent(row["path"] as String),
         languageTag: row["language"], showTitle: row["title"],
         linkedIdentities: (linked[key] ?? []).sorted(by: isOrderedBefore),
-        feedFingerprint: PodcastFeedIdentity.validatedFingerprint(row["feedFingerprint"]))
+        feedFingerprint: PodcastFeedIdentity.validatedFingerprint(row["feedFingerprint"]),
+        episodeTitle: row["episodeTitle"])
     }
   }
 

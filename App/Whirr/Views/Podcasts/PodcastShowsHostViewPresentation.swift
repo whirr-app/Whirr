@@ -4,6 +4,19 @@ import AppModel
 /// source of truth for the first tab: a deep link to `your-shows` must still mean Followed, while
 /// the older `podcast-shows` token must still mean On your server.
 nonisolated enum PodcastShowsHostViewPresentation {
+  /// Followed List rows state full counts, read from the whole feed only while they draw.
+  static func readsLibraryActivity(density: PodcastShowGridDensity, source: Source) -> Bool {
+    density == .list && source == .followed
+  }
+
+  /// A recent count draws on a cover, or on a server List row; a followed List row needs none.
+  static func readsEpisodeBadges(
+    density: PodcastShowGridDensity, scope: PodcastShowGridDensity.Scope, source: Source
+  ) -> Bool {
+    PodcastShowsViewPresentation.episodeBadgeControlIsOffered(density: density, scope: scope)
+      && readsLibraryActivity(density: density, source: source) == false
+  }
+
   nonisolated enum Source: String, CaseIterable, Hashable, Sendable {
     case followed
     case server

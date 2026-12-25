@@ -41,7 +41,7 @@ enum PauseTrimComposition {
     if hasAccountSettings == false {
       relayOverrides(
         from: RoutingTrimSilencesShowSettingsAccess(
-          abs: NoAccountTrimSilencesSettings(), rss: RSSFeedSettingsStore(database: database)))
+          abs: NoOpTrimSilencesShowSettingsAccess(), rss: RSSFeedSettingsStore(database: database)))
     }
     await coordinator.start(
       localEpisodes: AdSkipComposition.makeLocalEpisodeReader(database: database).observeLocalEpisodes(),
@@ -79,22 +79,5 @@ enum PauseTrimComposition {
         continuation.yield(values)
       }
     }
-  }
-}
-
-/// The ABS half before any account is signed in: no shows, so no settings.
-private struct NoAccountTrimSilencesSettings: TrimSilencesShowSettingsReading,
-  TrimSilencesShowSettingsWriting
-{
-  func fetchTrimSilencesOverrides() async throws -> [String: TrimSilencesShowOverride] { [:] }
-
-  func observeTrimSilencesOverrides() -> AsyncStream<[String: TrimSilencesShowOverride]> {
-    AsyncStream { continuation in
-      continuation.yield([:])
-    }
-  }
-
-  func setTrimSilencesOverride(itemID: String, override: TrimSilencesShowOverride) async throws {
-    throw PodcastSettingsStoreError.itemNotFound
   }
 }

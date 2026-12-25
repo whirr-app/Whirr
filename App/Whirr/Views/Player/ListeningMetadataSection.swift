@@ -15,6 +15,9 @@ private let titleBylineSpacing: CGFloat = 5
 /// Chapter heading + title/author, resolved at the live playhead. Isolated into its own view so
 /// the per-tick `currentTime` read redraws only this block, not the whole page.
 struct ListeningMetadataSection: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let playback: PlaybackModel
   let itemID: String
@@ -56,6 +59,9 @@ struct ListeningMetadataSection: View {
   @State private var chapterSteps = 0
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ListeningMetadataSection")
+    #endif
     let liveItem = ExpandedPlayerPresentation.livePlayerItem(
       itemID: itemID, episodeID: episodeID, loadedItemID: playback.loadedItemID,
       loadedEpisodeID: playback.loadedEpisodeID, playerItem: player.state.item)
@@ -285,6 +291,12 @@ struct ListeningMetadataSection: View {
           .lineLimit(1)
           .contentTransition(.opacity)
           .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
+        if showsHandOffCue {
+          Image(systemName: ListeningQueueSheetPresentation.chapterHandOffSymbol)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
+            .accessibilityHidden(true)
+        }
         Image(systemName: "chevron.down")
           .font(.caption.weight(.semibold))
           .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
@@ -301,8 +313,16 @@ struct ListeningMetadataSection: View {
     .buttonStyle(.plain)
     .disabled(isEnabled == false)
     .accessibilityLabel(spokenLabel)
+    .accessibilityValue(showsHandOffCue ? ListeningQueueSheetPresentation.chapterHandOffCueValue : "")
     .accessibilityHint(ExpandedPlayerPresentation.chapterRowAccessibilityHint)
     .accessibilityIdentifier(PlayerAccessibilityID.expandedChapters)
+  }
+
+  /// Up Next starts when this chapter ends; Up Next's menu changes it.
+  private var showsHandOffCue: Bool {
+    ListeningQueueSheetPresentation.showsChapterHandOffCue(
+      itemID: itemID, episodeID: episodeID, handOffItemID: playback.chapterHandOffItemID,
+      upNextAfterChapter: playback.upNextAfterChapter)
   }
 
   private var displayedTime: Double {

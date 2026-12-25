@@ -57,7 +57,7 @@ import Testing
   private func source(duration: Double = 10_000) -> LookBackSource {
     LookBackSource(
       itemID: "book",
-      tracks: [LookBackTrack(fileURL: url, startOffset: 0, duration: duration)],
+      tracks: [LookBackTrack(audio: .file(url), startOffset: 0, duration: duration)],
       chapters: [.init(start: 0, title: "One"), .init(start: 3_500, title: "Two")])
   }
 
@@ -322,6 +322,54 @@ import Testing
     #expect(transcriber.windows.count == 2)
   }
 
+  // MARK: - A streamed book's failures
+
+  @Test(arguments: [
+    (TranscriptionAudioUnreachable.Reason.offline, LookBackModel.Failure.unreachable),
+    (.signedOut, .unreachable),
+    (.lowDataMode, .lowDataMode),
+  ])
+  func anUnreachableStreamFailsWithItsReason(
+    reason: TranscriptionAudioUnreachable.Reason, failure: LookBackModel.Failure
+  ) async {
+    let transcriber = Transcriber()
+    transcriber.fail(with: TranscriptionAudioUnreachable(reason))
+    let lookBack = model(source: source(), transcriber: transcriber)
+    await lookBack.appear()
+    await awaitState(.failed(failure), of: lookBack)
+  }
+
+  @Test func tryAgainAfterAnUnreachableStreamRunsAgain() async {
+    let transcriber = Transcriber()
+    transcriber.fail(with: TranscriptionAudioUnreachable(.offline))
+    let lookBack = model(source: source(), transcriber: transcriber)
+    await lookBack.appear()
+    await awaitState(.failed(.unreachable), of: lookBack)
+
+    transcriber.succeed()
+    lookBack.retry()
+    await awaitState(.ready, of: lookBack)
+    #expect(lookBack.paragraphs.sentences.isEmpty == false)
+  }
+
+  /// A refused stream would be refused again: only its download can be read, so Try Again does
+  /// nothing.
+  @Test func aStreamThatCannotBeTimedNeedsTheDownloadAndIsNotRetried() async {
+    let transcriber = Transcriber()
+    transcriber.fail(with: TranscriptionStreamRefused())
+    let lookBack = model(source: source(), transcriber: transcriber)
+    await lookBack.appear()
+    await awaitState(.failed(.needsDownload), of: lookBack)
+    let windows = transcriber.windows.count
+
+    transcriber.succeed()
+    lookBack.retry()
+    #expect(lookBack.state == .failed(.needsDownload))
+    #expect(transcriber.windows.count == windows)
+    #expect(LookBackModel.Failure.needsDownload.isRetryable == false)
+    #expect(LookBackModel.Failure.unreachable.isRetryable)
+  }
+
   @Test func theTextIsReusedNearTheSamePlayheadOnTheSameBookOnly() {
     let lookBack = model(source: source(), transcriber: Transcriber())
     #expect(lookBack.canBeReused(for: source(), playhead: 4_050))
@@ -546,8 +594,8 @@ import Testing
     let split = LookBackSource(
       itemID: "book",
       tracks: [
-        LookBackTrack(fileURL: url, startOffset: 0, duration: 4_100),
-        LookBackTrack(fileURL: second, startOffset: 4_100, duration: 5_000),
+        LookBackTrack(audio: .file(url), startOffset: 0, duration: 4_100),
+        LookBackTrack(audio: .file(second), startOffset: 4_100, duration: 5_000),
       ],
       chapters: [])
     let transcriber = Transcriber(offsets: [second: 4_100])

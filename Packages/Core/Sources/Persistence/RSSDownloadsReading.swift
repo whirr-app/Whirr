@@ -11,10 +11,14 @@ public struct RSSDownloadedEpisode: Sendable, Equatable, Identifiable {
   public let actualBytes: Int64
   public let expectedBytes: Int64?
   public let holdReason: RSSDownloadHoldReason?
+  public let publishedAt: Date?
+  /// The length a player would use (`RSSDownloadDurationStore.preferredDurationSQL`), when known.
+  public let durationSeconds: Double?
 
   public init(
     id: String, title: String, state: DownloadState, actualBytes: Int64,
-    expectedBytes: Int64?, holdReason: RSSDownloadHoldReason?
+    expectedBytes: Int64?, holdReason: RSSDownloadHoldReason?,
+    publishedAt: Date? = nil, durationSeconds: Double? = nil
   ) {
     self.id = id
     self.title = title
@@ -22,6 +26,8 @@ public struct RSSDownloadedEpisode: Sendable, Equatable, Identifiable {
     self.actualBytes = actualBytes
     self.expectedBytes = expectedBytes
     self.holdReason = holdReason
+    self.publishedAt = publishedAt
+    self.durationSeconds = durationSeconds
   }
 }
 
@@ -119,7 +125,10 @@ public struct DefaultRSSDownloadsReading: RSSDownloadsReading, Sendable {
       let episodes = try RSSDownloadedEpisodeRecord.fetchAll(
         db,
         sql: """
-          SELECT e.identityKey, e.title, d.state, d.actualBytes, d.expectedBytes, d.holdReason
+          SELECT e.identityKey, e.title, d.state, d.actualBytes, d.expectedBytes, d.holdReason,
+                 e.publishedAt,
+                 \(RSSDownloadDurationStore.preferredDurationSQL(episode: "e", download: "d"))
+                   AS durationSeconds
           FROM rssDownload d JOIN rssEpisode e ON e.id = d.episodeId
           WHERE e.feedId = ? ORDER BY e.publishedAt DESC, e.id DESC
           """,
@@ -132,7 +141,9 @@ public struct DefaultRSSDownloadsReading: RSSDownloadsReading, Sendable {
               receivedBytes: $0.actualBytes, expectedBytes: $0.expectedBytes)
             : $0.actualBytes,
           expectedBytes: $0.expectedBytes,
-          holdReason: $0.holdReason)
+          holdReason: $0.holdReason,
+          publishedAt: $0.publishedAt,
+          durationSeconds: $0.durationSeconds)
       }
       guard episodes.isEmpty == false else { return nil }
       return RSSDownloadedFeed(
@@ -202,4 +213,6 @@ private struct RSSDownloadedEpisodeRecord: FetchableRecord, Decodable {
   let actualBytes: Int64
   let expectedBytes: Int64?
   let holdReason: RSSDownloadHoldReason?
+  let publishedAt: Date?
+  let durationSeconds: Double?
 }

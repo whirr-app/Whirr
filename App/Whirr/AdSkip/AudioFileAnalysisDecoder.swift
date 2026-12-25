@@ -5,7 +5,7 @@ import Foundation
 
 /// Decodes a downloaded episode once with `AVAudioFile`. `SilenceScanner` runs over the
 /// native-rate channels and a mono mix resampled to 5,512 Hz feeds `AudioPrinter`. `AVAudioFile`
-/// is also what the transcriber reads, so silences, prints and words share one clock.
+/// supplies the decoded-frame clock for both analyses.
 nonisolated struct AudioFileAnalysisDecoder: AudioPrinting {
 
   enum Failure: Error {
@@ -14,7 +14,10 @@ nonisolated struct AudioFileAnalysisDecoder: AudioPrinting {
   }
 
   func decode(fileAt url: URL) async throws -> DecodedAudio {
-    let file = try AVAudioFile(forReading: url)
+    try AudioFileReadLoop.analyse(url, decode)
+  }
+
+  private func decode(_ file: AVAudioFile, parallelChunk: Int?) throws -> DecodedAudio {
     let format = file.processingFormat
     guard format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
       format.channelCount > 0,
@@ -37,7 +40,7 @@ nonisolated struct AudioFileAnalysisDecoder: AudioPrinting {
     var scanner = SilenceScanner(sampleRate: format.sampleRate)
     var printer = AudioPrinter(spectrum: AccelerateSpectrum())
 
-    try AudioFileReadLoop.forEachBuffer(in: file, failure: Failure.unexpectedFormat) {
+    try AudioFileReadLoop.forEachBuffer(in: file, parallelChunk: parallelChunk, failure: Failure.unexpectedFormat) {
       channels, count in
       guard channels.isEmpty == false, let mixed = mono.floatChannelData?[0] else {
         throw Failure.unexpectedFormat
@@ -83,14 +86,18 @@ nonisolated enum AudioFileReadLoop {
   /// reaches `consumer` as no channels, so each caller keeps its own answer to that.
   static func forEachBuffer(
     in file: AVAudioFile,
-    framesPerRead: AVAudioFrameCount = framesPerRead,
+    parallelChunk: Int? = nil,
     failure: any Error,
     consumer: (_ channels: [UnsafeBufferPointer<Float>], _ count: Int) throws -> Bool
   ) throws {
     let format = file.processingFormat
     guard format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
-      format.channelCount > 0,
-      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerRead)
+      format.channelCount > 0
+    else { throw failure }
+    if let parallelChunk {
+      return try parallelBuffers(in: file, chunk: parallelChunk, consumer: consumer)
+    }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerRead)
     else { throw failure }
     let channelCount = Int(format.channelCount)
 

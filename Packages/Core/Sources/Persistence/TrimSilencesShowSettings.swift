@@ -63,6 +63,43 @@ extension PodcastSettingsStore: TrimSilencesShowSettingsReading, TrimSilencesSho
   VoiceBoostShowSettingsReading, VoiceBoostShowSettingsWriting
 {}
 
+/// No Audiobookshelf show exists without an account, so this leg of the routing access is inert:
+/// reads are empty and every write is `itemNotFound`.
+public struct NoOpTrimSilencesShowSettingsAccess: TrimSilencesShowSettingsReading,
+  TrimSilencesShowSettingsWriting, Sendable
+{
+  public init() {}
+
+  public func fetchTrimSilencesOverrides() async throws -> [String: TrimSilencesShowOverride] { [:] }
+
+  public func observeTrimSilencesOverrides() -> AsyncStream<[String: TrimSilencesShowOverride]> {
+    AsyncStream { $0.finish() }
+  }
+
+  public func setTrimSilencesOverride(
+    itemID: String, override: TrimSilencesShowOverride
+  ) async throws {
+    throw PodcastSettingsStoreError.itemNotFound
+  }
+}
+
+/// The Voice Boost counterpart of `NoOpTrimSilencesShowSettingsAccess`.
+public struct NoOpVoiceBoostShowSettingsAccess: VoiceBoostShowSettingsReading,
+  VoiceBoostShowSettingsWriting, Sendable
+{
+  public init() {}
+
+  public func fetchVoiceBoostOverrides() async throws -> [String: VoiceBoostShowOverride] { [:] }
+
+  public func observeVoiceBoostOverrides() -> AsyncStream<[String: VoiceBoostShowOverride]> {
+    AsyncStream { $0.finish() }
+  }
+
+  public func setVoiceBoostOverride(itemID: String, override: VoiceBoostShowOverride) async throws {
+    throw PodcastSettingsStoreError.itemNotFound
+  }
+}
+
 /// Sends each item id to its spine's table and merges both into one item-id dictionary, in the
 /// shape of `RoutingItemPlaybackSettingsAccess`.
 public struct RoutingTrimSilencesShowSettingsAccess: TrimSilencesShowSettingsReading,

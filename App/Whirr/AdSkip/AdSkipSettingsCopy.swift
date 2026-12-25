@@ -11,33 +11,30 @@ enum AdSkipSettingsCopy {
   static let onlyWhileCharging = "Only While Charging"
   static let transcribeOvernight = "Transcribe Overnight"
 
-  static let goodToKnow = "Good to Know"
-  static let onDeviceTitle = "Runs on this iPhone"
-  static let onDeviceDetail =
-    "Whirr compares downloaded episodes here, looking for audio that repeats. No audio or "
-    + "transcript leaves it."
-  static let downloadedOnlyTitle = "Downloaded episodes only"
-  static let downloadedOnlyDetail = "Streamed episodes aren’t analysed. English-language shows only."
-  static let autoDownloadsTitle = "Automatic Downloads help"
-  static let autoDownloadsDetail =
-    "The more Whirr has heard, the more it can skip. With automatic downloads on, each new "
-    + "episode adds to what it’s learned."
-  static let batteryTitle = "Uses battery"
-  static let batteryDetail =
-    "Analysing a large batch of episodes can use noticeable power. Only While Charging limits "
-    + "this to when the iPhone is plugged in."
-  static let overnightTitle = "Full transcripts overnight"
-  static let overnightDetail =
-    "With Transcribe Overnight on, Whirr transcribes downloaded episodes in full while iPhone "
-    + "charges, after ads are found. Up Next goes first."
-  /// What to expect, privacy first: the first row carries both what the feature does and the
-  /// claim that it stays on the phone.
-  static let goodToKnowRows: [(title: String, detail: String?, systemImage: String)] = [
-    (onDeviceTitle, onDeviceDetail, "iphone"),
+  static let onlyWhileChargingDetail = "Saves battery; ads are found later."
+  static let transcribeOvernightDetail = "Also catches host-read sponsors."
+  /// The setup sheet's footnote and the setting section's footer: the consent to the speech
+  /// model's download, and the privacy claim.
+  static let privacyFootnote =
+    "Uses Apple’s English speech model, downloaded on Wi-Fi. Everything runs on this iPhone."
+
+  static let whatToExpect = "What to Expect"
+  static let fewerAdsTitle = "Fewer ads, not none"
+  static let fewerAdsDetail =
+    "Whirr skips an ad once it has heard the same audio in another episode. New ads and most "
+    + "host-read sponsors still play."
+  static let learnsTitle = "Learns with every download"
+  static let learnsDetail =
+    "The more of a show Whirr has heard, the more it can skip. Download New Episodes, in "
+    + "Settings › Podcasts, keeps it learning."
+  static let downloadedOnlyTitle = "Downloaded English episodes only"
+  static let downloadedOnlyDetail = "Streamed episodes aren’t analysed, nor are other languages."
+  /// The limits both the setup sheet and the Reduce Ads page state, in this order. The sheet
+  /// shows the titles only.
+  static let limitRows: [(title: String, detail: String?, systemImage: String)] = [
+    (fewerAdsTitle, fewerAdsDetail, "minus.circle"),
+    (learnsTitle, learnsDetail, "arrow.triangle.2.circlepath"),
     (downloadedOnlyTitle, downloadedOnlyDetail, "arrow.down.circle"),
-    (autoDownloadsTitle, autoDownloadsDetail, "arrow.triangle.2.circlepath"),
-    (batteryTitle, batteryDetail, "bolt.batteryblock"),
-    (overnightTitle, overnightDetail, "moon"),
   ]
 
   static let howItWorks = "How It Works"
@@ -125,6 +122,9 @@ enum AdSkipProgressCopy {
     case .analysing: details.append(progress.remaining > 0 ? "Analysing…" : checkingDetail)
     case .paused: details.append(pausedDetail(pauseReason))
     case .idle: break
+    }
+    if progress.retrying > 0 {
+      details.append("\(progress.retrying) will be tried again later")
     }
     if progress.unanalysable > 0 {
       details.append("\(progress.unanalysable) couldn’t be analysed")

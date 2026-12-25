@@ -9,6 +9,27 @@ import Testing
 
 @Suite struct PodcastShowModelTests {
   @MainActor
+  @Test("archive counts are available before the first observation and yield to live rows")
+  func firstFrameArchiveCounts() async {
+    let reading = FakePodcastReading()
+    let rows = [Self.episode(id: "visible")]
+    reading.stubEpisodePrefix(
+      .init(episodes: rows, isComplete: false, archiveCounts: .init(total: 3, played: 1, downloaded: 0)))
+    let model = PodcastShowModel(itemID: "rss:7", reading: reading)
+    #expect(model.archivedCount == 3)
+    model.filter = .played
+    #expect(model.archivedCount == 1)
+    model.filter = .downloaded
+    #expect(model.archivedCount == 0)
+    model.filter = .unplayed
+    #expect(model.archivedCount == 2)
+
+    reading.pushEpisodes(rows, itemID: "rss:7")
+    await waitUntil { model.hasReadEpisodeCache }
+    #expect(model.archivedCount == 0)
+  }
+
+  @MainActor
   @Test("a deep-linked filter is selected before the show first renders")
   func initialFilterIsAppliedDuringInitialization() {
     let model = PodcastShowModel(

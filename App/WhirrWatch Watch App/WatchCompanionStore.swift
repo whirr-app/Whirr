@@ -83,6 +83,9 @@ final class WatchCompanionStore {
   }
 
   var snapshot: WatchCatalogueSnapshot? { cache.snapshot }
+  /// The phone has told this Watch it has no Audiobookshelf account. A signed-out context clears
+  /// `snapshot`, so its absence alone cannot tell this from a phone not heard from yet.
+  var phoneIsSignedOut: Bool { cache.phoneIsSignedOut }
   /// Tracked rather than read live, so the Now Playing projection re-renders when it changes.
   /// The background delegate reports both directions.
   private(set) var phoneIsReachable: Bool

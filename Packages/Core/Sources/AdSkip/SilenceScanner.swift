@@ -19,15 +19,13 @@ public struct SilenceScanner: Sendable {
   private let sampleRate: Double
   private let minimumFrames: Int
   private var frameIndex = 0
-  /// Frame index where the current silent run began; meaningful only while `runLength > 0`.
-  private var runStart = 0
   private var runLength = 0
   private var silences: [Silence] = []
 
   public init(sampleRate: Double) {
     precondition(sampleRate > 0, "sampleRate must be positive")
     self.sampleRate = sampleRate
-    self.minimumFrames = Int((Self.minimumDuration * sampleRate).rounded())
+    self.minimumFrames = max(1, Int((Self.minimumDuration * sampleRate).rounded()))
   }
 
   /// One buffer of deinterleaved samples; every channel holds the same number of frames.
@@ -37,44 +35,48 @@ public struct SilenceScanner: Sendable {
     for channel in channels {
       precondition(channel.count == count, "channels must hold the same number of frames")
     }
-    let threshold = Self.threshold
-    let channelCount = channels.count
-    var index = frameIndex
-    var start = runStart
-    var length = runLength
-    for frame in 0..<count {
-      var silent = true
-      var channelIndex = 0
-      while channelIndex < channelCount {
-        if !(Double(abs(channels[channelIndex][frame])) < threshold) {
-          silent = false
-          break
-        }
-        channelIndex += 1
+    var cursor = 0
+    while cursor < count {
+      if runLength < minimumFrames {
+        // No silence can qualify before this window ends. Search backwards:
+        // a single loud frame rules out every possible start up to and including
+        // that frame. Only the quiet suffix can carry into the next window.
+        let end = cursor + min(minimumFrames - runLength, count - cursor)
+        var start = end
+        while start > cursor && Self.isSilent(channels, at: start - 1) { start -= 1 }
+        runLength = start == cursor ? runLength + (end - cursor) : end - start
+        cursor = end
       }
-      if silent {
-        if length == 0 { start = index }
-        length += 1
-      } else if length > 0 {
-        if length >= minimumFrames {
-          silences.append(
-            Silence(start: Double(start) / sampleRate, end: Double(index) / sampleRate))
+      if runLength >= minimumFrames {
+        // A confirmed silence needs its exact end, even across buffer boundaries.
+        let start = cursor
+        while cursor < count && Self.isSilent(channels, at: cursor) { cursor += 1 }
+        runLength += cursor - start
+        if cursor < count {
+          recordSilence(endingAt: frameIndex + cursor)
+          cursor += 1
         }
-        length = 0
       }
-      index += 1
     }
-    frameIndex = index
-    runStart = start
-    runLength = length
+    frameIndex += count
+  }
+
+  private static func isSilent(_ channels: [UnsafeBufferPointer<Float>], at frame: Int) -> Bool {
+    for channel in channels {
+      if !(Double(abs(channel[frame])) < threshold) { return false }
+    }
+    return true
+  }
+
+  private mutating func recordSilence(endingAt end: Int) {
+    silences.append(
+      Silence(start: Double(end - runLength) / sampleRate, end: Double(end) / sampleRate))
+    runLength = 0
   }
 
   /// Closes any open run and returns all silences in time order.
   public mutating func finish() -> [Silence] {
-    if runLength >= minimumFrames, runLength > 0 {
-      silences.append(
-        Silence(start: Double(runStart) / sampleRate, end: Double(frameIndex) / sampleRate))
-    }
+    if runLength >= minimumFrames { recordSilence(endingAt: frameIndex) }
     runLength = 0
     return silences
   }

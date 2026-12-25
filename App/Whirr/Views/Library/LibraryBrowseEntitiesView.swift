@@ -85,18 +85,19 @@ struct LibraryBrowseEntitiesView: View {
   /// No `.buttonStyle(.plain)`, as in the title rows: plain hit-tests only where the label draws,
   /// while the list's own button style makes the whole row tappable.
   ///
-  /// The author card is neutral: a wash from one of the author's covers encodes nothing (whichever
-  /// sorts first), and colour varying down an alphabetical index reads as a grouping the data
-  /// lacks. Colour belongs on the author's own destination.
+  /// An author is a plain row like a series, not a card: a card per author fitted half as many to a
+  /// screen. The row draws no colour either: a wash from one of the author's covers encodes nothing
+  /// (whichever sorts first), and colour varying down an alphabetical index reads as a grouping the
+  /// data lacks. Colour belongs on the author's own destination.
   @ViewBuilder
   private func entityRow(_ group: LibraryEntityGroup) -> some View {
     if group.kind == .author {
       Button {
         onSelect(group)
       } label: {
-        LibraryAuthorCardLabel(group: group, coverClient: coverClient)
+        LibraryAuthorCardLabel(group: group, coverClient: coverClient, kindStyle: .glyphs)
       }
-      .editorialCardListRow(.neutral)
+      .listRowInsets(.vertical, ItemListRowMetrics.listVerticalInset)
       .accessibilityLabel(LibraryBrowsePresentation.entityAccessibilityLabel(for: group))
     } else {
       Button {
@@ -109,13 +110,7 @@ struct LibraryBrowseEntitiesView: View {
         ) {
           entityCover(group)
         } progress: {
-          HStack(spacing: WhirrSpacing.xxSmall) {
-            ForEach(group.categories, id: \.self) { category in
-              MediaKindBadgeView(
-                kind: HomeViewPresentation.badgeKind(for: category),
-                label: HomeRowPresentation.badgeLabel(for: category))
-            }
-          }
+          LibraryEntityKindGlyphs(categories: group.categories)
         }
       }
       .accessibilityLabel(LibraryBrowsePresentation.entityAccessibilityLabel(for: group))
@@ -144,7 +139,8 @@ struct LibraryBrowseEntitiesView: View {
 
 }
 
-private enum LibraryEntityCoverStackMetrics {
+/// Shared with the author destination's series rows, so a series reads the same on both screens.
+enum LibraryEntityCoverStackMetrics {
   static let coverWidth: CGFloat = 34
   static let portraitAspectRatio: CGFloat = 1.5
   static let overlap: CGFloat = 12
@@ -161,11 +157,22 @@ private enum LibraryEntityCoverStackMetrics {
   }
 }
 
-private struct LibraryEntityCoverStack: View {
-  let group: LibraryEntityGroup
+/// Up to three covers fanned in a fixed gutter, or the entity kind's glyph when there are none.
+/// The Authors index and the author destination's series rows both draw it.
+struct LibraryEntityCoverStack: View {
+  let covers: [ItemSummary]
+  let placeholderKind: SearchResultKind
   let coverClient: any ArtworkServing
 
-  private var covers: [ItemSummary] { Array(group.items.prefix(3)) }
+  init(covers: [ItemSummary], placeholderKind: SearchResultKind, coverClient: any ArtworkServing) {
+    self.covers = Array(covers.prefix(3))
+    self.placeholderKind = placeholderKind
+    self.coverClient = coverClient
+  }
+
+  init(group: LibraryEntityGroup, coverClient: any ArtworkServing) {
+    self.init(covers: group.items, placeholderKind: group.kind, coverClient: coverClient)
+  }
 
   /// What this row paints, narrower than the gutter unless it has three covers. Centred in the
   /// gutter so a lone cover does not leave a gap between itself and the name.
@@ -178,7 +185,7 @@ private struct LibraryEntityCoverStack: View {
   var body: some View {
     ZStack(alignment: .leading) {
       if covers.isEmpty {
-        Image(systemName: LibraryBrowsePresentation.entityPlaceholderSymbol(for: group.kind))
+        Image(systemName: LibraryBrowsePresentation.entityPlaceholderSymbol(for: placeholderKind))
           .font(WhirrTypeToken.display.font)
           .foregroundStyle(WhirrColorToken.brandInk.color)
           .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
@@ -231,12 +238,41 @@ func libraryAuthorCardLabel(
   group: LibraryEntityGroup,
   coverClient: any ArtworkServing
 ) -> some View {
-  LibraryAuthorCardLabel(group: group, coverClient: coverClient)
+  LibraryAuthorCardLabel(group: group, coverClient: coverClient, kindStyle: .discs)
+}
+
+/// How an entity row draws its media kinds. A card keeps the cover badges' discs; a plain list row
+/// draws the bare glyphs, since a disc on a row with no fill reads as a button.
+enum LibraryEntityKindStyle {
+  case discs
+  case glyphs
+}
+
+/// The media kinds of an entity in a plain list row: the cover badges' glyphs without their discs,
+/// in the secondary ink. One label per kind, as the disc badge speaks.
+struct LibraryEntityKindGlyphs: View {
+  let categories: [ItemMediaCategory]
+
+  var body: some View {
+    HStack(spacing: WhirrSpacing.xSmall) {
+      ForEach(categories, id: \.self) { category in
+        let kind = HomeViewPresentation.badgeKind(for: category)
+        HStack(spacing: WhirrSpacing.xxSmall) {
+          ForEach(kind.symbolNames, id: \.self) { Image(systemName: $0) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(HomeRowPresentation.badgeLabel(for: category))
+      }
+    }
+    .font(WhirrTypeToken.caption.font)
+    .foregroundStyle(WashInk.secondary)
+  }
 }
 
 private struct LibraryAuthorCardLabel: View {
   let group: LibraryEntityGroup
   let coverClient: any ArtworkServing
+  let kindStyle: LibraryEntityKindStyle
 
   var body: some View {
     HStack(alignment: .center, spacing: WhirrSpacing.small) {
@@ -259,16 +295,23 @@ private struct LibraryAuthorCardLabel: View {
           // against "5 books · 1 series"), and the kinds are scanned as a column.
           Spacer(minLength: 0)
 
-          HStack(spacing: WhirrSpacing.xxSmall) {
-            ForEach(group.categories, id: \.self) { category in
-              MediaKindBadgeView(
-                kind: HomeViewPresentation.badgeKind(for: category),
-                label: HomeRowPresentation.badgeLabel(for: category))
+          switch kindStyle {
+          case .discs:
+            HStack(spacing: WhirrSpacing.xxSmall) {
+              ForEach(group.categories, id: \.self) { category in
+                MediaKindBadgeView(
+                  kind: HomeViewPresentation.badgeKind(for: category),
+                  label: HomeRowPresentation.badgeLabel(for: category))
+              }
             }
+          case .glyphs:
+            LibraryEntityKindGlyphs(categories: group.categories)
           }
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
+      // A list separator starts at the name, not the covers, as on the series rows.
+      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
     .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget, alignment: .leading)
   }

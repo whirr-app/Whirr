@@ -2,9 +2,7 @@ import AppModel
 import DesignSystem
 import SwiftUI
 
-/// The transport cluster. Its render-time player dependencies are the independently tracked
-/// playback intent and quick-action item projection; neither includes the playhead. Skip actions
-/// read the position live inside the closure, never in `body`.
+/// The transport observes playback intent and the next skip action independently of position ticks.
 struct TransportRow: View {
   let playback: PlaybackModel
   let itemID: String
@@ -29,6 +27,10 @@ struct TransportRow: View {
     let intended = playback.isPlaybackIntended(for: itemID)
     let forwardSkipSeconds = SkipIntervalConfiguration.resolvedSeconds(
       storedForwardSkipSeconds, forward: true)
+    let forwardButton = SkipIntervalConfiguration.forwardButton(
+      seconds: forwardSkipSeconds,
+      skipsAd: playback.skipsAd(
+        itemID: itemID, episodeID: episodeID, forwardSeconds: forwardSkipSeconds))
     let backwardSkipSeconds = SkipIntervalConfiguration.resolvedSeconds(
       storedBackwardSkipSeconds, forward: false)
     let intents = PlayerTransportIntents(
@@ -44,12 +46,10 @@ struct TransportRow: View {
         seconds: backwardSkipSeconds, forward: false),
       skipBackSystemImage: SkipIntervalConfiguration.systemImage(
         seconds: backwardSkipSeconds, forward: false),
-      skipForwardAccessibilityLabel: SkipIntervalConfiguration.accessibilityLabel(
-        seconds: forwardSkipSeconds, forward: true),
-      skipForwardAccessibilityHint: SkipIntervalConfiguration.accessibilityHint(
-        seconds: forwardSkipSeconds, forward: true),
-      skipForwardSystemImage: SkipIntervalConfiguration.systemImage(
-        seconds: forwardSkipSeconds, forward: true),
+      skipForwardAccessibilityLabel: forwardButton.label,
+      skipForwardAccessibilityHint: forwardButton.hint,
+      skipForwardSystemImage: forwardButton.image,
+      skipForwardBadge: forwardButton.badge,
       onPlayPauseTap: {
         playPauseTaps &+= 1
         intents.toggle()

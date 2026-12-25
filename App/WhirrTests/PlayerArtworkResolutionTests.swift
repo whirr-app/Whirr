@@ -2,6 +2,7 @@ import ABSApi
 import Foundation
 import Persistence
 import Testing
+import UIKit
 
 @testable import Whirr
 
@@ -86,6 +87,33 @@ struct PlayerArtworkResolutionTests {
     let showIdentity = withoutEpisode.paletteIdentity(for: Self.key(show), isProvisional: true)
     #expect(showIdentity.rowID == "rss:7")
     #expect(showIdentity.isProvisional)
+  }
+
+  @Test("only a settled show fallback changes the palette, scoped to this episode request")
+  func fallbackPalette() throws {
+    let episode = try Self.rss("episode")
+    let show = try Self.rss("show")
+    let resolution = PlayerArtworkResolution(
+      episodeSource: episode, followedShowSource: show, loadedSource: nil)
+    let key = Self.key(episode)
+    let drawn = DrawnArtwork()
+    let image = UIImage()
+    let loading = drawn.noteDisplay(
+      primary: nil, fallback: nil, standIn: image, for: key, fallbackSource: show)
+    #expect(loading == nil)
+    let fallback = try #require(
+      drawn.noteDisplay(
+        primary: nil, fallback: image, standIn: nil, for: key, fallbackSource: show))
+    let effective = resolution.paletteKey(for: key, fallback: fallback)
+    #expect(effective == Self.key(show))
+    #expect(resolution.paletteIdentity(for: effective, isProvisional: false).rowID == key.itemID)
+    let next = Self.key(try Self.rss("next"))
+    #expect(resolution.paletteKey(for: next, fallback: fallback) == next)
+    let revised = Self.key(episode, revision: "r2")
+    #expect(resolution.paletteKey(for: revised, fallback: fallback) == revised)
+    let recovered = drawn.noteDisplay(
+      primary: UIImage(), fallback: image, standIn: nil, for: key, fallbackSource: show)
+    #expect(resolution.paletteKey(for: key, fallback: recovered) == key)
   }
 
   @Test("the stored image answers before the seed, and a seed answers only for its own episode")

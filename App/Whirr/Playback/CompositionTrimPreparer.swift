@@ -24,6 +24,9 @@ nonisolated final class CompositionTrimPreparer: PlaybackTrimPreparing {
           + "ok=\(composition == nil ? 0 : 1) elapsed=\(ContinuousClock.now - started)")
     #endif
     guard let composition else { return false }
+    #if DEBUG || PERF_INVESTIGATION
+      await SkipTrace.register(composition, timing: timing)
+    #endif
     await register(url, map, composition)
     return true
   }
@@ -46,6 +49,11 @@ nonisolated final class CompositionTrimPreparer: PlaybackTrimPreparing {
     map: PlayerTrimMap, fileURL: URL, timing: PlaybackTrimTiming
   ) async -> AVComposition? {
     let source = AVURLAsset(url: fileURL, options: sourceOptions(forFileURL: fileURL, timing: timing))
+    return await buildComposition(map: map, source: source)
+  }
+
+  @concurrent
+  static func buildComposition(map: PlayerTrimMap, source: AVURLAsset) async -> AVComposition? {
     do {
       guard let sourceTrack = try await source.loadTracks(withMediaType: .audio).first else {
         return nil

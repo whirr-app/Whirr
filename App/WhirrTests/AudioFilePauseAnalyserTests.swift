@@ -186,6 +186,59 @@ nonisolated struct AudioFilePauseAnalyserTests {
     #expect(analysis.isAligned)
   }
 
+  @Test func fourReadersDeliverTheSameMP3SamplesAndBufferBoundaries() throws {
+    let url = try fixtureURL("trim-silences-cbr", extension: "mp3")
+    func read(_ parallel: Bool) throws -> [[Float]] {
+      let file = try AVAudioFile(forReading: url)
+      var chunks: [[Float]] = []
+      try AudioFileReadLoop.forEachBuffer(
+        in: file, parallelChunk: parallel ? Int(AudioFileReadLoop.framesPerRead) : nil,
+        failure: FixtureError.missing("buffer")
+      ) { channels, _ in
+        chunks.append(Array(channels[0]))
+        return true
+      }
+      return chunks
+    }
+    let sequential = try read(false)
+    #expect(sequential.count > 4)
+    #expect(try read(true) == sequential)
+  }
+
+  @Test func aFailedSeekRestartsWithFreshAnalysisState() throws {
+    let url = try fixtureURL("trim-silences-cbr", extension: "mp3")
+    var attempts = 0
+    let frames = try AudioFileReadLoop.analyse(url, chunk: Int(AudioFileReadLoop.framesPerRead)) {
+      file, chunk in
+      attempts += 1
+      var count = 0
+      try AudioFileReadLoop.forEachBuffer(
+        in: file, parallelChunk: chunk, failure: FixtureError.missing("buffer")
+      ) { _, size in
+        count += size
+        if chunk != nil { throw AudioFileReadLoop.UnreliableSeek() }
+        return true
+      }
+      return count
+    }
+    #expect(attempts == 2)
+    let file = try AVAudioFile(forReading: url)
+    #expect(frames == Int(file.length))
+  }
+
+  @Test func parallelConsumerCanStopWithoutReadingTheNextBatch() throws {
+    let url = try fixtureURL("trim-silences-cbr", extension: "mp3")
+    var calls = 0
+    try AudioFileReadLoop.forEachBuffer(
+      in: AVAudioFile(forReading: url), parallelChunk: Int(AudioFileReadLoop.framesPerRead),
+      failure: FixtureError.missing("buffer")
+    ) { _, _ in
+      calls += 1
+      return false
+    }
+    #expect(calls == 1)
+  }
+
   @Test("a file that is not audio throws at open", .timeLimit(.minutes(1)))
   func nonAudioThrows() async throws {
     let url = FileManager.default.temporaryDirectory

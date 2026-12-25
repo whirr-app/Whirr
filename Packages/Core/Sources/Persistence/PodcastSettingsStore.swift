@@ -215,6 +215,11 @@ public struct PodcastSettingsStore: Sendable {
     try await onRSSFeed { try await $0.setNotificationOverride(feedId: feedId, override: override) }
   }
 
+  public func setShowEpisodeSortOrder(itemID: String, order: RSSEpisodeSortOrder?) async throws {
+    guard let feedId = PodcastSourceIdentity(itemId: itemID)?.rssFeedId else { return }
+    try await onRSSFeed { try await $0.setEpisodeSortOrder(feedId: feedId, order: order) }
+  }
+
   // MARK: - Trim Silences and Voice Boost
 
   /// Writes only the override column, so the show's other settings, and the record that saves
@@ -378,7 +383,7 @@ public struct PodcastSettingsStore: Sendable {
       arguments: [accountId, itemID])
   }
 
-  private static func requireLiveItemRowId(_ db: Database, accountId: Int64, itemID: String)
+  static func requireLiveItemRowId(_ db: Database, accountId: Int64, itemID: String)
     throws -> Int64
   {
     guard let itemRowId = try liveItemRowId(db, accountId: accountId, itemID: itemID) else {

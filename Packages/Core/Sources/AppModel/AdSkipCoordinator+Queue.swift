@@ -51,11 +51,17 @@ extension AdSkipCoordinator {
   private func queuedWork(stored: [AdSkipEpisodeRecord], priorityOnly: Bool) async throws -> Work? {
     guard let localEpisodes else { return nil }
     let rows = Self.byIdentity(stored)
-    if let priority, let episode = localEpisodes[priority], isSchedulable(episode) {
+    if let priority, let episode = localEpisodes[priority], isSchedulable(episode) == false {
+      // An unreadable file has nothing the queue would run.
+      retireGrantIfSpent(rows[priority])
+    } else if let priority, let episode = localEpisodes[priority] {
       if needsDecode(episode, stored: rows[priority]) { return .decode(episode, rows[priority]) }
       if let row = rows[priority] {
         let windows = try await missingWindows(of: row)
-        if windows.isEmpty == false { return .transcribe(episode, row, windows: windows) }
+        if !windows.isEmpty, !refreshBackedOff(row) {
+          return .transcribe(episode, row, windows: windows)
+        }
+        retireGrantIfSpent(row)
       }
     }
     guard priorityOnly == false else { return nil }
@@ -65,7 +71,8 @@ extension AdSkipCoordinator {
     if let decode { return .decode(decode, rows[decode.identity]) }
     // `stored` is in row id order, so the oldest row's gap goes first.
     for row in stored {
-      guard let episode = localEpisodes[row.identity], isSchedulable(episode) else { continue }
+      guard let episode = localEpisodes[row.identity], isSchedulable(episode), !refreshBackedOff(row)
+      else { continue }
       let windows = try await missingWindows(of: row)
       if windows.isEmpty == false { return .transcribe(episode, row, windows: windows) }
     }
@@ -101,19 +108,79 @@ extension AdSkipCoordinator {
     Self.isAnalysable(episode) && unreadableFiles.contains(episode.identity) == false
   }
 
-  /// Whether the episode still needs its one decode: no row, failed under an older transcriber, or
-  /// transcribed in full before audio prints existed.
+  /// Whether the episode still needs its one decode: no row, failed under an older transcriber or
+  /// due a retry, or transcribed in full before audio prints existed.
   func needsDecode(_ episode: AdSkipLocalEpisode, stored row: AdSkipEpisodeRecord?) -> Bool {
     guard isSchedulable(episode) else { return false }
     guard let row else { return true }
     switch row.state {
-    case .failed: return row.transcriberRevision != dependencies.transcriberRevision
+    case .failed:
+      guard row.transcriberRevision == dependencies.transcriberRevision else { return true }
+      guard let due = retryDate(of: row) else { return false }
+      return dependencies.now() >= due
     case .decoded, .analysed: return row.audioPrintFileName == nil
     }
   }
 
-  /// The wanted seconds the row's transcript does not cover yet.
+  /// Ends Check Now once its episode is analysed and owes nothing: no window the queue would run
+  /// (its caller checks) and no recompute that can ask for more. A recompute owed only to other
+  /// downloads' decodes changes nothing of this episode, and waits for the charger.
+  func retireGrantIfSpent(_ row: AdSkipEpisodeRecord?) {
+    guard let row, row.identity == grantedPriority, row.state == .analysed,
+      isRecomputePending == false || isRecomputeOwedOnlyToDecodes
+    else { return }
+    grantedPriority = nil
+  }
+
+  /// When a failed row may be tried again under the current transcriber; nil once it has given up.
+  /// Nothing wakes the worker when the back-off passes: the next activation, power change,
+  /// download or overnight run does, which is soon enough for an hour's wait.
+  func retryDate(of row: AdSkipEpisodeRecord) -> Date? {
+    FailureRetry.retryDate(failures: row.failureCount, failedAt: row.analysedAt)
+  }
+
+  /// A failed row waiting out its back-off: it will be tried again, so it has not failed for good.
+  func isAwaitingRetry(_ row: AdSkipEpisodeRecord) -> Bool {
+    guard row.state == .failed, row.transcriberRevision == dependencies.transcriberRevision,
+      let due = retryDate(of: row)
+    else { return false }
+    return dependencies.now() < due
+  }
+
+  /// The failures already recorded under the current transcriber, which the next one adds to.
+  func priorFailures(_ row: AdSkipEpisodeRecord?) -> Int {
+    guard let row, row.transcriberRevision == dependencies.transcriberRevision else { return 0 }
+    return row.failureCount
+  }
+
+  /// A failed refresh keeps its analysed row and usable transcript. It waits out the same back-off
+  /// as a first analysis, without decoding the episode again; once that gives up, it is tried
+  /// weekly rather than never, since its windows can change with every ad learned meanwhile.
+  func refreshBackedOff(_ row: AdSkipEpisodeRecord) -> Bool {
+    guard row.state == .analysed, priorFailures(row) > 0 else { return false }
+    let due =
+      retryDate(of: row) ?? row.analysedAt.addingTimeInterval(FailureRetry.givenUpRefreshInterval)
+    return dependencies.now() < due
+  }
+
+  /// The wanted seconds the row's transcript does not cover yet. On an analysed row it also keeps
+  /// `refreshPending` true to what it finds: a new gap is stored, so the player can offer Check Now
+  /// after a relaunch, and a stored flag with no gap left owes the recompute that clears it and
+  /// publishes the ranges of the plan that no longer asks.
   func missingWindows(of row: AdSkipEpisodeRecord) async throws -> [TimeSpan] {
+    let missing = try await outstandingWindows(of: row)
+    guard row.state == .analysed, let id = row.id else { return missing }
+    if missing.isEmpty == false, row.refreshPending == false {
+      try await dependencies.episodes.setRefreshPending(true, forEpisodeId: id)
+      statusChanges.signal()
+    } else if missing.isEmpty, row.refreshPending {
+      isRecomputePending = true
+    }
+    return missing
+  }
+
+  /// `missingWindows` without its bookkeeping, for the recompute that sets the flag itself.
+  func outstandingWindows(of row: AdSkipEpisodeRecord) async throws -> [TimeSpan] {
     guard row.state != .failed, row.audioPrintFileName != nil, let name = row.transcriptFileName
     else { return [] }
     guard let coverage = plans.transcriptCoverage(fileName: name) else {

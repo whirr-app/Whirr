@@ -88,7 +88,12 @@ public struct EmptyStateView: View {
   let systemImage: String
   let actionLabel: String?
   let action: (() -> Void)?
+  /// A quieter second action beneath the first, drawn only beside a primary action.
+  let secondaryActionLabel: String?
+  let secondaryAction: (() -> Void)?
 
+  /// The one-action form. Kept separate from the two-action initializer so a trailing closure
+  /// still binds to `action`.
   public init(
     title: String,
     message: String,
@@ -96,11 +101,27 @@ public struct EmptyStateView: View {
     actionLabel: String? = nil,
     action: (() -> Void)? = nil
   ) {
+    self.init(
+      title: title, message: message, systemImage: systemImage, actionLabel: actionLabel,
+      action: action, secondaryActionLabel: nil, secondaryAction: nil)
+  }
+
+  public init(
+    title: String,
+    message: String,
+    systemImage: String,
+    actionLabel: String?,
+    action: (() -> Void)?,
+    secondaryActionLabel: String?,
+    secondaryAction: (() -> Void)?
+  ) {
     self.title = title
     self.message = message
     self.systemImage = systemImage
     self.actionLabel = actionLabel
     self.action = action
+    self.secondaryActionLabel = secondaryActionLabel
+    self.secondaryAction = secondaryAction
   }
 
   public var hasAction: Bool { actionLabel != nil && action != nil }
@@ -112,7 +133,17 @@ public struct EmptyStateView: View {
       } description: {
         Text(message)
       } actions: {
+        // Filled and bordered, so actions never read as more description text under the app's
+        // monochrome tint. A prominent style paints its label white whatever the tint, and that
+        // tint is near-white in dark appearance, so the label takes the inverse ink: the
+        // background tracks the tint in both appearances (as `AppChrome.onTint` does).
         Button(actionLabel, action: action)
+          .buttonStyle(.borderedProminent)
+          .foregroundStyle(.background)
+        if let secondaryActionLabel, let secondaryAction {
+          Button(secondaryActionLabel, action: secondaryAction)
+            .buttonStyle(.bordered)
+        }
       }
     } else {
       ContentUnavailableView {

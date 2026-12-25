@@ -48,6 +48,7 @@ extension PlaybackModel {
       }
     }
     setCurrentTime(event.currentTime)
+    notePlayingQueueChapter(at: event.currentTime)
     #if DEBUG
       // Diagnostic timeline for playback bug hunts: an exact, ordered phase/position trace of what
       // the display state machine did, streamed via
@@ -62,6 +63,7 @@ extension PlaybackModel {
 
   internal func handleLocalTimerExpiry(_ envelope: PlaybackEventBridge.Envelope) {
     guard isCurrent(envelope) else { return }
+    withdrawUpNextAfterChapter()
     if envelope.event.episodeID == nil { onBookSleepTimerPause?() }
     guard isStreamingSource == false else { return }
     freshLocalSessionOnNextPlay = (

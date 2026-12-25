@@ -1,9 +1,11 @@
 # Security
 
 Scope: a personal-use app talking to a self-hosted Audiobookshelf server, usually over Tailscale or
-LAN. Where a separately approved build enables native RSS, it also contacts the bounded feed,
-enclosure, and artwork origins defined by ADR 0004. The tailnet shrinks the Audiobookshelf exposure
-surface; it does not remove the need for sound defaults.
+LAN, or, in its podcasts-only mode, to no Whirr server and no account at all. Where a separately
+approved build enables native RSS, it also contacts the bounded feed, enclosure, and artwork origins
+defined by ADR 0004, and, only when the listener searches or browses, the keyless directory search
+described in the threat table below. The tailnet shrinks the Audiobookshelf exposure surface; it
+does not remove the need for sound defaults.
 
 ## Threat model (what we defend against)
 
@@ -15,7 +17,7 @@ surface; it does not remove the need for sound defaults.
 | A hostile RSS feed, enclosure, or artwork origin | Untrusted XML may attempt entity expansion, oversized documents, or malformed encodings; bounded Foundation `XMLParser` depth/item/string caps (an oversized item `content:encoded` or channel `<language>` is dropped rather than failing the feed; every other oversized retained string fails it, while content the parser never retains, such as unused attribute values, namespace URIs, comments and processing instructions, is ignored rather than checked), transport byte limits, redirect policies, and the cover byte/MIME gate constrain those inputs, lying enclosure metadata, and image payloads |
 | A feed-controlled URL causing an unsafe NP12 server-side fetch or credential disclosure | The accepted NP12 path uses only the stored enclosure and, on new-show creation only, eligible declared artwork of a subscribed, non-credentialed native feed. Both require bounded absolute HTTP(S) values without userinfo; artwork additionally rejects fragments, NULs, localhost, and literal non-public addresses. The app accepts no arbitrary URL/path input, keeps raw URLs below AppModel, and lets only an account-fenced SyncEngine coordinator construct the bounded ABSApi mutation. Feed credentials, ABS tokens, cookies, and custom headers never accompany either server-side fetch. Audiobookshelf's DNS/redirect/egress policy remains an explicit trust boundary; the live v2.35.1/v2.36.0 SCP.0 gate proves direct, redirected, and rebound private artwork targets are blocked on supported versions |
 | Supply-chain risk in dependencies | Minimal pinned dependency set; exact-version pins; review on bump |
-| Data leakage to third parties | Zero analytics/telemetry/crash SDKs; app-owned networking targets the configured ABS server, plus only ADR 0004's bounded RSS destinations when that separate feature is enabled. A publication URL reaches `UIApplication` only after Whirr's explicit scheme allowlist and reader confirmation; all other schemes are refused. The one fixed outbound first-party link is Settings › About › Report a Problem's GitHub issue URL, user-tapped, carrying version strings only. The only other traffic is StoreKit's, to Apple, for the optional tips (product list and purchases), which Apple handles; Whirr sends Apple no account or listening data and unlocks nothing from a purchase |
+| Data leakage to third parties | Zero analytics/telemetry/crash SDKs; app-owned networking targets the configured ABS server, plus only ADR 0004's bounded RSS destinations when that separate feature is enabled, and, only after the listener searches or browses in Add Podcast or the podcasts-only Search tab, or ticks Include Podcast Directory in the connected Search (one query per tick), the keyless genre and episode search on Apple's iTunes Search API. A publication URL reaches `UIApplication` only after Whirr's explicit scheme allowlist and reader confirmation; all other schemes are refused. The one fixed outbound first-party link is Settings › About › Report a Problem's GitHub issue URL, user-tapped, carrying version strings only. The only other traffic is StoreKit's, to Apple, for the optional tips (product list and purchases), which Apple handles; Whirr sends Apple no account or listening data and unlocks nothing from a purchase |
 
 Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, privacy manifests, export-compliance declarations, and third-party attribution remain in scope even for personal distribution.
 
@@ -67,16 +69,28 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     When implemented, feed credentials may be sent to artwork only when its URL has the feed's
     exact origin. Artwork redirects are bounded; cross-origin redirects strip `Authorization`, and
     https→http downgrade is rejected. Directory thumbnails never receive feed credentials.
+8d. Share Show and Share Episode hand the system share sheet only a show's website or an
+    episode's page link, taken from the feed's `<link>` elements, and only when the URL is
+    `http(s)` with no userinfo, no query string and no fragment (a token in a URL is not a Keychain
+    credential and nothing detects it). Never the feed URL or an enclosure URL. Never anything for
+    a feed with a stored credential: the credential read must have finished and found none, so a
+    pending or failed read hides the row. No timestamp or playback position is shared. The rule is
+    `PodcastShareGate.shareableURL`.
 
 ## App & data hygiene
 
 9. Local database and downloaded media live in the app container with iOS file protection `completeUntilFirstUserAuthentication`; downloads are excluded from iCloud backup (`isExcludedFromBackup`) — they're re-fetchable and large.
-10. The `whirr` scheme has two uses. The single-sign-on callback (`whirr://oauth`, decided 2026-11-06) is accepted solely as an `ASWebAuthenticationSession` callback: the session matches its scheme itself and returns the callback to the attempt that started it, and a callback is used only if its `state` matches that attempt. Widget and Live Activity taps (decided 2026-11-06, WTD-OD1 in the tap destinations plan) need the scheme registered in `CFBundleURLTypes`, so any app or web page can now open a `whirr://` link. The app's one URL handler, `RootView.onOpenURL`, accepts only the five `whirr://widget/…` forms that `WidgetTapDestination` parses strictly (an item by its opaque token, the player, the Stats screen, Latest Episodes, a smart list by its positive local row id) and ignores every other URL, `whirr://oauth` included, without logging it. An accepted link only navigates: a token resolves through the account-stamped token map (rule 21) or to nothing, and no link plays, changes, deletes, or reveals anything, or starts a request. The worst a hostile link can do is open the player, Stats, Latest Episodes, one of the listener's own smart lists (a guessable local id, which opens only a list the app last published for the signed-in account and otherwise goes nowhere), or the card of a title already on the listener's own widget shelf or smart list widget, whose salted token is not readable outside the App Group. Any future deep link or App Intent validates parameters against local database identities and never uses them to construct a request directly.
+10. The `whirr` scheme has two uses. The single-sign-on callback (`whirr://oauth`, decided 2026-11-06) is accepted solely as an `ASWebAuthenticationSession` callback: the session matches its scheme itself and returns the callback to the attempt that started it, and a callback is used only if its `state` matches that attempt. Widget and Live Activity taps (decided 2026-11-06, WTD-OD1 in the tap destinations plan) need the scheme registered in `CFBundleURLTypes`, so any app or web page can now open a `whirr://` link. The app's one URL handler, `RootView.onOpenURL`, accepts only the five `whirr://widget/…` forms that `WidgetTapDestination` parses strictly (an item by its opaque token, the player, the Stats screen, Latest Episodes, a smart list by its positive local row id) and ignores every other URL, `whirr://oauth` included, without logging it. An accepted link only navigates: a token resolves through the binding-stamped token map (rule 21) or to nothing, and no link plays, changes, deletes, or reveals anything, or starts a request. The worst a hostile link can do is open the player, Stats, Latest Episodes, one of the listener's own smart lists (a guessable local id, which opens only a list the app last published for the signed-in account and otherwise goes nowhere), or the card of a title already on the listener's own widget shelf or smart list widget, whose salted token is not readable outside the App Group. Any future deep link or App Intent validates parameters against local database identities and never uses them to construct a request directly.
 10a. Current Siri/App Shortcut metadata is generic and contains no title, author, account, server,
-    or library value. Voice actions accept only direction or a finite sleep-timer choice, resolve
-    resume/skip against the validated local playback bookmark, and reach the server only through the
-    ordinary account-scoped playback-session path. The weak intent bridge is unavailable before
-    sign-in and is rebound or cleared on every account lifecycle transition.
+    or library value. Voice actions accept only direction or a finite sleep-timer choice, stay
+    payload-free, and resolve resume/skip against the validated local playback bookmark or the
+    loaded session. The weak intent bridge is bound in the connected runtime graph and in
+    podcasts-only, and unbound in setup and removal; it is rebound or cleared on every account
+    transition. Admission is one composition-supplied fact, "this graph can play"
+    (`AppDependencies.canPlayPlayback`), true for the runtime and podcasts-only graphs, together
+    with `PlaybackModel.isQuiescedForLogout`; it is no longer `AccountLifecycle.isAuthenticated`.
+    In podcasts-only the bridge reaches no server, because that graph composes no Audiobookshelf
+    client. Add Bookmark stays book-only.
 11. **Implemented in phase 6, with explicit limits.** EPUB content is untrusted input:
     `ReadiumEPUBRenderer` accepts only an existing local file URL, delegates parsing/rendering to
     Readium/WebKit, does not start or own the deprecated external GCD web server, and shuts down
@@ -102,6 +116,14 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     user-initiated export of downloaded server content: it hands the reader's own local PDF to the
     system share sheet only when they tap it, and nothing is exported, uploaded, or logged
     otherwise. Filenames, page numbers, and `ino` values are not logged.
+11b. Podcast show notes (episode card) are untrusted feed or server text under the same rule.
+    `FeedHTML.attributedParagraphs` turns an `<a href>`, an address `NSDataDetector` finds in the
+    text (web or email; one written without a scheme opens as `https`), or an `@handle` on a line
+    labelled with one known platform, into a link only when it is absolute `http`/`https` with a
+    host, or `mailto`, with no user or password. Everything else stays plain text. A tap goes through `ReaderLinkPolicy`: refused schemes do
+    nothing, and allowed ones show the same confirmation naming the sanitised `href` host, never the
+    anchor's text, before `UIApplication.open`. Covered by `FeedHTMLLinkTests` and
+    `PodcastShowNotesLinkTests`.
 12. Dependency policy: exact-version pins, both committed `Package.resolved` files, and deliberate reviewed bumps—never drive-by. The reviewed production/test graph, licence texts, and privacy behavior are recorded in the release dependency inventory. No analytics, tracking, or third-party crash SDK is linked.
 13. B8's code scope is discharged with route-proportionate admission. Ordinary foreground API
     requests default to a 25 MiB transport cap: `URLSession.bytes(for:)` is admitted first by
@@ -164,19 +186,22 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
       size on completion. The Watch never reads free disk space
       (`Packages/Core/Tests/AppModelTests/ReleaseAuditTests.swift`).
     - **Storage.** The file lives inside the Watch app's container under Application Support, in the
-      signed-in account's directory, never in Caches; it has file protection
+      Watch install's own directory (`WatchDevice/ReceivedEpisodes`, ADR 0022), never in Caches; it has file protection
       `completeUntilFirstUserAuthentication`, is excluded from backup, and counts against that same
       2 GB budget with Audiobookshelf downloads
-      (`App/WhirrWatch Watch App/WatchSessionController.swift` and `:274`,
+      (`App/WhirrWatch Watch App/WatchEpisodeSync+DeviceStores.swift`,
       `Packages/Core/Sources/WatchPlayback/WatchDownloadFileVault.swift` and `:199-205`). It
-      is removed when it finishes playing unless the listener's setting keeps played copies,
-      removed on either device, or cleared when the listener signs out of Whirr on the Watch; a copy
-      is re-sendable, and the phone offers it again after sign-in.
+      is removed when it finishes playing unless the listener's setting keeps played copies, or
+      removed on either device. It is not tied to an Audiobookshelf account, so signing out of Whirr
+      on the Watch keeps it (ADR 0022); the Watch's journal of listens to it, and a resume bookmark
+      for it with no account, carry a stamp derived from the Watch's random install ID, never an
+      account or server.
     - **The status report.** The Watch's `WatchStatusReport` — its account stamp, link health, the
       time it last checked its server, and its capabilities — travels only in the WatchConnectivity
       application context between the paired devices (ADR 0020 Decision 6). It starts no request
       and stays on those devices. On the phone, `rssWatchCopy` and `rssWatchCopySet` are
-      device-owned and excluded from iCloud sync and from `.whirrpodcasts.json` backups. The
+      device-owned, survive an Audiobookshelf sign-out (ADR 0022 Decision 6), and are excluded
+      from iCloud sync and from `.whirrpodcasts.json` backups. The
       Watch's last download report is kept for the phone's next launch in `UserDefaults`
       (`App/Whirr/Watch/WatchDownloadStatusRecord.swift`); it holds only local episode row ids,
       revisions, the four in-progress states and progress values — no title, URL or account data —
@@ -319,7 +344,11 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     Look Back's text, the minutes before an audiobook's playhead transcribed on demand, is shown to
     the listener and held in memory only, for the loaded book: it is never written to either root
     or anywhere else, logged, put in diagnostics, exported or synced
-    (Look Back plan §4.8).
+    (Look Back plan §4.8). For a streamed book it reads the window from the server through
+    AVFoundation with the session's header in the asset options only, never in a URL or log line.
+    Whirr writes nothing for that read, but AVFoundation may keep fetched bytes in the system media
+    cache, as it may for the player's own streaming: on macOS that is `$TMPDIR/MediaCache`; on the
+    iPhone the app's `tmp` and `Caches` did not grow (streamed Look Back plan §4.6).
     Pick-up in the ebook (Read from here, Listen from here) follows the same rule for everything it
     holds: the transcribed windows, which for Listen from here may come from a book loaded paused
     only to probe it; the renderer's copy of the book's text, its element ids and locators; and the
@@ -351,16 +380,26 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     the container root. Those files and folders are created `completeUntilFirstUserAuthentication`
     and excluded from backup; before the first unlock the extension draws its placeholder. The
     snapshot carries no server address, credential, URL, or server or item ID. A row names its
-    title by an opaque token, a salted digest that changes with each account binding, and only the
-    app resolves it, through a token map in the app's own container that also records the account
-    stamp: a stale or foreign token resolves to nothing and starts nothing (rule 10). Text is made
-    drawable before it is written (control characters become spaces, it is cut to the byte limit,
-    and anything shaped like a URL or a path is dropped), and the codec validates and bounds the
-    file on both sides. Covers are small JPEGs named by a salted digest of their key. Lock Screen
+    title by an opaque token, a salted digest that changes with each account binding or, in
+    podcasts-only, with the device binding, and only the app resolves it, through a token map in
+    the app's own container that also records the binding stamp: a stale or foreign token resolves
+    to nothing and starts nothing (rule 10). In podcasts-only the publication is bound to this
+    device, not an account: its stamp is two SHA-256 hashes of the random per-install Keychain
+    token (service `com.remoteconcern.whirr.device-install-identity`) under a `widget-device`
+    domain, distinct from every account stamp. That token carries no user data and is not the cloud
+    installation anchor, so widget row tokens persist across launches in the mode instead of
+    changing with each account binding, and still change on sign-in and logout; an unreadable token
+    (before first unlock) binds nothing. A stamp mismatch clears covers and the token map exactly
+    as an account switch does. Text is made drawable before it is written (control characters
+    become spaces, it is cut to the byte limit, and anything shaped like a URL or a path is
+    dropped), and the codec validates and bounds the file on both sides. Covers are small JPEGs
+    named by a salted digest of their key. Lock Screen
     accessories and the sleep-timer Live Activity draw no title, show or cover, because they are
     visible without unlocking; Home Screen widgets mark titles and covers `privacySensitive()`.
-    Stats come only from the snapshot already stored for the account; publishing never fetches
-    them. Signing out writes a signed-out snapshot, deletes the covers and the token map, and
+    Stats come only from the snapshot already stored for the binding: the device's own native
+    listening in podcasts-only, the account's figures otherwise; publishing never fetches them.
+    Signing out of the connected app writes a signed-out snapshot and deletes the covers and the
+    token map, and the podcasts-only graph that follows republishes with the device stamp and
     reloads every timeline and control; account removal deletes the whole `Widgets/` folder and
     the token-map folder, including when a removal resumes after relaunch (rule 8). A tap opens
     the app through a `whirr://widget/…` link that carries only a row's opaque token or a fixed
@@ -368,7 +407,7 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     empty states carry no link. The smart list widget reads a second file, `smartLists.json`,
     under the same rules: the lists' local ids and names and each list's first four rows, which
     name their title by a token salted per list and resolved through the same token map. Its
-    account stamp must match the snapshot's or the widget draws its placeholder; signing out
+    binding stamp must match the snapshot's or the widget draws its placeholder; signing out
     deletes it with the covers and token map. Edit Widget offers lists from that file only, so
     choosing one reads nothing else. A list row's play button starts the list's run through the
     app's own playback, exactly as Play on the list's screen does.
@@ -404,3 +443,13 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     automatic backup writes to the folder they chose; restoring it keeps the larger figure per show
     per day. Settings → Podcasts → Podcast Data → Clear Podcast Listening History deletes every
     row but does not touch backup files.
+24. **Recently Played is retired.** Its local recents tables never shipped in a release; migration
+    v122 drops them, and Recently Finished (rule 25) replaces the shelf.
+
+25. **Recently Finished uses progress.** Each current completion can carry one date. An
+    unresolved server conflict can also hold its candidate date. Connected Home, the Podcasts
+    tab and the podcasts-only app display eligible completions for 30 days. Progress retains
+    its date until reset, replacement or deletion, including when the shelf is hidden or
+    listening history is cleared. Existing account and feed deletion rules apply. The dates are
+    covered by device backups under rule 14. No new completion field is sent to
+    Audiobookshelf, podcast exports, CloudKit or diagnostics.

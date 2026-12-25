@@ -388,7 +388,7 @@ struct SmartListRunPlaybackModelTests {
     await world.continuation.configure(run: Self.run(anchor: "a"), next: [])
     world.sync.stubStartSession(.success(Self.prepared("show", "z")))
     let actions = CompanionPlaybackActions(
-      playback: world.model, player: world.player, account: world.account)
+      playback: world.model, player: world.player, canPlayPlayback: true)
     let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
 
     // CarPlayPlaybackActions.play and WatchPhoneCommandEndpoint both call this.
@@ -406,7 +406,7 @@ struct SmartListRunPlaybackModelTests {
     await world.continuation.configure(run: nil, next: [Self.candidate("b")])
     world.sync.stubStartSession(.success(Self.prepared("show", "a")))
     let actions = CompanionPlaybackActions(
-      playback: world.model, player: world.player, account: world.account)
+      playback: world.model, player: world.player, canPlayPlayback: true)
     let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
 
     // CarPlayPlaybackActions.playList and .playFromList both call this.
@@ -433,7 +433,7 @@ struct SmartListRunPlaybackModelTests {
     world.sync.stubStartSession(.success(Self.prepared("show", "a")))
     await world.model.start(itemID: "show", episodeID: "a")
     let actions = CompanionPlaybackActions(
-      playback: world.model, player: world.player, account: world.account)
+      playback: world.model, player: world.player, canPlayPlayback: true)
     let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
 
     world.sync.stubStartSession(.success(Self.prepared("show", "b")))
@@ -453,7 +453,7 @@ struct SmartListRunPlaybackModelTests {
     let world = Self.makeWorld()
     await world.continuation.configure(run: Self.run(anchor: "a"), next: [])
     let voice = VoicePlaybackActions(
-      playback: world.model, player: world.player, account: world.account,
+      playback: world.model, player: world.player, canPlayPlayback: true,
       bookmarkStore: NoOpPlaybackBookmarkStoring())
     let source = try #require(PodcastSourceIdentity.abs(itemId: "show"))
 

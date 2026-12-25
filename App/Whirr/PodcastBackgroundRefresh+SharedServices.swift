@@ -1,13 +1,35 @@
 import ABSApi
 import AppModel
-import BackgroundTasks
 import Foundation
 import Persistence
 import SyncEngine
 
 extension PodcastBackgroundRefreshHardware {
-  struct SharedServices: Sendable {
+  /// The inputs only a connected graph has. Passing them composes the Audiobookshelf half; passing
+  /// `nil` composes the account-free bundle alone, which is what a launch with no server needs.
+  struct AudiobookshelfInputs: Sendable {
+    let server: ABSServerConfig
+    let tokenAccount: TokenAccount?
+    let tokenStore: KeychainTokenStore
+    let customHeaderStore: any CustomHeaderStoring
+    /// `nil` for a connected graph whose account row has not resolved yet (tests compose `.runtime`
+    /// without one); the server-save and automatic-download seams then stay inert.
+    let accountId: Int64?
+    let clearCachedArtwork: @Sendable () async -> Void
+  }
+
+  /// The Audiobookshelf half: the client and everything bound to a server and account.
+  struct AudiobookshelfServices: Sendable {
     let client: ABSClient
+    /// The account-lifetime auth-recovery bridge/model, cached under the same key as the client so
+    /// an `AppEnvironment` rebuild or same-process background wake reuses the same instance.
+    let authRecoveryEventBridge: AuthRecoveryEventBridge
+    /// The account-lifetime reachability monitor and its AppModel projection, cached under the
+    /// same server+account key as the client so foreground and background composition never
+    /// publish from competing monitors.
+    let serverReachabilityMonitor: ServerReachabilityMonitor
+    let serverReachabilityObserver: ServerReachabilityMonitorAdapter
+    let connectivityModel: ConnectivityModel
     let nativeEpisodeServerSaving: any NativeEpisodeServerSaving
     let nativeEpisodeServerSaveBatchSaving: any NativeEpisodeServerSaveBatchSaving
     let nativeEpisodeServerSaveRecovering: any NativeEpisodeServerSaveRecovering
@@ -16,173 +38,167 @@ extension PodcastBackgroundRefreshHardware {
     /// `showRefresh`, the same coordinator the show screen refreshes with.
     let serverPodcastAutomationSettingsWriting: any ServerPodcastAutomationSettingsWriting
     let showRefresh: PodcastRefreshCoordinator
-    /// The account-lifetime `DownloadCoordinator`, shared by the foreground `AppEnvironment` graph
-    /// and this file's cold-launch-safe background composition. A second instance would race the
-    /// first over the two-transfer cap and session subscription (see `DownloadCoordinator.make`).
-    let downloadCoordinator: DownloadCoordinator
-    /// Exposed alongside `downloadCoordinator` because `AppEnvironment` also builds
-    /// `PlaybackSessionCoordinator`/`ResolutionCenter`/`AccountRemovalCoordinator` directly against
-    /// the store/file-store/preferences.
-    let downloadStore: DownloadStore
-    let downloadFileStore: DownloadFileStore
-    let rssDownloadStore: RSSDownloadStore
-    let rssFileStore: RSSFileStore
-    let rssPodcastRefreshing: RSSPodcastRefreshing
-    /// The production trigger surface wraps the bounded feed pass with one shared RSS automatic
-    /// selection/reap sequence. Foreground and background callers therefore use identical gates.
-    let rssFeedRefreshCoordinator: RSSRefreshAutomationCoordinator
-    let rssActivePlaybackTracker: RSSActivePlaybackTracker
-    let downloadPreferences: any DownloadPreferences
     /// `nil` only when no account id was supplied (the runtime graph always has one). Mirrors the
     /// other "no-op unless an account is known" optionals in this composition.
     let podcastAutoDownload: PodcastAutoDownloadCoordinator?
     let podcastAutoDownloadReaper: PodcastAutoDownloadReaper?
-    /// Reaps device-owned (RSS) auto-downloads. The account-owned reaper above only sees server
-    /// rows, so finishing an RSS episode must trigger this one.
-    let rssPodcastAutoDownloadReaper: PodcastAutoDownloadReaper?
-    /// Per-list Smart List auto-download. Shared by the foreground triggers and the
-    /// background refresh pass so concurrent callers join one pass.
-    let smartListDownloadReconciler: SmartListDownloadReconciler
-    let smartListDownloadStore: SmartListDownloadStore
-    /// The account-lifetime auth-recovery bridge/model, cached under this key so an
-    /// `AppEnvironment` rebuild or same-process background wake reuses the same instance.
-    let authRecoveryEventBridge: AuthRecoveryEventBridge
-    /// The account-lifetime reachability monitor and its AppModel projection, cached under the same
-    /// server+account key as the client so foreground and background composition never publish from
-    /// competing monitors.
-    let serverReachabilityMonitor: ServerReachabilityMonitor
-    let serverReachabilityObserver: ServerReachabilityMonitorAdapter
-    let connectivityModel: ConnectivityModel
   }
 
-  /// Keeps the API request gate, download queue and auto-download coordinator/reaper process-wide,
-  /// so a background launch that becomes foreground (or vice versa) joins the same in-flight work.
-  /// `DownloadCoordinator` is composed here because the auto-download coordinator and reaper need
-  /// it as their planner/low-disk-gate/purge boundary, and `handle()` and `AppEnvironment.init`
-  /// must resolve to the same instance.
+  struct SharedServices: Sendable {
+    let accountFree: AccountFreeServices
+    let audiobookshelf: AudiobookshelfServices?
+  }
+
+  /// The cache key of the bundle a launch with no server composes, so every account-free entry
+  /// joins one `DownloadCoordinator`.
+  static let podcastsOnlyKey = "podcasts-only"
+
+  /// Keeps the API request gate, download queue and automatic-download coordinators/reapers
+  /// process-wide, so a background launch that becomes foreground (or vice versa) joins the same
+  /// in-flight work.
   ///
-  /// Composed in construction phases below, in this order, because later phases take earlier ones
-  /// as parameters: connectivity and client, server-save seams, downloads, podcast refresh. The
-  /// order is load-bearing (see each phase), so a phase's body must not be reordered.
+  /// Composed in construction phases, in this order, because later phases take earlier ones as
+  /// parameters: connectivity and client, server-save seams, downloads, podcast refresh. The order
+  /// is load-bearing (see each phase), so a phase's body must not be reordered. Without
+  /// `audiobookshelf` the first two phases are skipped and the download coordinator is built with
+  /// no client.
   @MainActor
   static func sharedServices(
     key: String,
-    server: ABSServerConfig,
-    tokenAccount: TokenAccount?,
-    tokenStore: KeychainTokenStore,
-    customHeaderStore: any CustomHeaderStoring = InMemoryCustomHeaderStore(),
-    feedCredentialStore: any FeedCredentialStoring = InMemoryFeedCredentialStore(),
+    audiobookshelf: AudiobookshelfInputs?,
+    feedCredentialStore: any FeedCredentialStoring,
     database: AppDatabase,
     diagnostics: DiagnosticsStore,
     accountLifecycle: any AccountLifecycle,
     appLifecycle: any AppLifecycle,
     networkConditions: any NetworkConditions,
     podcastSettingsReading: any PodcastSettingsReading,
-    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading =
-      NoOpNativePodcastSubscriptionsReading(),
-    notificationIntent: any RSSNotificationIntentReading = DisabledRSSNotificationIntent(),
-    notificationScheduler: any RSSLocalNotificationScheduling =
-      NoOpRSSLocalNotificationScheduler(),
-    accountId: Int64?,
-    applicationSupportDirectory: URL? = nil,
-    clearCachedArtwork: @escaping @Sendable () async -> Void = {}
+    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
+    notificationIntent: any RSSNotificationIntentReading,
+    notificationScheduler: any RSSLocalNotificationScheduling,
+    applicationSupportDirectory: URL? = nil
   ) -> SharedServices {
-    if let cachedServices, cachedServices.key == key {
-      return cachedServices.value
+    guard let audiobookshelf else {
+      if let cachedServices, cachedServices.key == key {
+        return cachedServices.value
+      }
+      let value = SharedServices(
+        accountFree: makeAccountFreeServices(
+          client: nil,
+          accountId: nil,
+          database: database,
+          diagnostics: diagnostics,
+          accountLifecycle: accountLifecycle,
+          networkConditions: networkConditions,
+          feedCredentialStore: feedCredentialStore,
+          podcastSettingsReading: podcastSettingsReading,
+          nativePodcastSubscriptions: nativePodcastSubscriptions,
+          notificationIntent: notificationIntent,
+          notificationScheduler: notificationScheduler,
+          applicationSupportDirectory: applicationSupportDirectory),
+        audiobookshelf: nil)
+      cachedServices = (key, value)
+      return value
+    }
+    return connectedSharedServices(
+      key: key,
+      audiobookshelf: audiobookshelf,
+      feedCredentialStore: feedCredentialStore,
+      database: database,
+      diagnostics: diagnostics,
+      accountLifecycle: accountLifecycle,
+      appLifecycle: appLifecycle,
+      networkConditions: networkConditions,
+      podcastSettingsReading: podcastSettingsReading,
+      nativePodcastSubscriptions: nativePodcastSubscriptions,
+      notificationIntent: notificationIntent,
+      notificationScheduler: notificationScheduler,
+      applicationSupportDirectory: applicationSupportDirectory
+    ).services
+  }
+
+  /// The connected bundle and the Audiobookshelf half it was composed with, so a caller that
+  /// supplied inputs never re-opens the bundle's optional to reach them.
+  @MainActor
+  static func connectedSharedServices(
+    key: String,
+    audiobookshelf: AudiobookshelfInputs,
+    feedCredentialStore: any FeedCredentialStoring,
+    database: AppDatabase,
+    diagnostics: DiagnosticsStore,
+    accountLifecycle: any AccountLifecycle,
+    appLifecycle: any AppLifecycle,
+    networkConditions: any NetworkConditions,
+    podcastSettingsReading: any PodcastSettingsReading,
+    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
+    notificationIntent: any RSSNotificationIntentReading,
+    notificationScheduler: any RSSLocalNotificationScheduling,
+    applicationSupportDirectory: URL? = nil
+  ) -> (services: SharedServices, audiobookshelf: AudiobookshelfServices) {
+    if let cachedServices, cachedServices.key == key,
+      let audiobookshelfPart = cachedServices.value.audiobookshelf
+    {
+      return (cachedServices.value, audiobookshelfPart)
     }
 
     let connectivity = makeConnectivity(
-      server: server,
-      tokenAccount: tokenAccount,
-      tokenStore: tokenStore,
-      customHeaderStore: customHeaderStore,
-      clearCachedArtwork: clearCachedArtwork,
+      inputs: audiobookshelf,
       database: database,
       accountLifecycle: accountLifecycle,
       appLifecycle: appLifecycle,
-      diagnostics: diagnostics,
-      accountId: accountId)
+      diagnostics: diagnostics)
     let serverSave = makeServerSave(
-      accountId: accountId,
+      inputs: audiobookshelf,
       client: connectivity.client,
       database: database,
       feedCredentialStore: feedCredentialStore,
       nativePodcastSubscriptions: nativePodcastSubscriptions)
-    let downloads = makeDownloads(
+    let accountFree = makeAccountFreeServices(
       client: connectivity.client,
+      accountId: audiobookshelf.accountId,
       database: database,
-      applicationSupportDirectory: applicationSupportDirectory,
-      networkConditions: networkConditions,
       diagnostics: diagnostics,
-      feedCredentialStore: feedCredentialStore,
-      nativePodcastSubscriptions: nativePodcastSubscriptions,
-      notificationIntent: notificationIntent,
-      notificationScheduler: notificationScheduler)
-    let podcastRefresh = makePodcastRefresh(
-      accountId: accountId,
-      database: database,
-      client: connectivity.client,
-      downloadCoordinator: downloads.downloadCoordinator,
-      rssActivePlaybackTracker: downloads.rssActivePlaybackTracker,
-      rssFeedRefreshCoreCoordinator: downloads.rssFeedRefreshCoreCoordinator,
-      serverPodcastMutationCapabilityReading: serverSave.serverPodcastMutationCapabilityReading,
       accountLifecycle: accountLifecycle,
       networkConditions: networkConditions,
+      feedCredentialStore: feedCredentialStore,
       podcastSettingsReading: podcastSettingsReading,
       nativePodcastSubscriptions: nativePodcastSubscriptions,
-      diagnostics: diagnostics)
-
-    let value = SharedServices(
-      client: connectivity.client,
-      nativeEpisodeServerSaving: serverSave.nativeEpisodeServerSaving,
-      nativeEpisodeServerSaveBatchSaving: serverSave.nativeEpisodeServerSaveBatchSaving,
-      nativeEpisodeServerSaveRecovering: serverSave.nativeEpisodeServerSaveRecovering,
-      serverPodcastMutationCapabilityReading: serverSave.serverPodcastMutationCapabilityReading,
-      serverPodcastAutomationSettingsWriting: podcastRefresh.serverPodcastAutomationSettingsWriting,
-      showRefresh: podcastRefresh.showRefresh,
-      downloadCoordinator: downloads.downloadCoordinator,
-      downloadStore: downloads.downloadStore,
-      downloadFileStore: downloads.downloadFileStore,
-      rssDownloadStore: downloads.rssDownloadStore,
-      rssFileStore: downloads.rssFileStore,
-      rssPodcastRefreshing: downloads.rssPodcastRefreshing,
-      rssFeedRefreshCoordinator: podcastRefresh.rssFeedRefreshCoordinator,
-      rssActivePlaybackTracker: downloads.rssActivePlaybackTracker,
-      downloadPreferences: downloads.downloadPreferences,
-      podcastAutoDownload: podcastRefresh.podcastAutoDownload,
-      podcastAutoDownloadReaper: podcastRefresh.podcastAutoDownloadReaper,
-      rssPodcastAutoDownloadReaper: podcastRefresh.rssPodcastAutoDownloadReaper,
-      smartListDownloadReconciler: podcastRefresh.smartListDownloadReconciler,
-      smartListDownloadStore: podcastRefresh.smartListDownloadStore,
-      authRecoveryEventBridge: connectivity.authRecoveryEventBridge,
-      serverReachabilityMonitor: connectivity.monitor,
-      serverReachabilityObserver: connectivity.observer,
-      connectivityModel: connectivity.connectivityModel)
+      notificationIntent: notificationIntent,
+      notificationScheduler: notificationScheduler,
+      applicationSupportDirectory: applicationSupportDirectory)
+    let audiobookshelfPart = makeAudiobookshelfServices(
+      inputs: audiobookshelf,
+      connectivity: connectivity,
+      serverSave: serverSave,
+      accountFree: accountFree,
+      database: database,
+      diagnostics: diagnostics,
+      accountLifecycle: accountLifecycle,
+      networkConditions: networkConditions,
+      podcastSettingsReading: podcastSettingsReading)
+    let value = SharedServices(accountFree: accountFree, audiobookshelf: audiobookshelfPart)
     cachedServices = (key, value)
-    return value
+    return (value, audiobookshelfPart)
   }
 
   /// The reachability monitor, the client bound to it, and the account-lifetime auth-recovery
   /// bridge. Order: the monitor and bridge must predate the client.
+  private struct Connectivity {
+    let client: ABSClient
+    let authRecoveryEventBridge: AuthRecoveryEventBridge
+    let monitor: ServerReachabilityMonitor
+    let observer: ServerReachabilityMonitorAdapter
+    let connectivityModel: ConnectivityModel
+  }
+
   @MainActor
   private static func makeConnectivity(
-    server: ABSServerConfig,
-    tokenAccount: TokenAccount?,
-    tokenStore: KeychainTokenStore,
-    customHeaderStore: any CustomHeaderStoring,
-    clearCachedArtwork: @escaping @Sendable () async -> Void,
+    inputs: AudiobookshelfInputs,
     database: AppDatabase,
     accountLifecycle: any AccountLifecycle,
     appLifecycle: any AppLifecycle,
-    diagnostics: DiagnosticsStore,
-    accountId: Int64?
-  ) -> (
-    client: ABSClient,
-    authRecoveryEventBridge: AuthRecoveryEventBridge,
-    monitor: ServerReachabilityMonitor,
-    observer: ServerReachabilityMonitorAdapter,
-    connectivityModel: ConnectivityModel
-  ) {
+    diagnostics: DiagnosticsStore
+  ) -> Connectivity {
     // The monitor must predate the client because the client receives the monitor adapter,
     // while the monitor's explicit `/status` probe needs that same client. This late-bound probe
     // keeps the construction order acyclic and returns an unanswered result if a cold-launch
@@ -200,44 +216,48 @@ extension PodcastBackgroundRefreshHardware {
     let authRecoveryEventBridge = AuthRecoveryEventBridge(
       accountLifecycle: accountLifecycle,
       diagnostics: diagnostics,
-      accountId: accountId)
+      accountId: inputs.accountId)
     // Bound to the signed-in account: this bundle can outlive it in anything that retains it,
     // and an unbound client would then authenticate as the next account against this server.
     let client = ABSClient.production(
-      server: server,
-      account: tokenAccount,
-      tokenStore: tokenStore,
-      customHeaderStore: customHeaderStore,
-      clearCachedArtwork: clearCachedArtwork,
+      server: inputs.server,
+      account: inputs.tokenAccount,
+      tokenStore: inputs.tokenStore,
+      customHeaderStore: inputs.customHeaderStore,
+      clearCachedArtwork: inputs.clearCachedArtwork,
       serverDateObserving: AccountServerTimeObserver(database: database),
       authEventObserving: authRecoveryEventBridge,
       serverReachabilityObserving: serverReachabilityObserver)
     serverStatusProbe.setClient(client)
     let connectivityModel = ConnectivityModel(monitor: serverReachabilityMonitor)
-    return (
-      client, authRecoveryEventBridge, serverReachabilityMonitor, serverReachabilityObserver,
-      connectivityModel
-    )
+    return Connectivity(
+      client: client,
+      authRecoveryEventBridge: authRecoveryEventBridge,
+      monitor: serverReachabilityMonitor,
+      observer: serverReachabilityObserver,
+      connectivityModel: connectivityModel)
   }
 
   /// The server-save seams, all four pointing at one coordinator. Inert without an account.
+  private struct ServerSave {
+    let serverPodcastMutationCapabilityReading: any ServerPodcastMutationCapabilityReading
+    let nativeEpisodeServerSaving: any NativeEpisodeServerSaving
+    let nativeEpisodeServerSaveBatchSaving: any NativeEpisodeServerSaveBatchSaving
+    let nativeEpisodeServerSaveRecovering: any NativeEpisodeServerSaveRecovering
+  }
+
   @MainActor
   private static func makeServerSave(
-    accountId: Int64?,
+    inputs: AudiobookshelfInputs,
     client: ABSClient,
     database: AppDatabase,
     feedCredentialStore: any FeedCredentialStoring,
     nativePodcastSubscriptions: any NativePodcastSubscriptionsReading
-  ) -> (
-    serverPodcastMutationCapabilityReading: any ServerPodcastMutationCapabilityReading,
-    nativeEpisodeServerSaving: any NativeEpisodeServerSaving,
-    nativeEpisodeServerSaveBatchSaving: any NativeEpisodeServerSaveBatchSaving,
-    nativeEpisodeServerSaveRecovering: any NativeEpisodeServerSaveRecovering
-  ) {
+  ) -> ServerSave {
     // This coordinator is account-lifetime state, so it belongs in the same server+account cache
     // as the client and the other podcast coordinators. A runtime composition without an account
     // stays inert even when tests request the runtime mode defensively.
-    if accountId != nil {
+    if inputs.accountId != nil {
       let capabilityReader = ServerPodcastMutationCapabilityService(
         client: client, database: database)
       let coordinator = NativeEpisodeServerSaveCoordinator(
@@ -252,238 +272,83 @@ extension PodcastBackgroundRefreshHardware {
         itemDetailReader: client,
         attemptStore: NativeEpisodeServerSaveAttemptStore(database: database),
         nativeSubscriptions: nativePodcastSubscriptions)
-      return (capabilityReader, coordinator, coordinator, coordinator)
+      return ServerSave(
+        serverPodcastMutationCapabilityReading: capabilityReader,
+        nativeEpisodeServerSaving: coordinator,
+        nativeEpisodeServerSaveBatchSaving: coordinator,
+        nativeEpisodeServerSaveRecovering: coordinator)
     }
-    return (
-      NoOpServerPodcastMutationCapabilityReading(), NoOpNativeEpisodeServerSaving(),
-      NoOpNativeEpisodeServerSaveBatchSaving(), NoOpNativeEpisodeServerSaveRecovering()
-    )
+    return ServerSave(
+      serverPodcastMutationCapabilityReading: NoOpServerPodcastMutationCapabilityReading(),
+      nativeEpisodeServerSaving: NoOpNativeEpisodeServerSaving(),
+      nativeEpisodeServerSaveBatchSaving: NoOpNativeEpisodeServerSaveBatchSaving(),
+      nativeEpisodeServerSaveRecovering: NoOpNativeEpisodeServerSaveRecovering())
   }
 
-  /// The download stores and the account-lifetime coordinator, which starts its launch reconcile
-  /// before the auto-download coordinators below take it as their boundary.
+  /// The Audiobookshelf automatic-download pass and reaper, the show refresh both the show screen
+  /// and the background pass use, and the automation writer that confirms a write through it.
   @MainActor
-  private static func makeDownloads(
-    client: ABSClient,
+  private static func makeAudiobookshelfServices(
+    inputs: AudiobookshelfInputs,
+    connectivity: Connectivity,
+    serverSave: ServerSave,
+    accountFree: AccountFreeServices,
     database: AppDatabase,
-    applicationSupportDirectory: URL?,
-    networkConditions: any NetworkConditions,
     diagnostics: DiagnosticsStore,
-    feedCredentialStore: any FeedCredentialStoring,
-    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
-    notificationIntent: any RSSNotificationIntentReading,
-    notificationScheduler: any RSSLocalNotificationScheduling
-  ) -> (
-    downloadStore: DownloadStore,
-    downloadFileStore: DownloadFileStore,
-    rssDownloadStore: RSSDownloadStore,
-    rssFileStore: RSSFileStore,
-    downloadPreferences: any DownloadPreferences,
-    rssActivePlaybackTracker: RSSActivePlaybackTracker,
-    rssPodcastRefreshing: RSSPodcastRefreshing,
-    rssFeedRefreshCoreCoordinator: RSSFeedRefreshCoordinator,
-    downloadCoordinator: DownloadCoordinator
-  ) {
-    let stores = makeDownloadStores(
-      database: database, applicationSupportDirectory: applicationSupportDirectory)
-    let rss = makeRSSRefresh(
-      database: database,
-      feedCredentialStore: feedCredentialStore,
-      networkConditions: networkConditions,
-      nativePodcastSubscriptions: nativePodcastSubscriptions,
-      notificationIntent: notificationIntent,
-      notificationScheduler: notificationScheduler)
-    let freeSpaceReporting = FileSystemFreeSpaceReporting(rootURL: stores.rootURL)
-    let downloadCoordinator = DownloadCoordinator.make(
-      client: client,
-      database: database,
-      downloadStore: stores.downloadStore,
-      downloadFileStore: stores.downloadFileStore,
-      backgroundTransferring: BackgroundDownloadHardware.transferring,
-      downloadPreferences: stores.downloadPreferences,
-      networkConditions: networkConditions,
-      diagnostics: diagnostics,
-      freeSpaceReporting: freeSpaceReporting,
-      rssDownloadStore: stores.rssDownloadStore,
-      rssFileStore: stores.rssFileStore,
-      feedCredentialStore: feedCredentialStore)
-
-    // `Task.detached`, not `Task`: this runs from `AppEnvironment.init` (`@MainActor`) as well as
-    // from background composition, and the sweep/reconciliation must not inherit main-actor
-    // isolation. `reconcileAfterLaunch` owns the integrity sweep, which serialises it against
-    // transfer completion, deletion and purge.
-    Task.detached(priority: .utility) {
-      await downloadCoordinator.reconcileAfterLaunch()
-    }
-
-    return (
-      stores.downloadStore, stores.downloadFileStore, stores.rssDownloadStore, stores.rssFileStore,
-      stores.downloadPreferences, rss.tracker, rss.refreshing, rss.coreCoordinator,
-      downloadCoordinator
-    )
-  }
-
-  /// The two download spines and their preferences, all rooted in Application Support.
-  @MainActor
-  private static func makeDownloadStores(
-    database: AppDatabase, applicationSupportDirectory: URL?
-  ) -> (
-    rootURL: URL,
-    downloadStore: DownloadStore,
-    downloadFileStore: DownloadFileStore,
-    rssDownloadStore: RSSDownloadStore,
-    rssFileStore: RSSFileStore,
-    downloadPreferences: any DownloadPreferences
-  ) {
-    // Application Support, never Caches (SECURITY.md). `applicationSupportDirectory` stays a test
-    // seam threaded through from `AppEnvironment.init`.
-    let downloadsRootURL = DownloadLocations.root(
-      applicationSupportDirectory: applicationSupportDirectory
-        ?? AppEnvironment.applicationSupportDirectory())
-    let downloadStore = try! DownloadStore(database: database)
-    let downloadFileStore = try! DownloadFileStore(
-      rootURL: downloadsRootURL, fileAttributes: POSIXFileAttributeApplier(), downloadStore: downloadStore)
-    let rssDownloadStore = try! RSSDownloadStore(database: database)
-    let rssFileStore = try! RSSFileStore(
-      rootURL: downloadsRootURL, fileAttributes: POSIXFileAttributeApplier(),
-      downloadStore: rssDownloadStore)
-    let downloadPreferences = UserDefaultsDownloadPreferences()
-    return (
-      downloadsRootURL, downloadStore, downloadFileStore, rssDownloadStore, rssFileStore,
-      downloadPreferences
-    )
-  }
-
-  /// The RSS feed refresh spine: the playback tracker its retention sweep consults, the refreshing
-  /// service, and the coordinator that runs the pass.
-  @MainActor
-  private static func makeRSSRefresh(
-    database: AppDatabase,
-    feedCredentialStore: any FeedCredentialStoring,
-    networkConditions: any NetworkConditions,
-    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
-    notificationIntent: any RSSNotificationIntentReading,
-    notificationScheduler: any RSSLocalNotificationScheduling
-  ) -> (
-    tracker: RSSActivePlaybackTracker,
-    refreshing: RSSPodcastRefreshing,
-    coreCoordinator: RSSFeedRefreshCoordinator
-  ) {
-    let rssFeedStore = RSSFeedStore(database: database)
-    // Constructed before the refresh store so the retention sweep can consult it. The sweep
-    // deletes episode rows, and an episode whose playback has just started has no listening
-    // history yet to protect it. The process-wide instance, because podcast cloud sync consults
-    // the same marker to keep the playing episode's listening ahead of a remote reset.
-    let rssActivePlaybackTracker = PodcastCloudSyncComposition.activePlaybackTracker
-    let rssPodcastRefreshing = RSSPodcastRefreshing(
-      feedStore: rssFeedStore,
-      episodeStore: RSSEpisodeStore(
-        database: database,
-        activeRSSExclusionProvider: { [rssActivePlaybackTracker] in
-          rssActivePlaybackTracker.activeEpisodeRowIDs
-        }),
-      credentialStore: feedCredentialStore,
-      recoveryReading: rssFeedStore,
-      cloudRefreshObserver: PodcastCloudSyncComposition.refreshRelay)
-    let rssFeedRefreshCoreCoordinator = RSSFeedRefreshCoordinator(
-      candidates: rssFeedStore,
-      refreshing: rssPodcastRefreshing,
-      networkConditions: networkConditions,
-      nativeSubscriptions: nativePodcastSubscriptions,
-      notificationIntent: notificationIntent,
-      backgroundCompletion: RSSNotificationDeliveryCoordinator(
-        ledger: RSSNotificationLedgerStore(database: database), intent: notificationIntent,
-        scheduler: notificationScheduler))
-    return (rssActivePlaybackTracker, rssPodcastRefreshing, rssFeedRefreshCoreCoordinator)
-  }
-
-  /// The podcast auto-download coordinators, the Smart List reconciler and the show refresh the
-  /// automation writer confirms through. Every seam here takes the download boundary built above.
-  @MainActor
-  private static func makePodcastRefresh(
-    accountId: Int64?,
-    database: AppDatabase,
-    client: ABSClient,
-    downloadCoordinator: DownloadCoordinator,
-    rssActivePlaybackTracker: RSSActivePlaybackTracker,
-    rssFeedRefreshCoreCoordinator: RSSFeedRefreshCoordinator,
-    serverPodcastMutationCapabilityReading: any ServerPodcastMutationCapabilityReading,
     accountLifecycle: any AccountLifecycle,
     networkConditions: any NetworkConditions,
-    podcastSettingsReading: any PodcastSettingsReading,
-    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
-    diagnostics: DiagnosticsStore
-  ) -> (
-    podcastAutoDownload: PodcastAutoDownloadCoordinator?,
-    podcastAutoDownloadReaper: PodcastAutoDownloadReaper?,
-    rssPodcastAutoDownloadReaper: PodcastAutoDownloadReaper?,
-    smartListDownloadReconciler: SmartListDownloadReconciler,
-    smartListDownloadStore: SmartListDownloadStore,
-    rssFeedRefreshCoordinator: RSSRefreshAutomationCoordinator,
-    showRefresh: PodcastRefreshCoordinator,
-    serverPodcastAutomationSettingsWriting: any ServerPodcastAutomationSettingsWriting
-  ) {
+    podcastSettingsReading: any PodcastSettingsReading
+  ) -> AudiobookshelfServices {
     let autoDownload = makePodcastAutoDownload(
-      accountId: accountId,
+      accountId: inputs.accountId,
       database: database,
-      downloadCoordinator: downloadCoordinator,
-      rssActivePlaybackTracker: rssActivePlaybackTracker,
+      downloadCoordinator: accountFree.downloadCoordinator,
       accountLifecycle: accountLifecycle,
       networkConditions: networkConditions,
       podcastSettingsReading: podcastSettingsReading,
       diagnostics: diagnostics)
-    let smartList = makeSmartListDownloads(
-      accountId: accountId,
-      database: database,
-      downloadCoordinator: downloadCoordinator,
-      rssActivePlaybackTracker: rssActivePlaybackTracker,
-      networkConditions: networkConditions,
-      podcastSettingsReading: podcastSettingsReading,
-      nativePodcastSubscriptions: nativePodcastSubscriptions,
-      diagnostics: diagnostics)
-    let rssFeedRefreshCoordinator = RSSRefreshAutomationCoordinator(
-      refresh: rssFeedRefreshCoreCoordinator,
-      autoDownload: autoDownload.rssPodcastAutoDownload,
-      reaper: autoDownload.rssPodcastAutoDownloadReaper,
-      nativeSubscriptions: nativePodcastSubscriptions)
     let show = makeShowRefresh(
-      accountId: accountId,
+      accountId: inputs.accountId,
       database: database,
-      client: client,
+      client: connectivity.client,
       podcastAutoDownload: autoDownload.podcastAutoDownload,
       podcastAutoDownloadReaper: autoDownload.podcastAutoDownloadReaper,
-      serverPodcastMutationCapabilityReading: serverPodcastMutationCapabilityReading,
+      serverPodcastMutationCapabilityReading: serverSave.serverPodcastMutationCapabilityReading,
       diagnostics: diagnostics)
-    return (
-      autoDownload.podcastAutoDownload, autoDownload.podcastAutoDownloadReaper,
-      autoDownload.rssPodcastAutoDownloadReaper, smartList.reconciler, smartList.store,
-      rssFeedRefreshCoordinator, show.showRefresh, show.automationSettingsWriting
-    )
+    return AudiobookshelfServices(
+      client: connectivity.client,
+      authRecoveryEventBridge: connectivity.authRecoveryEventBridge,
+      serverReachabilityMonitor: connectivity.monitor,
+      serverReachabilityObserver: connectivity.observer,
+      connectivityModel: connectivity.connectivityModel,
+      nativeEpisodeServerSaving: serverSave.nativeEpisodeServerSaving,
+      nativeEpisodeServerSaveBatchSaving: serverSave.nativeEpisodeServerSaveBatchSaving,
+      nativeEpisodeServerSaveRecovering: serverSave.nativeEpisodeServerSaveRecovering,
+      serverPodcastMutationCapabilityReading: serverSave.serverPodcastMutationCapabilityReading,
+      serverPodcastAutomationSettingsWriting: show.automationSettingsWriting,
+      showRefresh: show.showRefresh,
+      podcastAutoDownload: autoDownload.podcastAutoDownload,
+      podcastAutoDownloadReaper: autoDownload.podcastAutoDownloadReaper)
   }
 
-  /// The account-owned and device-owned auto-download coordinators and their reapers.
+  /// The account-owned auto-download coordinator and its reaper. Both require an account, as the
+  /// selection store is the server's.
   @MainActor
   private static func makePodcastAutoDownload(
     accountId: Int64?,
     database: AppDatabase,
     downloadCoordinator: DownloadCoordinator,
-    rssActivePlaybackTracker: RSSActivePlaybackTracker,
     accountLifecycle: any AccountLifecycle,
     networkConditions: any NetworkConditions,
     podcastSettingsReading: any PodcastSettingsReading,
     diagnostics: DiagnosticsStore
   ) -> (
     podcastAutoDownload: PodcastAutoDownloadCoordinator?,
-    podcastAutoDownloadReaper: PodcastAutoDownloadReaper?,
-    rssPodcastAutoDownload: PodcastAutoDownloadCoordinator?,
-    rssPodcastAutoDownloadReaper: PodcastAutoDownloadReaper?
+    podcastAutoDownloadReaper: PodcastAutoDownloadReaper?
   ) {
-    let podcastAutoDownload: PodcastAutoDownloadCoordinator?
-    let podcastAutoDownloadReaper: PodcastAutoDownloadReaper?
-    let rssPodcastAutoDownload: PodcastAutoDownloadCoordinator?
-    let rssPodcastAutoDownloadReaper: PodcastAutoDownloadReaper?
-    if let accountId {
-      podcastAutoDownload = PodcastAutoDownloadCoordinator(
+    guard let accountId else { return (nil, nil) }
+    return (
+      PodcastAutoDownloadCoordinator(
         selecting: PodcastAutoDownloadSelectionStore(database: database, accountId: accountId),
         planner: downloadCoordinator,
         accountLifecycle: accountLifecycle,
@@ -491,69 +356,13 @@ extension PodcastBackgroundRefreshHardware {
         podcastSettingsReading: podcastSettingsReading,
         lowDiskGating: downloadCoordinator,
         diagnostics: diagnostics,
-        accountId: accountId)
-      podcastAutoDownloadReaper = PodcastAutoDownloadReaper(
+        accountId: accountId),
+      PodcastAutoDownloadReaper(
         reapCandidateProvider: PodcastAutoDownloadReapStore(database: database, accountId: accountId),
         purging: downloadCoordinator,
         diagnostics: diagnostics,
         accountId: accountId)
-      rssPodcastAutoDownload = PodcastAutoDownloadCoordinator(
-        selecting: RSSPodcastAutoDownloadSelectionStore(
-          database: database, accountId: accountId),
-        planner: downloadCoordinator,
-        accountLifecycle: accountLifecycle,
-        networkConditions: networkConditions,
-        podcastSettingsReading: NativePodcastSettingsStore(database: database),
-        lowDiskGating: downloadCoordinator,
-        diagnostics: diagnostics,
-        accountId: accountId)
-      rssPodcastAutoDownloadReaper = PodcastAutoDownloadReaper(
-        reapCandidateProvider: RSSPodcastAutoDownloadReapStore(
-          database: database, accountId: accountId,
-          activeEpisodeIDs: { rssActivePlaybackTracker.activeEpisodeRowIDs }),
-        purging: downloadCoordinator,
-        diagnostics: diagnostics,
-        accountId: accountId)
-    } else {
-      podcastAutoDownload = nil
-      podcastAutoDownloadReaper = nil
-      rssPodcastAutoDownload = nil
-      rssPodcastAutoDownloadReaper = nil
-    }
-    return (
-      podcastAutoDownload, podcastAutoDownloadReaper, rssPodcastAutoDownload,
-      rssPodcastAutoDownloadReaper
     )
-  }
-
-  /// Per-list Smart List auto-download: the store the reconciler claims through and the reconciler
-  /// itself. Account-scoped claims: server episodes are requested under `accountId`, native ones
-  /// carry none.
-  @MainActor
-  private static func makeSmartListDownloads(
-    accountId: Int64?,
-    database: AppDatabase,
-    downloadCoordinator: DownloadCoordinator,
-    rssActivePlaybackTracker: RSSActivePlaybackTracker,
-    networkConditions: any NetworkConditions,
-    podcastSettingsReading: any PodcastSettingsReading,
-    nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
-    diagnostics: DiagnosticsStore
-  ) -> (store: SmartListDownloadStore, reconciler: SmartListDownloadReconciler) {
-    // Native playback is judged by the process-wide tracker, as for eviction.
-    let store = SmartListDownloadStore(
-      database: database,
-      nativeEnabled: { await nativePodcastSubscriptions.isEnabled() },
-      activeNativeEpisodeIDs: { rssActivePlaybackTracker.activeEpisodeRowIDs })
-    let reconciler = SmartListDownloadReconciler(
-      accountID: accountId,
-      store: store,
-      requesting: downloadCoordinator.requests(from: .smartList),
-      networkConditions: networkConditions,
-      nativeSettings: NativePodcastSettingsStore(database: database),
-      serverSettings: podcastSettingsReading,
-      diagnostics: diagnostics)
-    return (store, reconciler)
   }
 
   /// The show refresh both the show screen and the background pass use, and the automation writer

@@ -166,7 +166,7 @@ public final class HomeMoreModel {
       }
     case .downloaded:
       stream = home.observeDownloaded(category: filter.category, limit: Self.limit)
-    case .savedForLater, .listeningStats, .smartLists:
+    case .recentlyFinished, .savedForLater, .listeningStats, .smartLists, .upNext:
       // Each has a dedicated destination, not this model.
       stream = AsyncStream { continuation in
         continuation.yield([])

@@ -1,11 +1,41 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Whirr
 
 @Suite("Setup flow keyboard layout")
 struct SetupFlowLayoutTests {
+
+  @MainActor
+  @Test("both welcome choices reserve the taller row's height")
+  func welcomeChoicesMatchHeight() {
+    let host = UIHostingController(
+      rootView: WelcomeChoices {
+        Color.clear.frame(height: 70)
+        Color.clear.frame(height: 121)
+      })
+    let size = host.sizeThatFits(in: CGSize(width: 320, height: 800))
+    #expect(abs(size.height - (242 + WhirrSpacing.small)) < 1)
+  }
+
+  @Test("only root setup offers a choice and a return from address entry")
+  func welcomeRouting() {
+    #expect(SetupEntry.welcome.surface(step: .serverEntry, choseServer: false) == .welcome)
+    #expect(SetupEntry.welcome.surface(step: .serverEntry, choseServer: true) == .form(back: true))
+    #expect(SetupEntry.serverOnly.surface(step: .serverEntry, choseServer: false) == .form(back: false))
+    #expect(SetupEntry.resuming.surface(step: .serverEntry, choseServer: false) == .resuming)
+    for step: SetupFlowStep in [
+      .checkingServer, .credentials, .signingIn, .findingLibraries, .choosingLibraries,
+      .savingLibraries, .discoveryFailed, .success,
+    ] {
+      for entry: SetupEntry in [.serverOnly, .resuming, .welcome] {
+        #expect(entry.surface(step: step, choseServer: true) == .form(back: false))
+      }
+    }
+  }
 
   @Test("the brand stays fixed while only the form scrolls for keyboard focus")
   func brandIsOutsideScrollableContent() {
@@ -141,13 +171,14 @@ struct SetupFlowLayoutTests {
   }
 
   /// The confirmation uses Settings' wording. Two wordings for one consequence drift apart, so
-  /// this fails if setup grows a private copy.
+  /// this fails if setup grows a private copy. The message comes from the model, which builds it
+  /// from `SettingsCopy.logoutMessage` (pinned in Core by `RootModelTests`).
   @Test("the confirmation reuses the canonical logout copy")
   func confirmationReusesSettingsCopy() throws {
     let source = try ViewSourceScan.executableText(ofFileNamed: "SetupFlowView.swift")
 
     for reference in [
-      "SettingsCopy.logoutTitle", "SettingsCopy.logoutMessage", "SettingsCopy.confirmLogout",
+      "SettingsCopy.logoutTitle", "model.logoutMessage", "SettingsCopy.confirmLogout",
       "SettingsCopy.logoutFailedTitle", "SettingsCopy.logoutFailedMessage",
       "SettingsCopy.retryLogout", "SettingsCopy.cancel",
     ] {
@@ -155,7 +186,7 @@ struct SetupFlowLayoutTests {
     }
 
     #expect(
-      SettingsCopy.logoutMessage.contains("downloaded book"),
+      SettingsCopy.logoutMessage(returnsToPodcasts: false).contains("downloaded book"),
       "the shared logout copy stopped naming what logout removes")
   }
 }

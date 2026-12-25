@@ -75,6 +75,23 @@ import Testing
     await waitUntil("downloads listed") { downloads.texts == ["Book a"] }
   }
 
+  @Test func podcastsOnlyDrawsThreeTabs() throws {
+    world.tabs = CarPlayTabSet.podcastsOnly.tabs
+    coordinator.connect()
+
+    let bar = try #require(interface.root as? CPTabBarTemplate)
+    #expect(bar.templates.map(\.tabTitle) == ["Continue", "Podcasts", "Downloads"])
+  }
+
+  @Test func podcastsOnlyTooSmallForTabsGetsARootListOfThree() throws {
+    world.tabs = CarPlayTabSet.podcastsOnly.tabs
+    world.limits.maximumTabCount = 2
+    coordinator.connect()
+
+    let root = try #require(interface.root as? CPListTemplate)
+    #expect(root.texts == ["Continue", "Podcasts", "Downloads"])
+  }
+
   @Test func becomingReadyReplacesTheStatusRoot() async throws {
     world.rootState = .starting
     coordinator.connect()

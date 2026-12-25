@@ -220,11 +220,22 @@ extension PodcastShowModelTests {
     reading.push([Self.episode(id: "first"), Self.episode(id: "current"), Self.episode(id: "last")], itemID: "show-1")
     await waitUntil { model.episodes.count == 3 }
     let ids: Set<String> = ["last", "current", "first"]
-    await model.performSelectedAction(.addToUpNext, episodeIDs: ids)
-    #expect(await intents.calls.isEmpty)
     let current = try #require(ListeningIdentity.podcastEpisode(itemID: "show-1", episodeID: "current"))
     await model.performSelectedAction(.addToUpNext, episodeIDs: ids, nowPlaying: current)
     #expect(await intents.calls == [.addToUpNext("show-1", "first"), .addToUpNext("show-1", "last")])
+  }
+
+  /// Nothing playing still queues every selected episode, in list order: a queue can be built
+  /// before anything plays.
+  @MainActor
+  @Test func selectedQueueWithNothingPlayingQueuesEverySelectedEpisode() async {
+    let reading = PodcastShowFixtureReading()
+    let intents = PodcastShowFixtureEpisodeIntents()
+    let model = PodcastShowModel(itemID: "show-1", reading: reading, episodeIntents: intents)
+    reading.push([Self.episode(id: "first"), Self.episode(id: "second")], itemID: "show-1")
+    await waitUntil { model.episodes.count == 2 }
+    await model.performSelectedAction(.addToUpNext, episodeIDs: ["second", "first"])
+    #expect(await intents.calls == [.addToUpNext("show-1", "first"), .addToUpNext("show-1", "second")])
   }
 
   @MainActor

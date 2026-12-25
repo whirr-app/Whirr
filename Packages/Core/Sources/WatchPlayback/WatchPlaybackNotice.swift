@@ -1,3 +1,5 @@
+import WatchProtocol
+
 /// What holds the Watch's library while it restores, installs, signs out or starts a download.
 /// A start waits for none of them; it is refused, and says which.
 public enum WatchBusyHolder: Sendable, Equatable {
@@ -22,6 +24,13 @@ public enum WatchPlaybackReadiness: Sendable, Equatable {
     case .signedOut: .signedOut
     case .busy(let holder): .busy(holder)
     }
+  }
+
+  /// The refusal for starting `selection`. A received copy is device-owned (ADR 0022), so a Watch
+  /// with no account plays one; launching and busy holders still refuse every title.
+  public func refusal(for selection: WatchSelection) -> WatchPlaybackNotice? {
+    if case .signedOut = self, case .nativeFeed = selection { return nil }
+    return refusal
   }
 }
 

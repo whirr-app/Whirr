@@ -19,7 +19,7 @@ import Testing
         title: "Abaddon's Gate", author: "James S. A. Corey", series: "The Expanse #3",
         duration: 3_600))
 
-    #expect(detail == "#3 · 1 hr")
+    #expect(detail == "#3 · 1h")
     #expect(detail?.contains("James S. A. Corey") == false)
   }
 
@@ -29,7 +29,7 @@ import Testing
   func tileDetailSurvivesEitherHalfMissing() {
     #expect(
       AuthorSeriesRowPresentation.tileDetail(
-        for: Self.row(title: "Piranesi", duration: 54_000)) == "15 hr")
+        for: Self.row(title: "Piranesi", duration: 54_000)) == "15h")
     #expect(
       AuthorSeriesRowPresentation.tileDetail(
         for: Self.row(title: "Annihilation", series: "Southern Reach #1", category: .ebook))
@@ -108,8 +108,8 @@ import Testing
     #expect(AuthorSeriesCopy.cardHeadingLabel(for: section, hasMore: true) == "The Expanse")
   }
 
-  @Test("a series summary joins its author and final book count")
-  func seriesSummaryIncludesAuthorAndCount() {
+  @Test("a series summary is its author alone; the rows below are the count")
+  func seriesSummaryIsAuthorOnly() {
     let section = AuthorSeriesSection(
       id: "series-1",
       kind: .series(key: "series-1", name: "The Expanse"),
@@ -118,23 +118,11 @@ import Testing
         Self.row(id: "second", title: "Second", author: "James S. A. Corey"),
       ])
 
-    #expect(
-      AuthorSeriesCopy.seriesSummary(for: section, hasMore: false)
-        == "James S. A. Corey · 2 books")
+    #expect(AuthorSeriesCopy.seriesSummary(for: section) == "James S. A. Corey")
   }
 
-  @Test("a series summary keeps its author while pagination withholds the count")
-  func seriesSummaryWithMoreIsAuthorOnly() {
-    let section = AuthorSeriesSection(
-      id: "series-1",
-      kind: .series(key: "series-1", name: "The Expanse"),
-      rows: [Self.row(title: "First", author: "James S. A. Corey")])
-
-    #expect(AuthorSeriesCopy.seriesSummary(for: section, hasMore: true) == "James S. A. Corey")
-  }
-
-  @Test("a series summary can show only a final count when authors are absent")
-  func seriesSummaryWithNoAuthorUsesOnlyCount() {
+  @Test("a series with no author has no summary line")
+  func seriesSummaryWithNoAuthorIsNil() {
     let section = AuthorSeriesSection(
       id: "series-1",
       kind: .series(key: "series-1", name: "The Expanse"),
@@ -143,8 +131,7 @@ import Testing
         Self.row(id: "second", title: "Second"),
       ])
 
-    #expect(AuthorSeriesCopy.seriesSummary(for: section, hasMore: false) == "2 books")
-    #expect(AuthorSeriesCopy.seriesSummary(for: section, hasMore: true) == nil)
+    #expect(AuthorSeriesCopy.seriesSummary(for: section) == nil)
   }
 
   @Test("a series summary uses the earliest author on an even split")
@@ -159,8 +146,7 @@ import Testing
         Self.row(id: "fourth", title: "Fourth", author: "Author Two"),
       ])
 
-    #expect(
-      AuthorSeriesCopy.seriesSummary(for: section, hasMore: false) == "Author Two · 4 books")
+    #expect(AuthorSeriesCopy.seriesSummary(for: section) == "Author Two")
   }
 
   @Test("a loose book heads itself and carries no count")
@@ -292,7 +278,7 @@ import Testing
       narrator: "Jefferson Mays")
 
     let metadata = AuthorSeriesRowPresentation.durationDetail(for: audiobook)
-    #expect(metadata == "1 hr")
+    #expect(metadata == "1h")
     #expect(metadata?.contains("Narrated by") == false)
     #expect(
       AuthorSeriesRowPresentation.tileDetail(for: audiobook)?.contains("Jefferson Mays") == false)

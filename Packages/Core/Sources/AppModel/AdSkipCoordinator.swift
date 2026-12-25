@@ -96,9 +96,9 @@ public actor AdSkipCoordinator {
   private(set) var priorityConditionsAllowed = false {
     didSet { noteActivityChange() }
   }
-  /// The listener's Check Now for the loaded episode: analyse it alone
-  /// while analysis is otherwise held for charging. Cleared when the priority changes or the
-  /// episode is analysed.
+  /// The listener's Check Now for the loaded episode: analyse it alone while analysis is otherwise
+  /// held for charging. Cleared when the priority changes, the episode is removed, or it is
+  /// analysed with no window or recompute of its own left (`retireGrantIfSpent`).
   var grantedPriority: AdSkipEpisodeIdentity? {
     didSet { noteActivityChange() }
   }

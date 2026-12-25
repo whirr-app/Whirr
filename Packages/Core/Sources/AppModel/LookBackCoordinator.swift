@@ -156,7 +156,7 @@ public struct LookBackTranscription: Sendable {
     try Task.checkCancellation()
     if isTooHot() { throw tooHot }
     let transcript = try await transcriber.transcript(
-      ofFileAt: segment.fileURL, windows: [segment.localWindow])
+      of: segment.audio, windows: [segment.localWindow])
     try Task.checkCancellation()
     return transcript.words.map {
       TranscriptWord(

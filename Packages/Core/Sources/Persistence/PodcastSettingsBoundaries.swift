@@ -47,6 +47,8 @@ public protocol PodcastSettingsWriting: Sendable {
   func setShowDeleteAfterPlayedOverride(itemID: String, enabled: Bool?) async throws
   func setShowIncludeInLatest(itemID: String, enabled: Bool) async throws
   func setShowNotificationOverride(itemID: String, override: RSSNotificationOverride) async throws
+  /// A native show's stored episode order; `nil` clears the choice back to the show's default.
+  func setShowEpisodeSortOrder(itemID: String, order: RSSEpisodeSortOrder?) async throws
 }
 
 extension PodcastSettingsWriting {
@@ -55,6 +57,11 @@ extension PodcastSettingsWriting {
   ) async throws {
     _ = itemID
     _ = override
+  }
+
+  public func setShowEpisodeSortOrder(itemID: String, order: RSSEpisodeSortOrder?) async throws {
+    _ = itemID
+    _ = order
   }
 }
 
@@ -85,6 +92,7 @@ public struct NoOpPodcastSettingsAccess: PodcastSettingsReading, PodcastSettings
   public func setShowNotificationOverride(
     itemID: String, override: RSSNotificationOverride
   ) async throws {}
+  public func setShowEpisodeSortOrder(itemID: String, order: RSSEpisodeSortOrder?) async throws {}
 }
 
 /// `PodcastSettingsStore` already implements every method above with matching signatures, so this

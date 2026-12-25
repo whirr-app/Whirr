@@ -3,7 +3,7 @@ import Persistence
 
 /// The one tap target shared by every Continue Listening card. Home defines the product behavior;
 /// other browse surfaces resolve through this type so they cannot quietly return to navigation.
-nonisolated struct ContinueListeningCardSelection: Sendable, Equatable {
+nonisolated struct ContinueListeningCardSelection: Sendable, Hashable {
   let itemID: String
   let episodeID: String?
 

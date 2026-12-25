@@ -12,6 +12,26 @@ import Testing
 @Suite("Home view presentation")
 struct HomeViewPresentationTests {
 
+  @Test("Finished rows keep a compact width and leave room for another cover")
+  func finishedRowWidth() {
+    func width(_ available: CGFloat, accessible: Bool = false) -> CGFloat {
+      HomeViewPresentation.finishedRowWidth(availableWidth: available, isAccessibilitySize: accessible)
+    }
+    #expect(width(361) == 252)
+    #expect(width(744) == width(361))
+    #expect(width(288) + WhirrSpacing.small + WhirrMetric.thumbnailCoverSize <= 288)
+    #expect(width(180) <= 180)
+    #expect(width(361, accessible: true) == 361)
+    #expect(width(0) > 0)
+  }
+
+  @Test("Finished rows show the show or author without a second episode number")
+  func finishedRowCredit() {
+    #expect(HomeViewPresentation.finishedCredit(for: Self.savedEpisode(title: "Ep 12: Test")) == "The Show")
+    #expect(HomeViewPresentation.finishedCredit(for: Self.savedItem()) == "Saved Author")
+    #expect(HomeViewPresentation.finishedCredit(for: Self.savedItem(category: .ebook)) == "Saved Author")
+  }
+
   @Test("Home and Podcasts share the compact filter-to-first-shelf rhythm")
   func browseRootsShareFirstShelfSpacing() {
     #expect(HomePodcastsBrowseLayout.filterBottomSpacing == WhirrSpacing.small)
@@ -310,21 +330,63 @@ struct HomeViewPresentationTests {
       recentlyAdded: [Self.item(id: "ra")],
       newPodcastEpisodes: [Self.episode()],
       downloaded: [Self.item(id: "dl")],
-      savedForLater: [Self.savedItem()]
+      savedForLater: [Self.savedItem()], recentlyFinished: [Self.savedItem()]
     )
     #expect(
       sections.map(\.kind)
         == [
-          .continueListening, .continueReading, .continueSeries, .newEpisodes, .recentlyAdded,
+          .continueListening, .continueReading, .recentlyFinished, .continueSeries, .newEpisodes, .recentlyAdded,
           .downloaded, .savedForLater,
         ])
     #expect(
       sections.map(\.title) == [
-        HomeCopy.continueListeningTitle, HomeCopy.continueReadingTitle,
+        HomeCopy.continueListeningTitle, HomeCopy.continueReadingTitle, "Recently Finished",
         HomeCopy.continueSeriesTitle,
         HomeCopy.latestEpisodesTitle, HomeCopy.recentlyAddedTitle, HomeCopy.downloadedTitle,
         HomeCopy.savedForLaterTitle,
       ])
+  }
+
+  @Test func finishedShelfRespectsFiltersAndVisibility() {
+    for filter in MediaFilter.allCases {
+      let sections = HomeViewPresentation.sections(
+        continueListening: [], recentlyAdded: [], downloaded: [],
+        recentlyFinished: [Self.savedItem()], filter: filter)
+      #expect(sections.map(\.kind) == [.recentlyFinished])
+      #expect(
+        HomeViewPresentation.detailRoute(for: .recentlyFinished, selectedFilter: filter)
+          == .homeMore(section: .recentlyFinished, filter: filter))
+      #expect(
+        HomeViewPresentation.sections(
+          continueListening: [], recentlyAdded: [], downloaded: [],
+          recentlyFinished: [Self.savedItem()], filter: filter, hiddenSections: [.recentlyFinished]
+        ).isEmpty)
+    }
+  }
+
+  @Test("Up Next leads the unfiltered Home and is omitted when empty or under a media filter")
+  func upNextLeadsTheUnfilteredHome() {
+    let sections = HomeViewPresentation.sections(
+      continueListening: [Self.item(id: "cl")], recentlyAdded: [], downloaded: [],
+      upNextCount: 2)
+    #expect(sections.map(\.kind) == [.upNext, .continueListening])
+    #expect(sections[0].title == HomeCopy.upNextTitle)
+    #expect(sections[0].content == .upNext(count: 2))
+
+    let empty = HomeViewPresentation.sections(
+      continueListening: [], recentlyAdded: [], downloaded: [], upNextCount: 0)
+    #expect(empty.isEmpty)
+
+    for filter in MediaFilter.allCases where filter != .all {
+      let filtered = HomeViewPresentation.sections(
+        continueListening: [], recentlyAdded: [], downloaded: [], upNextCount: 2, filter: filter)
+      #expect(filtered.isEmpty)
+    }
+
+    let hidden = HomeViewPresentation.sections(
+      continueListening: [], recentlyAdded: [], downloaded: [], upNextCount: 2,
+      hiddenSections: [.upNext])
+    #expect(hidden.isEmpty)
   }
 
   @Test("Saved for Later appears for every filter and is omitted when empty")
@@ -605,6 +667,30 @@ struct HomeViewPresentationTests {
     #expect(card.trailingCaption == "20m left")
   }
 
+  @Test("Continue Listening subtracts upcoming ads before speed adjustment and keeps media progress")
+  func episodeCountdownMatchesPlayback() {
+    let item = Self.item(
+      id: "rss:7", category: .podcast, durationSeconds: 2_760, progressSeconds: 60,
+      episodeID: "ep-250", episodeTitle: "250. The Fed")
+    let breaks = AdSkipBreaks(breaks: [
+      .init(start: 120, end: 300, endsItem: false),
+      .init(start: 900, end: 1_080, endsItem: false),
+      .init(start: 2_580, end: 2_760, endsItem: true),
+    ])
+    let raw = HomeViewPresentation.card(for: item, showsProgress: true)
+    let adjusted = HomeViewPresentation.card(for: item, showsProgress: true, skipping: breaks)
+    let fast = HomeViewPresentation.card(
+      for: item, showsProgress: true, playbackRate: 1.5, skipping: breaks)
+    let inside = HomeViewPresentation.card(
+      for: item, showsProgress: true, progressSeconds: 960, skipping: breaks)
+
+    #expect(raw.trailingCaption == "45m left · Ep 250")
+    #expect(adjusted.trailingCaption == "36m left · Ep 250")
+    #expect(fast.trailingCaption == "24m left at 1.5× · Ep 250")
+    #expect(inside.trailingCaption == "27m left · Ep 250")
+    #expect(adjusted.progressFraction == raw.progressFraction)
+  }
+
   @Test("a numbered Continue Listening episode strips its title and ends its countdown with the number")
   func numberedContinuationMovesItsNumberToTheCountdown() {
     let item = Self.item(
@@ -873,7 +959,7 @@ struct HomeViewPresentationTests {
     for filter in [MediaFilter.all, .audiobooks] {
       let elements = HomeViewPresentation.contentElements(
         state: .loaded, continueListening: [Self.item(id: "cl")], recentlyAdded: [], downloaded: [],
-        listeningStats: nil, filter: filter, hiddenSections: [.listeningStats],
+        hasListeningStats: false, filter: filter, hiddenSections: [.listeningStats],
         showsTipPrompt: true)
       #expect(elements.contains { $0.kind == .tipPrompt })
     }

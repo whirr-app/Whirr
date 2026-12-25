@@ -1,8 +1,8 @@
 import Foundation
 import SyncEngine
 
-/// The loaded book as Look Back sees it: its downloaded files on the book's clock and its
-/// chapters.
+/// The loaded book as Look Back sees it: its downloaded files or its session stream resources, on
+/// the book's clock, and its chapters.
 public struct LookBackSource: Sendable, Equatable {
   public struct Chapter: Sendable, Equatable {
     public let start: Double
@@ -26,19 +26,42 @@ public struct LookBackSource: Sendable, Equatable {
 }
 
 extension PlaybackModel {
-  /// Records the book's files for Look Back. Called at both load sites, a fresh load and a
+  /// Records the book's audio for Look Back. Called at both load sites, a fresh load and a
   /// streaming-to-local promotion, after `setLoaded` has cleared the previous one: a book
-  /// downloaded mid-play becomes local only through promotion.
+  /// downloaded mid-play becomes local only through promotion, which replaces its streamed source.
   internal func loadLookBack(for prepared: PreparedPlayback) {
-    guard prepared.source == .local, prepared.episodeID == nil, prepared.tracks.isEmpty == false,
-      prepared.tracks.allSatisfy({ $0.url.isFileURL })
-    else { return }
-    loadedLookBack = LookBackSource(
-      itemID: prepared.itemID,
-      tracks: prepared.tracks.map {
-        LookBackTrack(fileURL: $0.url, startOffset: $0.startOffset, duration: $0.duration)
-      },
-      chapters: prepared.chapters.map { LookBackSource.Chapter(start: $0.start, title: $0.title ?? "") })
+    guard prepared.episodeID == nil, prepared.tracks.isEmpty == false else { return }
+    let chapters = prepared.chapters.map { LookBackSource.Chapter(start: $0.start, title: $0.title ?? "") }
+    switch prepared.source {
+    case .local:
+      guard prepared.tracks.allSatisfy({ $0.url.isFileURL }) else { return }
+      loadedLookBack = LookBackSource(
+        itemID: prepared.itemID,
+        tracks: prepared.tracks.map {
+          LookBackTrack(audio: .file($0.url), startOffset: $0.startOffset, duration: $0.duration)
+        },
+        chapters: chapters)
+    case .streaming:
+      // The scheme itself: a stream resource is only ever fetched over HTTP(S).
+      guard prepared.tracks.allSatisfy({ ["http", "https"].contains($0.url.scheme?.lowercased()) })
+      else { return }
+      loadedStreamedLookBack = LookBackSource(
+        itemID: prepared.itemID,
+        tracks: prepared.tracks.map {
+          LookBackTrack(
+            audio: .stream($0.url, mimeType: $0.mimeType, duration: $0.duration),
+            startOffset: $0.startOffset, duration: $0.duration)
+        },
+        chapters: chapters)
+    }
+  }
+
+  /// What Look Back reads for `itemID`: the downloaded files when the loaded book has them,
+  /// otherwise its session stream. Nil when `itemID` is not the loaded book.
+  public func lookBackSource(for itemID: String) -> LookBackSource? {
+    if let local = loadedLookBack, local.itemID == itemID { return local }
+    if let streamed = loadedStreamedLookBack, streamed.itemID == itemID { return streamed }
+    return nil
   }
 
   /// Whether `itemID` is the unfinished audiobook a cold launch restored, shown but not yet loaded.

@@ -63,10 +63,12 @@ public protocol VoicePlaybackActionHandling: AnyObject {
 public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   private let playback: PlaybackModel
   private let player: any PlaybackControlling
-  private let account: any AccountLifecycle
+  /// Whether the composition that built this handler can play at all (setup and removal cannot).
+  /// The account is not consulted: podcasts-only plays with no account row.
+  private let canPlayPlayback: Bool
   private let bookmarkStore: any PlaybackBookmarkStoring
-  /// Starts a named selection with the account and RSS-scope checks the Watch already relies on.
-  /// Built here, per account, so a widget's play works whether or not a Watch is paired.
+  /// Starts a named selection with the graph and RSS-scope checks the Watch already relies on.
+  /// Built here, per graph, so a widget's play works whether or not a Watch is paired.
   private let selectionStarter: CompanionPlaybackActions
   /// Nil where no composition wires bookmarks (CarPlay); adding then fails as unsaved.
   private let audioBookmarks: (any AudioBookmarkIntents)?
@@ -76,7 +78,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   public init(
     playback: PlaybackModel,
     player: any PlaybackControlling,
-    account: any AccountLifecycle,
+    canPlayPlayback: Bool,
     bookmarkStore: any PlaybackBookmarkStoring,
     audioBookmarks: (any AudioBookmarkIntents)? = nil,
     defaultBookmarkTitle:
@@ -85,20 +87,20 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   ) {
     self.playback = playback
     self.player = player
-    self.account = account
+    self.canPlayPlayback = canPlayPlayback
     self.bookmarkStore = bookmarkStore
     self.audioBookmarks = audioBookmarks
     self.defaultBookmarkTitle = defaultBookmarkTitle
     self.selectionStarter = CompanionPlaybackActions(
-      playback: playback, player: player, account: account)
+      playback: playback, player: player, canPlayPlayback: canPlayPlayback)
   }
 
   public func resumeLastPlayed() async -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
 
     if let active = activeIdentity {
       await playback.start(itemID: active.itemID, episodeID: active.episodeID)
-      guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+      guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
       guard playback.isLoaded(itemID: active.itemID, episodeID: active.episodeID) else {
         return .unavailable(.startFailed)
       }
@@ -110,13 +112,13 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     // control yet.
     guard playback.activeItemID == nil else { return .unavailable(.noActivePlayback) }
     guard let bookmark = await ownedBookmark() else {
-      return accountOwnsPlayback
+      return playbackIsAdmitted
         ? .unavailable(.noBookmark)
         : .unavailable(.accountUnavailable)
     }
 
     await playback.start(itemID: bookmark.serverItemId, episodeID: bookmark.episodeID)
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard playback.isLoaded(itemID: bookmark.serverItemId, episodeID: bookmark.episodeID) else {
       return .unavailable(.startFailed)
     }
@@ -129,14 +131,14 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   /// What `resumeLastPlayed` would start, read without starting it. Nil when it would start
   /// nothing.
   public func resumeTarget() async -> (itemID: String, episodeID: String?)? {
-    guard accountOwnsPlayback else { return nil }
+    guard playbackIsAdmitted else { return nil }
     if let active = activeIdentity { return active }
     guard playback.activeItemID == nil, let bookmark = await ownedBookmark() else { return nil }
     return (bookmark.serverItemId, bookmark.episodeID)
   }
 
   public func pausePlayback() -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
     // Voice pause must be idempotent. `.toggle` could start playback when Siri handles a delayed
     // request after the player has already paused.
@@ -145,24 +147,24 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   }
 
   public func skip(by seconds: Double) async -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     let finiteSeconds = seconds.isFinite ? seconds : 0
 
     if let active = activeIdentity {
       await playback.skip(itemID: active.itemID, episodeID: active.episodeID, by: finiteSeconds)
-      guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+      guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
       return .performed
     }
 
     guard playback.activeItemID == nil else { return .unavailable(.noActivePlayback) }
     guard let bookmark = await ownedBookmark() else {
-      return accountOwnsPlayback
+      return playbackIsAdmitted
         ? .unavailable(.noBookmark)
         : .unavailable(.accountUnavailable)
     }
 
     await playback.start(itemID: bookmark.serverItemId, episodeID: bookmark.episodeID)
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard playback.isLoaded(itemID: bookmark.serverItemId, episodeID: bookmark.episodeID) else {
       return .unavailable(.startFailed)
     }
@@ -175,7 +177,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   }
 
   public func setSleepTimer(_ duration: SleepTimerDuration) -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
     let countsChapters =
       switch duration {
@@ -192,7 +194,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   }
 
   public func play(selection: CompanionSelection) async -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     switch await selectionStarter.start(selection) {
     case .accepted:
       return .performed
@@ -208,7 +210,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   }
 
   public func extendSleepTimer(by seconds: Double) -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
     // PlayerCore silently ignores an extension of anything but a countdown, and of a non-positive
     // or non-finite amount; refusing here keeps a confirmation from claiming a change that did not
@@ -223,7 +225,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   /// Acts on the loaded session only, like pause; PlayerCore's next and previous rules (previous
   /// restarts a chapter more than a few seconds in) stay the source of truth.
   public func navigateChapter(forward: Bool) -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard activeIdentity != nil else { return .unavailable(.noActivePlayback) }
     guard player.quickActions.item?.hasChapters == true, let chapters = player.state.item?.chapters
     else { return .unavailable(.noChapters) }
@@ -237,7 +239,7 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   /// Goes through `AudioBookmarksModel.addBookmark`, the player's own add, so the write, its
   /// whole-second rounding and the nearby-bookmark rule are the same.
   public func addBookmark(title: String?) async -> VoicePlaybackActionResult {
-    guard accountOwnsPlayback else { return .unavailable(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
     guard let active = activeIdentity else { return .unavailable(.noActivePlayback) }
     guard AudioBookmarksModel.isBookmarkable(itemID: active.itemID, episodeID: active.episodeID)
     else { return .unavailable(.notBookmarkable) }
@@ -255,8 +257,8 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     }
   }
 
-  private var accountOwnsPlayback: Bool {
-    account.isAuthenticated && playback.isQuiescedForLogout == false
+  private var playbackIsAdmitted: Bool {
+    canPlayPlayback && playback.isQuiescedForLogout == false
   }
 
   private var activeIdentity: (itemID: String, episodeID: String?)? {
@@ -270,9 +272,9 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
   /// the database read is queued; a bookmark fetched by that now-obsolete request must never start
   /// playback afterward.
   private func ownedBookmark() async -> PlaybackBookmark? {
-    guard accountOwnsPlayback else { return nil }
+    guard playbackIsAdmitted else { return nil }
     let bookmark = await bookmarkStore.fetchBookmark()
-    guard accountOwnsPlayback else { return nil }
+    guard playbackIsAdmitted else { return nil }
     return bookmark
   }
 

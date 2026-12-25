@@ -164,6 +164,8 @@ enum PodcastEpisodeCardViewPresentation {
   /// row's mapping, and an entry with no data (`.moreFromCreator`, no known creator) is dropped.
   /// `queueAvailability` is the `ListeningQueueActionPolicy` answer, so menu and row agree.
   /// `offersTranscript` is whether the transcript coordinator can transcribe this episode.
+  /// `hidesCreatorSearch` drops `.moreFromCreator` where there is no Search tab to open,
+  /// like `\.globalSearchActionsAvailable`.
   static func actionSections(
     for presentation: PodcastEpisodeCardPresentation,
     queueAvailability: ListeningQueueActionAvailability,
@@ -173,7 +175,8 @@ enum PodcastEpisodeCardViewPresentation {
     serverSave: NativeEpisodeServerSaveAvailability = .hidden,
     serverRemove: NativeEpisodeServerSaveAvailability = .hidden,
     offersTranscript: Bool = false,
-    watchCopy: PodcastEpisodeWatchCopy? = nil
+    watchCopy: PodcastEpisodeWatchCopy? = nil,
+    hidesCreatorSearch: Bool = false
   ) -> [[ActionRow]] {
     PodcastShowPresentation.episodeActionSections(
       status: presentation.deviceDownloadStatus,
@@ -194,7 +197,7 @@ enum PodcastEpisodeCardViewPresentation {
         guard
           let display = PodcastShowViewPresentation.contextAction(
             action,
-            creator: presentation.showAuthor,
+            creator: hidesCreatorSearch ? nil : presentation.showAuthor,
             availability: action == .saveToServer
               ? serverSave
               : action == .removeFromServer ? serverRemove : nil)

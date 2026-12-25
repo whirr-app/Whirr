@@ -740,6 +740,47 @@ private let requests: [Row] = [
     #expect(effects == [.prepare(feed, handoffPosition: nil, attempt)])
   }
 
+  /// A received copy is the Watch's own (ADR 0022): a Watch with no Audiobookshelf account plays it.
+  @Test func aSignedOutWatchPlaysANativeCopy() {
+    var machine = Machine()
+    let effects = machine.handle(.play(feed, .signedOut, hasLocalCopy: true))
+    guard case .starting(feed, let attempt) = machine.phase else {
+      Issue.record("\(machine.phase)")
+      return
+    }
+    #expect(effects == [.prepare(feed, handoffPosition: nil, attempt)])
+  }
+
+  @Test func aSignedOutWatchResumesANativeBookmark() {
+    var machine = Machine()
+    let effects = machine.handle(.resume(.signedOut, bookmark: feed, bookmarkHasLocalCopy: true))
+    guard case .starting(feed, let attempt) = machine.phase else {
+      Issue.record("\(machine.phase)")
+      return
+    }
+    #expect(effects == [.prepare(feed, handoffPosition: nil, attempt)])
+  }
+
+  /// Signed out still refuses an Audiobookshelf title, and launching and busy still refuse a copy.
+  @Test func onlySignedOutStopsRefusingANativeCopy() {
+    var abs = Machine()
+    #expect(abs.handle(.play(book, .signedOut)) == [.show(.signedOut)])
+    var launching = Machine()
+    #expect(launching.handle(.play(feed, .launching, hasLocalCopy: true)) == [.show(.launching)])
+    var busy = Machine()
+    #expect(busy.handle(.play(feed, .busy(.signingOut), hasLocalCopy: true)) == [.show(.busy(.signingOut))])
+    var noCopy = Machine()
+    #expect(noCopy.handle(.play(feed, .signedOut)) == [.show(.nativeFeed)])
+  }
+
+  @Test func readinessRefusalDependsOnTheSelection() {
+    #expect(WatchPlaybackReadiness.signedOut.refusal(for: feed) == nil)
+    #expect(WatchPlaybackReadiness.signedOut.refusal(for: book) == .signedOut)
+    #expect(WatchPlaybackReadiness.launching.refusal(for: feed) == .launching)
+    #expect(WatchPlaybackReadiness.ready.refusal(for: book) == nil)
+    #expect(WatchPlaybackReadiness.busy(.restoring).refusal(for: feed) == .busy(.restoring))
+  }
+
   /// A full handoff cannot name a native feed, and the phone asks the Watch instead.
   @Test func continueOnIPhoneDoesNothingForANativeCopy() {
     for (playing, expected) in [(true, Machine.Phase.playing(feed)), (false, .paused(feed))] {

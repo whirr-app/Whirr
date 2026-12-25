@@ -64,10 +64,11 @@ public enum MediaActionCopy {
   public static let moreFrom = MediaActionLabel(title: "More from…", systemImage: "person.2")
   public static let transcript = MediaActionLabel(title: "Transcript", systemImage: "quote.bubble")
   public static let listeningHistory = MediaActionLabel(
-    title: "Listening History", systemImage: "clock.arrow.circlepath")
-  /// Not `bookmark`: that glyph is Save for Later in every item menu.
+    title: "Listening History", systemImage: "calendar")
+  /// Not `bookmark`: that glyph is Save for Later in every item menu. A flag marks a spot in the
+  /// audio without the ring that `bookmark.circle` added beside the menu's `info.circle`.
   public static let addBookmark = MediaActionLabel(
-    title: "Add Bookmark", systemImage: "bookmark.circle")
+    title: "Add Bookmark", systemImage: "flag")
 
   // MARK: Device
 

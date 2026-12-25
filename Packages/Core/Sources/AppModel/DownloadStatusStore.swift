@@ -7,14 +7,15 @@ import Persistence
 /// model (which would open a GRDB `ValueObservation` from throwaway `View.init` calls).
 ///
 /// Coarse: `ItemDownloadPresence` carries no progress fraction, so a download in flight does not
-/// invalidate every row. Item detail needs per-state copy and keeps its own `ItemDownloadModel`
+/// invalidate every row. Each projection is replaced whole at every edge, so a read registers on
+/// its own identity's cell, and an edge redraws only the rows whose identity changed. Item detail needs per-state copy and keeps its own `ItemDownloadModel`
 /// (`observeItemDownloadStatus`).
 @MainActor
 @Observable
 public final class DownloadStatusStore {
-  private var presenceByItemID: [String: ItemDownloadPresence] = [:]
-  private var presenceByEpisode: [EpisodeDownloadKey: ItemDownloadPresence] = [:]
-  private var audioPresenceByItemID: [String: ItemDownloadPresence] = [:]
+  @ObservationIgnored private var presenceByItemID = PresenceCells<String>()
+  @ObservationIgnored private var presenceByEpisode = PresenceCells<EpisodeDownloadKey>()
+  @ObservationIgnored private var audioPresenceByItemID = PresenceCells<String>()
   /// Show IDs with at least one episode download presence row. This is stored separately from the
   /// raw episode map so value-only presence changes do not republish this filter membership.
   public private(set) var downloadedPodcastItemIDs: Set<String> = []
@@ -53,7 +54,7 @@ public final class DownloadStatusStore {
         guard let self else { return }
         // Assigned wholesale, never merged: an item whose downloads were removed drops out of
         // the map rather than arriving as an explicit `.none`.
-        self.presenceByItemID = presence
+        self.presenceByItemID.replace(with: presence)
         if self.hasResolvedPresence == false { self.hasResolvedPresence = true }
         self.updateHasCompletedDownload()
       }
@@ -67,7 +68,7 @@ public final class DownloadStatusStore {
     episodeTask = Task { [weak self] in
       for await presence in episodeStream {
         guard let self else { return }
-        self.presenceByEpisode = presence
+        self.presenceByEpisode.replace(with: presence)
         if self.hasResolvedEpisodePresence == false { self.hasResolvedEpisodePresence = true }
         let downloadedPodcastItemIDs = Set(presence.keys.map(\.itemID))
         if self.downloadedPodcastItemIDs != downloadedPodcastItemIDs {
@@ -83,7 +84,7 @@ public final class DownloadStatusStore {
     audioTask = Task { [weak self] in
       for await presence in audioStream {
         guard let self else { return }
-        self.audioPresenceByItemID = presence
+        self.audioPresenceByItemID.replace(with: presence)
         if self.hasResolvedItemAudioPresence == false { self.hasResolvedItemAudioPresence = true }
       }
     }
@@ -98,7 +99,7 @@ public final class DownloadStatusStore {
   private func updateHasCompletedDownload() {
     let next: Bool? =
       hasResolvedPresence && hasResolvedEpisodePresence
-      ? presenceByItemID.values.contains(.completed) || presenceByEpisode.values.contains(.completed)
+      ? presenceByItemID.contains(.completed) || presenceByEpisode.contains(.completed)
       : nil
     if hasCompletedDownload != next { hasCompletedDownload = next }
   }
@@ -106,15 +107,15 @@ public final class DownloadStatusStore {
   /// This item's coarse download summary, or with `episodeID` that one episode's. An identity
   /// absent from its projection has no download rows.
   public func presence(for itemID: String, episodeID: String? = nil) -> ItemDownloadPresence {
-    guard let episodeID else { return presenceByItemID[itemID] ?? .none }
-    return presenceByEpisode[EpisodeDownloadKey(itemID: itemID, episodeID: episodeID)] ?? .none
+    guard let episodeID else { return presenceByItemID.value(for: itemID) }
+    return presenceByEpisode.value(for: EpisodeDownloadKey(itemID: itemID, episodeID: episodeID))
   }
 
   /// This item's audio download summary, or with `episodeID` that one episode's. Episode rows are
   /// audio already, so an episode reads the episode projection.
   public func audioPresence(for itemID: String, episodeID: String? = nil) -> ItemDownloadPresence {
-    guard let episodeID else { return audioPresenceByItemID[itemID] ?? .none }
-    return presenceByEpisode[EpisodeDownloadKey(itemID: itemID, episodeID: episodeID)] ?? .none
+    guard let episodeID else { return audioPresenceByItemID.value(for: itemID) }
+    return presenceByEpisode.value(for: EpisodeDownloadKey(itemID: itemID, episodeID: episodeID))
   }
 
   /// The "downloaded"/"available offline" badge condition. True only once every live row across
@@ -154,4 +155,41 @@ public final class DownloadStatusStore {
     case .partial, .completed: return .remove
     }
   }
+}
+
+/// One projection, held as a plain map for whole-projection questions and as one observable cell
+/// per identity a reader has asked about. A cell is made on first read and kept, so a row that
+/// asked before its identity appeared hears when it does.
+@MainActor
+private struct PresenceCells<Key: Hashable> {
+  private var values: [Key: ItemDownloadPresence] = [:]
+  private var cells: [Key: PresenceCell] = [:]
+
+  mutating func value(for key: Key) -> ItemDownloadPresence {
+    if let cell = cells[key] { return cell.value }
+    let cell = PresenceCell(value: values[key] ?? .none)
+    cells[key] = cell
+    return cell.value
+  }
+
+  func contains(_ presence: ItemDownloadPresence) -> Bool {
+    values.values.contains(presence)
+  }
+
+  /// Takes a new projection, writing only the cells whose identity changed.
+  mutating func replace(with next: [Key: ItemDownloadPresence]) {
+    let previous = values
+    values = next
+    for key in Set(previous.keys).union(next.keys) where previous[key] != next[key] {
+      cells[key]?.value = next[key] ?? .none
+    }
+  }
+}
+
+@MainActor
+@Observable
+private final class PresenceCell {
+  var value: ItemDownloadPresence
+
+  init(value: ItemDownloadPresence) { self.value = value }
 }

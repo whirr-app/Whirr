@@ -85,7 +85,7 @@ extension HomeArtworkPrefetching {
     case .items(let items): items.map(\.washSubject)
     case .podcastEpisodes(let episodes): episodes.map(\.washSubject)
     case .savedEntries(let entries): entries.map(\.washSubject)
-    case .listeningStats, .smartLists: []
+    case .listeningStats, .smartLists, .upNext: []
     }
   }
 }

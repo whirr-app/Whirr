@@ -270,13 +270,17 @@ final class DownloadCoordinatorHarness: @unchecked Sendable {
     return url
   }
 
+  /// Follows one feed and stores one episode, without a download row. A planner test uses this to
+  /// ask the coordinator to create the row itself.
+  ///
   /// The default enclosure is on a different host from the feed, the ordinary podcast shape (feed
   /// from one origin, media from a CDN). A test about feed credentials passes `enclosureURL` to
   /// choose which side of that line it wants.
-  func seedRSSDownload(
+  @discardableResult
+  func seedRSSEpisode(
     feedID: Int64 = 41, episodeKey: String = "rss-episode", bytes: Int64? = 50,
     enclosureURL: URL = URL(string: "https://media.example.test/episode.mp3")!
-  ) async throws -> RSSDownloadRecord {
+  ) async throws -> (feedID: Int64, episodeKey: String) {
     let feeds = RSSFeedStore(database: database)
     let actualFeedID = try await feeds.subscribe(
       feedURL: URL(string: "https://feeds.example.test/\(feedID)")!, title: "Feed \(feedID)",
@@ -290,9 +294,64 @@ final class DownloadCoordinatorHarness: @unchecked Sendable {
           enclosureURL: enclosureURL,
           enclosureType: "audio/mpeg", declaredBytes: bytes)
       ])
+    return (actualFeedID, episodeKey)
+  }
+
+  func seedRSSDownload(
+    feedID: Int64 = 41, episodeKey: String = "rss-episode", bytes: Int64? = 50,
+    enclosureURL: URL = URL(string: "https://media.example.test/episode.mp3")!
+  ) async throws -> RSSDownloadRecord {
+    let seeded = try await seedRSSEpisode(
+      feedID: feedID, episodeKey: episodeKey, bytes: bytes, enclosureURL: enclosureURL)
     let episode = try #require(
-      await episodeStore.fetchEpisode(feedId: actualFeedID, identityKey: episodeKey))
+      await RSSEpisodeStore(database: database).fetchEpisode(
+        feedId: seeded.feedID, identityKey: seeded.episodeKey))
     return try await rssDownloadStore.claimOrCreateAsync(episodeId: try #require(episode.id))
+  }
+
+  // MARK: - Account-free composition
+
+  /// A coordinator over this harness's stores with no Audiobookshelf account and no client, the
+  /// shape the podcasts-only graph composes. Removes the seeded account row, which cascades its
+  /// library, items and ABS download rows away; the device-owned RSS tables are untouched.
+  func makeAccountFreeCoordinator() throws -> DownloadCoordinator {
+    try AccountDAO(database: database).delete()
+    return makeClientlessCoordinator()
+  }
+
+  /// A coordinator over this harness's stores with an account but no `ABSClient`, for the guard
+  /// that refuses each Audiobookshelf operation the client would have performed.
+  func makeClientlessCoordinator() -> DownloadCoordinator {
+    DownloadCoordinator(
+      client: nil, database: database, downloadStore: downloadStore,
+      downloadFileStore: downloadFileStore, backgroundTransferring: backgroundTransferring,
+      downloadPreferences: downloadPreferences, networkConditions: networkConditions,
+      diagnostics: diagnostics, freeSpaceReporting: freeSpaceReporting,
+      rssDownloadStore: rssDownloadStore, rssFileStore: rssFileStore,
+      feedCredentialStore: feedCredentialStore, now: { [clock] in clock.value })
+  }
+
+  /// As `makeAccountFreeCoordinator`, but leaves one pending ABS row behind after the account row
+  /// is gone, so a scheduler test can prove the row is skipped rather than started. The `download`
+  /// table's account reference is NOT NULL and cascades, so no ordinary write can reach this
+  /// state; foreign keys are disabled for the single delete that seeds it.
+  func makeAccountFreeCoordinatorKeepingPendingABSRow(
+    ino: String = "100"
+  ) throws -> (coordinator: DownloadCoordinator, downloadId: Int64) {
+    let downloadId = try database.write { db -> Int64 in
+      var row = DownloadRecord(
+        accountId: accountId, itemId: itemRowId, serverFileIno: ino, orderIndex: 0,
+        destinationRelativePath: "orphaned-\(ino).m4b", expectedBytes: 10,
+        expectedMimeType: "audio/mp4", fileDurationSeconds: 1)
+      try row.insert(db)
+      return try #require(row.id)
+    }
+    try database.dbWriter.writeWithoutTransaction { db in
+      try db.execute(sql: "PRAGMA foreign_keys = OFF")
+      defer { try? db.execute(sql: "PRAGMA foreign_keys = ON") }
+      try db.execute(sql: "DELETE FROM account")
+    }
+    return (makeClientlessCoordinator(), downloadId)
   }
 
 }

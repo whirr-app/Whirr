@@ -47,6 +47,9 @@ nonisolated enum LookBackCopy {
     switch failure {
     case .unreadable: "Couldn’t Transcribe"
     case .tooHot: "Stopped"
+    case .unreachable: "Can’t Reach the Server"
+    case .lowDataMode: "Low Data Mode Is On"
+    case .needsDownload: notDownloadedTitle
     }
   }
 
@@ -54,6 +57,9 @@ nonisolated enum LookBackCopy {
     switch failure {
     case .unreadable: "Whirr couldn’t read this book’s audio."
     case .tooHot: "This iPhone is too warm. Try again once it has cooled down."
+    case .unreachable: "Look Back reads this book from the server while it streams. Try again once you’re online."
+    case .lowDataMode: "Look Back doesn’t stream audio in Low Data Mode. Turn it off, or download this book."
+    case .needsDownload: "This book’s audio can’t be timed while it streams. Download it to use Look Back."
     }
   }
 }

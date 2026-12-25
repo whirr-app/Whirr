@@ -1,8 +1,8 @@
 import ReaderCore
 
 /// Which highlight target holds a book word: a sentence id where the renderer's sentences agree
-/// with the book's word count for that element, else the element id (paragraph fallback)
-///. Pure. The text is user content: never log it.
+/// with the book's word count for that element, else the element id (paragraph fallback).
+/// Pure. The text is user content: never log it.
 public struct BookSentences: Sendable, Equatable {
   private struct Start: Sendable, Equatable {
     let word: Int

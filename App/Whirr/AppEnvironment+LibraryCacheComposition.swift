@@ -9,7 +9,8 @@ import UIKit
 
 extension AppEnvironment {
   struct LibraryCacheComposition {
-    let metadataBackfill: ItemMetadataBackfillCoordinator
+    /// Nil in podcasts-only: the backfill is the one piece here that needs a client.
+    let metadataBackfill: ItemMetadataBackfillCoordinator?
     let access: ArtworkCacheService
     let followedShowArtworkWarmPass: FollowedShowArtworkWarmPass
     let coverPaletteBackfill: CoverPaletteBackfill
@@ -25,11 +26,13 @@ extension AppEnvironment {
     preparedArtworkScope: ArtworkAccountScope,
     rssPodcastReading: RSSPodcastReading,
     nativePodcastSubscriptions: any NativePodcastSubscriptionsReading,
-    client: ABSClient,
+    audiobookshelf: AudiobookshelfContext?,
     networkConditions: NetworkConditionsReducer,
     lifecycle: ScenePhaseAppLifecycle
   ) -> LibraryCacheComposition {
-    let metadataBackfill = ItemMetadataBackfillCoordinator(database: database, client: client)
+    let metadataBackfill = audiobookshelf.map {
+      ItemMetadataBackfillCoordinator(database: database, client: $0.client)
+    }
     // `AppEnvironment` is main-actor composition rather than a View, so it cannot read
     // `@Environment(\.displayScale)`, the source every cover request actually keys off. The
     // current trait context is the scene-aware UIKit source available during composition. It can

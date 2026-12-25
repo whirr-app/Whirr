@@ -8,6 +8,9 @@ import SwiftUI
 /// `HomeViewPresentation.sections` omits the section until a snapshot exists. The cards wear the
 /// wash of whatever Continue Listening leads with, neutral when nothing is in progress.
 struct HomeListeningStatsSection: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let summary: ListeningStatsSummary
   /// The device's time saved against 1×; its card is hidden under a minute.
   var timeSaved: TimeSavedTotals = .zero
@@ -28,6 +31,9 @@ struct HomeListeningStatsSection: View {
   static let cardPeek: CGFloat = 28
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomeListeningStatsSection")
+    #endif
     VStack(alignment: .leading, spacing: HomePodcastsBrowseLayout.headerToContentSpacing) {
       BrowseSectionHeaderView(
         title: ListeningStatsCopy.title,
@@ -238,6 +244,27 @@ struct HomeListeningStatsSection: View {
     case .speed: mark
     case .ads: mark.opacity(0.6)
     case .silence: mark.opacity(0.32)
+    }
+  }
+}
+
+/// The card as a page places it: Home and podcasts-only decide whether it exists from
+/// `ListeningStatsModel.hasSummary`, and only this view reads the figures and the time saved, so a
+/// new set of either redraws the card and not the page around it.
+struct ListeningStatsCardHost: View {
+  let model: ListeningStatsModel
+  let wash: CoverWash
+  let horizontalInset: CGFloat
+  let catalogued: (String) -> ItemSummary?
+  let onOpen: () -> Void
+
+  @Environment(\.timeSaved) private var timeSaved
+
+  var body: some View {
+    if let summary = model.summary {
+      HomeListeningStatsSection(
+        summary: summary, timeSaved: timeSaved?.totals ?? .zero, wash: wash,
+        horizontalInset: horizontalInset, catalogued: catalogued, onOpen: onOpen)
     }
   }
 }

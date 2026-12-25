@@ -25,6 +25,11 @@ struct RootPresentationMotionTests {
       RootPresentationPhase(
         presentation: .removalPending, isNoAccessibleLibrary: false, hasShellModels: true)
         == .removalPending)
+    // Setup fades into the podcasts-only surface exactly as it fades into the connected shell.
+    #expect(
+      RootPresentationPhase(
+        presentation: .podcastsOnly, isNoAccessibleLibrary: false, hasShellModels: false)
+        == .shell)
   }
 
   @Test("the hand-off is a fade in both settings, shorter under Reduce Motion")

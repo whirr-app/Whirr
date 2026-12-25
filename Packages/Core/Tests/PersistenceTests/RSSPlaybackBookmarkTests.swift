@@ -345,6 +345,115 @@ import Testing
     #expect(abs.fetchBookmarkCallCount == 0)
   }
 
+  // MARK: - Closing the player
+
+  @Test func clearingTheDeviceBookmarkLeavesTheAccountOne() async throws {
+    let context = try await Context()
+    _ = try await context.writeAccountBookmark(at: Self.date(10))
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(20))
+
+    try await context.store.clearBookmark()
+
+    #expect(try await context.store.fetchBookmarkedEpisodeId() == nil)
+    #expect(try context.rowCounts() == (account: 1, device: 0))
+  }
+
+  @Test func clearingTheAccountBookmarkLeavesTheDeviceOne() async throws {
+    let context = try await Context()
+    let abs = try await context.writeAccountBookmark(at: Self.date(10))
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(20))
+
+    try await abs.clearBookmark()
+
+    #expect(try context.rowCounts() == (account: 0, device: 1))
+  }
+
+  /// Asserted on the rows: the router's clear deliberately bypasses the injected `abs` store, so
+  /// a fake there would see nothing.
+  @Test func theRouterClearsBothSurfaces() async throws {
+    let context = try await Context()
+    let abs = try await context.writeAccountBookmark(at: Self.date(10))
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(20))
+    let router = context.router(abs: abs)
+
+    try await router.clearBookmark()
+
+    #expect(try context.rowCounts() == (account: 0, device: 0))
+    #expect(await router.fetchBookmark() == nil)
+  }
+
+  /// Clearing one table at a time would let the older surface win the merge for a moment, and the
+  /// mini player, widget and Watch would all publish a title the listener never asked to see.
+  @Test func clearingNeverSurfacesTheOlderBookmark() async throws {
+    let context = try await Context()
+    let (itemID, absItemID) = (context.itemID, context.absItemID)
+    let abs = try await context.writeAccountBookmark(at: Self.date(10))
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(20))
+    let router = context.router(abs: abs)
+    let observations = PersistenceObservationCollector(router.observeBookmark())
+    #expect(await waitUntil { observations.contains { $0?.serverItemId == itemID } })
+
+    try await router.clearBookmark()
+
+    #expect(await waitUntil { observations.values.last.map { $0 == nil } ?? false })
+    #expect(observations.contains { $0?.serverItemId == absItemID } == false)
+  }
+
+  /// A progress write after the clear re-runs the merged observation. With no marker row left it
+  /// can only emit `nil`, so the final position save of a stop cannot bring the title back.
+  @Test func aProgressWriteAfterTheClearDoesNotBringTheBookmarkBack() async throws {
+    let context = try await Context()
+    let itemID = context.itemID
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(10))
+    let router = context.router(abs: FakePlaybackBookmarkStoring())
+    let observations = PersistenceObservationCollector(router.observeBookmark())
+    #expect(await waitUntil { observations.contains { $0?.serverItemId == itemID } })
+    try await router.clearBookmark()
+    #expect(await waitUntil { observations.values.last.map { $0 == nil } ?? false })
+    let countAfterClear = observations.values.count
+
+    _ = try await RSSEpisodeStateStore(database: context.database).recordTick(
+      episodeId: context.episodeA, position: 42, finished: false, capturedSequence: 0,
+      now: Self.date(11))
+    await awaitQuiescence("the merged observation after a progress write") {
+      "\(observations.values.count)"
+    }
+
+    #expect(observations.values.dropFirst(countAfterClear).allSatisfy { $0 == nil })
+    #expect(await router.fetchBookmark() == nil)
+  }
+
+  /// Close is local to this device: the delete must not be published to iCloud.
+  @Test func clearingTheDeviceBookmarkMarksNothingForICloud() async throws {
+    let context = try await Context()
+    try await context.store.setBookmark(
+      feedId: context.feedID, episodeID: "episode-a", now: Self.date(20))
+    try await context.database.writeAsync { db in
+      try db.execute(sql: "DELETE FROM podcastCloudDirty")
+    }
+
+    try await context.store.clearBookmark()
+
+    let entries = try await context.database.readAsync { db in
+      try PodcastCloudDirtyLog.entries(in: db)
+    }
+    #expect(entries.isEmpty)
+  }
+
+  @Test func clearingWithNothingBookmarkedIsHarmless() async throws {
+    let context = try await Context()
+
+    try await context.router(abs: DefaultPlaybackBookmarkStoring(database: context.database))
+      .clearBookmark()
+
+    #expect(try context.rowCounts() == (account: 0, device: 0))
+  }
+
   // MARK: - Context
 
   private struct Context {
@@ -415,6 +524,15 @@ import Testing
         try db.execute(sql: "UPDATE playbackBookmark SET updatedAt = ?", arguments: [date])
       }
       return store
+    }
+
+    func rowCounts() throws -> (account: Int, device: Int) {
+      try database.read { db in
+        (
+          account: try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM playbackBookmark") ?? 0,
+          device: try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rssPlaybackBookmark") ?? 0
+        )
+      }
     }
   }
 

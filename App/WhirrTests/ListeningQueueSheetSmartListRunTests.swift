@@ -41,6 +41,7 @@ struct ListeningQueueSheetSmartListRunTests {
       #expect(section.stopLabel == "Stop Commute")
       #expect(section.rows.map(\.title) == ["Title 0", "Title 1", "Title 2"])
       #expect(section.rows.map(\.subtitle) == ["Show", "Show", "Show"])
+      #expect(section.rows.map(\.itemID) == ["rss:1", "rss:1", "rss:1"], "each row draws its show's cover")
       #expect(section.emptyMessage == nil)
       #expect(layout.queueHeader == "Up Next after Commute")
       #expect(layout.content == state)

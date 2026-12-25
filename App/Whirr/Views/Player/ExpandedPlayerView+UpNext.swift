@@ -32,6 +32,8 @@ extension ExpandedPlayerView {
       onPlayNowCommitted: onPlayNowCommitted,
       onOpenEpisode: openEpisodeFromQueueAction,
       style: style,
+      paletteService: paletteService,
+      followedShowArtworkSources: followedShowArtworkSources,
       isPresented: $isShowingUpNext
     )
   }
@@ -64,7 +66,7 @@ extension ExpandedPlayerView {
     content
       .sheet(isPresented: upNextSheetBinding, onDismiss: upNextSheetDismissed) {
         upNextQueue(style: .sheet)
-          .queueDetents(accent: Self.neutralControlTint, selection: $upNextDetent)
+          .queueDetents(selection: $upNextDetent)
       }
   }
 

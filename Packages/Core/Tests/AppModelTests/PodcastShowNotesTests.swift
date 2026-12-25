@@ -1,4 +1,5 @@
 import AppModel
+import Foundation
 import Testing
 
 @Suite struct PodcastShowNotesTests {
@@ -182,5 +183,56 @@ import Testing
       "The episode.\n\nSponsored by Plaud.\n\nEditor: Oli Ortega\n\nProducer: Anouska Lewis\n\n"
         + "Sponsored by Attio.")
     #expect(notes.primary == "The episode.\n\nEditor: Oli Ortega\n\nProducer: Anouska Lewis")
+  }
+}
+
+// MARK: - Links
+
+extension PodcastShowNotesTests {
+  private static func linkedText(_ text: AttributedString?) -> [String] {
+    guard let text else { return [] }
+    return text.runs.compactMap { run in
+      run.link.map { "\(String(text[run.range].characters))→\($0.absoluteString)" }
+    }
+  }
+
+  private static func linked(_ text: String, to url: String) -> AttributedString {
+    var linked = AttributedString(text)
+    linked.link = URL(string: url)
+    return linked
+  }
+
+  @Test("links stay with their paragraph whether it stays up front or folds")
+  func linksSurviveFolding() {
+    var notes = AttributedString("The episode with ")
+    notes += Self.linked("a guest", to: "https://guest.example")
+    notes += AttributedString(".\n\nSponsored by ")
+    notes += Self.linked("Acme", to: "https://acme.example/show")
+    notes += AttributedString(".")
+    let folded = PodcastShowNotes(notes)
+    #expect(folded.primary == "The episode with a guest.")
+    #expect(folded.supplementary == "Sponsored by Acme.")
+    #expect(Self.linkedText(folded.primaryText) == ["a guest→https://guest.example"])
+    #expect(Self.linkedText(folded.supplementaryText) == ["Acme→https://acme.example/show"])
+  }
+
+  @Test("a paragraph split at a divider line keeps the links on each side")
+  func linksSurviveDividerSplit() {
+    var notes = Self.linked("Episode page", to: "https://show.example/1")
+    notes += AttributedString("\n———\n")
+    notes += Self.linked("Newsletter", to: "https://show.example/news")
+    let split = PodcastShowNotes(notes)
+    #expect(split.primary == "Episode page")
+    #expect(split.supplementary == "Newsletter")
+    #expect(Self.linkedText(split.primaryText) == ["Episode page→https://show.example/1"])
+    #expect(Self.linkedText(split.supplementaryText) == ["Newsletter→https://show.example/news"])
+  }
+
+  @Test("the plain-text initialiser and the attributed one fold identically")
+  func plainAndAttributedAgree() {
+    let text =
+      "The episode.\n\nSponsored by Plaud.\n\nEditor: Oli Ortega\n\n"
+      + "Learn more about your ad choices. Visit podcastchoices.com/adchoices"
+    #expect(PodcastShowNotes(text) == PodcastShowNotes(AttributedString(text)))
   }
 }

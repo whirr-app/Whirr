@@ -42,6 +42,17 @@ struct ChapterSelectionTests {
     #expect(ChapterSelection.accessibilityValue(number: nil) == "Not selected")
   }
 
+  @Test("The queue label sums exact chapter spans before formatting")
+  func combinedDuration() {
+    var selection = ChapterSelection()
+    #expect(selection.addLabel(in: Self.rows) == "Add to Up Next")
+    selection.toggle(2)
+    selection.toggle(0)
+    #expect(selection.addLabel(in: Self.rows) == "Add 2 to Up Next · 3 min")
+    selection.toggle(0)
+    #expect(selection.addLabel(in: Self.rows) == "Add 1 to Up Next · 1 min")
+  }
+
   @Test("the add button counts what it will queue")
   func addLabelCounts() {
     #expect(ChapterSelection.addLabel(count: 0) == "Add to Up Next")

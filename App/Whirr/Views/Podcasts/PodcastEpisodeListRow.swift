@@ -5,10 +5,17 @@ import Persistence
 import SwiftUI
 import SyncEngine
 
-/// The episode card plus its long-press menu: the one place a cross-show episode list builds the
-/// card, shared by Latest Episodes (both column layouts) and a smart list's screen. Swipe actions
+/// The episode row plus its long-press menu: the one place a cross-show episode list builds the
+/// row, shared by Latest Episodes (both column layouts) and a smart list's screen. Swipe actions
 /// are added only by `PodcastEpisodeListRow`, because a two-up layout cannot carry them.
 struct PodcastEpisodeCardWithMenu: View {
+  /// Both lists are long and cross-show, so they draw the plain row: a card per episode made the
+  /// list a column of near-identical washes. Home's More lists and Saved for Later keep the card.
+  static var style: ArtworkLedRowStyle { .plain }
+
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let episode: HomePodcastEpisode
   let nowPlaying: ListeningIdentity?
   let isPlaybackActive: Bool
@@ -28,8 +35,13 @@ struct PodcastEpisodeCardWithMenu: View {
   let onStart: () -> Void
   let onOpenShow: () -> Void
   let onSearch: (String) -> Void
+  /// False for the last row of a group (a day, a list), so no hairline hangs below it.
+  var showsSeparator = true
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PodcastEpisodeCardWithMenu")
+    #endif
     let isPlaying = PodcastsViewPresentation.isPlaying(
       episode: episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive)
     WideCompactCard(
@@ -41,6 +53,8 @@ struct PodcastEpisodeCardWithMenu: View {
       isPlaying: isPlaying,
       showsDate: showsDate,
       dimsWhenUnavailableOffline: true,
+      style: Self.style,
+      showsSeparator: showsSeparator,
       onSelect: onSelect,
       onPlay: {
         if isPlaying {
@@ -61,7 +75,7 @@ struct PodcastEpisodeCardWithMenu: View {
   }
 }
 
-/// A single-column episode row: the card with its menu, the shared swipe vocabulary, and the page
+/// A single-column episode row: the row with its menu, the shared swipe vocabulary, and the page
 /// column's leading alignment and insets. Latest Episodes and a smart list's screen both draw it,
 /// so the two cannot drift apart.
 struct PodcastEpisodeListRow: View {
@@ -83,6 +97,6 @@ struct PodcastEpisodeListRow: View {
       // card narrower than the column sits at its start.
       .frame(maxWidth: cardWidth, alignment: .leading)
       .padding(.horizontal, horizontalInset)
-      .padding(.vertical, PodcastEpisodeCardRowMetrics.verticalInset)
+      .padding(.vertical, PodcastEpisodeCardRowMetrics.verticalInset(for: PodcastEpisodeCardWithMenu.style))
   }
 }

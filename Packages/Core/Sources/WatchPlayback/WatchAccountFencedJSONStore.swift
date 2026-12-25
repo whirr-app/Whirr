@@ -52,6 +52,18 @@ struct WatchAccountFencedJSONStore<Value: Codable & Sendable>: Sendable {
   var version = 1
 
   func load() throws -> Value? {
+    guard let envelope = try loadEnvelope() else { return nil }
+    guard envelope.accountStamp == accountStamp else { throw WatchFencedStoreError.foreignAccount }
+    return envelope.payload
+  }
+
+  /// The payload whoever's stamp it carries. Only for moving the Watch's own files into a
+  /// device-owned store (ADR 0022); every other read stays fenced.
+  func loadIgnoringAccount() throws -> Value? {
+    try loadEnvelope()?.payload
+  }
+
+  private func loadEnvelope() throws -> Envelope? {
     let data: Data?
     do {
       switch location {
@@ -68,8 +80,7 @@ struct WatchAccountFencedJSONStore<Value: Codable & Sendable>: Sendable {
       envelope = try decoder.decode(Envelope.self, from: data)
     } catch { throw WatchFencedStoreError.corrupt }
     guard envelope.version == version else { throw WatchFencedStoreError.versionMismatch }
-    guard envelope.accountStamp == accountStamp else { throw WatchFencedStoreError.foreignAccount }
-    return envelope.payload
+    return envelope
   }
 
   func save(_ value: Value) throws {

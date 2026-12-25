@@ -85,6 +85,161 @@ struct RootView: View {
     }
   }
 
+  /// The connected shell's recovery state: no accessible included library, with the ways back
+  /// (retry, choose libraries, sign out). Only the connected presentation draws it.
+  private var noAccessibleLibrarySurface: some View {
+    NoAccessibleLibraryView(
+      canChooseLibraries: root.canChooseLibraries,
+      onRetry: { await root.retryLibraryResolution() },
+      onChooseLibraries: { isLibrarySelectionPresented = true },
+      onSignOut: { await signOutFromNoLibrary() }
+    )
+    .sheet(isPresented: $isLibrarySelectionPresented) {
+      NavigationStack {
+        LibrarySelectionSettingsView(model: noLibrarySelectionModel)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button(role: .close) {
+                isLibrarySelectionPresented = false
+              }
+            }
+          }
+      }
+      .adaptiveSheetPresentation(role: .large)
+    }
+  }
+
+  /// Every composition boundary `LibraryShellView` renders from, assembled once for both shells.
+  private var shellDependencies: LibraryShellDependencies {
+    LibraryShellDependencies(
+      library: environment.dependencies.library,
+      nativePodcastShowsReading: environment.dependencies.nativePodcastShowsReading,
+      podcastShowActivityReading: environment.dependencies.podcastShowActivityReading,
+      rssEpisodeArtworkReading: environment.dependencies.rssEpisodeArtworkReading,
+      requestReachabilityProbe: environment.dependencies.requestReachabilityProbe,
+      player: environment.dependencies.player,
+      account: environment.dependencies.account,
+      downloadReading: environment.dependencies.downloadReading,
+      downloadActivityReading: environment.dependencies.downloadActivityReading,
+      downloadIntents: environment.dependencies.downloadIntents,
+      downloadPreferences: environment.dependencies.downloadPreferences,
+      serverAccountReading: environment.dependencies.serverAccountReading,
+      librarySelectionReading: environment.dependencies.librarySelectionReading,
+      nativePodcastSubscriptionsReading:
+        environment.dependencies.nativePodcastSubscriptionsReading,
+      nativePodcastSubscriptionsWriting:
+        environment.dependencies.nativePodcastSubscriptionsWriting,
+      librarySelectionWriting: environment.dependencies.librarySelectionWriting,
+      sync: environment.dependencies.sync,
+      artworkCacheAccess: environment.dependencies.artworkCacheAccess,
+      storageReading: environment.dependencies.storageReading,
+      rssDownloadsReading: environment.dependencies.rssDownloadsReading,
+      deviceStorageCapacityReading: environment.dependencies.deviceStorageCapacityReading,
+      resolutionCenterAccess: environment.dependencies.resolutionCenterAccess,
+      extrasAccess: environment.dependencies.extrasAccess,
+      historyAccess: environment.dependencies.historyAccess,
+      audioBookmarkIntents: environment.dependencies.audioBookmarkIntents,
+      authorSeriesReading: environment.dependencies.authorSeriesReading,
+      libraryCollections: environment.dependencies.libraryCollections,
+      podcastReading: environment.dependencies.podcastReading,
+      podcastSettingsReading: environment.dependencies.podcastSettingsReading,
+      nativePodcastSettingsAccess: environment.dependencies.nativePodcastSettingsAccess,
+      podcastSettingsWriting: environment.dependencies.podcastSettingsWriting,
+      podcastRefreshing: environment.dependencies.podcastRefreshing,
+      nativeFeedManaging: environment.dependencies.nativeFeedManaging,
+      serverPodcastMutationCapabilityReading:
+        environment.dependencies.serverPodcastMutationCapabilityReading,
+      serverPodcastAutomationSettingsWriting:
+        environment.dependencies.serverPodcastAutomationSettingsWriting,
+      problemReportSources: environment.problemReportSources,
+      problemReportExportDirectory: environment.diagnosticsExportDirectory,
+      coverClient: environment.artworkClient,
+      paletteService: environment.paletteService,
+      connectivityModel: environment.connectivityModel,
+      storageCeilingSummaryReading: environment.storageCeilingSummaryReading,
+      requestLocalSessionUploadDrain: environment.requestLocalSessionUploadDrain,
+      readerStateReading: environment.readerStateReading,
+      readerTableOfContents: environment.readerTableOfContents,
+      readerContentsAccess: environment.readerContentsAccess,
+      supplementReading: environment.supplementReading,
+      logoutPreflight: composition.logoutPreflight)
+  }
+
+  /// The trimmed and voice-boosted show-settings pair, when this graph has both.
+  private var showPlaybackEffects: ShowPlaybackEffectsAccess? {
+    environment.trimSilencesShowSettings.flatMap { trim in
+      environment.voiceBoostShowSettings.map { voiceBoost in
+        ShowPlaybackEffectsAccess(
+          podcastCutStore: environment.podcastCutStore, trimSettings: trim,
+          trimDefaults: PauseTrimComposition.preferences,
+          voiceBoostSettings: voiceBoost, voiceBoostDefault: UserDefaultsVoiceBoostDefault(),
+          playback: root.playback)
+      }
+    }
+  }
+
+  /// The one shell builder for the connected shell and the podcasts-only one. Both carry the
+  /// composition identity, the auth-recovery presenter and every environment value RootView injects,
+  /// so a separate branch cannot silently lose one, `\.watchCopies` included: received episodes
+  /// belong to the Watch install, not an account (ADR 0022), so both modes offer Send to Watch.
+  private func libraryShell(content: LibraryShellContent) -> some View {
+    LibraryShellView(
+      root: root,
+      navigation: root.navigation,
+      showsPodcastsTab: root.showsPodcastsTab,
+      homeModel: homeModel,
+      podcastListeningModel: podcastListeningModel,
+      podcastLatestModel: podcastLatestModel,
+      listeningStatsModel: composition.listeningStatsModel,
+      podcastShowsOrderedModel: podcastShowsOrderedModel,
+      nativePodcastShowsModel: composition.nativePodcastShowsModel,
+      addFeedModel: composition.addFeedModel, searchDiscovery: composition.searchDiscovery,
+      subscriptionOPMLModel: composition.subscriptionOPMLModel,
+      dependencies: shellDependencies,
+      content: content,
+      playback: root.playback,
+      downloadStatus: downloadStatus,
+      finishedStatus: finishedStatus,
+      actions: actions,
+      playbackRate: root.playbackRate,
+      serverAddressesModel: composition.serverAddressesModel,
+      podcastNotificationSettingsModel: composition.podcastNotificationSettingsModel,
+      effectiveAppColorScheme: effectiveAppColorScheme,
+      onPresentReader: $presentedReader,
+      makeHomeMoreModel: root.makeHomeMoreModel(section:filter:),
+      makeSavedListModel: root.makeSavedForLaterListModel(filter:),
+      makePodcastShowModel: root.makePodcastShowModel(itemID:initialFilter:),
+      makeListeningQueueModel: root.makeListeningQueueModel,
+      makePodcastEpisodeCardModel: root.makePodcastEpisodeCardModel(itemID:episodeID:),
+      makeListenOffer: { itemID in
+        ListenOfferComposition.model(
+          itemID: itemID, playback: root.playback, environment: environment)
+      },
+      authRecoveryPresentation: authRecoveryPresentation,
+      onLoggedOut: handleLoggedOut
+    )
+    // One shell per graph. A rebuild that keeps the user's location hands the fresh shell the same
+    // routes, and without a new identity SwiftUI would keep the pushed destinations' own state,
+    // with models built from the graph that was just shut down.
+    .id(ObjectIdentifier(composition))
+    .modifier(AuthRecoverySheetPresenter(authRecoveryPresentation: authRecoveryPresentation))
+    // Read by the Up Next sheet, which is raised from inside this hierarchy.
+    .environment(root.smartListRun)
+    .modifier(EpisodeArchiveHost(environment: environment))
+    // Read by the expanded player's offer banner and Look Back tip, and by Settings.
+    .environment(root.sleepRewind)
+    .environment(\.smartLists, composition.smartLists)
+    .environment(\.timeSaved, TimeSavedComposition.store)
+    .environment(\.adSkipSetupDependencies, AdSkipSetupDependencies(environment.dependencies))
+    .environment(\.tipJar, TipJarComposition.store)
+    .environment(\.watchCopies, WatchCopies.shared)
+    .environment(\.showPlaybackEffects, showPlaybackEffects)
+    // Outside the shell, so the episode card and player it raises as sheets read it too.
+    .environment(
+      \.globalSearchActionsAvailable,
+      GlobalSearchActionsPresentation.isAvailable(tabSet: root.navigation.tabSet))
+  }
+
   var body: some View {
     let _ = launchMark("rootView.body presentation=\(root.navigation.presentation)")
     // The ZStack holds both surfaces while one fades into the next. The phase identity, not the
@@ -93,141 +248,27 @@ struct RootView: View {
       Group {
         switch root.navigation.presentation {
         case .setup:
-          SetupFlowView(model: root.setupFlow)
+          SetupFlowView(
+            model: root.setupFlow,
+            onLoggedOut: handleLoggedOut,
+            isResumingLibraries: !root.allowsWelcome,
+            onUsePodcastsOnly: root.allowsWelcome ? openPodcasts : nil
+          )
+          .id(ObjectIdentifier(root.setupFlow))
         case .shell:
           if root.isNoAccessibleLibrary {
-            NoAccessibleLibraryView(
-              canChooseLibraries: root.canChooseLibraries,
-              onRetry: { await root.retryLibraryResolution() },
-              onChooseLibraries: { isLibrarySelectionPresented = true },
-              onSignOut: { await signOutFromNoLibrary() }
-            )
-            .sheet(isPresented: $isLibrarySelectionPresented) {
-              NavigationStack {
-                LibrarySelectionSettingsView(model: noLibrarySelectionModel)
-                  .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                      Button(role: .close) {
-                        isLibrarySelectionPresented = false
-                      }
-                    }
-                  }
-              }
-              .adaptiveSheetPresentation(role: .large)
-            }
+            noAccessibleLibrarySurface
           } else if let browseModel = root.browseModel, let searchModel = root.searchModel {
-            LibraryShellView(
-              root: root,
-              navigation: root.navigation,
-              showsPodcastsTab: root.showsPodcastsTab,
-              homeModel: homeModel,
-              podcastListeningModel: podcastListeningModel,
-              podcastLatestModel: podcastLatestModel,
-              listeningStatsModel: composition.listeningStatsModel,
-              podcastShowsOrderedModel: podcastShowsOrderedModel,
-              nativePodcastShowsModel: composition.nativePodcastShowsModel,
-              addFeedModel: composition.addFeedModel,
-              subscriptionOPMLModel: composition.subscriptionOPMLModel,
-              dependencies: LibraryShellDependencies(
-                library: environment.dependencies.library,
-                nativePodcastShowsReading: environment.dependencies.nativePodcastShowsReading,
-                rssEpisodeArtworkReading: environment.dependencies.rssEpisodeArtworkReading,
-                requestReachabilityProbe: environment.dependencies.requestReachabilityProbe,
-                player: environment.dependencies.player,
-                account: environment.dependencies.account,
-                downloadReading: environment.dependencies.downloadReading,
-                downloadActivityReading: environment.dependencies.downloadActivityReading,
-                downloadIntents: environment.dependencies.downloadIntents,
-                downloadPreferences: environment.dependencies.downloadPreferences,
-                serverAccountReading: environment.dependencies.serverAccountReading,
-                librarySelectionReading: environment.dependencies.librarySelectionReading,
-                nativePodcastSubscriptionsReading:
-                  environment.dependencies.nativePodcastSubscriptionsReading,
-                nativePodcastSubscriptionsWriting:
-                  environment.dependencies.nativePodcastSubscriptionsWriting,
-                librarySelectionWriting: environment.dependencies.librarySelectionWriting,
-                sync: environment.dependencies.sync,
-                artworkCacheAccess: environment.dependencies.artworkCacheAccess,
-                storageReading: environment.dependencies.storageReading,
-                rssDownloadsReading: environment.dependencies.rssDownloadsReading,
-                deviceStorageCapacityReading: environment.dependencies.deviceStorageCapacityReading,
-                resolutionCenterAccess: environment.dependencies.resolutionCenterAccess,
-                extrasAccess: environment.dependencies.extrasAccess,
-                historyAccess: environment.dependencies.historyAccess,
-                audioBookmarkIntents: environment.dependencies.audioBookmarkIntents,
-                authorSeriesReading: environment.dependencies.authorSeriesReading,
-                libraryCollections: environment.dependencies.libraryCollections,
-                podcastReading: environment.dependencies.podcastReading,
-                podcastSettingsReading: environment.dependencies.podcastSettingsReading,
-                nativePodcastSettingsAccess: environment.dependencies.nativePodcastSettingsAccess,
-                podcastSettingsWriting: environment.dependencies.podcastSettingsWriting,
-                podcastRefreshing: environment.dependencies.podcastRefreshing,
-                nativeFeedManaging: environment.dependencies.nativeFeedManaging,
-                serverPodcastMutationCapabilityReading:
-                  environment.dependencies.serverPodcastMutationCapabilityReading,
-                serverPodcastAutomationSettingsWriting:
-                  environment.dependencies.serverPodcastAutomationSettingsWriting,
-                problemReportSources: environment.problemReportSources,
-                problemReportExportDirectory: environment.diagnosticsExportDirectory,
-                coverClient: environment.artworkClient,
-                paletteService: environment.paletteService,
-                connectivityModel: environment.connectivityModel,
-                storageCeilingSummaryReading: environment.storageCeilingSummaryReading,
-                requestLocalSessionUploadDrain: environment.requestLocalSessionUploadDrain,
-                readerStateReading: environment.readerStateReading,
-                readerTableOfContents: environment.readerTableOfContents,
-                readerContentsAccess: environment.readerContentsAccess,
-                supplementReading: environment.supplementReading,
-                logoutPreflight: composition.logoutPreflight),
-              browseModel: browseModel,
-              searchModel: searchModel,
-              playback: root.playback,
-              downloadStatus: downloadStatus,
-              finishedStatus: finishedStatus,
-              actions: actions,
-              playbackRate: root.playbackRate,
-              serverAddressesModel: composition.serverAddressesModel,
-              podcastNotificationSettingsModel: composition.podcastNotificationSettingsModel,
-              effectiveAppColorScheme: effectiveAppColorScheme,
-              onPresentReader: $presentedReader,
-              makeHomeMoreModel: root.makeHomeMoreModel(section:filter:),
-              makeSavedListModel: root.makeSavedForLaterListModel(filter:),
-              makePodcastShowModel: root.makePodcastShowModel(itemID:initialFilter:),
-              makeListeningQueueModel: root.makeListeningQueueModel,
-              makePodcastEpisodeCardModel: root.makePodcastEpisodeCardModel(itemID:episodeID:),
-              makeListenOffer: { itemID in
-                ListenOfferComposition.model(
-                  itemID: itemID, playback: root.playback, environment: environment)
-              },
-              authRecoveryPresentation: authRecoveryPresentation,
-              onLoggedOut: handleLoggedOut
-            )
-            // One shell per graph. A rebuild that keeps the user's location hands the fresh shell the
-            // same routes, and without a new identity SwiftUI would keep the pushed destinations'
-            // own state, with models built from the graph that was just shut down.
-            .id(ObjectIdentifier(composition))
-            .modifier(AuthRecoverySheetPresenter(authRecoveryPresentation: authRecoveryPresentation))
-            // Read by the Up Next sheet, which is raised from inside this hierarchy.
-            .environment(root.smartListRun)
-            // Read by the expanded player's offer banner and Look Back tip, and by Settings.
-            .environment(root.sleepRewind)
-            .environment(\.smartLists, composition.smartLists)
-            .environment(\.timeSaved, TimeSavedComposition.store)
-            .environment(\.tipJar, TipJarComposition.store)
-            .environment(\.watchCopies, WatchCopies.shared)
-            .environment(
-              \.showPlaybackEffects,
-              environment.trimSilencesShowSettings.flatMap { trim in
-                environment.voiceBoostShowSettings.map { voiceBoost in
-                  ShowPlaybackEffectsAccess(
-                    trimSettings: trim, trimDefaults: PauseTrimComposition.preferences,
-                    voiceBoostSettings: voiceBoost, voiceBoostDefault: UserDefaultsVoiceBoostDefault(),
-                    playback: root.playback)
-                }
-              })
+            libraryShell(
+              content: .library(
+                browse: browseModel, search: searchModel,
+                directFeeds: composition.podcastSearchModel))
           } else {
             DelayedLibraryLoadingView()
           }
+        case .podcastsOnly:
+          // The mode has no library models to wait for.
+          libraryShell(content: .podcastsOnly(search: composition.podcastSearchModel))
         case .removalPending:
           RemovalPendingView(onRetry: { await root.resumePendingRemovalIfNeeded() })
         }
@@ -273,7 +314,8 @@ struct RootView: View {
         pickUpRequest: reader.pickUp,
         mayOfferPickUp: reader.mayOfferPickUp,
         goesToAudio: reader.goesToAudio,
-        followsAudio: reader.followsAudio
+        followsAudio: reader.followsAudio,
+        readsFromAudio: reader.readsFromAudio
       )
     }
     // App appearance owns navigation and player chrome. Only the reader has an independent theme.
@@ -290,6 +332,7 @@ struct RootView: View {
       // at all and claimed the backgrounded tick cadence for it (`noteHeadlessEntry`). The phase
       // this scene launches with is not a change, so this is the only place that undoes it.
       SceneRegistry.shared.report(scenePhase, for: sceneID)
+      noteForegroundForEpisodeBadges(scenePhase)
     }
     .onChange(of: displayScale) { _, newScale in
       hardware.updateDisplayScale(newScale)
@@ -300,6 +343,7 @@ struct RootView: View {
         let activeStart = isActivation ? CACurrentMediaTime() : 0
       #endif
       SceneRegistry.shared.report(newPhase, for: sceneID)
+      noteForegroundForEpisodeBadges(newPhase)
       #if PERF_INVESTIGATION
         if isActivation {
           MicrostutterProbe.shared.noteActivation(
@@ -361,6 +405,15 @@ struct RootView: View {
     .windowHorizontalSizeClass(horizontalSizeClass)
   }
 
+  private var openPodcasts: () async -> Bool {
+    { [setup = root.setupFlow] in
+      guard root.setupFlow === setup,
+        await setup.clearStaleAccountForPodcastsOnly()
+      else { return false }
+      return runtime.enterPodcastsOnly(from: setup)
+    }
+  }
+
   private func signOutFromNoLibrary() async -> Bool {
     // Reuse the App-composed preflight used by Settings before invoking the confirmed lifecycle
     // removal. This keeps the zero-library escape path from bypassing playback/system cleanup.
@@ -401,11 +454,18 @@ struct RootView: View {
     runtime.resetAfterLogout()
   }
 
-  /// The `.shell` branch of `body` draws the library shell only in this state; before it, a
-  /// loading or no-library screen stands in, and navigation applied then would surface later.
+  /// The shell is on screen when its branch of `body` draws it. The connected shell also waits for
+  /// a non-empty library and both models; the podcasts-only shell has neither to wait for. A held
+  /// widget tap must not be applied before this.
   private var isLibraryShellMounted: Bool {
-    root.navigation.presentation == .shell && !root.isNoAccessibleLibrary
-      && root.browseModel != nil && root.searchModel != nil
+    switch root.navigation.presentation {
+    case .shell:
+      !root.isNoAccessibleLibrary && root.browseModel != nil && root.searchModel != nil
+    case .podcastsOnly:
+      true
+    case .setup, .removalPending:
+      false
+    }
   }
 
   /// Context is read from the current composition when the tap is processed, never captured when
@@ -423,8 +483,14 @@ struct RootView: View {
         showsPodcastsTab: root.showsPodcastsTab))
   }
 
+  /// Episode badges count from the first foreground session, never a headless launch.
+  private func noteForegroundForEpisodeBadges(_ phase: ScenePhase) {
+    guard phase == .active else { return }
+    PodcastEpisodeBadgePreference.shared.establishIfNeeded(now: Date())
+  }
+
   private func processPendingPodcastNotificationRoute() async {
-    guard root.navigation.presentation == .shell,
+    guard root.navigation.presentation.isShell,
       let pending = PodcastNotificationRouteMailbox.shared.peek(),
       let resolved = try? await composition.rssNotificationRouteResolver.resolve(pending.route)
     else { return }

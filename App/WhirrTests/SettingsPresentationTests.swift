@@ -71,8 +71,64 @@ struct SettingsPresentationTests {
       SettingsDestination.allCases
         == [
           .homeScreen, .playback, .podcasts, .reduceAds, .downloads, .appleWatch,
-          .libraries, .serverAccount,
+          .libraries, .serverAccount, .audiobookshelf,
         ])
+  }
+
+  /// Settings draws one row per destination per mode. The connected app's list is unchanged; a
+  /// device with no server has no library set, server account, Watch companion or connected Home to
+  /// configure, and is offered the row that connects one instead.
+  @Test("each destination appears exactly in the modes that have it")
+  func destinationPresencePerMode() {
+    let shownInConnected: [SettingsDestination] = [
+      .homeScreen, .playback, .podcasts, .reduceAds, .downloads, .appleWatch, .libraries,
+      .serverAccount,
+    ]
+    let shownInPodcastsOnly: [SettingsDestination] = [
+      .playback, .podcasts, .reduceAds, .downloads, .appleWatch, .audiobookshelf,
+    ]
+
+    for destination in SettingsDestination.allCases {
+      #expect(
+        SettingsViewPresentation.isShown(destination, mode: .connected)
+          == shownInConnected.contains(destination),
+        "connected app misplaced \(destination)")
+      #expect(
+        SettingsViewPresentation.isShown(destination, mode: .podcastsOnly)
+          == shownInPodcastsOnly.contains(destination),
+        "podcasts-only misplaced \(destination)")
+    }
+  }
+
+  @Test("the server row is drawn last")
+  func serverRowIsLast() {
+    let drawnInPodcastsOnly = SettingsDestination.allCases.filter {
+      SettingsViewPresentation.isShown($0, mode: .podcastsOnly)
+    }
+
+    #expect(drawnInPodcastsOnly.last == .audiobookshelf)
+    #expect(SettingsDestination.allCases.last == .audiobookshelf)
+  }
+
+  @Test("the destinations footer says the podcasts stay, only where Connect a Server is drawn")
+  func connectServerFooterFollowsTheRow() {
+    #expect(
+      SettingsViewPresentation.destinationsFooter(mode: .podcastsOnly, canConnectServer: true)
+        == SettingsCopy.connectServerFooter)
+    #expect(
+      SettingsViewPresentation.destinationsFooter(mode: .podcastsOnly, canConnectServer: false)
+        == nil)
+    #expect(
+      SettingsViewPresentation.destinationsFooter(mode: .connected, canConnectServer: true) == nil)
+    #expect(SettingsCopy.connectServerFooter.contains("stay on this iPhone"))
+  }
+
+  @Test("Settings reads its mode from the shell's presentation")
+  func modeFollowsThePresentation() {
+    #expect(SettingsMode(presentation: .podcastsOnly) == .podcastsOnly)
+    #expect(SettingsMode(presentation: .shell) == .connected)
+    #expect(SettingsMode(presentation: .setup) == .connected)
+    #expect(SettingsMode(presentation: .removalPending) == .connected)
   }
 
   /// Reduce Ads analyses downloaded podcast episodes in the background, so it sits as a root row
@@ -92,6 +148,22 @@ struct SettingsPresentationTests {
 
     #expect(watchIndex == downloadsIndex + 1)
     #expect(librariesIndex == watchIndex + 1)
+  }
+
+  /// The mode's composition holds native subscriptions on, so its switch would toggle a value that
+  /// is ignored. Pick Up Offer belongs to reading a book, Next in Series is book-only, and the
+  /// Resolution Center reconciles Audiobookshelf sync. Every other sub-screen control is drawn in
+  /// both modes, so it has no entry here.
+  @Test("the mode hides the native subscriptions switch, Pick Up Offer and two Downloads rows")
+  func subScreenControlsPresencePerMode() {
+    #expect(
+      SettingsScreenControl.allCases == [
+        .nativeSubscriptionsToggle, .pickUpOffer, .downloadNextInSeries, .resolutionCenter,
+      ])
+    for control in SettingsScreenControl.allCases {
+      #expect(SettingsViewPresentation.isShown(control, mode: .podcastsOnly) == false, "drew \(control)")
+      #expect(SettingsViewPresentation.isShown(control, mode: .connected), "hid \(control)")
+    }
   }
 
   /// The Podcasts destination greys out only on the same positive evidence that hides the Podcasts
@@ -181,8 +253,10 @@ struct SettingsPresentationTests {
       SettingsCopy.playbackRowDetail,
       SettingsCopy.podcastsRowDetail,
       SettingsCopy.downloadsRowDetail,
+      SettingsCopy.connectServerRowDetail,
       ServerAccountSettingsCopy.destinationDetail,
       ProblemReportCopy.rowDetail,
+      SettingsCopy.rateRowDetail,
       SettingsCopy.acknowledgementsRowDetail,
     ]
 
@@ -196,14 +270,30 @@ struct SettingsPresentationTests {
 
   /// Account removal also cancels in-progress background transfers, so the message names them.
   /// The literal is pinned: this copy is read before an irreversible action, so it changes only
-  /// on purpose.
+  /// on purpose. Followed podcasts stay because they are device-owned, and the second sentence
+  /// promises where the app lands only when the podcasts-only flag is set.
   @Test("logout confirmation is concise and explicit (owned by AppModel's SettingsCopy)")
   func logoutConfirmationIsConciseAndExplicit() {
     #expect(SettingsCopy.logoutTitle == "Log Out?")
     #expect(
-      SettingsCopy.logoutMessage
-        == "This signs you out, cancels any download still in progress, removes every downloaded book from this device, and discards any offline listening progress that hasn't yet synced to the server."
+      SettingsCopy.logoutMessage(returnsToPodcasts: false)
+        == "This signs you out, cancels any download still in progress, removes every downloaded book from this device, and discards any offline listening progress that hasn't yet synced to the server. Your followed podcasts stay on this iPhone."
     )
+    #expect(
+      SettingsCopy.logoutMessage(returnsToPodcasts: true)
+        == "This signs you out, cancels any download still in progress, removes every downloaded book from this device, and discards any offline listening progress that hasn't yet synced to the server. Your followed podcasts stay on this iPhone. Whirr returns to your podcasts."
+    )
+  }
+
+  @Test("logout promises the podcasts-only return only when the flag is set")
+  func logoutPromisesTheModeOnlyWithItsFlag() {
+    let connected = SettingsCopy.logoutMessage(returnsToPodcasts: false)
+    let mode = SettingsCopy.logoutMessage(returnsToPodcasts: true)
+
+    #expect(connected.contains("Your followed podcasts stay on this iPhone."))
+    #expect(connected.contains("Whirr returns to your podcasts.") == false)
+    #expect(mode.contains("Your followed podcasts stay on this iPhone."))
+    #expect(mode.contains("Whirr returns to your podcasts."))
   }
 
   private static func sheetHostWindows(in text: String) -> [Substring] {

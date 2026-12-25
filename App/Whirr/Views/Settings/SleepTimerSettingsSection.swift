@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 
 /// Settings → Playback's sleep timer: the timers the player offers, as chips that editing adds to
@@ -7,6 +8,9 @@ import SwiftUI
 /// Turning sleep rewind on asks for Health access; the toggle stays on whatever the answer, since
 /// a denial cannot be detected, and the footer says where to change it once no sleep is found.
 struct SleepTimerSettingsSection: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   @AppStorage("player.sleepTimer.presets") private var encodedTimerPresets = ""
   @AppStorage(UserDefaultsPlaybackPreferences.sleepTimerResumeGraceKey)
   private var resumeGraceSeconds = UserDefaultsPlaybackPreferences.sleepTimerResumeGraceDefault
@@ -34,6 +38,9 @@ struct SleepTimerSettingsSection: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SleepTimerSettingsSection")
+    #endif
     Section {
       SettingsPresetGrid(
         chips: chips,

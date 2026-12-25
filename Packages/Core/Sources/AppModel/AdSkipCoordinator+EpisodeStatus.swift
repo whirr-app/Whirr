@@ -53,9 +53,11 @@ extension AdSkipCoordinator {
     if let row, needsDecode(local, stored: row) == false {
       switch row.state {
       case .failed:
-        return .failed
+        // A retry is still to come, so the episode waits its turn rather than having failed.
+        return isAwaitingRetry(row) ? .queued : .failed
       case .analysed:
-        // A changed file is analysed again from scratch, so its old ranges promise nothing.
+        // Served through a pending refresh too, which only the player offers. A changed file is
+        // analysed again from scratch, so its old ranges promise nothing.
         if let rowId = row.id,
           dependencies.fingerprinting.fingerprint(ofFileAt: local.fileURL) == row.fingerprint,
           let ranges = try? await dependencies.episodes.ranges(forEpisodeId: rowId)

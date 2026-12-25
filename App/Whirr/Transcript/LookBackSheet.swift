@@ -184,8 +184,10 @@ struct LookBackSheet: View {
       } description: {
         Text(LookBackCopy.failureMessage(failure))
       } actions: {
-        Button(LookBackCopy.tryAgain) { model.retry() }
-          .transcriptPrimaryAction(accent)
+        if failure.isRetryable {
+          Button(LookBackCopy.tryAgain) { model.retry() }
+            .transcriptPrimaryAction(accent)
+        }
       }
     }
   }
@@ -330,9 +332,11 @@ struct LookBackSheet: View {
         .font(.footnote)
         .foregroundStyle(.secondary)
       Spacer(minLength: WhirrSpacing.small)
-      Button(LookBackCopy.tryAgain) { model.retry() }
-        .font(.footnote.weight(.semibold))
-        .tint(.primary)
+      if failure.isRetryable {
+        Button(LookBackCopy.tryAgain) { model.retry() }
+          .font(.footnote.weight(.semibold))
+          .tint(.primary)
+      }
     }
   }
 

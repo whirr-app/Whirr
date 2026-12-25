@@ -49,6 +49,8 @@ final class ICloudSettingsSync {
     HomeSectionOrder.storageKey,
     PodcastsRootSectionVisibility.storageKey,
     PodcastsRootSectionOrder.storageKey,
+    PodcastsRootSectionScope.podcastsOnly.visibilityStorageKey,
+    PodcastsRootSectionScope.podcastsOnly.orderStorageKey,
     playbackRatePresetsKey,
     SkipIntervalConfiguration.backwardStorageKey,
     SkipIntervalConfiguration.forwardStorageKey,

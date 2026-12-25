@@ -5,7 +5,13 @@ import SwiftUI
 
 extension HomeMoreView {
   var visibleItemIDs: Set<String> {
-    Set(model.items.map(\.serverItemId))
+    if model.section == .newEpisodes {
+      return Set(
+        model.podcastEpisodes.compactMap {
+          ListeningIdentity.archivable($0.itemID, $0.episodeID) == nil ? nil : $0.id
+        })
+    }
+    return Set(model.items.map(\.serverItemId))
   }
 
   var selectionTitle: String {
@@ -45,7 +51,10 @@ extension HomeMoreView {
   }
 
   @ToolbarContentBuilder var selectionToolbar: some ToolbarContent {
-    if HomeMoreSelectionPolicy.offersSelection(section: section) {
+    if model.section == .newEpisodes, let archive {
+      latestToolbar(archive)
+    } else if section != .newEpisodes, HomeMoreSelectionPolicy.offersSelection(section: section) {
+      // Latest's only verb is Archive, so it offers no selection until the window's archive exists.
       if selectionEditMode.isEditing {
         SelectionToolbar(
           screen: .homeContinue,
@@ -110,6 +119,37 @@ extension HomeMoreView {
           SelectionEntryButton(screen: .homeContinue, isEnabled: !model.items.isEmpty) {
             selectionEditMode = .active
           }
+        }
+      }
+    }
+  }
+
+  @ToolbarContentBuilder private func latestToolbar(_ archive: EpisodeArchiveModel) -> some ToolbarContent {
+    if selectionEditMode.isEditing {
+      ToolbarItem(placement: .topBarLeading) {
+        Button(selection.selected == visibleItemIDs ? "Deselect All" : "Select All") {
+          selection.selected = selection.selected == visibleItemIDs ? [] : visibleItemIDs
+        }
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("Done") { selectionEditMode = .inactive }
+      }
+      ToolbarItem(placement: .bottomBar) {
+        Button("Archive Selected (\(selection.selected.count))", systemImage: "archivebox") {
+          let ids = Set(
+            model.podcastEpisodes.compactMap { episode -> ListeningIdentity? in
+              guard selection.selected.contains(episode.id) else { return nil }
+              return .archivable(episode.itemID, episode.episodeID)
+            })
+          Task {
+            if await archive.set(ids, archived: true) { selectionEditMode = .inactive }
+          }
+        }.disabled(selection.selected.isEmpty || archive.isWorking)
+      }
+    } else {
+      if !visibleItemIDs.isEmpty {
+        ToolbarItem(placement: .topBarTrailing) {
+          SelectionEntryButton(screen: .podcastEpisodes, isEnabled: true) { selectionEditMode = .active }
         }
       }
     }

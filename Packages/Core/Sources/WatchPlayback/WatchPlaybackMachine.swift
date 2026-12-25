@@ -198,7 +198,7 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
     // A native-feed title without a copy is a permanent refusal, so it says so whatever the
     // readiness: the phone sends the copy. With one, it starts like any other local title.
     if case .nativeFeed = selection, !hasLocalCopy { return [.show(.nativeFeed)] }
-    if let notice = readiness.refusal { return [.show(notice)] }
+    if let notice = readiness.refusal(for: selection) { return [.show(notice)] }
     let teardown = supersede()
     let attempt = nextAttempt()
     phase = .starting(selection, attempt)

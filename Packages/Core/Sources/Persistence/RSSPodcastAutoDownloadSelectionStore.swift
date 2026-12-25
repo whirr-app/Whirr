@@ -99,6 +99,7 @@ public struct RSSPodcastAutoDownloadSelectionStore: Sendable {
         WHERE episode.publishedAt IS NOT NULL
           AND episode.lastSeenGeneration = feed.refreshGeneration
           AND COALESCE(state.finished, 0) = 0
+          AND NOT EXISTS (SELECT 1 FROM rssEpisodeArchive WHERE episodeId = episode.id AND archivedAt IS NOT NULL)
           AND episode.autoDownloadDecidedAt IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM rssDownload WHERE rssDownload.episodeId = episode.id

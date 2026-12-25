@@ -234,7 +234,7 @@ public struct ItemProgressIntentStore: Sendable {
     progress.readingPositionJSON = nil
     progress.readingAnchorJSON = nil
     progress.lastReadAt = nil
-    progress.isFinished = false
+    progress.setLocalFinish(false, at: Date())
     progress.localSequence = localSequence
     progress.origin = .local
     progress.originKey = originKey
@@ -364,12 +364,12 @@ public struct ItemProgressIntentStore: Sendable {
         itemId: itemRowID,
         podcastEpisodeId: episodeRowID,
         currentTime: currentTime,
-        isFinished: isFinished,
+        isFinished: false,
         localSequence: localSequence,
         origin: .local,
         originKey: originKey)
     progress.currentTime = currentTime
-    progress.isFinished = isFinished
+    progress.setLocalFinish(isFinished, at: Date())
     // Marking played or finished is not listening; a reset forgets it.
     if resetsServerRow { progress.lastListenedAt = nil }
     progress.hideFromContinueListening = false

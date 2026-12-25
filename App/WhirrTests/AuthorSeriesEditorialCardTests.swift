@@ -194,9 +194,16 @@ struct AuthorSeriesEditorialCardTests {
     let badge = try #require(
       cardLabel.range(of: "MediaKindBadgeView("), "the card must still badge its media kinds")
 
+    let glyphs = try #require(
+      cardLabel.range(of: "LibraryEntityKindGlyphs("),
+      "the plain list row must still draw its media kinds")
+
     #expect(
       spacer.lowerBound > subtitle.upperBound && badge.lowerBound > spacer.upperBound,
       "the spacer must sit between the count and the kinds, so the kinds trail the card")
+    #expect(
+      glyphs.lowerBound > spacer.upperBound,
+      "the plain row's kinds must trail the row as the card's do")
   }
 
   private static func repositoryRoot() -> URL {

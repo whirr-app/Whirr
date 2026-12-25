@@ -57,6 +57,10 @@ extension DownloadIntentsDecorator {
     try await wrapped.purgeEbookDownload(itemID: itemID, source: source)
   }
 
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {
+    try await wrapped.purgeItemAudioDownload(itemID: itemID, source: source)
+  }
+
   public func pauseItemDownload(itemID: String) async throws {
     try await wrapped.pauseItemDownload(itemID: itemID)
   }

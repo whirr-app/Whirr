@@ -27,21 +27,30 @@ extension AppEnvironment {
   static func makeReaderBoundariesComposition(
     database: AppDatabase,
     downloadRootURL: URL,
-    account: AccountRecord?,
+    audiobookshelf: AudiobookshelfContext?,
     itemProgress: ItemProgressCoordinator
   ) -> ReaderBoundariesComposition {
     let readerStateReading: any ReaderStateReading = DefaultReaderStateReading(
       database: database, downloadRootURL: downloadRootURL)
-    // Both spines merged: the account's own show setting and the device-owned RSS one.
-    let trimSilencesShowSettings = account?.id.map {
-      RoutingTrimSilencesShowSettingsAccess(
-        abs: PodcastSettingsStore(database: database, accountId: $0),
+    // Both spines merged: the account's own show setting and the device-owned RSS one. With no
+    // Audiobookshelf half the ABS side is the Core no-op, so the pause analyser still runs.
+    let trimSilencesShowSettings: RoutingTrimSilencesShowSettingsAccess?
+    let voiceBoostShowSettings: RoutingVoiceBoostShowSettingsAccess?
+    if let accountID = audiobookshelf?.account?.id {
+      trimSilencesShowSettings = RoutingTrimSilencesShowSettingsAccess(
+        abs: PodcastSettingsStore(database: database, accountId: accountID),
         rss: RSSFeedSettingsStore(database: database))
-    }
-    let voiceBoostShowSettings = account?.id.map {
-      RoutingVoiceBoostShowSettingsAccess(
-        abs: PodcastSettingsStore(database: database, accountId: $0),
+      voiceBoostShowSettings = RoutingVoiceBoostShowSettingsAccess(
+        abs: PodcastSettingsStore(database: database, accountId: accountID),
         rss: RSSFeedSettingsStore(database: database))
+    } else if audiobookshelf == nil {
+      trimSilencesShowSettings = RoutingTrimSilencesShowSettingsAccess(
+        abs: NoOpTrimSilencesShowSettingsAccess(), rss: RSSFeedSettingsStore(database: database))
+      voiceBoostShowSettings = RoutingVoiceBoostShowSettingsAccess(
+        abs: NoOpVoiceBoostShowSettingsAccess(), rss: RSSFeedSettingsStore(database: database))
+    } else {
+      trimSilencesShowSettings = nil
+      voiceBoostShowSettings = nil
     }
     let supplementReading: any ItemSupplementReading = ItemSupplementStore(
       database: database, downloadRootURL: downloadRootURL)
@@ -49,13 +58,13 @@ extension AppEnvironment {
     let readerContentsAccess: any EbookTableOfContentsAccess = DefaultEbookTableOfContentsAccess(
       database: database)
     let readerPreferencesStore: any ReaderPreferencesStoring
-    if let accountID = account?.id {
+    if let accountID = audiobookshelf?.account?.id {
       readerPreferencesStore = ReaderPreferencesStore(database: database, accountId: accountID)
     } else {
       readerPreferencesStore = NoOpReaderPreferencesStore()
     }
     let readerProgress: any ReaderProgressAccessing
-    if let accountID = account?.id {
+    if let accountID = audiobookshelf?.account?.id {
       readerProgress = DefaultReaderProgressAccess(
         database: database, accountID: accountID,
         coordinator: itemProgress)

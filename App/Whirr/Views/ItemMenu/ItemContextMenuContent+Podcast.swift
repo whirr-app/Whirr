@@ -28,6 +28,7 @@ extension ItemContextMenuContent {
         isPlaybackIntended: playback.isPlaybackIntended),
       isDownloadInert: ItemContextMenuPresentation.isDownloadEntryInert(
         actions.downloadAction(for: itemID, episodeID: episodeID)),
-      creatorLabel: ItemContextMenuPresentation.creatorLabel(category: category, creator: author))
+      creatorLabel: searchActionsAvailable
+        ? ItemContextMenuPresentation.creatorLabel(category: category, creator: author) : nil)
   }
 }

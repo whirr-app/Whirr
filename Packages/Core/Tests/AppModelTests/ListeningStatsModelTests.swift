@@ -84,6 +84,22 @@ import Testing
   // MARK: - Republish, native changes and Clear
 
   @MainActor
+  @Test("a provider with no server refreshes without an error")
+  func noServerRefreshIsNotStale() async {
+    let provider = MergedListeningStatsProvider(
+      server: nil, ledger: NoOpNativeListeningLedgerStore())
+    let model = ListeningStatsModel(
+      stats: provider, now: { ListeningStatsSummaryTests.date(2026, 11, 5, hour: 12) },
+      calendar: ListeningStatsSummaryTests.calendar)
+
+    await model.refresh(trigger: .explicit)
+
+    #expect(model.isStale == false)
+    #expect(model.summary == nil)
+    #expect(model.statsRevision == 1)
+  }
+
+  @MainActor
   @Test("a provider that now has nothing empties the summary")
   func nilCacheEmptiesTheSummary() async {
     let provider = FakeProvider()
@@ -212,12 +228,95 @@ import Testing
     #expect(await sleeper.requested == [50])
   }
 
+  /// Podcasts-only has no server, so the merged snapshot is stamped with the time it was read.
+  /// Home's card re-ran the page for each of those stamps while it scrolled.
+  @MainActor
+  @Test("re-reading unchanged native-only figures leaves the summary's observers alone")
+  func unchangedNativeOnlyRepublishDoesNotInvalidate() async {
+    let clock = ManualClock(ListeningStatsSummaryTests.date(2026, 11, 5, hour: 12))
+    let native = NativeListeningTotals(
+      days: [.init(dayKey: "2026-11-05", seconds: 420)],
+      shows: [.init(feedFingerprint: "feed", title: "Show", author: nil, seconds: 420)],
+      weekdaySeconds: [5: 420], totalSeconds: 420, lastCreditedAt: nil)
+    let provider = MergedListeningStatsProvider(
+      server: nil, ledger: FixedLedger(totals: native),
+      calendar: { ListeningStatsSummaryTests.calendar }, now: { clock.now })
+    let model = ListeningStatsModel(
+      stats: provider, now: { ListeningStatsSummaryTests.date(2026, 11, 5, hour: 12) },
+      calendar: ListeningStatsSummaryTests.calendar)
+    await model.republish()
+    #expect(model.summary?.todaySeconds == 420)
+    let invalidations = InvalidationCounter()
+    withObservationTracking {
+      _ = model.summary
+    } onChange: {
+      invalidations.count += 1
+    }
+
+    clock.advance(by: 5)
+    await model.refresh(trigger: .appearance)
+
+    #expect(invalidations.count == 0, "the card redraws for figures equal to the ones it shows")
+  }
+
+  /// Home decides whether the section exists from `hasSummary`; new figures redraw only the card.
+  @MainActor
+  @Test("new figures leave presence observers alone; gaining or losing a snapshot does not")
+  func presenceChangesOnlyAtTheEdges() async {
+    let provider = FakeProvider()
+    let model = Self.model(provider)
+    #expect(model.hasSummary == false)
+    let edges = InvalidationCounter()
+    withObservationTracking {
+      _ = model.hasSummary
+    } onChange: {
+      edges.count += 1
+    }
+
+    provider.cached = ListeningStatsSummaryTests.snapshot(days: ["2026-11-05": 60])
+    await model.republish()
+    #expect(model.hasSummary)
+    #expect(edges.count == 1)
+
+    let figures = InvalidationCounter()
+    withObservationTracking {
+      _ = model.hasSummary
+    } onChange: {
+      figures.count += 1
+    }
+    provider.cached = ListeningStatsSummaryTests.snapshot(days: ["2026-11-05": 600])
+    await model.republish()
+    #expect(model.summary?.todaySeconds == 600)
+    #expect(figures.count == 0, "Home's page re-ran for new figures")
+
+    provider.cached = nil
+    await model.republish()
+    #expect(model.hasSummary == false)
+    #expect(figures.count == 1)
+  }
+
   @MainActor
   private static func model(_ provider: FakeProvider) -> ListeningStatsModel {
     ListeningStatsModel(
       stats: provider, now: { ListeningStatsSummaryTests.date(2026, 11, 5, hour: 12) },
       calendar: ListeningStatsSummaryTests.calendar)
   }
+}
+
+private final class InvalidationCounter: @unchecked Sendable {
+  var count = 0
+}
+
+private struct FixedLedger: NativeListeningLedgerStoring {
+  let totals: NativeListeningTotals
+
+  func credit(episodeRowID: Int64, seconds: Double, at date: Date, calendar: Calendar)
+    async throws -> Bool
+  { false }
+
+  func totals(calendar: Calendar) async throws -> NativeListeningTotals { totals }
+  func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+  func clear() async throws {}
 }
 
 private actor DrainFlag {

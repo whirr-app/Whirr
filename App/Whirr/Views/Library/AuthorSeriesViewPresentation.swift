@@ -135,7 +135,11 @@ enum AuthorSeriesRowPresentation {
     }
     let metadata: [String?]
     if row.mediaCategory == .audiobook {
-      metadata = [durationText(row.durationSeconds), narratorCredit(row.narratorName)]
+      // The length in words: VoiceOver can read the row's "18h 42m" as metres.
+      let spokenDuration = durationText(row.durationSeconds).map { _ in
+        PodcastCopy.spokenDuration(seconds: row.durationSeconds)
+      }
+      metadata = [spokenDuration, narratorCredit(row.narratorName)]
     } else {
       metadata = []
     }
@@ -307,15 +311,10 @@ enum AuthorSeriesCopy {
     }
   }
 
-  /// A quiet line above a series destination's card. The author follows the same frequency and
-  /// earliest-seen tie-break as the Library series row; the count waits for pagination to finish.
-  static func seriesSummary(
-    for section: AuthorSeriesSection, hasMore: Bool
-  ) -> String? {
-    let author = LibraryEntityGrouping.primaryAuthorName(among: section.rows.map(\.subtitle))
-    return AuthorSeriesRowPresentation.joined([
-      author, itemCountText(for: section, hasMore: hasMore),
-    ])
+  /// A quiet line above a series destination's books: its author, by the same frequency and
+  /// earliest-seen tie-break as the Library series row. No count: the books are listed beneath it.
+  static func seriesSummary(for section: AuthorSeriesSection) -> String? {
+    LibraryEntityGrouping.primaryAuthorName(among: section.rows.map(\.subtitle))
   }
 
   /// The heading element includes its count only when the count is visible. Keep this separate

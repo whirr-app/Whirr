@@ -142,9 +142,9 @@ struct FeedPreviewClientTests {
     }
   }
 
-  @Test("HTTP error status is not a feed")
-  func httpErrorStatus() async {
-    let response = HTTPResponse(statusCode: 404, headers: [:], body: Data())
+  @Test("any other client-error status is not a feed", arguments: [400, 418])
+  func httpErrorStatus(statusCode: Int) async {
+    let response = HTTPResponse(statusCode: statusCode, headers: [:], body: Data())
     let transport = FakeRedirectCustomizingHTTPClienting(fallback: .success(response))
     let client = FeedPreviewClient(fetchClient: FeedFetchClient(httpClient: transport))
 
@@ -161,6 +161,55 @@ struct FeedPreviewClientTests {
     let client = FeedPreviewClient(fetchClient: FeedFetchClient(httpClient: transport))
 
     await #expect(throws: FeedPreviewError.notAFeed) {
+      try await client.preview(for: URL(string: "https://feeds.example.test/x.xml")!)
+    }
+  }
+
+  @Test("a body past the feed cap is too large, not 'not a feed'")
+  func oversizedBodyIsTooLarge() async {
+    let response = HTTPResponse(
+      statusCode: 200, headers: [:], body: Data(repeating: 0x20, count: FeedFetchClient.maximumFeedBytes + 1))
+    let transport = FakeRedirectCustomizingHTTPClienting(fallback: .success(response))
+    let client = FeedPreviewClient(fetchClient: FeedFetchClient(httpClient: transport))
+
+    await #expect(throws: FeedPreviewError.tooLarge) {
+      try await client.preview(for: URL(string: "https://feeds.example.test/x.xml")!)
+    }
+  }
+
+  @Test("a long-running show's multi-megabyte feed previews")
+  func largeArchiveFeedPreviews() async throws {
+    // A daily show with a decade of back catalogue publishes well past 10 MiB (one real feed is
+    // 17 MB for about 3,000 episodes); refusing it made the show impossible to follow.
+    let notes = String(repeating: "Match report and listener mail. ", count: 34)
+    let items = (0..<12_000).map { Self.item(title: "Episode \($0)", description: notes) }
+    let feed = Self.feed(items: items)
+    #expect(feed.utf8.count > 12 * 1024 * 1024)
+
+    let preview = try await Self.client(serving: feed)
+      .preview(for: URL(string: "https://feeds.example.test/x.xml")!)
+
+    #expect(preview.episodeCount == 12_000)
+  }
+
+  @Test("a feed past the parser's item limit is too large")
+  func tooManyItemsIsTooLarge() async {
+    let items = Array(
+      repeating: Self.item(title: "x"), count: FeedParseLimits.standard.maximumItems + 1)
+
+    await #expect(throws: FeedPreviewError.tooLarge) {
+      try await Self.client(serving: Self.feed(items: items))
+        .preview(for: URL(string: "https://feeds.example.test/x.xml")!)
+    }
+  }
+
+  @Test("a private or removed feed is unavailable", arguments: [401, 403, 404, 410])
+  func privateOrGoneIsUnavailable(statusCode: Int) async {
+    let response = HTTPResponse(statusCode: statusCode, headers: [:], body: Data())
+    let transport = FakeRedirectCustomizingHTTPClienting(fallback: .success(response))
+    let client = FeedPreviewClient(fetchClient: FeedFetchClient(httpClient: transport))
+
+    await #expect(throws: FeedPreviewError.unavailable) {
       try await client.preview(for: URL(string: "https://feeds.example.test/x.xml")!)
     }
   }

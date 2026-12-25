@@ -16,7 +16,7 @@ final class WatchCompanionRuntime {
   /// The newest enriched snapshot, as published for the bound account; `unbind` clears it.
   var latestSnapshot: WatchCatalogueSnapshot?
   private weak var publisher: WatchCataloguePublisher?
-  private weak var playback: PlaybackModel?
+  weak var playback: PlaybackModel?
   var handoffEndpoint: WatchPhoneHandoffEndpoint?
   var handoffAsker: WatchPhoneHandoffAsker?
   var companionHandoff: CompanionPlaybackHandoff?
@@ -27,6 +27,12 @@ final class WatchCompanionRuntime {
   /// The Watch's latest playing report for the bound account, in memory only: the Watch
   /// republishes on every transition and a reader treats an old one as expired.
   private(set) var playingReport: WatchPlayingReport?
+  /// The newest playing report a Watch with no account sent under its install's stamp (ADR 0022).
+  /// Only the native start gate reads it; it never reaches the handoff, pending progress or
+  /// artwork. Device-owned like the copies, so `unbind` keeps it.
+  var nativePlayingReport: WatchPlayingReport?
+  /// Follows the phone's playback for the podcasts-only gates; `unbind` cancels it.
+  var podcastsOnlyPlayback: Task<Void, Never>?
   private var phoneWasPlaying = false
   var pendingProgressInbox: WatchPendingProgressInbox?
   var pendingProgressGate: WatchPendingProgressStartGate?
@@ -95,6 +101,11 @@ final class WatchCompanionRuntime {
     bridge.handoffEndpoint = { [weak self] in self?.handoffEndpoint }
     bridge.authenticatedStamp = { [weak self] in self?.authenticatedStamp }
     bridge.storePlayingReport = { [weak self] in self?.storePlayingReport($0) }
+    bridge.storeDevicePlayingReport = { [weak self] in self?.storeDevicePlayingReport($0) }
+    bridge.storeCapabilities = { [weak self] report in
+      guard let self, self.setupModel.capabilityRecord.record(report) else { return }
+      self.publishWatchAppReadiness()
+    }
     bridge.storeStatusReport = { [weak self] report in
       guard let self else { return }
       self.setupModel.acceptStatusReport(report)
@@ -196,6 +207,8 @@ final class WatchCompanionRuntime {
     publishWatchAppReadiness()
     takeoverTask?.cancel()
     takeoverTask = nil
+    podcastsOnlyPlayback?.cancel()
+    podcastsOnlyPlayback = nil
     playback?.authorizePlaybackStart = nil
     handoffEndpoint?.reset()
     handoffEndpoint = nil
@@ -267,7 +280,7 @@ final class WatchCompanionRuntime {
     publishWatchAppReadiness()
   }
 
-  private func publishWatchAppReadiness() {
+  func publishWatchAppReadiness() {
     setupModel.refreshInstallState()
     episodeCopies.applyReadiness(setupModel.watchAppReadiness)
     absCopies.applyReadiness(setupModel.absReadiness)

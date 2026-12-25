@@ -82,6 +82,9 @@ and an architecture decision.
     session as compensation. Persist a returned session ID immediately.
     Confirm an individual session with
     `GET /api/session/{id}`; no server-wide open-session list is a correctness dependency.
+    Streamed Look Back reads a window of the same track URLs and opens no session to do so: it
+    keeps the URLs the session's `/play` returned and stamps only their header on the account,
+    which it may do after that session has closed (ARCHITECTURE §2 exception 5).
 6b. AVFoundation playback does not bypass the one-retry auth boundary. For one playback attempt,
     an authentication failure may trigger exactly one authorization renewal, resource
     reconfiguration, and reload. Ignore stale/non-auth failures and stop after a second consecutive
@@ -298,7 +301,8 @@ and an architecture decision.
     for episode files already stored by the server, as recorded in
     [ADR 0002](adr/0002-device-podcast-auto-download.md).
 27. RSS feed fetch uses the `PodcastFeeds` client pool: its own request gate (cap 4), per-URL
-    coalescing, 10 MiB body cap, redacting logging, and backoff pacing. Conditional GET replays
+    coalescing, 32 MiB body cap (sized for long back catalogues; OPML imports keep their own
+    10 MiB cap), redacting logging, and backoff pacing. Conditional GET replays
     persisted validators, and a 304 short-circuits before HTTP-status error mapping. Redirects
     follow `FeedRedirectPolicy` (at most five hops, cross-origin permitted, HTTPS-to-HTTP downgrade
     rejected, and `Authorization` stripped on cross-origin hops); ABS traffic keeps

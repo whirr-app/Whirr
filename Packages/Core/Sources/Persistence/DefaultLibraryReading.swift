@@ -76,6 +76,7 @@ public struct DefaultLibraryReading: LibraryReading, Sendable {
     // `Podcasts + Downloaded`.
     let downloadedSQL = ItemFilterPredicate.libraryEntryDownloadedOnly(filters.downloadedOnly)
     let playbackSQL = ItemFilterPredicate.itemPlayback(filters.playback)
+    let readsShelf = filters.isActive
     return ObservationBridge.stream(
       in: database.dbWriter,
       observation:
@@ -98,10 +99,12 @@ public struct DefaultLibraryReading: LibraryReading, Sendable {
             arguments: []
           )
           .map(Self.makeSummary)
-          // In the same tracked read, so the rows and the count can never describe two moments.
+          // In the same tracked read, so the rows, the count and the shelf can never describe
+          // two moments.
           return LibraryBrowseSnapshot(
             items: items,
-            unfilteredItemCount: try Self.unfilteredItemCount(db))
+            unfilteredItemCount: try Self.unfilteredItemCount(db),
+            shelfItems: readsShelf ? try Self.shelfItems(db) : nil)
         }
         .removeDuplicates())
   }
@@ -484,6 +487,23 @@ public struct DefaultLibraryReading: LibraryReading, Sendable {
         WHERE \(ItemVisibilityPredicate.sql)
           AND \(PodcastCatalogueVisibilityPredicate.sql)
         """) ?? 0
+  }
+
+  /// The unfiltered browse list, in the same visibility scope as `unfilteredItemCount`.
+  private static func shelfItems(_ db: Database) throws -> [ItemSummary] {
+    try ItemRecord.fetchAll(
+      db,
+      sql: """
+        SELECT item.* FROM item
+        JOIN library
+          ON library.id = item.libraryId
+          AND library.accountId = item.accountId
+        WHERE \(ItemVisibilityPredicate.sql)
+          AND \(PodcastCatalogueVisibilityPredicate.sql)
+        ORDER BY item.sortTitle
+        """
+    )
+    .map(Self.makeSummary)
   }
 
   private static func itemDetail(itemId: String, db: Database) throws -> ItemSummary? {

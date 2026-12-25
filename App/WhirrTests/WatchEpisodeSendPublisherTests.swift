@@ -282,6 +282,29 @@ struct WatchEpisodeSendPublisherTests {
     #expect(try await fixture.copies.copy(episodeId: fixture.episodeID(0))?.state == .wanted)
   }
 
+  /// A Watch whose copies moved to a new store (ADR 0022) acknowledges a lower generation. The
+  /// offer it already received must go again, though nothing on the phone changed.
+  @Test func aWatchThatLostItsAppliedSetIsSentTheOfferAgain() async throws {
+    let fixture = try await Fixture()
+    _ = try await fixture.copies.request(episodeId: fixture.episodeID(0), now: Fixture.date(10))
+    let publisher = fixture.publisher()
+    publisher.refresh()
+    await publisher.settle()
+    let generation = try await fixture.copies.setState().generation
+    try await fixture.applyInventory(sequence: 1, acknowledged: UInt64(generation), acceptsCopies: true)
+    publisher.refresh()
+    await publisher.settle()
+    #expect(try fixture.offers().count == 1)
+
+    try await fixture.applyInventory(sequence: 2, acknowledged: 0, acceptsCopies: true)
+    publisher.refresh()
+    await publisher.settle()
+
+    #expect(try fixture.offers().count == 2, "a reset Watch was not offered its set again")
+    #expect(try fixture.offers().last?.generation == UInt64(generation))
+    #expect(try fixture.offers().last?.entries.map(\.selection) == [fixture.selection(0)])
+  }
+
   @Test func aFailedDownloadIsRetriedAtANewRevision() async throws {
     let fixture = try await Fixture()
     _ = try await fixture.copies.request(episodeId: fixture.episodeID(0), now: Fixture.date(10))
@@ -354,6 +377,25 @@ struct WatchEpisodeSendPublisherTests {
 
     #expect(try await fixture.copies.copy(episodeId: fixture.episodeID(0))?.state == .wanted)
     #expect(try fixture.offers().last?.entries.map(\.selection) == [fixture.selection(0)])
+  }
+
+  /// RSS episodes belong to the phone, like the follows they come from, so an Audiobookshelf
+  /// sign-out leaves the Watch's set, and the copies on it, alone (ADR 0022).
+  @Test func anAudiobookshelfSignOutKeepsTheWatchEpisodes() async throws {
+    let fixture = try await Fixture()
+    _ = try await fixture.copies.request(episodeId: fixture.episodeID(0), now: Fixture.date(10))
+    let publisher = fixture.publisher()
+    publisher.refresh()
+    await publisher.settle()
+    let generation = try await fixture.copies.setState().generation
+    let runtime = WatchCompanionRuntime()
+    runtime.episodeSendPublisher = publisher
+
+    runtime.clearAudiobookshelfSendForAccountChange()
+    await publisher.settle()
+
+    #expect(try await fixture.copies.copy(episodeId: fixture.episodeID(0)) != nil)
+    #expect(try await fixture.copies.setState().generation == generation)
   }
 
   // MARK: - Fixture

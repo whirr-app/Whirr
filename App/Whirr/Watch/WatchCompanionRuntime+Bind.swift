@@ -38,28 +38,7 @@ extension WatchCompanionRuntime {
   /// The native pause gate, the pending-progress inbox and gate, and the phone-start authorization
   /// the player calls. Both gates answer a start with the Watch's newest position.
   func bindProgressGates(library: any LibraryReading, playback: PlaybackModel) {
-    if let database = DatabaseHardware.sharedIfAvailable() {
-      let episodes = RSSEpisodeStore(database: database)
-      let state = RSSEpisodeStateStore(database: database)
-      nativeStartGate = WatchNativeStartGate(
-        report: { [weak self] in self?.playingReport },
-        send: { data, wait in
-          await WatchPeerMessageSender.send(
-            data, key: WatchNativePauseRequest.transportKey,
-            replyLimit: WatchNativePauseReply.maxWireBytes, timeout: wait)
-        },
-        applyListen: { selection, position, lastListenedAt in
-          // The reply names the episode by feed and identity key, so the row is resolved the same
-          // way a local start is; `duration: nil` lets the store use the episode's own duration.
-          guard let feedId = Int64(selection.feedID), feedId > 0 else { return }
-          let found = try? await episodes.fetchEpisodeIDs(
-            feedId: feedId, identityKeys: [selection.episodeID])
-          guard let episodeId = found?[selection.episodeID] else { return }
-          _ = try? await state.applyPeerListen(
-            episodeId: episodeId, position: position, finished: false, listenedAt: lastListenedAt,
-            duration: nil, now: Date())
-        })
-    }
+    nativeStartGate = makeNativeStartGate()
     let inbox = WatchPendingProgressInbox(currentStamp: { [weak self] in self?.authenticatedStamp })
     pendingProgressInbox = inbox
     pendingProgressGate = WatchPendingProgressStartGate(
@@ -77,6 +56,32 @@ extension WatchCompanionRuntime {
       guard let self else { return .allowed(position: nil) }
       return await self.authorizePhoneStart(itemID: itemID, episodeID: episodeID)
     }
+  }
+
+  /// The native pause gate, composed from the stores. It reads the newest playing report from the
+  /// Watch, whether stamped for the bound account or, with no account, for the Watch install.
+  func makeNativeStartGate() -> WatchNativeStartGate? {
+    guard let database = DatabaseHardware.sharedIfAvailable() else { return nil }
+    let episodes = RSSEpisodeStore(database: database)
+    let state = RSSEpisodeStateStore(database: database)
+    return WatchNativeStartGate(
+      report: { [weak self] in self?.nativeGateReport },
+      send: { data, wait in
+        await WatchPeerMessageSender.send(
+          data, key: WatchNativePauseRequest.transportKey,
+          replyLimit: WatchNativePauseReply.maxWireBytes, timeout: wait)
+      },
+      applyListen: { selection, position, lastListenedAt in
+        // The reply names the episode by feed and identity key, so the row is resolved the same
+        // way a local start is; `duration: nil` lets the store use the episode's own duration.
+        guard let feedId = Int64(selection.feedID), feedId > 0 else { return }
+        let found = try? await episodes.fetchEpisodeIDs(
+          feedId: feedId, identityKeys: [selection.episodeID])
+        guard let episodeId = found?[selection.episodeID] else { return }
+        _ = try? await state.applyPeerListen(
+          episodeId: episodeId, position: position, finished: false, listenedAt: lastListenedAt,
+          duration: nil, now: Date())
+      })
   }
 
   /// The publisher the account publishes through. Its publish closure drops a snapshot that belongs

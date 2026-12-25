@@ -10,23 +10,48 @@ import Testing
     #expect(AddFeedSheetPresentation.idleMessage.contains("name"))
     #expect(AddFeedSheetPresentation.idleMessage.contains("link"))
     let messages = [
-      AddFeedError.invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .alreadyFollowing,
-      .couldNotFollow,
+      AddFeedError.invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .feedTooLarge,
+      .feedUnavailable, .alreadyFollowing, .couldNotFollow,
     ].map(AddFeedSheetPresentation.message)
     #expect(Set(messages).count == messages.count)
     #expect(messages.allSatisfy { $0.contains("RSS") == false })
   }
 
+  @Test func directoryDisclosureNamesAppleAndBothTriggers() {
+    let copy = AddFeedSheetPresentation.directoryDisclosure
+    #expect(copy.contains("Apple"))
+    #expect(copy.localizedCaseInsensitiveContains("search"))
+    #expect(copy.localizedCaseInsensitiveContains("browsing"))
+  }
+
   @Test func directoryFollowFailuresNeverTalkAboutALinkTheUserDidNotPaste() {
     let failures: [AddFeedError] = [
-      .invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .couldNotFollow,
+      .invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .feedTooLarge, .feedUnavailable,
+      .couldNotFollow,
     ]
     let messages = failures.map(AddFeedSheetPresentation.directoryFollowMessage)
     #expect(messages.allSatisfy { $0.contains("link") == false })
-    #expect(messages.allSatisfy { $0.lowercased().hasSuffix("try again.") })
     #expect(
       AddFeedSheetPresentation.directoryFollowMessage(for: .notAFeed)
         != AddFeedSheetPresentation.directoryFollowMessage(for: .unreachable))
+  }
+
+  /// "Try again" is only offered where trying again can succeed: an oversized, private or removed
+  /// feed fails identically on every retry.
+  @Test func onlyRetryableFailuresAskForAnotherTry() {
+    let all: [AddFeedError] = [
+      .invalidAddress, .unreachable, .notAFeed, .noPublicFeed, .feedTooLarge, .feedUnavailable,
+      .alreadyFollowing, .couldNotFollow,
+    ]
+    #expect(all.filter(\.canRetry) == [.unreachable, .notAFeed, .couldNotFollow])
+    for error in all where error != .alreadyFollowing {
+      let message = AddFeedSheetPresentation.directoryFollowMessage(for: error)
+      #expect(message.lowercased().contains("try again") == error.canRetry, "\(error): \(message)")
+    }
+    for error in [AddFeedError.feedTooLarge, .feedUnavailable] {
+      let message = AddFeedSheetPresentation.directoryFollowMessage(for: error)
+      #expect(message != AddFeedSheetPresentation.directoryFollowMessage(for: .notAFeed))
+    }
   }
 
   @Test func directorySearchFailureDescribesTheSearchNotALinkOrTheConnection() {

@@ -181,7 +181,7 @@ extension SyncEngine {
     }
 
     guard
-      let libraries = await refreshLibraries(
+      let pass = await refreshLibraries(
         account: account, accountId: accountId, reason: reason, scope: scope,
         honorsMinimumInterval: honorsMinimumInterval)
     else {
@@ -199,22 +199,28 @@ extension SyncEngine {
     if await mayStartHandOff(accountId: accountId) {
       await libraryCollectionRefresh?()
     }
-    if await mayStartHandOff(accountId: accountId) {
-      await refreshPodcastSurfaces(account: account, accountId: accountId, libraries: libraries)
+    if pass.committedShelf {
+      await runAutoDownloadAfterShelf(accountId: accountId)
     }
-    // The backfill needs the item rows `refreshLibraries` just wrote. It runs after the podcast
-    // shelf because its four awaited batch requests are background enrichment, while the shelf
-    // feeds a user-visible Home row.
+    // The backfill needs the item rows `refreshLibraries` just wrote. It runs last because its
+    // four awaited batch requests are background enrichment, while the shelf (already run inside
+    // the library pass) and its auto-download feed user-visible rows.
     if await mayStartHandOff(accountId: accountId) {
       await metadataBackfill?.backfillOnePage()
     }
     return .reconciled
   }
 
+  /// What a library pass hands back: whether the recent shelf it ran before the progress
+  /// reconcile committed episode rows.
+  private struct LibraryPass {
+    var committedShelf = false
+  }
+
   private func refreshLibraries(
     account: TokenAccount, accountId: Int64, reason: String, scope: RefreshScope,
     honorsMinimumInterval: Bool
-  ) async -> [Library]? {
+  ) async -> LibraryPass? {
     let libraries: [Library]
     let libraryListDiagnostics = DecodeDiagnostics()
     do {
@@ -280,10 +286,10 @@ extension SyncEngine {
 
     // Discovery/removal inference above stays account-wide, but with no included library there is
     // no profile request, catalogue page, episode hydration or ancillary work.
-    guard includedLibraries.isEmpty == false else { return [] }
+    guard includedLibraries.isEmpty == false else { return LibraryPass() }
     // Discovery stops here: reconciliation and library-removal inference are all it promises,
     // and `/api/me` and the page walk below serve the catalogue.
-    guard scope == .librariesAndItems else { return includedLibraries }
+    guard scope == .librariesAndItems else { return LibraryPass() }
     // Fetched once per refresh, not per library, and matched by libraryItemID during each
     // library's page application below.
     let progressByIdentity = await fetchProgressByIdentity(account: account, accountId: accountId)
@@ -304,6 +310,15 @@ extension SyncEngine {
       accountId: accountId, libraryRowIds: skippedLibraryRowIds, progress: progressByIdentity)
     await applyResetEvidenceToAbsentRows(accountId: accountId, progress: progressByIdentity)
 
+    // The shelf writes episode rows but no progress, so it runs before the reconcile below: an
+    // episode another device already played then carries this run's `/api/me` state, instead of
+    // reading as unplayed until the next refresh.
+    var pass = LibraryPass()
+    if await mayStartHandOff(accountId: accountId) {
+      pass.committedShelf = await refreshRecentEpisodeShelf(
+        account: account, accountId: accountId, libraries: includedLibraries)
+    }
+
     // The episode-keyed half of the `/api/me` rows: a minified page carries no episodes, so the
     // loop had no local row to attach it to. Runs after the traversal because it needs the item
     // rows the pages wrote. A complete snapshot with no episode rows still runs, since that is how
@@ -317,12 +332,13 @@ extension SyncEngine {
         progressIsComplete: progressByIdentity.isComplete)
     }
 
-    return includedLibraries
+    return pass
   }
 
-  private func refreshPodcastSurfaces(
+  /// Returns whether any library's shelf committed.
+  private func refreshRecentEpisodeShelf(
     account: TokenAccount, accountId: Int64, libraries: [Library]
-  ) async {
+  ) async -> Bool {
     // Home's "new this week" row comes from the server's newest-episodes shelf, not from
     // inferring recency out of a locally expanded catalogue. One request per podcast library is
     // cheap enough to await inline, so the row is current when the refresh reports done.
@@ -336,7 +352,7 @@ extension SyncEngine {
         }
         return now >= allowedAt
       }
-      guard eligiblePodcastLibraryIDs.isEmpty == false else { return }
+      guard eligiblePodcastLibraryIDs.isEmpty == false else { return false }
 
       var committedShelf = false
       for libraryID in eligiblePodcastLibraryIDs {
@@ -362,15 +378,20 @@ extension SyncEngine {
           nextPodcastShelfAttemptAllowedAtByLibraryID.removeValue(forKey: libraryID)
         }
       }
-      guard committedShelf else { return }
-      // After a recent-episodes shelf commit: one coordinator pass, then reap. A thrown commit
-      // returns above, so a failed or rolled-back episode write never triggers a pass.
-      if await mayStartHandOff(accountId: accountId) {
-        await podcastAutoDownload?.run()
-      }
-      if await mayStartHandOff(accountId: accountId) {
-        await podcastAutoDownloadReaper?.reap()
-      }
+      return committedShelf
+    }
+    return false
+  }
+
+  /// After a recent-episodes shelf commit: one coordinator pass, then reap. A failed or
+  /// rolled-back shelf write never reports committed, so it never triggers a pass. It runs after
+  /// the other hand-offs, where the shelf itself used to run.
+  private func runAutoDownloadAfterShelf(accountId: Int64) async {
+    if await mayStartHandOff(accountId: accountId) {
+      await podcastAutoDownload?.run()
+    }
+    if await mayStartHandOff(accountId: accountId) {
+      await podcastAutoDownloadReaper?.reap()
     }
   }
 

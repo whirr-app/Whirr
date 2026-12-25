@@ -18,8 +18,8 @@ public struct ReadAlongBurst: Sendable, Equatable {
   }
 }
 
-/// Decides the next transcription burst from the playhead, rate and timeline (read-along plan
-/// §4.2). All times are book seconds. Pure.
+/// Decides the next transcription burst from the playhead, rate and timeline.
+/// All times are book seconds. Pure.
 public struct ReadAlongPlanner: Sendable, Equatable {
   public static let windowWallSeconds: Double = 60
   public static let burstWindows = 5

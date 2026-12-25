@@ -1,12 +1,28 @@
 import Foundation
 
-/// The leading rows of a show's episode list, in `PodcastReading.observeEpisodes` order.
+/// Whole-show counts for archives omitted from the synchronous rows.
+public struct PodcastArchiveCounts: Sendable, Equatable {
+  public let total: Int
+  public let played: Int
+  public let downloaded: Int
+
+  public init(total: Int, played: Int, downloaded: Int) {
+    self.total = total
+    self.played = played
+    self.downloaded = downloaded
+  }
+}
+
+/// The leading visible rows of a show's episode list, in `PodcastReading.observeEpisodes` order.
 public struct PodcastEpisodePrefix: Sendable, Equatable {
   public let episodes: [PodcastEpisodeSummary]
   /// `episodes` is the show's whole list, not only its first rows. A complete prefix may be empty.
   public let isComplete: Bool
 
-  public init(episodes: [PodcastEpisodeSummary], isComplete: Bool) {
+  public let archiveCounts: PodcastArchiveCounts?
+
+  public init(episodes: [PodcastEpisodeSummary], isComplete: Bool, archiveCounts: PodcastArchiveCounts? = nil) {
+    self.archiveCounts = archiveCounts
     self.episodes = episodes
     self.isComplete = isComplete
   }
@@ -16,10 +32,11 @@ public struct PodcastEpisodePrefix: Sendable, Equatable {
 /// tracked fetch, so a stream started before the show is cached begins emitting when it appears.
 public protocol PodcastReading: Sendable {
   /// Active episodes ordered by publication date descending, then stable episode id ascending.
-  /// Episodes without a publication date sort last.
+  /// Episodes without a publication date sort last. A native show with an oldest-first order
+  /// (its stored choice, else its serial default) lists ascending instead; see `PodcastShowFacts`.
   func observeEpisodes(itemId: String) -> AsyncStream<[PodcastEpisodeSummary]>
 
-  /// The first `limit` episodes `observeEpisodes` would start with, read synchronously on the
+  /// The first `limit` non-archived episodes `observeEpisodes` would start with, read synchronously on the
   /// caller's thread. `nil` means the reader has no synchronous baseline, not that the show has no
   /// episodes.
   ///
@@ -56,6 +73,21 @@ public protocol PodcastReading: Sendable {
   /// (`DefaultPodcastReading`) reader answers; the default observes nothing, and
   /// `RoutingPodcastReading` forwards to its server reader.
   func observeServerCopyItemIDs(podcastFeedFingerprint: String) -> AsyncStream<[String]>
+
+  /// A native show's declarations and episode sort, re-emitted when its feed row or its settings
+  /// change. `nil` while the show is absent and for every source without such facts (a server
+  /// show), so callers treat nil as "newest first, no website".
+  func observeShowFacts(itemId: String) -> AsyncStream<PodcastShowFacts?>
+
+  /// The same facts read synchronously for the show screen's first frame, alongside
+  /// `episodePrefix`. `nil` means the reader has no synchronous baseline.
+  func showFacts(itemId: String) -> PodcastShowFacts?
+
+  /// The id of the episode Home's Continue Listening offers for this show, by the same rule
+  /// (in progress, not finished, not hidden, at least a minute left; most recently touched), or
+  /// nil when it offers none. Re-emits only when the winner changes, not on every progress tick.
+  /// The default observes nothing.
+  func observeContinueEpisodeID(itemId: String) -> AsyncStream<String?>
 }
 
 /// Lightweight readers observe no progress by default. Production readers override this.
@@ -76,6 +108,18 @@ extension PodcastReading {
 
   /// A reader that cannot see server items finds no server copy of any feed.
   public func observeServerCopyItemIDs(podcastFeedFingerprint: String) -> AsyncStream<[String]> {
+    AsyncStream { $0.finish() }
+  }
+
+  public func observeShowFacts(itemId: String) -> AsyncStream<PodcastShowFacts?> {
+    AsyncStream { $0.finish() }
+  }
+
+  public func showFacts(itemId: String) -> PodcastShowFacts? {
+    nil
+  }
+
+  public func observeContinueEpisodeID(itemId: String) -> AsyncStream<String?> {
     AsyncStream { $0.finish() }
   }
 }

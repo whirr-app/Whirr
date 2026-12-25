@@ -93,6 +93,8 @@ struct DirectoryPodcastDetailView: View {
   let feedURL: URL
   let artworkClient: any ArtworkServing
   let paletteService: CoverPaletteService
+  /// Opens the followed show, where its episodes play. Nil where the host cannot navigate.
+  let onOpenShow: ((String) -> Void)?
   @Environment(\.dismiss) private var dismiss
   /// The sheet's own size class, not the window's: a regular window's `.page` sheet is wide enough
   /// to report `.regular`, and it is the sheet's width the content has to fit.
@@ -173,6 +175,12 @@ struct DirectoryPodcastDetailView: View {
 
   private func header(_ detail: DirectoryPodcastDetailDisplay) -> some View {
     VStack(spacing: WhirrSpacing.xSmall) {
+      if let episodeLine = detail.episodeLine {
+        Text(episodeLine)
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(pageMark)
+          .multilineTextAlignment(.center)
+      }
       Text(detail.title)
         .font(.title.bold())
         .multilineTextAlignment(.center)
@@ -203,15 +211,17 @@ struct DirectoryPodcastDetailView: View {
           .foregroundStyle(WashInk.secondary)
       }
       .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
-    case .failed(let message):
+    case .failed(let message, let canRetry):
       VStack(spacing: WhirrSpacing.small) {
         Text(message)
           .foregroundStyle(WashInk.destructive)
           .multilineTextAlignment(.center)
-        Button(AddFeedSheetPresentation.detailRetryLabel) {
-          Task { await model.openDirectoryDetail(feedURL: feedURL) }
+        if canRetry {
+          Button(AddFeedSheetPresentation.detailRetryLabel) {
+            Task { await model.openDirectoryDetail(feedURL: feedURL) }
+          }
+          .buttonStyle(.glass)
         }
-        .buttonStyle(.glass)
       }
       .frame(maxWidth: .infinity)
     case .loaded(let description, let episodes):
@@ -316,7 +326,9 @@ struct DirectoryPodcastDetailView: View {
         .padding(.vertical, WhirrSpacing.xSmall)
         .glassEffect(.regular, in: .capsule)
       }
-      if model.isDirectoryResultFollowed(feedURL) {
+      if let onOpenShow, let itemID = model.followedShowItemID(for: feedURL) {
+        openShowButton(itemID: itemID, open: onOpenShow)
+      } else if model.isDirectoryResultFollowed(feedURL) {
         Label(AddFeedSheetPresentation.followedLabel, systemImage: "checkmark")
           .font(.headline)
           .padding(.horizontal, WhirrSpacing.xLarge)
@@ -359,6 +371,27 @@ struct DirectoryPodcastDetailView: View {
     .sensoryFeedback(trigger: model.directoryFollowErrors[feedURL] != nil) { _, hasError in
       hasError ? ItemActionHaptics.failure : nil
     }
+  }
+
+  /// Takes Follow's place once the show is followed: a preview cannot play, so the way on from
+  /// here is the followed show's own page.
+  private func openShowButton(itemID: String, open: @escaping (String) -> Void) -> some View {
+    let colors = legibleAccentColors(for: pageWash?.accentColor ?? WhirrColorToken.accent.color)
+    return Button {
+      open(itemID)
+    } label: {
+      Label(AddFeedSheetPresentation.openShowLabel, systemImage: "checkmark")
+        .font(.headline)
+        .foregroundStyle(colors.ink)
+        .padding(.horizontal, WhirrSpacing.large)
+        .frame(minHeight: WhirrMetric.minimumTouchTarget)
+    }
+    .buttonStyle(.glassProminent)
+    .tint(colors.fill)
+    .buttonBorderShape(.capsule)
+    .accessibilityHint(
+      AddFeedSheetPresentation.openShowAccessibilityHint(
+        title: model.directoryDetail(for: feedURL)?.title ?? ""))
   }
 }
 

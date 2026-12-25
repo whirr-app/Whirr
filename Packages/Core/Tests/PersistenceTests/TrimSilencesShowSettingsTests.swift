@@ -48,6 +48,10 @@ import Testing
       #expect((abs["trimSilencesOverride"] as String) == "inherit")
       #expect((abs["voiceBoostOverride"] as String) == "inherit")
       #expect((abs["keepLatestOverride"] as Int) == 5)
+      for existing in [rss, abs] {
+        #expect((existing["introSeconds"] as Int) == 0)
+        #expect((existing["outroSeconds"] as Int) == 0)
+      }
       #expect(try db.tableExists("pauseTrimEpisode"))
     }
   }
@@ -144,6 +148,33 @@ import Testing
   }
 
   // MARK: - ABS
+
+  @Test func podcastCutsRouteByShowAndProtectAccountSettings() async throws {
+    let database = try AppDatabase.inMemory()
+    let feed = try await Self.subscribeFeed(database, name: "intro")
+    let show = try await database.writeAsync { db in try Self.insertShow(db, suffix: "abs") }
+    let settings = PodcastCutStore(database: database, accountID: show.accountId)
+    let rss = PodcastCutStore(database: database, accountID: nil)
+    let pair = PodcastCutSettings(intro: 45, outro: 90)
+    let id = "rss:\(feed)"
+    #expect(try await settings.read(itemID: id) == .off)
+    try await rss.save(pair, itemID: id)
+    try await settings.save(pair, itemID: show.serverItemID)
+    #expect(try await settings.read(itemID: id) == pair)
+    #expect(try await settings.read(itemID: show.serverItemID) == pair)
+    await #expect(throws: PodcastSettingsStoreError.self) {
+      try await rss.save(.off, itemID: show.serverItemID)
+    }
+    let backup = try await NativePodcastBackupReader(database: database).contents()
+    let restored = try AppDatabase.inMemory()
+    let outcome = try await NativePodcastBackupRestorer(database: restored).restore(backup)
+    let restoredID = try #require(outcome.addedFeedIDs.first)
+    let recovered = PodcastCutStore(database: restored, accountID: nil)
+    #expect(try await recovered.read(itemID: "rss:\(restoredID)") == pair)
+    try await settings.save(.off, itemID: id)
+    #expect(try await rss.read(itemID: id) == .off)
+    #expect(try await settings.read(itemID: show.serverItemID) == pair)
+  }
 
   @Test func anABSOverrideRoundTripsByServerItemID() async throws {
     let database = try AppDatabase.inMemory()
@@ -243,6 +274,25 @@ import Testing
     }
   }
 
+  @Test(.timeLimit(.minutes(1))) func theFacadeOverAnInertABSLegReadsWritesAndObservesRSSOnly()
+    async throws
+  {
+    let database = try AppDatabase.inMemory()
+    let feedId = try await Self.subscribeFeed(database, name: "inert")
+    let rssItemID = try #require(PodcastSourceIdentity.rss(feedId: feedId)?.itemId)
+    let facade = RoutingTrimSilencesShowSettingsAccess(
+      abs: NoOpTrimSilencesShowSettingsAccess(), rss: RSSFeedSettingsStore(database: database))
+    let stream = facade.observeTrimSilencesOverrides()
+
+    #expect(try await facade.fetchTrimSilencesOverrides().isEmpty)
+    try await facade.setTrimSilencesOverride(itemID: rssItemID, override: .maximum)
+    #expect(try await facade.fetchTrimSilencesOverrides() == [rssItemID: .maximum])
+    #expect(try await Self.first(stream, where: { $0 == [rssItemID: .maximum] }) == [rssItemID: .maximum])
+    await #expect(throws: PodcastSettingsStoreError.itemNotFound) {
+      try await facade.setTrimSilencesOverride(itemID: "show-abs", override: .off)
+    }
+  }
+
   @Test func theFacadeRefusesAnUnroutableID() async throws {
     let database = try AppDatabase.inMemory()
     let show = try await database.writeAsync { db in try Self.insertShow(db, suffix: "unroutable") }
@@ -311,6 +361,25 @@ import Testing
     }
   }
 
+  @Test(.timeLimit(.minutes(1))) func theVoiceBoostFacadeOverAnInertABSLegReadsWritesAndObservesRSSOnly()
+    async throws
+  {
+    let database = try AppDatabase.inMemory()
+    let feedId = try await Self.subscribeFeed(database, name: "inert-boost")
+    let rssItemID = try #require(PodcastSourceIdentity.rss(feedId: feedId)?.itemId)
+    let facade = RoutingVoiceBoostShowSettingsAccess(
+      abs: NoOpVoiceBoostShowSettingsAccess(), rss: RSSFeedSettingsStore(database: database))
+    let stream = facade.observeVoiceBoostOverrides()
+
+    #expect(try await facade.fetchVoiceBoostOverrides().isEmpty)
+    try await facade.setVoiceBoostOverride(itemID: rssItemID, override: .on)
+    #expect(try await facade.fetchVoiceBoostOverrides() == [rssItemID: .on])
+    #expect(try await Self.first(stream, where: { $0 == [rssItemID: .on] }) == [rssItemID: .on])
+    await #expect(throws: PodcastSettingsStoreError.itemNotFound) {
+      try await facade.setVoiceBoostOverride(itemID: "show-abs", override: .off)
+    }
+  }
+
   // MARK: - Fixtures
 
   private struct Show {
@@ -336,9 +405,12 @@ import Testing
   }
 
   private static func insertFeed(_ db: Database, name: String) throws -> Int64 {
-    var record = RSSFeedRecord(
-      feedURL: "https://example.com/\(name).xml", title: name, author: nil, subscribedAt: Date())
-    try record.insert(db)
+    // Raw SQL, not the record: this also runs against a store migrated only to v91, which lacks
+    // the columns later migrations add to `RSSFeedRecord`.
+    let url = "https://example.com/\(name).xml"
+    try db.execute(
+      sql: "INSERT INTO rssFeed (feedURL, title, subscribedAt, podcastFeedFingerprint) VALUES (?, ?, ?, ?)",
+      arguments: [url, name, Date(), PodcastFeedIdentity.fingerprint(url)])
     return db.lastInsertedRowID
   }
 

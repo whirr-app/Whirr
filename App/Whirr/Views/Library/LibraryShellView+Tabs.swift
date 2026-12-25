@@ -8,30 +8,50 @@ import SwiftUI
 import SyncEngine
 
 extension LibraryShellView {
-  /// One tab per `NavigationModel.Section`, with the adaptive `.sidebarAdaptable`/
+  /// One tab per drawn `NavigationModel.Section`, with the adaptive `.sidebarAdaptable`/
   /// `.tabBarMinimizeBehavior` styling. Split out from `body` so `.tabViewBottomAccessory` can
   /// attach to (or omit) the same view without rebuilding it inline in two `if`/`else` branches.
-  /// Each tab's content is its own property, so no one expression carries all four screens.
+  /// Each tab's content is its own property, so no one expression carries every screen.
   var tabs: some View {
     TabView(selection: tabSelectionBinding) {
-      Tab("Home", systemImage: "house", value: NavigationModel.Section.home) {
-        homeTabContent
-      }
+      switch content {
+      case .library:
+        Tab("Home", systemImage: "house", value: NavigationModel.Section.home) {
+          homeTabContent
+        }
 
-      Tab("Library", systemImage: "books.vertical", value: NavigationModel.Section.library) {
-        libraryTabContent
-      }
+        Tab("Library", systemImage: "books.vertical", value: NavigationModel.Section.library) {
+          libraryTabContent
+        }
 
-      if showsPodcastsTab {
-        Tab("Podcasts", systemImage: "antenna.radiowaves.left.and.right", value: NavigationModel.Section.podcasts) {
-          podcastsTabContent
+        if showsPodcastsTab {
+          Tab("Podcasts", systemImage: "antenna.radiowaves.left.and.right", value: NavigationModel.Section.podcasts) {
+            podcastsTabContent
+          }
+        }
+
+        Tab("Search", systemImage: "magnifyingglass", value: NavigationModel.Section.search, role: .search) {
+          searchTabContent
+        }
+      case .podcastsOnly:
+        // Home is the `.podcasts` section deliberately: RSS notification taps already name it,
+        // and selecting it triggers the foreground refresh.
+        ForEach(PodcastsOnlyShellPresentation.tabs, id: \.section) { tab in
+          Tab(tab.title, systemImage: tab.systemImage, value: tab.section) {
+            podcastsOnlyTabContent(for: tab.section)
+          }
+        }
+
+        // Outside the `ForEach`: the table carries no tab role, and Search needs `.search` for
+        // the tab bar's native field.
+        Tab(
+          PodcastsOnlyShellPresentation.searchTitle,
+          systemImage: PodcastsOnlyShellPresentation.searchSystemImage,
+          value: NavigationModel.Section.search, role: .search
+        ) {
+          podcastsOnlyTabContent(for: .search)
         }
       }
-
-      Tab("Search", systemImage: "magnifyingglass", value: NavigationModel.Section.search, role: .search) {
-        searchTabContent
-      }
-
     }
     // Let the search tab own activation; manual focus requests race its native tab-bar morph.
     .tabViewSearchActivation(.searchTabSelection)
@@ -48,11 +68,13 @@ extension LibraryShellView {
       HomeView(
         model: homeModel,
         latestEpisodesModel: podcastLatestModel,
+        includeNativeFinishes: root.nativeSubscriptionsEnabled,
         listeningStatsModel: listeningStatsModel,
         coverClient: dependencies.coverClient,
         paletteService: dependencies.paletteService,
         playback: playback,
         actions: actions,
+        upNext: homeUpNext,
         catalogued: { dependencies.library.currentItemDetail(itemId: $0) },
         onSelectItem: { item in
           select(
@@ -73,113 +95,86 @@ extension LibraryShellView {
   }
 
   @ViewBuilder private var libraryTabContent: some View {
-    section(.library) {
-      #if PERF_INVESTIGATION
-        if MicrostutterAblation.deferInactiveLibrary, navigation.section != .library {
-          Color.clear
-        } else {
-          libraryBrowseRoot
-        }
-      #else
-        libraryBrowseRoot
-      #endif
+    if let browseModel = content.browseModel {
+      section(.library) {
+        #if PERF_INVESTIGATION
+          if MicrostutterAblation.deferInactiveLibrary, navigation.section != .library {
+            Color.clear
+          } else {
+            libraryBrowseRoot(browseModel: browseModel)
+          }
+        #else
+          libraryBrowseRoot(browseModel: browseModel)
+        #endif
+      }
     }
   }
 
   private var podcastsTabContent: some View {
     section(.podcasts) {
-      PodcastsView(
-        listeningModel: podcastListeningModel,
-        latestModel: podcastLatestModel,
-        showsModel: podcastShowsOrderedModel,
-        nativeShowsModel: nativePodcastShowsModel,
-        hasIncludedPodcastLibrary: root.hasIncludedPodcastLibrary,
-        nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
-        rssDownloadsReading: dependencies.rssDownloadsReading,
-        downloadIntents: dependencies.downloadIntents,
-        coverClient: dependencies.coverClient,
-        paletteService: dependencies.paletteService,
-        downloadStatus: downloadStatus,
-        playback: playback,
-        actions: actions,
-        notificationModel: podcastNotificationSettingsModel,
-        onSelectShow: {
-          navigation.navigate(to: PodcastNavigationPresentation.route(item: $0))
-        },
-        onSelectDownloadedShow: {
-          navigation.navigate(
-            to: PodcastNavigationPresentation.route(item: $0, podcastFilter: .downloaded))
-        },
-        onSelectEpisode: selectEpisode,
-        onOpenContinueListening: {
-          navigation.navigate(to: .podcastContinueListening)
-        },
-        onOpenLatestEpisodes: {
-          navigation.navigate(to: .latestEpisodes)
-        },
-        // One Your Shows heading picks the initial source from the current followed
-        // collection and keeps both route tokens.
-        onOpenShows: {
-          navigation.navigate(
-            to: PodcastShowsHostViewPresentation.headingRoute(
-              nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
-              hasFollowedShows: nativePodcastShowsModel.shows.isEmpty == false))
-        },
-        onAddFeed: {
-          addFeedModel.reset()
-          isAddFeedPresented = true
-          updateEditorialWashSuspension()
-        },
-        onOpenSmartList: { navigation.navigate(to: .smartList(id: $0)) },
-        onOpenSmartLists: { navigation.navigate(to: .smartLists) },
-        onSearch: showSearch)
+      podcastsRoot(
+        title: "Podcasts", hidesFilterPicker: false, listeningStats: nil, upNext: homeUpNext)
     }
   }
 
-  private var searchTabContent: some View {
-    section(.search) {
-      SearchView(
-        model: searchModel,
-        library: dependencies.library,
-        coverClient: dependencies.coverClient, downloadStatus: downloadStatus,
-        finishedStatus: finishedStatus,
-        actions: actions, playback: playback,
-        onSelect: { item in
-          select(
-            item, artworkRole: .libraryThumbnail,
-            displaySize: WhirrMetric.thumbnailCoverSize)
-        },
-        onSelectWithSource: { item, source in
-          select(
-            item, artworkRole: .libraryThumbnail,
-            displaySize: WhirrMetric.thumbnailCoverSize,
-            transitionSource: source)
-        },
-        onSelectRoute: { navigation.navigate(to: $0) },
-        onSelectEpisode: selectEpisode,
-        onPresentReader: presentReader,
-        onSearch: showSearch)
+  @ViewBuilder private var searchTabContent: some View {
+    if let searchModel = content.searchModel {
+      section(.search) {
+        SearchView(
+          model: searchModel,
+          library: dependencies.library,
+          coverClient: dependencies.coverClient, downloadStatus: downloadStatus,
+          finishedStatus: finishedStatus,
+          actions: actions, playback: playback,
+          onSelect: { item in
+            select(
+              item, artworkRole: .libraryThumbnail,
+              displaySize: WhirrMetric.thumbnailCoverSize)
+          },
+          onSelectWithSource: { item, source in
+            select(
+              item, artworkRole: .libraryThumbnail,
+              displaySize: WhirrMetric.thumbnailCoverSize,
+              transitionSource: source)
+          },
+          onSelectRoute: { navigation.navigate(to: $0) },
+          onSelectEpisode: selectEpisode,
+          onPresentReader: presentReader,
+          onSearch: showSearch,
+          directFeeds: root.nativeSubscriptionsEnabled ? content.directFeedSearchModel : nil,
+          onSelectDirectFeedShow: {
+            navigation.navigate(to: PodcastNavigationPresentation.route(item: $0))
+          },
+          // The composition's own discovery model: a composition serves one mode, so the
+          // podcasts-only Search never shares it live.
+          directory: root.nativeSubscriptionsEnabled ? searchDiscovery : nil,
+          paletteService: dependencies.paletteService
+        )
+        .onChange(of: root.nativeSubscriptionsEnabled) {
+          searchDiscovery.clearQueryAfterAnyCommit()
+        }
+      }
     }
   }
 
   /// Extracted so the diagnostic above can substitute a placeholder without duplicating this
   /// argument list in two branches. Ordinary builds render it unconditionally.
-  @ViewBuilder private var libraryBrowseRoot: some View {
+  @ViewBuilder private func libraryBrowseRoot(browseModel: LibraryBrowseModel) -> some View {
     #if PERF_INVESTIGATION
       if MicrostutterAblation.unboundedLibraryTab {
-        unboundedLibraryBrowseRoot
+        unboundedLibraryBrowseRoot(browseModel: browseModel)
       } else {
-        boundedLibraryBrowseRoot
+        boundedLibraryBrowseRoot(browseModel: browseModel)
       }
     #else
-      boundedLibraryBrowseRoot
+      boundedLibraryBrowseRoot(browseModel: browseModel)
     #endif
   }
 
   /// `.equatable()` stops a `LibraryShellView` body evaluation (which `TabView` runs for every
   /// retained tab on every tab switch) from reaching the Library's catalogue rows. See
   /// `LibraryTabContent`.
-  private var boundedLibraryBrowseRoot: some View {
+  private func boundedLibraryBrowseRoot(browseModel: LibraryBrowseModel) -> some View {
     LibraryTabContent(
       mode: $libraryBrowseMode,
       selectionEntry: librarySelectionEntry,
@@ -191,7 +186,7 @@ extension LibraryShellView {
       finishedStatus: finishedStatus,
       actions: actions,
       playback: playback,
-      relay: refreshedLibraryTabRelay,
+      relay: refreshedLibraryTabRelay(browseModel: browseModel),
       offlinePrompt: root.offlinePrompt,
       scrollToTopRequest: libraryReselectRequests.count
     )
@@ -202,7 +197,7 @@ extension LibraryShellView {
   /// this view, while the relay reference (and so `LibraryTabContent`'s equality) is unchanged.
   /// The relay is a plain class, not observed state, so writing it here is not a state mutation
   /// during update.
-  private var refreshedLibraryTabRelay: LibraryTabRelay {
+  private func refreshedLibraryTabRelay(browseModel: LibraryBrowseModel) -> LibraryTabRelay {
     libraryTabRelay.onSelectTitle = { [self] item in
       select(
         item, artworkRole: .libraryThumbnail,
@@ -239,7 +234,7 @@ extension LibraryShellView {
   #if PERF_INVESTIGATION
     /// Closures handed straight to the root, so every shell body evaluation invalidates it. Lets
     /// an A/B/A run compare both shapes on one frozen binary.
-    private var unboundedLibraryBrowseRoot: some View {
+    private func unboundedLibraryBrowseRoot(browseModel: LibraryBrowseModel) -> some View {
       LibraryBrowseRootView(
         mode: $libraryBrowseMode,
         selectionEntry: librarySelectionEntry,
@@ -293,6 +288,10 @@ extension LibraryShellView {
     tabSelectionRelay.write = { [self] selection in
       if LibraryReselectRequests.isReselect(selection, current: navigation.section) {
         libraryReselectRequests.record(selection, current: navigation.section)
+      }
+      if case .library = content, navigation.section == .search, selection != .search {
+        // Leaving the connected Search withdraws its directory tick.
+        searchDiscovery.clearQueryAfterAnyCommit()
       }
       navigation.section = selection
       if selection == .podcasts { root.podcastsTabSelected() }

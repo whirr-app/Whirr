@@ -12,6 +12,11 @@ public enum RSSDownloadsCopy {
 @Observable
 public final class RSSDownloadsModel {
   public private(set) var feeds: [RSSDownloadedFeed] = []
+  /// The feeds in list order, and those with an episode not already being removed: all a page
+  /// that places the RSS rows needs. Written only on change, so a transfer's 2% steps, which
+  /// replace `feeds`, reach the rows that read it and not the page around them.
+  public private(set) var feedIDs: [Int64] = []
+  public private(set) var selectableFeedIDs: Set<Int64> = []
   /// Distinguishes a settled empty projection from the initial value before GRDB has delivered its
   /// first snapshot. Browse filters use this to avoid briefly claiming there are no downloads.
   public private(set) var hasLoaded = false
@@ -28,6 +33,11 @@ public final class RSSDownloadsModel {
       for await feeds in stream {
         guard let self else { return }
         self.feeds = feeds
+        let feedIDs = feeds.map(\.id)
+        if self.feedIDs != feedIDs { self.feedIDs = feedIDs }
+        let selectable = Set(
+          feeds.filter { $0.episodes.contains { $0.state != .deleting } }.map(\.id))
+        if self.selectableFeedIDs != selectable { self.selectableFeedIDs = selectable }
         if self.hasLoaded == false { self.hasLoaded = true }
       }
     }

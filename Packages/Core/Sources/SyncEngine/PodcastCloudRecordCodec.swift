@@ -111,6 +111,9 @@ public enum PodcastCloudRecordCodec {
     try builder.set("notificationOverride", .string(value.notificationOverride))
     try builder.set("trimSilencesOverride", value.trimSilencesOverride.map { .string($0) })
     try builder.set("voiceBoostOverride", value.voiceBoostOverride.map { .string($0) })
+    try builder.set("introSeconds", value.introSeconds.map { .integer(Int64($0)) })
+    try builder.set("outroSeconds", value.outroSeconds.map { .integer(Int64($0)) })
+    try builder.set("episodeSortOrder", value.episodeSortOrder.map { .string($0) })
     try builder.set(stamp: value.stamp, prefix: "write")
     return try builder.build()
   }
@@ -124,6 +127,11 @@ public enum PodcastCloudRecordCodec {
       case .boolean(let includeInLatest) = try reader.required("includeInLatest"),
       case .string(let notificationOverride) = try reader.required("notificationOverride")
     else { throw PodcastCloudRecordMappingError.missingRequiredField("feedSettings") }
+    let intro = try reader.integer("introSeconds").map(Int.init)
+    let outro = try reader.integer("outroSeconds").map(Int.init)
+    let validPair =
+      PodcastCutSettings.range.contains(intro ?? -1)
+      && PodcastCutSettings.range.contains(outro ?? -1)
     return FeedSettingsSnapshot(
       autoDownload: autoDownload, keepLatest: try reader.integer("keepLatest").map(Int.init),
       deleteAfterPlayed: try reader.boolean("deleteAfterPlayed"),
@@ -135,6 +143,9 @@ public enum PodcastCloudRecordCodec {
         .flatMap { TrimSilencesShowOverride(rawValue: $0)?.rawValue },
       voiceBoostOverride: try reader.string("voiceBoostOverride")
         .flatMap { VoiceBoostShowOverride(rawValue: $0)?.rawValue },
+      episodeSortOrder: try reader.string("episodeSortOrder")
+        .flatMap { FeedSettingsSnapshot.knownSortOrders.contains($0) ? $0 : nil },
+      introSeconds: validPair ? intro : nil, outroSeconds: validPair ? outro : nil,
       stamp: try reader.stamp(prefix: "write"))
   }
 

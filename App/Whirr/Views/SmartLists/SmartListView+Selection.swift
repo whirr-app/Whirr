@@ -25,9 +25,11 @@ extension SmartListView {
           selection.selected = selection.selected == ids ? [] : ids
         },
         download: {
-          SelectionDownloadControl(
-            hasFormatChoice: false, isDisabled: isDisabled(.download, model),
-            request: { _ in requestSelectionAction(.download, model) })
+          IsolatedRead(value: { isDisabled(.download, model) }) { disabled in
+            SelectionDownloadControl(
+              hasFormatChoice: false, isDisabled: disabled,
+              request: { _ in requestSelectionAction(.download, model) })
+          }
         },
         markAsFinished: { actionButton(progressAction(model), model) },
         more: { moreMenu(model) },
@@ -51,12 +53,18 @@ extension SmartListView {
   private func actionButton(
     _ action: SmartListSelectionAction, _ model: SmartListModel, role: ButtonRole? = nil
   ) -> some View {
-    Button(role: role) {
-      requestSelectionAction(action, model)
-    } label: {
-      Label(action.title, systemImage: action.label.systemImage)
+    // Eligibility reads download presence and the playing episode; isolated, so their changes
+    // redraw this button and not the screen.
+    IsolatedRead {
+      isDisabled(action, model)
+    } content: { disabled in
+      Button(role: role) {
+        requestSelectionAction(action, model)
+      } label: {
+        Label(action.title, systemImage: action.label.systemImage)
+      }
+      .disabled(disabled)
     }
-    .disabled(isDisabled(action, model))
   }
 
   private func moreMenu(_ model: SmartListModel) -> some View {

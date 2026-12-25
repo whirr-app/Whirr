@@ -270,7 +270,7 @@ extension RSSPodcastReading: PodcastBrowsePaging {
           FROM rssEpisode AS episode
           JOIN rssFeed AS feed ON feed.id = episode.feedId
           LEFT JOIN rssEpisodeState AS state ON state.episodeId = episode.id
-          WHERE episode.feedId = ?
+          WHERE NOT EXISTS (SELECT 1 FROM rssEpisodeArchive WHERE episodeId = episode.id AND archivedAt IS NOT NULL) AND episode.feedId = ?
             \(after.sql)
           \(keyset.ordering)
           LIMIT ?

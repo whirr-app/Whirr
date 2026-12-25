@@ -102,9 +102,14 @@ struct AddFeedModelTests {
     await fresh.loadFollowedFeeds()
     #expect(fresh.offersOPMLImport)
 
-    // Decided once per presentation: following from this sheet must not pull the row away.
     await fresh.submit("found")
+    #expect(fresh.directoryResults.count == 1)
+    #expect(fresh.offersOPMLImport == false)
     await fresh.followDirectoryResult(feedURL: feedURL)
+    #expect(fresh.offersOPMLImport == false)
+
+    // Clearing returns to the migration options available when the sheet opened.
+    fresh.clearQuery()
     #expect(fresh.offersOPMLImport)
 
     fresh.reset()
@@ -193,6 +198,8 @@ struct AddFeedModelTests {
       try await follower.follow(preview, subscribedAt: Date())
     }
     #expect(try await follower.followedFeedURLs() == [preview.feedURL])
+    #expect(
+      try await follower.followedFeeds() == [FollowedNativeFeed(feedURL: preview.feedURL, feedID: id)])
   }
 
   @Test func nonURLSubmissionSearchesTheDirectoryWithoutTouchingLibrarySearch() async {
@@ -727,6 +734,10 @@ private actor ControlledDirectory: PodcastDirectorySearching {
     return results
   }
 
+  func searchShows(genre _: String) async throws -> [PodcastDirectoryResult] { [] }
+
+  func searchEpisodes(term _: String) async throws -> [PodcastDirectoryEpisodeResult] { [] }
+
   func waitForRequestCount(_ count: Int) async {
     await requests.waitUntil(count: count)
   }
@@ -760,6 +771,10 @@ private actor StubDirectory: PodcastDirectorySearching {
     terms.append(term)
     return results
   }
+
+  func searchShows(genre _: String) async throws -> [PodcastDirectoryResult] { [] }
+
+  func searchEpisodes(term _: String) async throws -> [PodcastDirectoryEpisodeResult] { [] }
 
   func setResults(_ results: [PodcastDirectoryResult]) { self.results = results }
 

@@ -25,6 +25,8 @@ final class WatchPhoneBrowseModel {
     let shows: [WatchBrowseShowRow]
     let episodes: [WatchBrowseEpisodeRow]
     let inProgress: Set<WatchSelection>
+    /// Hidden from episode lists as on the phone, but kept in In Progress, which archive leaves intact.
+    let archived: Set<WatchSelection>
     let generation: UInt64
   }
 
@@ -140,12 +142,12 @@ final class WatchPhoneBrowseModel {
     case .latestEpisodes:
       return sortedEpisodes(
         session.episodes.filter { inSource($0.show) }, sort: request.episodeSort, played: request.played,
-        inProgress: session.inProgress
+        inProgress: session.inProgress, archived: session.archived
       ).map(WatchBrowseRow.episode)
     case .episodes(let show):
       return sortedEpisodes(
         session.episodes.filter { $0.show == show }, sort: request.episodeSort, played: request.played,
-        inProgress: session.inProgress
+        inProgress: session.inProgress, archived: session.archived
       ).map(WatchBrowseRow.episode)
     }
   }
@@ -270,13 +272,13 @@ final class WatchPhoneBrowseModel {
 
   private func sortedEpisodes(
     _ rows: [WatchBrowseEpisodeRow], sort: WatchBrowseEpisodeSort, played: WatchBrowsePlayedFilter,
-    inProgress: Set<WatchSelection>
+    inProgress: Set<WatchSelection>, archived: Set<WatchSelection>
   ) -> [WatchBrowseEpisodeRow] {
     rows.filter {
       switch played {
       case .inProgress: return inProgress.contains($0.selection)
-      case .unplayed: return !$0.isPlayed
-      case .all: return true
+      case .unplayed: return !$0.isPlayed && !archived.contains($0.selection)
+      case .all: return !archived.contains($0.selection)
       }
     }.sorted { lhs, rhs in
       switch (lhs.publishedAt, rhs.publishedAt) {

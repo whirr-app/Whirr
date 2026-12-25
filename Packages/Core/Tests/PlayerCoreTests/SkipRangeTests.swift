@@ -147,6 +147,21 @@ import Testing
     #expect(result.progressEvents.compactMap(\.skippedRange) == [preRoll])
   }
 
+  @Test func openingSilenceCutPreservesAFreshStartButNotAResumeInsideTheAd() {
+    let trim = PlayerTrimMap(cuts: [.init(start: 0, end: 0.82)])
+    let preRoll = PlayerSkipRange(start: 0, end: 20, endsItem: false)
+    for start in [0.0, 0.4] {
+      var reducer = PlayerReducer(now: 0)
+      _ = reducer.handle(.load(item: Self.item(), initialGlobalPosition: start, rate: 1, trim: trim), now: 0)
+      _ = reducer.handle(Self.setting([preRoll]), now: 0)
+      _ = reducer.handle(.ready(generation: 1), now: 0)
+      _ = reducer.handle(.play, now: 0)
+      #expect(reducer.state.globalPosition == 0.82)
+      let tick = reducer.handle(.positionUpdated(generation: 1, localOffset: 1.2), now: 0.4)
+      #expect(tick.effects.contains(.seekEngine(localOffset: 20)) == (start == 0))
+    }
+  }
+
   @Test func seekingBackToTheStartPlaysARangeThatStartsThere() throws {
     let preRoll = PlayerSkipRange(start: 0, end: 20, endsItem: false)
     var reducer = Self.playingReducer(item: Self.item(), ranges: [])
@@ -222,6 +237,19 @@ import Testing
   }
 
   /// Paused when the ranges land, there is nothing to seek away from yet; the resume skips.
+  @Test func duplicatePreRollWhilePausedStillSkipsOnFirstPlayingTick() {
+    let preRoll = PlayerSkipRange(start: 0, end: 20, endsItem: false)
+    var reducer = Self.startedReducer()
+    reducer.isSmartRewindEnabled = false
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 3), now: 3)
+    _ = reducer.handle(.pause, now: 3)
+    _ = reducer.handle(Self.setting([preRoll]), now: 4)
+    _ = reducer.handle(Self.setting([preRoll]), now: 4.5)
+    _ = reducer.handle(.play, now: 5)
+    let result = reducer.handle(.positionUpdated(generation: 1, localOffset: 3.5), now: 5.5)
+    #expect(result.effects.contains(.seekEngine(localOffset: 20)))
+  }
+
   @Test func lateRangesThatArriveWhilePausedSkipOnTheNextPlayingTick() throws {
     let preRoll = PlayerSkipRange(start: 0, end: 20, endsItem: false)
     var reducer = Self.startedReducer()
@@ -345,6 +373,17 @@ import Testing
 
   // MARK: - Skipping forward into a range
 
+  @Test func forwardSkipPreviewUsesTheLandingPointAndExcludesTheEnd() {
+    var reducer = Self.playingReducer(ranges: [Self.ad])
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 20), now: 20)
+
+    #expect(reducer.adForSkip(by: 9) == nil)
+    #expect(reducer.adForSkip(by: 10) == Self.ad)
+    #expect(reducer.adForSkip(by: 15) == Self.ad)
+    #expect(reducer.adForSkip(by: 30) == nil)
+    #expect(reducer.state.globalPosition == 20)
+  }
+
   /// A forward skip says "get me past this", so landing inside an ad carries on to its end.
   /// Otherwise skipping a missed ad just before a kept range lands in that range and plays it.
   @Test func skippingForwardIntoARangeCarriesOnToItsEnd() throws {
@@ -428,6 +467,7 @@ import Testing
     _ = reducer.handle(.seek(toGlobalOffset: 32), now: 1)
     _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 32), now: 1.2)
 
+    #expect(reducer.adForSkip(by: 10) == nil)
     let result = reducer.handle(.skip(by: 10), now: 2)
 
     #expect(result.effects.contains(.seekEngine(localOffset: 42)))
@@ -443,6 +483,7 @@ import Testing
     _ = reducer.handle(.seek(toGlobalOffset: 20), now: 33)
     _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 20), now: 33.2)
 
+    #expect(reducer.adForSkip(by: 15) == nil)
     let result = reducer.handle(.skip(by: 15), now: 34)
 
     #expect(result.effects.contains(.seekEngine(localOffset: 35)))

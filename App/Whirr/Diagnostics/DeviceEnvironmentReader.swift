@@ -25,6 +25,7 @@ nonisolated struct DeviceEnvironmentReader: ProblemReportEnvironmentReading, Sen
       deviceModel: Self.modelIdentifier(),
       localeIdentifier: Locale.current.identifier,
       isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+      thermalState: ProcessInfo.processInfo.thermalState,
       freeDiskBytes: Self.freeDiskBytes(),
       serverVersion: serverVersion())
   }

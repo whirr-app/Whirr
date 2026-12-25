@@ -123,6 +123,30 @@ struct PlayerTranscriptControllerTests {
     tracking.cancel()
     await tracking.value
   }
+
+  @Test("starting a transcript asks for it to keep going in the background")
+  func startingKeepsGoingInTheBackground() async {
+    let identity = AdSkipEpisodeIdentity(source: .abs, accountId: 1, itemID: "item", episodeID: "ep")
+    var started: [AdSkipEpisodeIdentity?] = []
+    let controller = PlayerTranscriptController(
+      defaults: UserDefaults(suiteName: UUID().uuidString)!, isOnExternalPower: { true },
+      onStartTranscription: { started.append($0) })
+    let (identities, feed) = AsyncStream<AdSkipEpisodeIdentity?>.makeStream()
+    let tracking = Task {
+      await controller.track(
+        identities: identities,
+        makeModel: { _ in EpisodeTranscriptModel(source: FakeStatus().source, seek: { _ in }) })
+    }
+    feed.yield(identity)
+    _ = await awaitCondition("tracked", until: { controller.identity == identity })
+
+    controller.startTranscription(stopAsking: false)
+
+    #expect(started == [identity])
+    #expect(controller.isPresented)
+    tracking.cancel()
+    await tracking.value
+  }
 }
 
 /// A status source that, like the coordinator, gives each new subscriber the status now.

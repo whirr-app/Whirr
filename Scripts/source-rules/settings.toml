@@ -13,3 +13,19 @@ files = ["App/Whirr/Views/**/*.swift"]
 forbid = 'NavigationLink\(value:'
 example = 'NavigationLink(value: Route.storage) { Text("Storage") }'
 ok = ['NavigationLink { StorageView() } label: { Text("Storage") }']
+
+[[rule]]
+id = "podcasts-only-control-is-offered-only-by-setup"
+why = """\
+The podcasts-only control is the only way into the device-local mode. Settings shows the \
+same fields in Add address and presents the same setup flow, so only setup itself may pass \
+`onUsePodcastsOnly`; if the shared fields, Add address or Settings take it, a signed-in user is \
+offered a mode switch that setup alone owns."""
+files = [
+  "App/Whirr/Views/Setup/SetupFlowSharedFields.swift",
+  "App/Whirr/Views/Setup/AddServerAddressView.swift",
+  "App/Whirr/Views/Settings/SettingsView.swift",
+]
+forbid = '\bonUsePodcastsOnly\b'
+example = 'SetupFlowSharedFields(onUsePodcastsOnly: onUsePodcastsOnly)'
+ok = ['SetupFlowSharedFields(onSubmit: submit)']

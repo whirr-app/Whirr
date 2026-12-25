@@ -60,21 +60,23 @@ struct AllShowsPresentationTests {
         for: .loaded(NativePodcastShowsSnapshot(mode: .custom, shows: []))) == nil)
   }
 
-  @Test("both screens resolve the same reset copy")
-  func resetCopyIsShared() {
+  @Test("server shows confirm before Alphabetical discards their custom order")
+  func serverResetCopy() {
     typealias Server = PodcastShowsViewPresentation
-    typealias Native = NativePodcastShowsViewPresentation
 
-    #expect(Server.resetMenuActionLabel == AllShowsResetCopy.menuActionLabel)
-    #expect(Native.resetMenuActionLabel == AllShowsResetCopy.menuActionLabel)
     #expect(Server.resetConfirmationTitle == AllShowsResetCopy.title)
-    #expect(Native.resetConfirmationTitle == AllShowsResetCopy.title)
     #expect(Server.resetConfirmationMessage == AllShowsResetCopy.message)
-    #expect(Native.resetConfirmationMessage == AllShowsResetCopy.message)
     #expect(Server.resetConfirmationConfirmLabel == AllShowsResetCopy.confirmLabel)
-    #expect(Native.resetConfirmationConfirmLabel == AllShowsResetCopy.confirmLabel)
     #expect(Server.resetConfirmationCancelLabel == AllShowsResetCopy.cancelLabel)
-    #expect(Native.resetConfirmationCancelLabel == AllShowsResetCopy.cancelLabel)
+    #expect(AllShowsResetCopy.message.contains("custom order"))
+  }
+
+  @Test("both screens' menus read Sort By and Edit Order behind an ellipsis")
+  func arrangeMenuCopy() {
+    #expect(PodcastShowsViewPresentation.arrangeMenuSystemImage == "ellipsis")
+    #expect(PodcastShowsViewPresentation.sortByMenuLabel == "Sort By")
+    #expect(NativePodcastShowsViewPresentation.sortMenuLabel == "Sort By")
+    #expect(PodcastShowsViewPresentation.reorderActionLabel == "Edit Order")
   }
 
   /// One rule for both screens' Edit/Done, matching the native cue's Reduce Motion behaviour.

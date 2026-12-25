@@ -14,7 +14,7 @@ extension AppEnvironment {
   @MainActor
   static func makeDownloadIntentsComposition(
     database: AppDatabase,
-    account: AccountRecord?,
+    audiobookshelf: AudiobookshelfContext?,
     downloadCoordinator: DownloadCoordinator,
     diagnostics: DiagnosticsStore,
     smartListDownloadStore: SmartListDownloadStore
@@ -23,28 +23,36 @@ extension AppEnvironment {
     // Its own requests and releases reach the coordinator directly; only the listener's hand
     // actions go through the declining wrapper, so a pass never declines anything.
     let pinnedListStore = PinnedListStore(database: database)
-    let pinnedListReconciler = account?.id.map {
+    let pinnedListReconciler = audiobookshelf?.account?.id.map {
       PinnedListDownloadReconciler(
         accountID: $0, store: pinnedListStore,
         requesting: downloadCoordinator.requests(from: .pinnedList),
         diagnostics: diagnostics)
     }
+    // Pinned lists are Audiobookshelf collections, so the mode omits this link entirely.
     let pinnedDecliningIntents: any DownloadIntents =
-      account?.id.map {
+      audiobookshelf?.account?.id.map {
         PinnedListDecliningDownloadIntents(
           wrapping: downloadCoordinator, declining: pinnedListStore, accountID: $0)
       } ?? downloadCoordinator
     // Smart lists decline native episodes signed out too, so this wrapper is always present.
     let smartDecliningIntents: any DownloadIntents = SmartListDecliningDownloadIntents(
       wrapping: pinnedDecliningIntents, declining: smartListDownloadStore,
-      accountID: account?.id)
-    // Up Next exists only signed in, as does its wrapper.
-    let handDownloadIntents: any DownloadIntents =
-      account?.id.map {
-        UpNextDecliningDownloadIntents(
-          wrapping: smartDecliningIntents,
-          declining: ListeningQueueStore(database: database, accountId: $0))
-      } ?? smartDecliningIntents
+      accountID: audiobookshelf?.account?.id)
+    // Up Next exists only signed in on the connected path. The mode has the device-owned queue, so
+    // its RSS episodes keep the same decline behaviour.
+    let handDownloadIntents: any DownloadIntents
+    if let accountId = audiobookshelf?.account?.id {
+      handDownloadIntents = UpNextDecliningDownloadIntents(
+        wrapping: smartDecliningIntents,
+        declining: ListeningQueueStore(database: database, accountId: accountId))
+    } else if audiobookshelf == nil {
+      handDownloadIntents = UpNextDecliningDownloadIntents(
+        wrapping: smartDecliningIntents,
+        declining: ListeningQueueStore(database: database))
+    } else {
+      handDownloadIntents = smartDecliningIntents
+    }
     return DownloadIntentsComposition(
       pinnedListStore: pinnedListStore,
       pinnedListReconciler: pinnedListReconciler,

@@ -11,6 +11,10 @@ import Testing
 @Suite("Downloads in progress presentation")
 @MainActor
 struct DownloadsInProgressPresentationTests {
+  /// 3.1 MB/s as the host locale writes it: `ByteCountFormatter` follows the locale's decimal
+  /// separator, so the expected figure comes from the same formatter.
+  private static let pace = "\(ByteCountFormatter.string(fromByteCount: 3_100_000, countStyle: .file))/s"
+
   /// One line held all three and cut the time left off, so speed and time left are their own line
   /// under the bar, and VoiceOver still reads the whole.
   @Test("a moving download reads bytes of total, then speed and time left on their own line")
@@ -19,10 +23,10 @@ struct DownloadsInProgressPresentationTests {
       .downloading(progressFraction: 0.25), received: 120_000_000, expected: 480_000_000,
       rate: 3_100_000, remaining: 115)
     #expect(DownloadsInProgressPresentation.detail(for: row) == "120 MB of 480 MB")
-    #expect(DownloadsInProgressPresentation.progressLine(for: row) == "3.1 MB/s · 2 min left")
+    #expect(DownloadsInProgressPresentation.progressLine(for: row) == "\(Self.pace) · 2m left")
     #expect(
       DownloadsInProgressPresentation.accessibilityLabel(for: row).contains(
-        "120 MB of 480 MB, 3.1 MB/s · 2 min left"))
+        "120 MB of 480 MB, \(Self.pace), 2 min left"))
   }
 
   @Test("before the speed settles, the bytes alone")
@@ -37,7 +41,7 @@ struct DownloadsInProgressPresentationTests {
     let row = Self.row(
       .downloading(progressFraction: 0), received: 120_000_000, expected: nil, rate: 3_100_000)
     #expect(DownloadsInProgressPresentation.detail(for: row) == "120 MB")
-    #expect(DownloadsInProgressPresentation.progressLine(for: row) == "3.1 MB/s")
+    #expect(DownloadsInProgressPresentation.progressLine(for: row) == Self.pace)
     #expect(DownloadsInProgressPresentation.progressBar(for: row) == .indeterminate)
   }
 
@@ -91,9 +95,10 @@ struct DownloadsInProgressPresentationTests {
   @Test("time left rounds up to whole minutes and hours")
   func timeLeftFormatting() {
     #expect(DownloadsInProgressPresentation.timeLeft(20) == "under a minute left")
-    #expect(DownloadsInProgressPresentation.timeLeft(61) == "2 min left")
-    #expect(DownloadsInProgressPresentation.timeLeft(3_600) == "1 hr left")
-    #expect(DownloadsInProgressPresentation.timeLeft(3_900) == "1 hr 5 min left")
+    #expect(DownloadsInProgressPresentation.timeLeft(61) == "2m left")
+    #expect(DownloadsInProgressPresentation.timeLeft(3_600) == "1h left")
+    #expect(DownloadsInProgressPresentation.timeLeft(3_900) == "1h 5m left")
+    #expect(DownloadsInProgressPresentation.timeLeft(3_900, spoken: true) == "1 hr 5 min left")
     #expect(DownloadsInProgressPresentation.timeLeft(90_000) == "over a day left")
   }
 
@@ -123,7 +128,7 @@ struct DownloadsInProgressPresentationTests {
       rate: 3_100_000, remaining: 115, source: .savedForLater)
     #expect(
       DownloadsInProgressPresentation.reasonLine(for: moving)
-        == .init(reason: "Saved", progress: "3.1 MB/s · 2 min left"))
+        == .init(reason: "Saved", progress: "\(Self.pace) · 2m left"))
 
     let settling = Self.row(
       .downloading(progressFraction: 0.25), received: 120_000_000, expected: 480_000_000,
@@ -137,7 +142,7 @@ struct DownloadsInProgressPresentationTests {
       rate: 3_100_000, remaining: 115)
     #expect(
       DownloadsInProgressPresentation.reasonLine(for: byHand)
-        == .init(reason: nil, progress: "3.1 MB/s · 2 min left"))
+        == .init(reason: nil, progress: "\(Self.pace) · 2m left"))
 
     let quiet = Self.row(.downloading(progressFraction: 0.25), received: 1, expected: 2)
     #expect(DownloadsInProgressPresentation.reasonLine(for: quiet) == nil)

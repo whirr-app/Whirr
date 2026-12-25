@@ -83,6 +83,15 @@ forbid = '\.presentationDetents\('
 example = '.presentationDetents([.large])'
 
 [[rule]]
+id = "listening-history-no-middle-dot"
+why = """\
+Give each listening-history fact its own line or phrase. A label like "17 min · iPhone" joins \
+two separate facts with a middle dot."""
+files = ["App/Whirr/Views/ItemDetail/ItemDetailHistory*.swift"]
+forbid = '·'
+example = 'Text("17 min · iPhone")'
+
+[[rule]]
 id = "item-action-titles-come-from-media-action-copy"
 why = """\
 `MediaActionCopy` owns every item action's title. A title typed out in a screen is how the same \
@@ -119,14 +128,17 @@ id = "item-card-lists-are-swipe-audited"
 why = """\
 Every full-width item row swipes: a wide row reads as swipeable, so one that does not reads as \
 broken (Home's drill-downs, Search and Library once answered only a long press). A list of item \
-cards (`WideCompactCard(item:`) is allowed only in the files below, each of which gives its rows a \
-swipe: Home More and Saved for Later through the shared item swipe vocabulary, Downloads and the RSS \
+cards (`WideCompactCard(item:`) is allowed only in the files below, where full-width lists give their rows a \
+swipe: Home More, Recently Finished and Saved for Later through the shared item swipe vocabulary, Downloads and the RSS \
 downloads list through the confirmed-delete swipe, and Downloads' in-progress rows through their \
-cancel swipe. A new list of item cards joins this list once it swipes."""
+cancel swipe. HomeSavedShelfCard uses the same plain row inside a horizontal carousel, where \
+swiping scrolls the shelf and long press opens the menu. A new list joins once it swipes."""
 files = ["App/Whirr/**/*.swift"]
 forbid = 'WideCompactCard\(\s*item:'
 allow = [
   "App/Whirr/**/HomeMoreView.swift",
+  "App/Whirr/**/HomeSavedShelfCard.swift",
+  "App/Whirr/**/RecentlyFinishedView.swift",
   "App/Whirr/**/SavedForLaterView.swift",
   "App/Whirr/**/DownloadsView+List.swift",
   "App/Whirr/**/RSSDownloadsView.swift",
@@ -151,6 +163,7 @@ files = [
   "App/Whirr/**/LibraryBrowseGridTiles.swift",
   "App/Whirr/**/AuthorSeriesGridTile.swift",
   "App/Whirr/**/HomeShelfView.swift",
+  "App/Whirr/**/HomeSavedShelfCard.swift",
 ]
 forbid = 'itemSwipeActions\('
 example = 'tile.itemSwipeActions(subject)'

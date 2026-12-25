@@ -73,13 +73,17 @@ public struct FeedPreview: Sendable, Equatable {
   }
 }
 
-/// Why a feed preview could not be produced. Coarse, since the add surface needs only three
-/// distinctions: the address is not a usable feed URL, the host could not be reached, or the host
-/// answered but did not serve a feed.
+/// Why a feed preview could not be produced. Coarse, but split wherever the person's next step
+/// differs: a retry can fix `unreachable` and sometimes `notAFeed`, never `tooLarge` or
+/// `unavailable`.
 public enum FeedPreviewError: Error, Sendable, Equatable {
   case invalidURL
   case unreachable
   case notAFeed
+  /// The feed exceeds the transport's byte cap or the parser's item or element limits.
+  case tooLarge
+  /// The host refused the feed (401/403) or says it is gone (404/410).
+  case unavailable
 }
 
 /// Fetches and parses a feed far enough to preview it. Composes the feed transport
@@ -129,6 +133,11 @@ public struct FeedPreviewClient: Sendable {
         feedURL: url, title: parsed.title, author: parsed.author, artworkURL: parsed.artworkURL,
         synopsis: parsed.synopsis, episodeCount: parsed.items.count,
         recentEpisodes: FeedPreview.recentEpisodes(from: parsed.items))
+    } catch FeedParseError.limitExceeded(.documentBytes),
+      FeedParseError.limitExceeded(.items),
+      FeedParseError.limitExceeded(.elementCount)
+    {
+      throw FeedPreviewError.tooLarge
     } catch {
       throw FeedPreviewError.notAFeed
     }
@@ -139,6 +148,10 @@ public struct FeedPreviewClient: Sendable {
     case .transport, .rateLimited, .serverFailure:
       // Connection-level or transient server-side: the host was not reachably serving content.
       return .unreachable
+    case .payloadTooLarge:
+      return .tooLarge
+    case .unauthorized, .forbidden, .notFound, .unexpectedStatus(statusCode: 410):
+      return .unavailable
     default:
       // A live host answered with a client-error status (401/403/404/413/unexpected) or an
       // unreadable body: there is a server, but no feed here.

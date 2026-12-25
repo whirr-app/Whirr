@@ -16,7 +16,7 @@ struct ListeningStatsPresentationTests {
   @Test("the card is a Home section under All once a snapshot exists")
   func cardAppearsUnderAll() {
     let sections = HomeViewPresentation.sections(
-      continueListening: [], recentlyAdded: [], downloaded: [], listeningStats: Self.summary(),
+      continueListening: [], recentlyAdded: [], downloaded: [], hasListeningStats: true,
       filter: .all)
 
     #expect(sections.map(\.kind) == [.listeningStats])
@@ -26,7 +26,7 @@ struct ListeningStatsPresentationTests {
   @Test("with no snapshot there is no card")
   func noSnapshotNoCard() {
     let sections = HomeViewPresentation.sections(
-      continueListening: [], recentlyAdded: [], downloaded: [], listeningStats: nil, filter: .all)
+      continueListening: [], recentlyAdded: [], downloaded: [], hasListeningStats: false, filter: .all)
 
     #expect(sections.isEmpty)
   }
@@ -36,7 +36,7 @@ struct ListeningStatsPresentationTests {
     arguments: [MediaFilter.audiobooks, .podcasts, .ebooks])
   func absentUnderFilters(filter: MediaFilter) {
     let sections = HomeViewPresentation.sections(
-      continueListening: [], recentlyAdded: [], downloaded: [], listeningStats: Self.summary(),
+      continueListening: [], recentlyAdded: [], downloaded: [], hasListeningStats: true,
       filter: filter)
 
     #expect(sections.contains { $0.kind == .listeningStats } == false)
@@ -45,7 +45,7 @@ struct ListeningStatsPresentationTests {
   @Test("hiding the section in Settings removes the card")
   func hiddenInSettings() {
     let sections = HomeViewPresentation.sections(
-      continueListening: [], recentlyAdded: [], downloaded: [], listeningStats: Self.summary(),
+      continueListening: [], recentlyAdded: [], downloaded: [], hasListeningStats: true,
       filter: .all, hiddenSections: [.listeningStats])
 
     #expect(sections.isEmpty)
@@ -58,7 +58,7 @@ struct ListeningStatsPresentationTests {
       durationSeconds: 3_600, progressSeconds: 600, isFinished: false, addedAt: nil,
       isDownloaded: false)
     let sections = HomeViewPresentation.sections(
-      continueListening: [item], recentlyAdded: [], downloaded: [], listeningStats: Self.summary(),
+      continueListening: [item], recentlyAdded: [], downloaded: [], hasListeningStats: true,
       filter: .all, sectionOrder: HomeSectionOrder.stored([.listeningStats, .continueListening]))
 
     #expect(sections.map(\.kind) == [.listeningStats, .continueListening])

@@ -40,6 +40,18 @@ Migrations are forward-only, transactional, fixture-tested from every previously
 and never silently destroy outbox/session/download ownership data. The committed first-release
 schema fixture is the baseline for later migration tests.
 
+## Local episode archive
+
+Followed RSS episodes have device-local archive membership in both app modes.
+Archive and Restore never write episode progress, listening history, queue membership,
+saves or CloudKit records. Unfollowing deletes the membership with its episode.
+Archiving suppresses pending episode alerts permanently, including after Undo.
+
+The version 1 podcast backup can carry an optional `archivedAt` per episode, including
+episodes without listening state. Restore adds missing memberships and preserves local
+dates. Omission leaves local state alone. Restoring an older backup can archive an
+episode again. Undo revisions stay on the device.
+
 ## Native podcast CloudKit sync
 
 Opt-in iCloud sync of native RSS podcast state is live in Debug and Release builds (IC3–IC4, on
@@ -52,7 +64,12 @@ Whirr is installed from Xcode only, so both configurations use the CloudKit Deve
 environment and share one database; no Production schema is deployed. Real episode-state records
 therefore exist on users' devices, and a change to record fields or merge rules must stay
 compatible with devices running older builds. The standalone no-account runtime was dropped by the
-[2026-09-25 scope amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#scope-amendment-2026-09-25).
+[2026-09-25 scope amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#scope-amendment-2026-09-25)
+and reopened on 2026-12-08 as an opt-in podcasts-only mode
+([podcasts-only amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#podcasts-only-amendment-2026-12-08)),
+which changes composition and background work, not the data: the podcast tables are device-owned
+with no account foreign key, so the mode needs no migration and syncs as described here with no
+account present.
 The binding design is [ADR 0009](adr/0009-standalone-podcasts-and-private-cloud-state.md), with
 ADR 0011 for reset precedence; device evidence is in the IC0 release packet, and the outstanding
 physical checks are in the human/device backlog (both private records).

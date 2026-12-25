@@ -17,7 +17,7 @@ extension PodcastShowView {
         screen: .podcastEpisodes,
         selectedCount: selection.selected.count,
         isEverythingSelected: selection.selected == visibleEpisodeIDs,
-        isWorking: selection.isPerforming || isBatchServerSaveWorking,
+        isWorking: selection.isPerforming || isBatchServerSaveWorking || archive?.isWorking == true,
         isSelectAllEnabled: !visibleEpisodeIDs.isEmpty,
         onToggleSelectAll: {
           selection.selected = selection.selected == visibleEpisodeIDs ? [] : visibleEpisodeIDs
@@ -32,6 +32,7 @@ extension PodcastShowView {
       if let indicator = PodcastShowViewPresentation.stateIndicator(for: model.state) {
         ToolbarItem(placement: .topBarTrailing) { stateIndicatorButton(indicator) }
       }
+      ToolbarItem(placement: .topBarTrailing) { episodeSearchButton }
       ToolbarItem(placement: .topBarTrailing) {
         SelectionEntryButton(
           screen: .podcastEpisodes, isEnabled: !model.filteredEpisodes.isEmpty
@@ -41,6 +42,23 @@ extension PodcastShowView {
       }
       ToolbarItem(placement: .topBarTrailing) { optionsMenu }
     }
+  }
+
+  /// Reveals the episode search field above the chips, focused. Tapped again while the field is
+  /// empty, it hides it; a field holding text stays, since the list it filters would otherwise
+  /// change with no visible cause.
+  var episodeSearchButton: some View {
+    Button {
+      if isEpisodeSearchRevealed, model.episodeQuery.isEmpty {
+        isEpisodeSearchRevealed = false
+      } else {
+        isEpisodeSearchRevealed = true
+      }
+    } label: {
+      Image(systemName: "magnifyingglass")
+    }
+    .accessibilityLabel(PodcastShowListCopy.searchPrompt)
+    .accessibilityIdentifier(PodcastAccessibilityID.episodeSearchButton)
   }
 
   /// Save Show to Audiobookshelf: opens selection with the first saveable episode preselected and
@@ -111,8 +129,28 @@ extension PodcastShowView {
     }
   }
 
+  private func archiveSelectionButton(_ archive: EpisodeArchiveModel, archived: Bool) -> some View {
+    let ids = Set(
+      model.filteredEpisodes.compactMap { episode -> ListeningIdentity? in
+        guard selection.selected.contains(episode.id), episode.isArchived != archived else { return nil }
+        return .archivable(itemID, episode.id)
+      })
+    let action = archived ? "Archive Selected" : "Restore Selected"
+    return Button("\(action) (\(ids.count))", systemImage: archived ? "archivebox" : "arrow.uturn.backward") {
+      Task {
+        if await archive.set(ids, archived: archived) { editMode = .inactive }
+      }
+    }.disabled(ids.isEmpty || archive.isWorking)
+  }
+
   private var selectionActionsMenu: some View {
     Menu {
+      if model.isNativeFeed, let archive {
+        archiveSelectionButton(archive, archived: true)
+        if model.filteredEpisodes.contains(where: { $0.isArchived }) {
+          archiveSelectionButton(archive, archived: false)
+        }
+      }
       Button("Mark as Unplayed", systemImage: "arrow.counterclockwise") {
         requestSelectionAction(.resetProgress)
       }

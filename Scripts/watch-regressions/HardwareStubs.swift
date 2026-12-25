@@ -78,6 +78,7 @@ import WatchProtocol
 }
 @MainActor @Observable final class WatchCompanionStore {
   var snapshot: WatchCatalogueSnapshot?
+  var phoneIsSignedOut = false
   /// The phone reports playing `currentItem`; set directly by a regression.
   var phoneReportsPlaying = false
   var currentItem: WatchCatalogueItem?

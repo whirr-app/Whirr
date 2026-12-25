@@ -98,12 +98,13 @@ extension View {
     itemID: String, isBook: Bool, navigation: NavigationModel,
     chapters: @escaping () -> [PlaybackChapter],
     sleptThrough: SleptThroughController, playback: PlaybackModel,
-    isDownloaded: @escaping (String) -> Bool
+    isDownloaded: @escaping (String) -> Bool, isMetered: @escaping () -> Bool
   ) -> some View {
     modifier(
       SleepRewindOfferModifier(
         itemID: itemID, isBook: isBook, navigation: navigation, chapters: chapters,
-        sleptThrough: sleptThrough, playback: playback, isDownloaded: isDownloaded))
+        sleptThrough: sleptThrough, playback: playback, isDownloaded: isDownloaded,
+        isMetered: isMetered))
   }
 }
 
@@ -115,6 +116,8 @@ private struct SleepRewindOfferModifier: ViewModifier {
   let sleptThrough: SleptThroughController
   let playback: PlaybackModel
   let isDownloaded: (String) -> Bool
+  /// Cellular or Low Data Mode, read once as the banner's prefetch starts.
+  let isMetered: () -> Bool
   @Environment(SleepRewindOfferModel.self) private var model: SleepRewindOfferModel?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -126,7 +129,7 @@ private struct SleepRewindOfferModifier: ViewModifier {
           if let model, let offer {
             SleepRewindOfferBanner(
               model: model, offer: offer, chapters: chapters(),
-              lookBack: SleptThroughPresentation.offersLookBack(isDownloaded: isDownloaded(itemID))
+              lookBack: SleptThroughPresentation.offersLookBack()
                 ? { Task { await sleptThrough.show(playback: playback, offerModel: model) } } : nil
             )
             .transition(
@@ -136,12 +139,13 @@ private struct SleepRewindOfferModifier: ViewModifier {
         .animation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.08), value: offer?.onset)
       }
       .environment(\.sleepRewindSetUp, setUp)
-      // Transcribe the window as the banner appears, for a book that is loaded and local.
+      // Transcribe the window as the banner appears, for a loaded book that is local or on an
+      // unmetered link.
       .task(id: offer?.onset) {
         guard let model, offer != nil, let window = model.sleptThroughWindow,
           SleptThroughPresentation.prefetches(
             isDownloaded: isDownloaded(itemID),
-            isLoaded: playback.isLoaded(itemID: itemID, episodeID: nil))
+            isLoaded: playback.isLoaded(itemID: itemID, episodeID: nil), isMetered: isMetered())
         else { return }
         await sleptThrough.start(window: window, playback: playback, offerModel: model)
       }

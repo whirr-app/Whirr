@@ -130,7 +130,10 @@ struct FeedFetchClientTests {
 
     let first = Task { try await client.fetch(firstEndpoint) }
     let joined = Task { try await client.fetch(firstEndpoint) }
-    #expect(await waitUntil { transport.requests.count == 1 })
+    #expect(
+      await waitUntil("both callers to hold the one request") {
+        await client.flightWaiterCountForTesting == 2 && transport.requests.count == 1
+      })
     transport.gate.release(response())
     if case .fetched = try await first.value {} else { Issue.record("expected fetch") }
     if case .fetched = try await joined.value {} else { Issue.record("expected fetch") }

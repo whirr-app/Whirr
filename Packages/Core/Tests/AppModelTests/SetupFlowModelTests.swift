@@ -901,6 +901,49 @@ import Testing
     #expect(await firstAttempt.value)
   }
 
+  // MARK: - Leaving for podcasts-only
+
+  @Test("a token-less account row is removed before setup leaves for podcasts-only")
+  func staleAccountIsClearedForPodcastsOnly() async {
+    let account = FakeAccountLifecycle()
+    account.storedServerDisplayString = "abs.example.com"
+    let model = SetupFlowModel(accountLifecycle: account)
+
+    #expect(await model.clearStaleAccountForPodcastsOnly())
+    #expect(account.logoutCallCount == 1)
+  }
+
+  @Test("with no account row, leaving for podcasts-only removes nothing")
+  func noAccountNeedsNoRemovalForPodcastsOnly() async {
+    let account = FakeAccountLifecycle()
+    let model = SetupFlowModel(accountLifecycle: account)
+
+    #expect(await model.clearStaleAccountForPodcastsOnly())
+    #expect(account.logoutCallCount == 0)
+  }
+
+  @Test("an authenticated account is never removed by the podcasts-only link")
+  func authenticatedAccountIsKeptForPodcastsOnly() async {
+    let account = FakeAccountLifecycle()
+    account.isAuthenticated = true
+    account.storedServerDisplayString = "abs.example.com"
+    let model = SetupFlowModel(accountLifecycle: account)
+
+    #expect(await model.clearStaleAccountForPodcastsOnly() == false)
+    #expect(account.logoutCallCount == 0)
+  }
+
+  @Test("a failed removal keeps setup in place")
+  func failedStaleRemovalKeepsSetup() async {
+    let account = FakeAccountLifecycle()
+    account.storedServerDisplayString = "abs.example.com"
+    account.stubLogout(throwing: AccountRemovalError.deletionFailed)
+    let model = SetupFlowModel(accountLifecycle: account)
+
+    #expect(await model.clearStaleAccountForPodcastsOnly() == false)
+    #expect(model.isSigningOut == false)
+  }
+
   @Test func authenticatedPendingRelaunchResumesLibraryDiscoveryWithoutCredentials() async {
     let account = FakeAccountLifecycle()
     account.isAuthenticated = true

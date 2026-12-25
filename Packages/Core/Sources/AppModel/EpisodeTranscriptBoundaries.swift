@@ -41,11 +41,17 @@ public protocol EpisodeTranscriptSessionRunning: Sendable {
 
 /// Where an episode's listener transcript stands.
 public enum EpisodeTranscriptStatus: Sendable, Equatable {
+  public enum PauseReason: Sendable, Equatable {
+    /// No device reading has arrived yet.
+    case checking
+    case lowPowerMode
+    case thermal
+  }
+
   public enum Waiting: Sendable, Equatable {
     /// Behind another request, ad skip's call in flight, or the app's return to the foreground.
     case queued
-    /// Low Power Mode or serious heat.
-    case held
+    case held(PauseReason)
     /// The recogniser or its speech asset is not available yet.
     case deferred
   }

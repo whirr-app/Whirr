@@ -5,6 +5,10 @@ import Persistence
 import SwiftUI
 
 struct HomeItemShelfCard: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
+  @State private var adSkip: AdSkipCardStatusModel?
   let item: HomeItem
   let occurrence: String
   let section: HomeMoreSection
@@ -21,6 +25,9 @@ struct HomeItemShelfCard: View {
 
   @ViewBuilder
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomeItemShelfCard")
+    #endif
     #if PERF_INVESTIGATION
       if MicrostutterAblation.staticCards {
         staticCard
@@ -80,7 +87,19 @@ struct HomeItemShelfCard: View {
       onRead: {
         context.callbacks.onPresentReader(item.serverItemId, item.title, item.category)
       },
-      onSearch: context.callbacks.onSearch)
+      onSearch: context.callbacks.onSearch
+    )
+    .task {
+      guard section == .continueListening, let episodeID = item.episodeID,
+        let source = AdSkipCardStatusModel.Source.live
+      else { return }
+      let model =
+        adSkip
+        ?? AdSkipCardStatusModel(
+          itemID: item.serverItemId, episodeID: episodeID, source: source)
+      adSkip = model
+      await model.follow(includingPauseReasons: false)
+    }
 
     if usesDismissalMotion {
       menuCard.transition(dismissalTransition)
@@ -99,6 +118,7 @@ struct HomeItemShelfCard: View {
       progressSeconds: progressSeconds,
       // This title's own speed, not the live player's speed for whichever title is loaded.
       playbackRate: context.playback.effectiveRate(for: item.serverItemId),
+      skipping: adSkip?.breaks,
       surfaceMixesSources: surfaceMixesSources)
     // A Continue Reading card opens the reader, so missing audio never dims it. An ebook item's
     // card dims by its ebook download wherever it appears.

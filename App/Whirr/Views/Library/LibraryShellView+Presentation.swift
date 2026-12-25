@@ -10,10 +10,18 @@ import SyncEngine
 extension LibraryShellView {
   /// Entering search from another surface's affordance. `SearchView` mirrors the query into its
   /// own field, so that is not set here as well, and nothing asks for focus: the query is already
-  /// typed, and a keyboard would only cover the results it just asked for.
+  /// typed, and a keyboard would only cover the results it just asked for. Both modes withdraw
+  /// any directory tick first; the directory is never asked from here.
   func showSearch(_ query: String) {
     navigation.showSearchRoot()
-    searchModel.updateQuery(query)
+    switch content {
+    case .library(_, let searchModel, _):
+      searchDiscovery.clearQueryAfterAnyCommit()
+      searchModel.updateQuery(query)
+    case .podcastsOnly(let searchModel):
+      searchDiscovery.clearQuery()
+      searchModel.updateQuery(query)
+    }
   }
 
   /// Where every cross-show episode surface's `onSelectEpisode` callback ends up, as

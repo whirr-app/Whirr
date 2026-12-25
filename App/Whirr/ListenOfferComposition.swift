@@ -1,7 +1,7 @@
 import AppModel
 
-/// Builds Play's listen offer for one book, for the phone and the car alike (format offers plan
-/// §3.4). The car passes `leasing`, which keeps the offer's loads and plays inside its graph.
+/// Builds Play's listen offer for one book, for the phone and the car alike.
+/// The car passes `leasing`, which keeps the offer's loads and plays inside its graph.
 @MainActor
 enum ListenOfferComposition {
   static func model(

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A card-style, selectable podcast episode row with a separate inline play control.
+/// A selectable podcast episode row with a separate inline play control, as a card or a plain row.
 public struct PodcastEpisodeCardRow<Cover: View>: View {
   public let title: String
   public let showTitle: String
@@ -8,9 +8,6 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   /// headings, so a date on every card there only repeats its heading.
   public let dateText: String?
   public let durationText: String
-  /// "Ep 247", lifted out of the title. Secondary, so it ends the time line rather than taking
-  /// room from the show or title. Caller-supplied copy: this target owns no strings.
-  public let episodeNumberText: String?
   public let accessibilityLabel: String
   public let coverSize: CGFloat
   public let wash: CoverWash?
@@ -32,6 +29,10 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   public let downloadedLabel: String?
   /// The episode is being checked for ads now; drawn only while it is downloaded.
   public let isCheckingForAds: Bool
+  public let style: ArtworkLedRowStyle
+  /// Whether a plain row draws the hairline below it. False for the last row of a group. The card
+  /// style ignores it.
+  public let showsSeparator: Bool
   public let cover: Cover
   public let onSelect: () -> Void
   public let onPlay: () -> Void
@@ -63,12 +64,30 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
 
   public var reservesTitleSpace: Bool { true }
 
+  /// The card names the show above the title; the plain row leads with the title and names the
+  /// show at the start of the time line, where it truncates before the time does.
+  public var showsShowTitleAsEyebrow: Bool { style == .card }
+
+  /// The card pads every edge inside its fill. A plain row has no fill to inset from, so it sits
+  /// flush with the page column and pads only above and below, inside its tap shape.
+  public var contentInsets: EdgeInsets {
+    switch style {
+    case .card:
+      let padding = Self.cardContentPadding
+      return EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)
+    case .plain:
+      return EdgeInsets(top: WhirrSpacing.small, leading: 0, bottom: WhirrSpacing.small, trailing: 0)
+    }
+  }
+
+  /// The play control's hit area in both styles. The plain row draws a smaller disc inside it.
+  public var playTargetSize: CGFloat { WhirrMetric.minimumTouchTarget }
+
   public init(
     title: String,
     showTitle: String,
     dateText: String?,
     durationText: String,
-    episodeNumberText: String? = nil,
     accessibilityLabel: String,
     coverSize: CGFloat,
     wash: CoverWash? = nil,
@@ -78,6 +97,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     progressFraction: Double? = nil,
     downloadedLabel: String? = nil,
     isCheckingForAds: Bool = false,
+    style: ArtworkLedRowStyle = .card,
+    showsSeparator: Bool = true,
     @ViewBuilder cover: () -> Cover,
     onSelect: @escaping () -> Void,
     onPlay: @escaping () -> Void
@@ -86,7 +107,6 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     self.showTitle = showTitle
     self.dateText = dateText
     self.durationText = durationText
-    self.episodeNumberText = episodeNumberText
     self.accessibilityLabel = accessibilityLabel
     self.coverSize = coverSize
     self.wash = wash
@@ -96,6 +116,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     self.progressFraction = progressFraction
     self.downloadedLabel = downloadedLabel
     self.isCheckingForAds = isCheckingForAds
+    self.style = style
+    self.showsSeparator = showsSeparator
     self.cover = cover()
     self.onSelect = onSelect
     self.onPlay = onPlay
@@ -107,7 +129,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   }
 
   public var metadataText: String {
-    [dateText, timeText, episodeNumberText].compactMap { $0 }.joined(separator: " · ")
+    [dateText, timeText].compactMap { $0 }.joined(separator: " · ")
   }
 
   /// The cover bar's fill: part way through only, the same rule as the show row's
@@ -173,7 +195,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   public var showsPlayControl: Bool { !isSelecting }
 
   public var visibleText: [String] {
-    [showTitle, title, dateText, timeText, episodeNumberText].compactMap { $0 }
+    let lead: [String?] = showsShowTitleAsEyebrow ? [showTitle, title] : [title, showTitle]
+    return (lead + [dateText, timeText]).compactMap { $0 }
   }
 
   /// The card's copy column, identical in both states so a row does not reflow when its screen
@@ -194,40 +217,102 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
         }
 
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        // Sentence case at subheadline weight: the artwork already names the show, so this line
-        // confirms it rather than announcing it.
-        Text(showTitle)
-          .font(WhirrTypeToken.subheadline.font.weight(.medium))
-          .foregroundStyle(WashInk.eyebrow(accentColor, wash: wash))
-          .lineLimit(Self.showTitleLineLimit)
-
-        Text(title)
-          .font(WhirrTypeToken.headline.font)
-          .foregroundStyle(.primary)
-          .lineLimit(Self.titleLineLimit, reservesSpace: true)
-          .multilineTextAlignment(.leading)
-
-        HStack(spacing: WhirrSpacing.xxSmall) {
-          if showsCheckingForAds {
-            // Drawn in the downloaded mark's own box: the waveform is taller at large text
-            // sizes, and every card must keep one height.
-            Image(systemName: "arrow.down.circle.fill")
-              .hidden()
-              .overlay { CheckingForAdsGlyph().imageScale(.small) }
-          } else if showsDownloadedMark {
-            Image(systemName: "arrow.down.circle.fill")
-          }
-          Text(metadataText)
-            .lineLimit(Self.metadataLineLimit)
+        if showsShowTitleAsEyebrow {
+          // Sentence case at subheadline weight: the artwork already names the show, so this line
+          // confirms it rather than announcing it.
+          Text(showTitle)
+            .font(WhirrTypeToken.subheadline.font.weight(.medium))
+            .foregroundStyle(WashInk.eyebrow(accentColor, wash: wash))
+            .lineLimit(Self.showTitleLineLimit)
         }
-        .font(WhirrTypeToken.caption.font)
-        .foregroundStyle(WashInk.secondary)
+
+        // Every card keeps the height of a two-line title, but a one-line title keeps its time
+        // line directly under it: the hidden copy holds the height, and the spare line falls
+        // below the time line rather than between the two.
+        ZStack(alignment: .topLeading) {
+          VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+            titleText.lineLimit(Self.titleLineLimit, reservesSpace: true)
+            Text(verbatim: " ").font(WhirrTypeToken.caption.font)
+          }
+          .hidden()
+
+          VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+            titleText.lineLimit(Self.titleLineLimit)
+            timeLine
+          }
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     // `.buttonStyle(.plain)` hit-tests the label's drawn content, not its frame: without this
     // the blank space beside a short episode title was not part of the button at all.
     .contentShape(.rect)
+  }
+
+  private var titleText: some View {
+    Text(title)
+      .font(WhirrTypeToken.headline.font)
+      .foregroundStyle(.primary)
+      .multilineTextAlignment(.leading)
+  }
+
+  /// The downloaded mark, then the show and the time facts.
+  private var timeLine: some View {
+    HStack(spacing: WhirrSpacing.xxSmall) {
+      if showsCheckingForAds {
+        // Drawn in the downloaded mark's own box: the waveform is taller at large text
+        // sizes, and every card must keep one height.
+        Image(systemName: "arrow.down.circle.fill")
+          .hidden()
+          .overlay { CheckingForAdsGlyph().imageScale(.small) }
+      } else if showsDownloadedMark {
+        Image(systemName: "arrow.down.circle.fill")
+      }
+      if showsShowTitleAsEyebrow {
+        Text(metadataText)
+          .lineLimit(Self.metadataLineLimit)
+      } else {
+        showAndMetadataLine
+      }
+    }
+    .font(WhirrTypeToken.caption.font)
+    .foregroundStyle(WashInk.secondary)
+  }
+
+  /// The plain row's time line: the show, then the card's metadata. Two texts so the show gives
+  /// way first: a long show name truncates and the time stays whole.
+  private var showAndMetadataLine: some View {
+    HStack(spacing: 0) {
+      Text(showTitle)
+        .lineLimit(Self.metadataLineLimit)
+      Text(" · " + metadataText)
+        .lineLimit(Self.metadataLineLimit)
+        .layoutPriority(1)
+    }
+  }
+
+  @ViewBuilder
+  private var playControlLabel: some View {
+    let glyph = Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+    switch style {
+    case .card:
+      glyph
+        .foregroundStyle(playControl.ink)
+        .frame(width: playTargetSize, height: playTargetSize)
+        .background(playControl.fill, in: Circle())
+    case .plain:
+      // Neutral, not the show's accent: the artwork beside it already carries the colour, and a
+      // column of tinted discs is the stripe this style exists to remove.
+      glyph
+        .imageScale(.small)
+        .foregroundStyle(.primary)
+        .frame(
+          width: PodcastEpisodeCardRowMetrics.plainPlayDiameter,
+          height: PodcastEpisodeCardRowMetrics.plainPlayDiameter
+        )
+        .background(.fill.tertiary, in: Circle())
+        .frame(width: playTargetSize, height: playTargetSize)
+    }
   }
 
   public var body: some View {
@@ -245,10 +330,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
 
       if showsPlayControl {
         Button(action: onPlay) {
-          Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-            .foregroundStyle(playControl.ink)
-            .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
-            .background(playControl.fill, in: Circle())
+          playControlLabel
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -261,9 +343,10 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     // control is the card's only distinct target. A descendant's own gesture wins, so the play
     // button keeps its taps. While selecting there is no gesture at all: the list cell's own tap
     // must reach it, and a `contentShape` alone does not intercept one.
-    .padding(Self.cardContentPadding)
+    .padding(contentInsets)
     .contentShape(.rect)
     .modifier(RowSelectTap(onSelect: ownsRowSelection ? onSelect : nil))
+    .plainRowSeparator(isShown: style == .plain && showsSeparator)
   }
 }
 

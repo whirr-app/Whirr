@@ -170,6 +170,9 @@ public struct MediaContextAction: Sendable, Equatable, Identifiable {
   /// `1` for a title built from a server name (an author, a narrator), which truncates rather than
   /// wrap a row. `nil` leaves the system's wrapping alone: a fixed title fits one line already.
   public let titleLineLimit: Int?
+  /// A row that hands this link to the system share sheet itself instead of reporting a tap. The
+  /// caller has already applied its sharing rules (`PodcastShareGate`); the menu does not re-check.
+  public let shareURL: URL?
 
   public init(
     id: String,
@@ -183,7 +186,8 @@ public struct MediaContextAction: Sendable, Equatable, Identifiable {
     childrenStyle: MediaContextChildrenStyle = .submenu,
     compactLabel: String? = nil,
     accessibilityIdentifier: String? = nil,
-    titleLineLimit: Int? = nil
+    titleLineLimit: Int? = nil,
+    shareURL: URL? = nil
   ) {
     self.id = id
     self.label = label
@@ -197,6 +201,7 @@ public struct MediaContextAction: Sendable, Equatable, Identifiable {
     self.compactLabel = compactLabel
     self.accessibilityIdentifier = accessibilityIdentifier
     self.titleLineLimit = titleLineLimit
+    self.shareURL = shareURL
   }
 
   public var isSubmenu: Bool { children.isEmpty == false }
@@ -214,9 +219,7 @@ public struct MediaContextAction: Sendable, Equatable, Identifiable {
 /// The episode row's content lines, in the order the row draws them. Named rather than positional
 /// so a reordering is a visible diff and a test can assert the order without rendering `body`.
 public enum PodcastEpisodeRowLine: String, Sendable, Hashable, CaseIterable {
-  case title
   case metadata
+  case title
   case synopsis
-  case progressCaption
-  case progressBar
 }

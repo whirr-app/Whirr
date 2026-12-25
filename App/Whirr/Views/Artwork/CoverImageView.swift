@@ -191,7 +191,8 @@ struct CoverImageView: View {
     let key = artworkKey
     let preparedImage = cache.image(for: key)
     let primaryImage = preparedImage ?? retainedImage(for: key)
-    let image = primaryImage ?? (fallbackDrawnFor == key ? fallbackImage : nil)
+    let fallback = fallbackDrawnFor == key ? fallbackImage : nil
+    let image = primaryImage ?? fallback
     let preparedSeed =
       preparedImage == nil
       ? cache.firstImage(for: Self.preparedSeedKeys(for: key, seedVariants: seedVariants))
@@ -201,9 +202,12 @@ struct CoverImageView: View {
     // eligible for the normal crossfade.
     let isPreparedHit = preparedImage != nil && loadedKey != key
     let _ = retained.notePainted(preparedImage != nil ? key : nil)
-    let _ = drawnArtwork?.note(primaryImage, for: key)
     let primarySeed = missingKey == key ? nil : (preparedSeed?.image ?? validSeedImage(for: key))
-    let seed = primarySeed ?? (image == nil ? standIn(for: key) : nil)
+    let standInImage = image == nil && primarySeed == nil ? standIn(for: key) : nil
+    let seed = primarySeed ?? standInImage
+    let settledFallback = drawnArtwork?.noteDisplay(
+      primary: primaryImage, fallback: fallback, standIn: standInImage, for: key,
+      fallbackSource: fallbackSource)
     let marks = HarnessSwitch.coverMarks(artworkMarks)
     #if PERF_INVESTIGATION
       // Every tile evaluates this body exactly twice on a device against a real library, and an
@@ -225,6 +229,9 @@ struct CoverImageView: View {
         $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       }
       .background {
+        if let settledFallback {
+          Color.clear.preference(key: FallbackPreference.self, value: settledFallback)
+        }
         if artworkGlow, isDimmed == false, let drawn = image ?? seed {
           CoverGlow(
             aspectRatio: Self.glowAspectRatio(presentation: presentation, imageSize: drawn.size),

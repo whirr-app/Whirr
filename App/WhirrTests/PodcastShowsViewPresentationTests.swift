@@ -75,28 +75,24 @@ struct PodcastShowsViewPresentationTests {
 
   // MARK: - Editing mode and drag reorder
 
-  @Test func editButtonTogglesEditingAndDoneLabels() {
+  @Test func arrangeMenuOffersReorderAndGivesWayToDone() {
     var session = PodcastShowsEditingSession()
     #expect(session.isEditing == false)
-    #expect(PodcastShowsViewPresentation.editButtonTitle(isEditing: session.isEditing) == "Edit")
-    #expect(
-      PodcastShowsViewPresentation.editButtonIsAvailable(isEditing: false, isEditingAllowed: true))
+    #expect(PodcastShowsViewPresentation.arrangeMenuIsAvailable(isEditing: session.isEditing))
+    #expect(PodcastShowsViewPresentation.reorderIsOffered(isEditingAllowed: true))
     // A running sync makes the whole grid unarrangeable, so there is nothing to enter.
-    #expect(
-      PodcastShowsViewPresentation.editButtonIsAvailable(isEditing: false, isEditingAllowed: false)
-        == false)
+    #expect(PodcastShowsViewPresentation.reorderIsOffered(isEditingAllowed: false) == false)
 
     session.beginEditing(order: ["a", "b", "c"])
     #expect(session.isEditing)
     #expect(session.order == ["a", "b", "c"])
-    #expect(PodcastShowsViewPresentation.editButtonTitle(isEditing: session.isEditing) == "Done")
-    // Done stays reachable whatever the gate says, so editing can never trap the user.
-    #expect(
-      PodcastShowsViewPresentation.editButtonIsAvailable(isEditing: true, isEditingAllowed: false))
+    // Done replaces the menu whatever the gate says, so editing can never trap the user.
+    #expect(PodcastShowsViewPresentation.arrangeMenuIsAvailable(isEditing: session.isEditing) == false)
+    #expect(PodcastShowsViewPresentation.doneButtonTitle == "Done")
 
     session.endEditing()
     #expect(session.isEditing == false)
-    #expect(PodcastShowsViewPresentation.editButtonTitle(isEditing: session.isEditing) == "Edit")
+    #expect(PodcastShowsViewPresentation.arrangeMenuIsAvailable(isEditing: session.isEditing))
   }
 
   @Test func dragDifferenceProducesExpectedIDOrder() {
@@ -372,7 +368,9 @@ struct PodcastShowsViewPresentationTests {
     await waitUntil { model.shows.isEmpty == false }
 
     #expect(PodcastShowsViewPresentation.sortModeLabel(model.sortMode) == "Alphabetical")
-    #expect(PodcastShowsViewPresentation.resetIsOffered(mode: model.sortMode) == false)
+    #expect(
+      PodcastShowsViewPresentation.sortChoice(
+        .alphabetical, current: model.sortMode, isEditingAllowed: true) == .none)
   }
 
   @MainActor
@@ -387,12 +385,26 @@ struct PodcastShowsViewPresentationTests {
     await waitUntil { model.sortMode == .custom }
 
     #expect(PodcastShowsViewPresentation.sortModeLabel(model.sortMode) == "Custom")
-    #expect(PodcastShowsViewPresentation.resetIsOffered(mode: model.sortMode))
+    #expect(
+      PodcastShowsViewPresentation.sortChoice(
+        .alphabetical, current: model.sortMode, isEditingAllowed: true) == .confirmAlphabetical)
   }
 
-  @Test func resetActionOnlyAppearsInCustomMode() {
-    #expect(PodcastShowsViewPresentation.resetIsOffered(mode: .alphabetical) == false)
-    #expect(PodcastShowsViewPresentation.resetIsOffered(mode: .custom))
+  @Test("Alphabetical asks first only when it would discard a custom order")
+  func choosingAlphabetical() {
+    typealias P = PodcastShowsViewPresentation
+    #expect(P.sortChoice(.alphabetical, current: .custom, isEditingAllowed: true) == .confirmAlphabetical)
+    #expect(P.sortChoice(.alphabetical, current: .custom, isEditingAllowed: false) == .confirmAlphabetical)
+    #expect(P.sortChoice(.alphabetical, current: .alphabetical, isEditingAllowed: true) == .none)
+  }
+
+  @Test("Custom starts Edit Order, since a server order exists only once arranged")
+  func choosingCustom() {
+    typealias P = PodcastShowsViewPresentation
+    #expect(P.sortChoice(.custom, current: .alphabetical, isEditingAllowed: true) == .beginEditing)
+    #expect(P.sortChoice(.custom, current: .alphabetical, isEditingAllowed: false) == .none)
+    #expect(P.sortChoice(.custom, current: .custom, isEditingAllowed: true) == .none)
+    #expect(P.sortModeMenuOrder == [.alphabetical, .custom])
   }
 
   @Test func resetRequiresConfirmation() {

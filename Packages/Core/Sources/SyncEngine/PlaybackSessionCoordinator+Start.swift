@@ -25,15 +25,38 @@ extension PlaybackSessionCoordinator {
 
     let account = try tokenAccount(for: accountRecord)
     let renewed = try await client.renewPlaybackStreamAuthorization(account: account)
-    // Keep the cached preparation in step: an idempotent `startSession` for this active item
-    // returns it verbatim, and handing back the credential that just 401'd would undo the renewal.
-    if let prepared = preparedBySessionID[sessionId] {
-      preparedBySessionID[sessionId] = PreparedPlayback(
-        itemID: prepared.itemID, episodeID: prepared.episodeID, startPosition: prepared.startPosition,
-        duration: prepared.duration, tracks: prepared.tracks, chapters: prepared.chapters,
-        source: prepared.source, streamAuthorization: renewed)
+    restampCachedPreparation(sessionId: sessionId, with: renewed)
+    return renewed
+  }
+
+  /// Off the serialization chain, as above. Not gated on a session: a streamed book's track URLs
+  /// outlive the session that returned them.
+  public func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    guard let accountRecord = try? await accountDAO.fetchAsync(), let accountId = accountRecord.id
+    else { return nil }
+    let account = try tokenAccount(for: accountRecord)
+    guard renewing else { return try await client.currentPlaybackStreamAuthorization(account: account) }
+
+    let renewed = try await client.renewPlaybackStreamAuthorization(account: account)
+    // The rotation just made the player's cached stamp stale: keep an open streamed session's
+    // cache in step, or its next idempotent `startSession` spends the player's own renewal.
+    if let active = try? await sessionStore.fetchActiveSessionAsync(accountId: accountId),
+      active.closePending == false, let sessionId = active.id,
+      preparedBySessionID[sessionId]?.source == .streaming
+    {
+      restampCachedPreparation(sessionId: sessionId, with: renewed)
     }
     return renewed
+  }
+
+  /// An idempotent `startSession` for the active item returns its cached preparation verbatim;
+  /// handing back a credential a renewal replaced would undo the renewal.
+  private func restampCachedPreparation(sessionId: Int64, with renewed: PlaybackStreamAuthorization) {
+    guard let prepared = preparedBySessionID[sessionId] else { return }
+    preparedBySessionID[sessionId] = PreparedPlayback(
+      itemID: prepared.itemID, episodeID: prepared.episodeID, startPosition: prepared.startPosition,
+      duration: prepared.duration, tracks: prepared.tracks, chapters: prepared.chapters,
+      source: prepared.source, streamAuthorization: renewed)
   }
 
   // MARK: - Start / switch / resume

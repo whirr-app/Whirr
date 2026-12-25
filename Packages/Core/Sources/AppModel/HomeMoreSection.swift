@@ -1,10 +1,14 @@
 /// The Home section whose disclosure heading expands into a pushed list.
 ///
-/// New cases go last: a stored order from an earlier release appends missing sections in this
+/// A stored order from an earlier release appends missing sections in this
 /// order (`HomeSectionOrder`).
 public enum HomeMoreSection: String, Sendable, Equatable, Hashable, CaseIterable {
+  /// Rows rather than a shelf, the Podcasts tab's Up Next; its heading raises the queue sheet.
+  /// First, so it leads Home for anyone who has not dragged their sections.
+  case upNext
   case continueListening
   case continueReading
+  case recentlyFinished
   case continueSeries
   case newEpisodes
   case recentlyAdded

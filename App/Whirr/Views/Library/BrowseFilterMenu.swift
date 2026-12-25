@@ -34,6 +34,9 @@ enum BrowseFilterMenuPresentation {
 /// `menuActionDismissBehavior` lets several be picked in one visit. Rows commit on tap; Apply
 /// Filters stages nothing and only dismisses, since tapping outside read as a cancel.
 struct BrowseFilterMenu<Model: BrowseFiltering>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let model: Model
   /// True in the Library's Collections mode: the Downloaded and playback rows are shown disabled,
   /// and only the media kinds count as engaged.
@@ -48,6 +51,9 @@ struct BrowseFilterMenu<Model: BrowseFiltering>: View {
   private static var mediaFilters: [MediaFilter] { MediaFilter.allCases.filter { $0 != .all } }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("BrowseFilterMenu")
+    #endif
     FilterButton(
       accessibilityLabel: LibraryFilterCopy.activeSummary(for: displayedFilters),
       isActive: displayedFilters.isActive

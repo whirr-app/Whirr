@@ -3,7 +3,8 @@ import Foundation
 import Observation
 
 /// The page's sleep rewind sheet: its model, prefetched when the offer's banner appears for a
-/// loaded, downloaded book, and kept until the offer has ended and the sheet is closed.
+/// loaded book (a streamed one only on an unmetered link), and kept until the offer has ended
+/// and the sheet is closed.
 /// Shaped like `PlayerLookBackController`.
 @MainActor
 @Observable
@@ -28,12 +29,12 @@ final class SleptThroughController {
 
   /// The banner appeared: transcribe the opening window now, so the text is usually there by the
   /// tap. Does not pause or seek: an offer exists only while the book is paused near the window's
-  /// end. A book with no local files starts nothing.
+  /// end. A book with neither files nor a stream starts nothing.
   func start(window: SleptThroughWindow, playback: PlaybackModel, offerModel: SleepRewindOfferModel)
     async
   {
     guard model == nil || self.window != window else { return }
-    guard let source = playback.loadedLookBack, source.itemID == window.itemID else { return }
+    guard let source = playback.lookBackSource(for: window.itemID) else { return }
     let model = makeModel(window: window, source: source, playback: playback, offerModel: offerModel)
     self.model = model
     self.window = window
@@ -46,8 +47,8 @@ final class SleptThroughController {
     if model == nil {
       guard let window = offerModel.sleptThroughWindow else { return }
       guard await playback.loadForLookBack(itemID: window.itemID) else { return }
-      // A true load does not mean local files: the sheet then says why it cannot.
-      let source = playback.loadedLookBack
+      // A true load does not mean audio to read: the sheet then says why it cannot.
+      let source = playback.lookBackSource(for: window.itemID)
       model = makeModel(window: window, source: source, playback: playback, offerModel: offerModel)
       self.window = window
     }

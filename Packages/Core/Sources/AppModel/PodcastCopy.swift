@@ -111,7 +111,15 @@ public enum PodcastCopy {
     return style
   }
 
+  /// A length as a row prints it: "1h 17m" (`DurationText.short`).
   public static func duration(seconds: Double?) -> String {
+    guard let seconds, seconds.isFinite, seconds > 0 else { return unknownDuration }
+    return DurationText.short(seconds)
+  }
+
+  /// `duration(seconds:)` as VoiceOver reads it: "1 hr 17 min", never "17m", which can be read
+  /// as metres.
+  public static func spokenDuration(seconds: Double?) -> String {
     guard let seconds, seconds.isFinite, seconds > 0 else { return unknownDuration }
     return DurationText.long(seconds)
   }
@@ -122,21 +130,28 @@ public enum PodcastCopy {
     return "\(duration(seconds: seconds)) played"
   }
 
-  /// The episode card's remaining-time line, e.g. "12 min left", in `duration(seconds:)`'s shape.
+  /// `progress(seconds:isFinished:)` as VoiceOver reads it.
+  public static func spokenProgress(seconds: Double, isFinished: Bool) -> String {
+    if isFinished { return played }
+    guard seconds.isFinite, seconds > 0 else { return notPlayed }
+    return "\(spokenDuration(seconds: seconds)) played"
+  }
+
+  /// The episode card's remaining-time line, e.g. "12m left", in `duration(seconds:)`'s shape.
   /// The input is media seconds; the helper converts it to listening seconds first, and names the
   /// rate whenever it is not 1×.
   public static func remaining(seconds: Double, playbackRate: Double = 1.0) -> String {
     let listening = listeningSeconds(seconds, playbackRate: playbackRate)
     // Nothing left is a real answer here, unlike an unknown length: ad subtraction can reach it.
-    let text = listening > 0 ? "\(duration(seconds: listening)) left" : "0 min left"
+    let text = listening > 0 ? "\(duration(seconds: listening)) left" : "0m left"
     return text + rateSuffix(playbackRate)
   }
 
-  /// The spoken form of `remaining(seconds:playbackRate:)`: same figure, with the rate read as
-  /// words so VoiceOver never says "×".
+  /// The spoken form of `remaining(seconds:playbackRate:)`: same figure, with the length and the
+  /// rate read as words so VoiceOver never says "m" or "×".
   public static func spokenRemaining(seconds: Double, playbackRate: Double = 1.0) -> String {
     let listening = listeningSeconds(seconds, playbackRate: playbackRate)
-    let text = listening > 0 ? "\(duration(seconds: listening)) left" : "0 min left"
+    let text = listening > 0 ? "\(spokenDuration(seconds: listening)) left" : "0 min left"
     return text + spokenRateSuffix(playbackRate)
   }
 
@@ -195,8 +210,8 @@ public struct PodcastEpisodePresentation: Sendable, Equatable {
       episode.title.isEmpty ? PodcastCopy.untitledEpisode : episode.title,
       episode.subtitle,
       dateText,
-      durationText,
-      progressText,
+      PodcastCopy.spokenDuration(seconds: episode.durationSeconds),
+      PodcastCopy.spokenProgress(seconds: episode.progressSeconds, isFinished: episode.isFinished),
     ].compactMap { $0 }.joined(separator: ", ")
   }
 }

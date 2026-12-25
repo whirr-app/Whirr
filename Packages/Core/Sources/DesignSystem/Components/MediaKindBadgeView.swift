@@ -99,18 +99,31 @@ public struct CoverArtworkMarks: Equatable, Sendable {
   /// mixing server shows with followed feeds). Drawn in the same trailing corner as the kind, so
   /// set one or the other; `mediaKind` wins if both are set.
   public var sourceSymbol: String?
+  /// A number of new things inside, such as a show's recent unplayed releases. Drawn in the
+  /// leading corner, so `stateSymbol` wins if both are set. Zero or less draws nothing.
+  public var count: Int?
 
   public static let none = CoverArtworkMarks()
 
   public init(
-    stateSymbol: String? = nil, mediaKind: MediaKindBadge? = nil, sourceSymbol: String? = nil
+    stateSymbol: String? = nil, mediaKind: MediaKindBadge? = nil, sourceSymbol: String? = nil,
+    count: Int? = nil
   ) {
     self.stateSymbol = stateSymbol
     self.mediaKind = mediaKind
     self.sourceSymbol = sourceSymbol
+    self.count = count
   }
 
-  public var isEmpty: Bool { stateSymbol == nil && mediaKind == nil && sourceSymbol == nil }
+  public var isEmpty: Bool {
+    stateSymbol == nil && mediaKind == nil && sourceSymbol == nil && Self.countText(count) == nil
+  }
+
+  /// 1–99 literally, more as `99+`, and nothing for zero, a negative or no count.
+  public static func countText(_ count: Int?) -> String? {
+    guard let count, count > 0 else { return nil }
+    return count > 99 ? "99+" : String(count)
+  }
 }
 
 /// Draws `CoverArtworkMarks` in the corners of whatever it covers, at opposite ends of the top
@@ -130,6 +143,9 @@ public struct CoverArtworkMarksOverlay: View {
       .overlay(alignment: .topLeading) {
         if let stateSymbol = marks.stateSymbol {
           CoverMarkView(systemImage: stateSymbol)
+            .padding(WhirrSpacing.xxSmall)
+        } else if let countText = CoverArtworkMarks.countText(marks.count) {
+          CoverCountMarkView(text: countText)
             .padding(WhirrSpacing.xxSmall)
         }
       }
@@ -174,6 +190,35 @@ public struct CoverMarkView: View {
   }
 }
 
+/// A count on a cover, on the same disc as the other marks: a circle for one digit, a capsule for
+/// more. Silent, like the overlay that draws it; the tile speaks the count in its own value.
+struct CoverCountMarkView: View {
+  let text: String
+
+  /// The stronger endpoint gives both the digits and the outline at least 4.5:1 on an opaque fill.
+  nonisolated static func ink(on fill: WhirrRGBColor) -> WhirrRGBColor {
+    let black = WhirrRGBColor(0, 0, 0)
+    let white = WhirrRGBColor(1, 1, 1)
+    return contrastRatio(black, fill) >= contrastRatio(white, fill) ? black : white
+  }
+
+  var body: some View {
+    // The hidden symbol sizes the disc exactly as `CoverMarkView`'s, so one digit is a circle of
+    // the same diameter and more digits only widen it. The digits add width, never height.
+    ZStack {
+      Image(systemName: "circle")
+        .font(WhirrTypeToken.caption.font.weight(.bold))
+        .hidden()
+      Text(text)
+        .font(WhirrTypeToken.caption.font.weight(.semibold).monospacedDigit())
+        .lineLimit(1)
+        .fixedSize()
+        .frame(height: 0)
+    }
+    .modifier(CoverMarkDisc(isPill: text.count > 1, isCount: true))
+  }
+}
+
 /// The disc a cover mark sits on: the shared badge fill. On a drained dark wash
 /// (`CoverWash.drainsDark`) the disc takes the cover's colour and the glyph the card's, so the
 /// marks carry the colour the card gave up, as they do on the light card.
@@ -181,6 +226,7 @@ public struct CoverMarkView: View {
 /// A single glyph keeps the circle; `isPill` stretches it to a capsule for a row of glyphs.
 private struct CoverMarkDisc: ViewModifier {
   var isPill = false
+  var isCount = false
 
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -195,12 +241,24 @@ private struct CoverMarkDisc: ViewModifier {
   }
 
   @ViewBuilder
-  private func disc(_ content: Content, in shape: some Shape) -> some View {
-    if let drainedCoverWash,
-      let mark = WashInk.drainedMark(
-        colorScheme: colorScheme, wash: drainedCoverWash,
-        increasedContrast: colorSchemeContrast == .increased)
-    {
+  private func disc(_ content: Content, in shape: some InsettableShape) -> some View {
+    let mark = WashInk.drainedMark(
+      colorScheme: colorScheme, wash: drainedCoverWash,
+      increasedContrast: colorSchemeContrast == .increased)
+    if isCount {
+      // Keep the backing opaque so bright artwork cannot wash out the small digits.
+      let grey = BadgeFill.decide(
+        colorScheme: colorScheme, reduceTransparency: true,
+        increasedContrast: colorSchemeContrast == .increased
+      ).white
+      let fill = mark?.rgbColor ?? WhirrRGBColor(grey, grey, grey)
+      let ink = CoverCountMarkView.ink(on: fill).color
+      content
+        .foregroundStyle(ink)
+        .padding(WhirrSpacing.xxSmall)
+        .background(shape.fill(fill.color))
+        .overlay(shape.strokeBorder(ink, lineWidth: 1.5))
+    } else if let drainedCoverWash, let mark {
       // The tint as well as the foreground: a state mark draws its glyph in the tint.
       content
         .foregroundStyle(drainedCoverWash.dark.color)

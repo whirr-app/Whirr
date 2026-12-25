@@ -81,6 +81,8 @@ private struct PodcastIntroductionModifier: ViewModifier {
   let marking: any PodcastIntroductionMarking
   let nativeSubscriptionsEnabled: Bool
   let hasServerAccount: Bool
+  /// True in the podcasts-only mode, where Bring Your Shows replaces this sheet.
+  let isSuppressed: Bool
   @State private var isPresented = false
 
   func body(content: Content) -> some View {
@@ -88,11 +90,15 @@ private struct PodcastIntroductionModifier: ViewModifier {
       .onAppear {
         guard isPresented == false else { return }
         isPresented = PodcastIntroductionPresentation.shouldPresent(
-          seenVersion: marking.seenVersion(), nativeSubscriptionsEnabled: nativeSubscriptionsEnabled)
+          seenVersion: marking.seenVersion(), nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+          isSuppressed: isSuppressed)
       }
       // Disabling native subscriptions while the sheet is up withdraws it; the user has read it.
       .onChange(of: nativeSubscriptionsEnabled) { _, enabled in
         if enabled == false { isPresented = false }
+      }
+      .onChange(of: isSuppressed) { _, suppressed in
+        if suppressed { isPresented = false }
       }
       // Button and swipe dismissal both count as seen; there is nothing to decline.
       .sheet(
@@ -106,11 +112,12 @@ private struct PodcastIntroductionModifier: ViewModifier {
 
 extension View {
   func podcastIntroduction(
-    marking: any PodcastIntroductionMarking, nativeSubscriptionsEnabled: Bool, hasServerAccount: Bool
+    marking: any PodcastIntroductionMarking, nativeSubscriptionsEnabled: Bool, hasServerAccount: Bool,
+    isSuppressed: Bool = false
   ) -> some View {
     modifier(
       PodcastIntroductionModifier(
         marking: marking, nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-        hasServerAccount: hasServerAccount))
+        hasServerAccount: hasServerAccount, isSuppressed: isSuppressed))
   }
 }

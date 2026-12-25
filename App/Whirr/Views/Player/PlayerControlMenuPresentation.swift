@@ -72,9 +72,9 @@ nonisolated enum PlayerOverflowMenuPresentation {
     /// Offered for every audiobook, last in the text section; the sheet explains when the book is
     /// not downloaded. Never beside Transcript, which is episodes-only.
     case lookBack
-    /// Read from here: opens the book's ebook at the audio's place and pauses the audio
-    ///. Offered only when the audio is downloaded and the book has a
-    /// readable ebook; hidden, not explained, for a streamed book.
+    /// Read from here: opens the book's ebook at the audio's place and pauses the audio.
+    /// Offered for any book with a readable ebook, downloaded or
+    /// not; the reader asks for a missing audiobook.
     case readFromHere
     /// Read Along: opens the reader following the playing audio. First in
     /// the text section, offered under Read from here's conditions.

@@ -7,6 +7,7 @@ import SwiftUI
 /// runtime graph; absent elsewhere, which hides the show controls and leaves the speed card's
 /// Voice Boost row app-wide.
 struct ShowPlaybackEffectsAccess {
+  var podcastCutStore: PodcastCutStore?
   let trimSettings: RoutingTrimSilencesShowSettingsAccess
   let trimDefaults: UserDefaultsTrimSilencesPreferences
   let voiceBoostSettings: RoutingVoiceBoostShowSettingsAccess

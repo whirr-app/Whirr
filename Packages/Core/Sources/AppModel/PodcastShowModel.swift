@@ -149,12 +149,16 @@ public final class PodcastShowModel {
 
   public private(set) var state: State = .loading
   public private(set) var episodes: [PodcastEpisodeSummary] = [] {
-    didSet { episodesRevision &+= 1 }
+    didSet {
+      episodesRevision &+= 1
+      dropSelectedSeasonIfGone()
+    }
   }
   /// Whether the episode cache has produced its first value for this show. Until it has, an empty
   /// `episodes` means "not read yet", not "nothing cached", and `state` cannot say which because
   /// the appear refresh moves it to `.refreshing` before the first read lands.
   public private(set) var hasReadEpisodeCache = false
+  private(set) var prefixArchiveCounts: PodcastArchiveCounts?
   /// Live byte progress for this show's in-flight transfers, keyed by episode id, already floored
   /// to the list quantum by `PodcastReading.observeEpisodeDownloadProgress`. Kept apart from
   /// `episodes` so a transfer's writes never replace the array. Only rows drawing a ring read it
@@ -167,10 +171,20 @@ public final class PodcastShowModel {
   /// `PodcastShowPresentation.diagnosticText` so the "Keeping N newest on this device" hint
   /// tracks Show Settings changes.
   public private(set) var effective: PodcastEffectiveSettings?
+  /// A native show's declarations and episode sort; `nil` for a server show and until the first
+  /// observation lands.
+  public private(set) var showFacts: PodcastShowFacts?
+  /// The episode Home's Continue Listening offers for this show (`observeContinueEpisodeID`), or
+  /// nil. Whether the page shows it is `PodcastShowViewPresentation.continueEpisode`'s call.
+  public private(set) var continueEpisodeID: String?
   public var filter: PodcastEpisodeFilter = .all
+  /// The season the list is narrowed to, or `nil` for all. Per page and not persisted; it composes
+  /// with `filter` and the search query, and is cleared when its season leaves the cache.
+  public private(set) var selectedSeason: String?
   /// Transient, show-local text. It narrows the same visible episode projection the status chips
   /// do, so menu counts and bulk actions cannot silently target rows hidden by the search.
   public var episodeQuery = ""
+  public var showArchived = false
   public internal(set) var actionErrorMessage: String?
   public internal(set) var queueFeedbackMessage: String?
   public private(set) var needsAttention = false
@@ -179,6 +193,28 @@ public final class PodcastShowModel {
   /// Single-episode save, batch save and Save Show to Audiobookshelf. Owns its own state and its
   /// stale-result fence; this model hands it the episode list and asks for teardowns.
   public let serverSave: PodcastShowServerSaveModel
+
+  /// The order the episode list is in, or `nil` when the show has no sort control (a server show,
+  /// or a native show not yet read).
+  public var sortOrder: RSSEpisodeSortOrder? { showFacts?.effectiveSortOrder }
+
+  /// The show's own website, for Share Show. Not yet gated: see `PodcastShowSharePresentation`.
+  public var websiteURL: URL? { showFacts?.websiteURL }
+
+  /// Stores the listener's order for this native show. The reader re-emits the episodes in the new
+  /// order, so nothing is reordered here. A server show has no such control and ignores the call.
+  public func setSortOrder(_ order: RSSEpisodeSortOrder) async {
+    guard isNativeFeed, order != sortOrder else { return }
+    let itemID = self.itemID
+    do {
+      try await settingsWriting.setShowEpisodeSortOrder(itemID: itemID, order: order)
+      if itemID == self.itemID { actionErrorMessage = nil }
+    } catch is CancellationError {
+      return
+    } catch {
+      if itemID == self.itemID { actionErrorMessage = PodcastCopy.actionFailed }
+    }
+  }
 
   /// The ring fraction for a downloading episode, or `nil` when no transfer with a known total is
   /// in flight for it. `episodes` reports every downloading row as fraction `0`; this is where the
@@ -195,26 +231,83 @@ public final class PodcastShowModel {
     // every input of the answer it is handed.
     let episodes = self.episodes
     let filter = self.filter
+    let season = selectedSeason
     let fragments = LibraryQuickFilter.fragments(episodeQuery)
+    let includeArchived = showArchived || !fragments.isEmpty
     if let memo = filteredEpisodesMemo, memo.episodesRevision == episodesRevision,
-      memo.filter == filter, memo.fragments == fragments
+      memo.includeArchived == includeArchived, memo.filter == filter, memo.season == season, memo.fragments == fragments
     {
       return memo.result
     }
 
     let result: [PodcastEpisodeSummary]
     if fragments.isEmpty {
-      result = filter == .all ? episodes : episodes.filter { Self.includes($0, in: filter) }
+      result =
+        filter == .all && season == nil && includeArchived
+        ? episodes
+        : episodes.filter { (includeArchived || !$0.isArchived) && Self.includes($0, in: filter, season: season) }
     } else {
       let keys = episodeSearchKeys.keys(for: episodes)
       result = zip(episodes, keys).compactMap { episode, key in
-        Self.includes(episode, in: filter)
+        Self.includes(episode, in: filter, season: season)
           && LibraryQuickFilter.matches(fragments: fragments, searchKey: key) ? episode : nil
       }
     }
     filteredEpisodesMemo = FilteredEpisodesMemo(
-      episodesRevision: episodesRevision, filter: filter, fragments: fragments, result: result)
+      episodesRevision: episodesRevision, includeArchived: includeArchived, filter: filter, season: season,
+      fragments: fragments,
+      result: result)
     return result
+  }
+
+  /// The show's distinct seasons, numeric ones ascending and any other text after them, or empty
+  /// when the cache carries fewer than two (a picker has nothing to choose then). Empty until the
+  /// whole cache has been read: the first-frame prefix is only the newest rows and would offer a
+  /// partial list.
+  public var availableSeasons: [String] {
+    let episodes = self.episodes
+    guard hasReadEpisodeCache else { return [] }
+    if let memo = availableSeasonsMemo, memo.episodesRevision == episodesRevision {
+      return memo.seasons
+    }
+    let seasons = Self.seasons(in: episodes)
+    availableSeasonsMemo = (episodesRevision, seasons)
+    return seasons
+  }
+
+  /// Narrows the list to `season`, or to every season for `nil`. A season the show does not have
+  /// clears the selection rather than leaving a list that can only be empty.
+  public func selectSeason(_ season: String?) {
+    guard let season = Self.normalizedSeason(season) else {
+      selectedSeason = nil
+      return
+    }
+    selectedSeason = availableSeasons.contains(season) ? season : nil
+  }
+
+  private func dropSelectedSeasonIfGone() {
+    guard let selectedSeason else { return }
+    if Self.seasons(in: episodes).contains(selectedSeason) == false { self.selectedSeason = nil }
+  }
+
+  private static func normalizedSeason(_ season: String?) -> String? {
+    guard let trimmed = season?.trimmingCharacters(in: .whitespacesAndNewlines),
+      trimmed.isEmpty == false
+    else { return nil }
+    return trimmed
+  }
+
+  private static func seasons(in episodes: [PodcastEpisodeSummary]) -> [String] {
+    let distinct = Set(episodes.compactMap { normalizedSeason($0.seasonNumber) })
+    guard distinct.count >= 2 else { return [] }
+    return distinct.sorted { lhs, rhs in
+      switch (Int(lhs), Int(rhs)) {
+      case (let left?, let right?): left != right ? left < right : lhs < rhs
+      case (_?, nil): true
+      case (nil, _?): false
+      case (nil, nil): lhs.localizedStandardCompare(rhs) == .orderedAscending
+      }
+    }
   }
 
   /// The first effective query on a long show would otherwise build every episode's search key on
@@ -242,10 +335,11 @@ public final class PodcastShowModel {
   var episodeSearchKeyComputations: Int { episodeSearchKeys.computedKeyCount }
   var episodeSearchKeyEntryCount: Int { episodeSearchKeys.entryCount }
 
-  private static func includes(
-    _ episode: PodcastEpisodeSummary, in filter: PodcastEpisodeFilter
+  static func includes(
+    _ episode: PodcastEpisodeSummary, in filter: PodcastEpisodeFilter, season: String?
   ) -> Bool {
-    switch filter {
+    if let season, normalizedSeason(episode.seasonNumber) != season { return false }
+    return switch filter {
     case .all: true
     case .unplayed: !episode.isPlayed
     case .played: episode.isPlayed
@@ -286,14 +380,18 @@ public final class PodcastShowModel {
   let savedStatus: SavedStatusStore?
   let continueListeningVisibility: ContinueListeningVisibilityStore?
   private let settingsReading: any PodcastSettingsReading
+  private let settingsWriting: any PodcastSettingsWriting
   private let nativePodcastUnfollowing: any NativePodcastUnfollowing
   private let nativeFeedRecoveryReading: any NativeFeedRecoveryReading
   @ObservationIgnored private var episodesRevision = 0
   @ObservationIgnored private var episodeSearchKeys = LibraryQuickFilter.SearchKeyCache()
   @ObservationIgnored private var filteredEpisodesMemo: FilteredEpisodesMemo?
+  @ObservationIgnored private var availableSeasonsMemo: (episodesRevision: Int, seasons: [String])?
   private struct FilteredEpisodesMemo {
     let episodesRevision: Int
+    let includeArchived: Bool
     let filter: PodcastEpisodeFilter
+    let season: String?
     let fragments: [String]
     let result: [PodcastEpisodeSummary]
   }
@@ -302,6 +400,8 @@ public final class PodcastShowModel {
   @ObservationIgnored private var diagnosticsTask: Task<Void, Never>?
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var settingsTask: Task<Void, Never>?
+  @ObservationIgnored private var showFactsTask: Task<Void, Never>?
+  @ObservationIgnored private var continueTask: Task<Void, Never>?
   @ObservationIgnored private var recoveryTask: Task<Void, Never>?
   @ObservationIgnored private var episodeSearchWarmup: Task<Void, Never>?
 
@@ -318,6 +418,7 @@ public final class PodcastShowModel {
     savedStatus: SavedStatusStore? = nil,
     continueListeningVisibility: ContinueListeningVisibilityStore? = nil,
     settingsReading: any PodcastSettingsReading = NoOpPodcastSettingsReading(),
+    settingsWriting: any PodcastSettingsWriting = NoOpPodcastSettingsAccess(),
     nativePodcastUnfollowing: (any NativePodcastUnfollowing)? = nil,
     nativeFeedManaging: any NativeFeedManaging = NoOpNativeFeedManaging(),
     nativeFeedRecoveryReading: any NativeFeedRecoveryReading = NoOpNativeFeedRecoveryReading(),
@@ -350,6 +451,7 @@ public final class PodcastShowModel {
     self.savedStatus = savedStatus
     self.continueListeningVisibility = continueListeningVisibility
     self.settingsReading = settingsReading
+    self.settingsWriting = settingsWriting
     self.nativePodcastUnfollowing =
       nativePodcastUnfollowing
       ?? NativePodcastUnfollowAction(
@@ -381,6 +483,8 @@ public final class PodcastShowModel {
     diagnosticsTask?.cancel()
     refreshTask?.cancel()
     settingsTask?.cancel()
+    showFactsTask?.cancel()
+    continueTask?.cancel()
     recoveryTask?.cancel()
     episodeSearchWarmup?.cancel()
   }
@@ -394,6 +498,8 @@ public final class PodcastShowModel {
     refreshTask?.cancel()
     refreshTask = nil
     settingsTask?.cancel()
+    showFactsTask?.cancel()
+    continueTask?.cancel()
     recoveryTask?.cancel()
     recoveryTask = nil
     self.itemID = itemID
@@ -401,10 +507,14 @@ public final class PodcastShowModel {
     episodeSearchKeys = LibraryQuickFilter.SearchKeyCache()
     episodeSearchWarmup?.cancel()
     episodeSearchWarmup = nil
+    prefixArchiveCounts = nil
     hasReadEpisodeCache = false
+    selectedSeason = nil
     episodeDownloadProgress = [:]
     diagnostics = nil
     effective = nil
+    showFacts = nil
+    continueEpisodeID = nil
     needsAttention = false
     actionErrorMessage = nil
     queueFeedbackMessage = nil
@@ -505,16 +615,20 @@ public final class PodcastShowModel {
     // A cut-short prefix has not answered for the whole cache, so a filter matching none of its
     // rows must not yet claim that nothing matches.
     if let prefix = reading.episodePrefix(itemId: itemID, limit: Self.firstFrameEpisodeLimit) {
+      prefixArchiveCounts = prefix.archiveCounts
       episodes = prefix.episodes
       hasReadEpisodeCache = prefix.isComplete
       if prefix.isComplete || prefix.episodes.isEmpty == false { state = settledState }
     }
+    showFacts = reading.showFacts(itemId: itemID)
+    let showFactsStream = reading.observeShowFacts(itemId: itemID)
     let episodeStream = reading.observeEpisodes(itemId: itemID)
     let diagnosticsStream = reading.observeShowDiagnostics(itemId: itemID)
     observationTask = Task { [weak self] in
       for await episodes in episodeStream {
         guard let self else { return }
         guard itemID == self.itemID else { return }
+        self.prefixArchiveCounts = nil
         self.episodes = episodes
         self.hasReadEpisodeCache = true
         self.serverSave.episodesDidChange(episodes)
@@ -538,6 +652,20 @@ public final class PodcastShowModel {
         guard let self else { return }
         guard itemID == self.itemID else { return }
         self.episodeDownloadProgress = progress
+      }
+    }
+    showFactsTask = Task { [weak self] in
+      for await facts in showFactsStream {
+        guard let self else { return }
+        guard itemID == self.itemID else { return }
+        if self.showFacts != facts { self.showFacts = facts }
+      }
+    }
+    let continueStream = reading.observeContinueEpisodeID(itemId: itemID)
+    continueTask = Task { [weak self] in
+      for await episodeID in continueStream {
+        guard let self, itemID == self.itemID else { return }
+        if self.continueEpisodeID != episodeID { self.continueEpisodeID = episodeID }
       }
     }
     let settingsStream = settingsReading.observeShowSettings(itemID: itemID)

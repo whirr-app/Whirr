@@ -9,7 +9,8 @@ import SyncEngine
 /// policy stay with the caller.
 struct ItemDetailHistorySheet: View {
   let historyModel: ItemHistoryModel?
-  let onSelectEntry: (ListeningHistoryEntry) -> Void
+  let book: ItemDetailHistoryBook
+  let onSelectPosition: (Double) -> Void
   let onClose: () -> Void
 
   var body: some View {
@@ -17,7 +18,8 @@ struct ItemDetailHistorySheet: View {
       ScrollView {
         ItemDetailHistorySection(
           historyModel: historyModel,
-          onSelectEntry: onSelectEntry
+          book: book,
+          onSelectPosition: onSelectPosition
         )
         .padding(.horizontal, WhirrSpacing.medium)
         .padding(.top, WhirrSpacing.small)

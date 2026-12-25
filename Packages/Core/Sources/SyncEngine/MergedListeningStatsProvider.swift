@@ -4,14 +4,17 @@ import Persistence
 /// The server's stats with the device's native listening added: what Home, the Stats screen and
 /// the widget read. Refreshes still go to the server provider alone, so its appearance throttle
 /// reads its own stored row and a native-only snapshot never suppresses a server fetch.
+///
+/// A `nil` server is a graph with no Audiobookshelf account: the ledger is the whole figure, and a
+/// refresh reports success without a request.
 public struct MergedListeningStatsProvider: ListeningStatsProviding {
-  private let server: any ListeningStatsProviding
+  private let server: (any ListeningStatsProviding)?
   private let ledger: any NativeListeningLedgerStoring
   private let calendar: @Sendable () -> Calendar
   private let now: @Sendable () -> Date
 
   public init(
-    server: any ListeningStatsProviding,
+    server: (any ListeningStatsProviding)?,
     ledger: any NativeListeningLedgerStoring,
     calendar: @escaping @Sendable () -> Calendar = { .autoupdatingCurrent },
     now: @escaping @Sendable () -> Date = { Date() }
@@ -24,16 +27,19 @@ public struct MergedListeningStatsProvider: ListeningStatsProviding {
 
   /// A ledger that cannot be read contributes nothing rather than hiding the server figures.
   public func cachedListeningStats() async -> ListeningStatsSnapshot? {
-    let serverSnapshot = await server.cachedListeningStats()
+    let serverSnapshot = await server?.cachedListeningStats()
     let native = (try? await ledger.totals(calendar: calendar())) ?? .empty
     return ListeningStatsMerge.merge(server: serverSnapshot, native: native, now: now())
   }
 
+  /// With no server there is no request to make and nothing for `beforeFetch` to upload before, so
+  /// the ledger is already current and the refresh reports success.
   @discardableResult
   public func refreshListeningStats(
     trigger: ListeningStatsRefreshTrigger, beforeFetch: @escaping @Sendable () async -> Void
   ) async -> Bool {
-    await server.refreshListeningStats(trigger: trigger, beforeFetch: beforeFetch)
+    guard let server else { return true }
+    return await server.refreshListeningStats(trigger: trigger, beforeFetch: beforeFetch)
   }
 
   public func nativeListeningChanges() -> AsyncStream<Void> {

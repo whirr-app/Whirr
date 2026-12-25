@@ -38,12 +38,15 @@ public struct ListeningQueueRowLayoutValues: Sendable, Equatable {
 /// `Cover` is a generic `@ViewBuilder` slot; the app layer injects `CoverImageView`, reusing the
 /// artwork pipeline and its concurrency cap.
 public struct ListeningQueueRowView<Cover: View>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   public let primaryTitle: String
   public let secondaryTitle: String
   public let mediaKind: MediaKindBadge
   public let mediaKindLabel: String
-  /// The first live row gets a quiet distinction on the row itself, never a separate section or
-  /// heading. This flag is the only thing that expresses "next".
+  /// The first live row. The sheet draws it as a card under a visual heading; this flag is what
+  /// VoiceOver hears, so the row still reads "Next" beside its position.
   public let isNext: Bool
   public let nextLabel: String
   public let isTombstone: Bool
@@ -51,6 +54,8 @@ public struct ListeningQueueRowView<Cover: View>: View {
   /// A status the caller reads into the row's value, such as the offline copy beside a dimmed
   /// cover. Unlike a tombstone, the row stays selectable.
   public let statusLabel: String?
+  /// The row's time fact, progress and which of its own controls it draws; see `Detail`.
+  public let detail: ListeningQueueRowDetail
   /// Caller-composed ordinal ("Position 2 of 4"). The accessibility value combines title,
   /// creator/show, media type, unavailable state and position.
   public let positionText: String
@@ -83,6 +88,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     isTombstone: Bool,
     unavailableLabel: String,
     statusLabel: String? = nil,
+    detail: ListeningQueueRowDetail = ListeningQueueRowDetail(),
     positionText: String,
     moveEarlierLabel: String,
     canMoveEarlier: Bool,
@@ -108,6 +114,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     self.isTombstone = isTombstone
     self.unavailableLabel = unavailableLabel
     self.statusLabel = statusLabel
+    self.detail = detail
     self.positionText = positionText
     self.moveEarlierLabel = moveEarlierLabel
     self.canMoveEarlier = canMoveEarlier
@@ -142,6 +149,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
     if isNext { parts.append(nextLabel) }
     if isTombstone { parts.append(unavailableLabel) }
     if let statusLabel { parts.append(statusLabel) }
+    if let timeText = detail.timeText { parts.append(timeText) }
     parts.append(positionText)
     return parts.filter { $0.isEmpty == false }.joined(separator: ". ")
   }
@@ -158,6 +166,9 @@ public struct ListeningQueueRowView<Cover: View>: View {
   }
 
   public var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ListeningQueueRowView")
+    #endif
     Group {
       if layoutValues.axis == .vertical {
         VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
@@ -195,18 +206,21 @@ public struct ListeningQueueRowView<Cover: View>: View {
       // Long press raises the same list as the ellipsis, built from one `contextActions` array
       // so the two entry points cannot drift apart.
       .contextMenu { actionMenuItems }
+      .accessibilityActions { rotorActionItems }
     } else {
       selectionContent
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)
         .contextMenu { actionMenuItems }
+        .accessibilityActions { rotorActionItems }
     }
   }
 
   private var selectionContent: some View {
     HStack(alignment: Self.coverAlignment, spacing: WhirrSpacing.small) {
       cover
+        .overlay(alignment: .bottom) { coverProgress }
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
         if isNext {
@@ -230,6 +244,12 @@ public struct ListeningQueueRowView<Cover: View>: View {
             .lineLimit(secondaryLineLimit)
             .fixedSize(horizontal: false, vertical: true)
         }
+        if let timeText = detail.timeText, isTombstone == false {
+          Text(timeText)
+            .font(WhirrTypeToken.caption.font.monospacedDigit())
+            .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
+            .lineLimit(1)
+        }
         if isTombstone {
           Text(unavailableLabel)
             .font(WhirrTypeToken.caption.font)
@@ -243,15 +263,28 @@ public struct ListeningQueueRowView<Cover: View>: View {
     .contentShape(Rectangle())
   }
 
+  /// The progress bar over the cover's bottom edge, on the badge ground so it reads over any
+  /// artwork, as `PodcastEpisodeCardRow` draws it.
+  @ViewBuilder private var coverProgress: some View {
+    if let fraction = detail.progressFraction, isTombstone == false {
+      PlaybackProgressBar(fraction: fraction)
+        .padding(WhirrSpacing.xxSmall)
+        .badgeBackground(in: Capsule())
+        .padding(WhirrSpacing.xxSmall)
+    }
+  }
+
   /// The visible reorder affordance, purely decorative. The containing list recognises the drag
   /// and calls back into queue mutation; VoiceOver users reorder through the Move Earlier/Move
   /// Later accessibility actions on the row instead.
-  private var reorderHandle: some View {
-    Image(systemName: "line.3.horizontal")
-      .font(WhirrTypeToken.body.font)
-      .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
-      .frame(minWidth: handleMinimumDimension, minHeight: handleMinimumDimension)
-      .accessibilityHidden(true)
+  @ViewBuilder private var reorderHandle: some View {
+    if detail.isReorderable {
+      Image(systemName: "line.3.horizontal")
+        .font(WhirrTypeToken.body.font)
+        .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
+        .frame(minWidth: handleMinimumDimension, minHeight: handleMinimumDimension)
+        .accessibilityHidden(true)
+    }
   }
 
   /// The row's menu as data: the two reorder moves, then whatever the caller supplies.
@@ -314,11 +347,25 @@ public struct ListeningQueueRowView<Cover: View>: View {
     }
   }
 
+  /// Without the ellipsis, the caller's actions go on the rotor instead, since a bare
+  /// `.contextMenu` is not reliably reachable by VoiceOver. The moves are already there
+  /// (`withMoveActions`), so only the caller's entries are added.
+  public var rotorActions: [MenuEntry] {
+    guard detail.showsActionsButton == false else { return [] }
+    return menuEntries.filter { $0.isEnabled && $0.id != "move-earlier" && $0.id != "move-later" }
+  }
+
+  @ViewBuilder private var rotorActionItems: some View {
+    ForEach(rotorActions) { entry in
+      Button(entry.label) { perform(entry) }
+    }
+  }
+
   /// A visible, VoiceOver-reachable entry point for `contextActions`. A bare `.contextMenu` is
   /// neither discoverable nor reliably reachable by VoiceOver, so the row keeps this button
   /// alongside the long press that raises the same list.
   @ViewBuilder private var contextMenuButton: some View {
-    if contextActions.isEmpty == false {
+    if detail.showsActionsButton, contextActions.isEmpty == false {
       Menu {
         actionMenuItems
       } label: {
@@ -328,6 +375,27 @@ public struct ListeningQueueRowView<Cover: View>: View {
       .accessibilityLabel(contextMenuAccessibilityLabel)
       .accessibilityHint(contextMenuAccessibilityHint)
     }
+  }
+}
+
+/// What an Up Next row adds beyond its titles: one time fact, the progress bar over its cover, and
+/// which of its own controls it draws. A run row the listener does not order draws no handle; a
+/// queue whose actions live in swipes and the long press draws no ellipsis.
+public struct ListeningQueueRowDetail: Sendable, Equatable {
+  /// "48 min", or "31m left" once started. Read after the status, before the position.
+  public var timeText: String?
+  public var progressFraction: Double?
+  public var showsActionsButton: Bool
+  public var isReorderable: Bool
+
+  public init(
+    timeText: String? = nil, progressFraction: Double? = nil, showsActionsButton: Bool = true,
+    isReorderable: Bool = true
+  ) {
+    self.timeText = timeText
+    self.progressFraction = progressFraction
+    self.showsActionsButton = showsActionsButton
+    self.isReorderable = isReorderable
   }
 }
 

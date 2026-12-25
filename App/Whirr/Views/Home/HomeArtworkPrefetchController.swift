@@ -9,7 +9,7 @@ nonisolated enum HomeArtworkPrefetching {
     case .items(let items): items.map(\.serverItemId)
     case .podcastEpisodes(let episodes): episodes.map(\.itemID)
     case .savedEntries(let entries): entries.map(\.identity.itemID)
-    case .listeningStats, .smartLists: []
+    case .listeningStats, .smartLists, .upNext: []
     }
   }
 
@@ -42,7 +42,7 @@ nonisolated enum HomeArtworkPrefetching {
           return source.map { (itemID, $0) }
         },
         uniquingKeysWith: { first, _ in first })
-    case .listeningStats, .smartLists: [:]
+    case .listeningStats, .smartLists, .upNext: [:]
     }
   }
 
@@ -62,7 +62,7 @@ nonisolated enum HomeArtworkPrefetching {
       Dictionary(
         entries.map { ($0.identity.itemID, $0.artworkRevision) },
         uniquingKeysWith: { first, _ in first })
-    case .listeningStats, .smartLists: [:]
+    case .listeningStats, .smartLists, .upNext: [:]
     }
   }
 }

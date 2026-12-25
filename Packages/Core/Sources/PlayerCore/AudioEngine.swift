@@ -30,6 +30,9 @@ public protocol AudioEngine: AnyObject {
   func pause()
   /// Seeks within the loaded track without changing `generation`. A different track needs `load`.
   func seek(toLocalOffset offset: Double)
+  /// Initial positioning must finish before a play request can reach the engine.
+  func positionAfterIntro(
+    at offset: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void)
   func setRate(_ rate: Double)
   /// Sets output amplitude, 0...1. PlayerCore owns this value and always restores it to 1.0 when
   /// a fade ends or playback is reset, so an adapter never has to remember a fade.
@@ -45,6 +48,13 @@ public protocol AudioEngine: AnyObject {
 extension AudioEngine {
   /// An engine that cannot tell whether audio is running does nothing.
   public func resumeIfRunning() {}
+
+  public func positionAfterIntro(
+    at offset: Double, completion: @escaping @MainActor @Sendable (Bool) -> Void
+  ) {
+    seek(toLocalOffset: offset)
+    completion(true)
+  }
 }
 
 /// Why an engine command could not be carried out. `isRecoverable` distinguishes a failure

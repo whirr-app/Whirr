@@ -17,7 +17,10 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   FeedCredentialUpdateHandling, RSSDownloadFileCleaning
 {
   let database: AppDatabase
-  let client: ABSClient
+
+  /// Absent in a composition with no Audiobookshelf account. The RSS transfer path never uses it,
+  /// so every use is on an Audiobookshelf-only operation and guards on it.
+  let client: ABSClient?
 
   let accountDAO: AccountDAO
 
@@ -102,6 +105,11 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
 
   var subscriptionsTornDown = false
 
+  /// How many times `teardown()` has run. Exposed so a composition test can prove an outgoing
+  /// graph's coordinator was stopped before its replacement was installed; nothing reads it to
+  /// decide anything.
+  public private(set) var teardownCount = 0
+
   /// Set once `AccountRemovalCoordinator` begins and never cleared (removal is terminal; a fresh
   /// instance is composed afterwards). While set, planning refuses work and `schedule()` starts no
   /// transfers, so the purge cannot race an earlier-admitted request.
@@ -145,7 +153,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   let automaticRetryPolicy = AutomaticDownloadRetryPolicy.standard
 
   public init(
-    client: ABSClient,
+    client: ABSClient?,
     database: AppDatabase,
     downloadStore: DownloadStore,
     downloadFileStore: DownloadFileStore,
@@ -187,7 +195,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   /// `downloadPreferences.changes` each re-run `schedule()` so a Wi-Fi-held transfer starts as
   /// soon as either condition allows it.
   public static func make(
-    client: ABSClient,
+    client: ABSClient?,
     database: AppDatabase,
     downloadStore: DownloadStore,
     downloadFileStore: DownloadFileStore,
@@ -242,7 +250,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   /// ABS-only construction for callers that do not own feed credentials, so they cannot begin
   /// consulting the feed store.
   public static func make(
-    client: ABSClient,
+    client: ABSClient?,
     database: AppDatabase,
     downloadStore: DownloadStore,
     downloadFileStore: DownloadFileStore,
@@ -293,6 +301,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   /// coordinator during account removal or environment rebuild; repeated calls are harmless.
   public func teardown() {
     subscriptionsTornDown = true
+    teardownCount += 1
     for task in subscriptionTasks { task.cancel() }
     subscriptionTasks.removeAll()
   }

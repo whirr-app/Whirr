@@ -11,6 +11,8 @@ struct PodcastDataSettingsSection: View {
   let podcastRefreshing: any PodcastRefreshing
   /// Clears native listening history; nil leaves the row out.
   var listeningStatsModel: ListeningStatsModel? = nil
+  /// Podcasts-only drops the copy that contrasts Whirr's data with a server's.
+  var isPodcastsOnly = false
   private let rows = PodcastDataSettingsPresentation.visibleRows(
     iCloudSyncReady: PodcastCloudSyncComposition.destinationReady)
   @State private var isConfirmingClearListening = false
@@ -48,7 +50,9 @@ struct PodcastDataSettingsSection: View {
       } header: {
         Text(PodcastDataSettingsCopy.sectionHeader)
       } footer: {
-        Text(PodcastDataSettingsCopy.sectionFooter)
+        if let footer = PodcastDataSettingsPresentation.sectionFooter(isPodcastsOnly: isPodcastsOnly) {
+          Text(footer)
+        }
       }
     }
   }
@@ -71,7 +75,7 @@ extension PodcastDataSettingsSection {
         Task { await model.clearNativeListeningHistory() }
       }
     } message: {
-      Text(PodcastDataSettingsCopy.clearListeningConfirmMessage)
+      Text(PodcastDataSettingsPresentation.clearListeningConfirmMessage(isPodcastsOnly: isPodcastsOnly))
     }
   }
 }
@@ -151,31 +155,49 @@ struct ICloudSyncSettingsView: View {
     }
     // A system alert rather than a sheet: it has the platform's size and button placement on
     // iPhone and iPad, where a fitted sheet around scrolling copy collapsed below tappable size.
-    .alert(
-      PodcastDataSettingsCopy.consentTitle,
-      isPresented: Binding(
-        get: { model.isConfirmingEnable },
-        // Any dismissal that is not Enable Sync is Cancel: the switch stays off and nothing is
-        // written. After Enable Sync this re-reads the consent just granted.
-        set: { presented in if presented == false { model.cancelEnable() } })
-    ) {
-      Button(PodcastDataSettingsCopy.consentCancel, role: .cancel) { model.cancelEnable() }
-        .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.consentCancel)
-      Button(PodcastDataSettingsCopy.consentEnable) { model.confirmEnable() }
-        .keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.consentEnable)
-    } message: {
-      Text(PodcastDataSettingsCopy.consentMessage)
-    }
-    .alert(
-      PodcastDataSettingsCopy.enableFailedTitle,
-      isPresented: Binding(
-        get: { model.enableFailed }, set: { if $0 == false { model.dismissEnableFailure() } })
-    ) {
-      Button("OK", role: .cancel) { model.dismissEnableFailure() }
-    } message: {
-      Text(PodcastDataSettingsCopy.enableFailedMessage)
-    }
+    .podcastCloudSyncConsentAlert(model: model)
+  }
+}
+
+/// The one consent flow for iCloud podcast sync: the Settings switch and Bring Your Shows' row
+/// both raise it. A system alert rather than a sheet, because a fitted sheet around scrolling copy
+/// collapsed below tappable size on iPhone and iPad.
+struct PodcastCloudSyncConsentAlert: ViewModifier {
+  let model: PodcastCloudSyncConsentModel
+
+  func body(content: Content) -> some View {
+    content
+      .alert(
+        PodcastDataSettingsCopy.consentTitle,
+        isPresented: Binding(
+          get: { model.isConfirmingEnable },
+          // Any dismissal that is not Enable Sync is Cancel: the switch stays off and nothing is
+          // written. After Enable Sync this re-reads the consent just granted.
+          set: { presented in if presented == false { model.cancelEnable() } })
+      ) {
+        Button(PodcastDataSettingsCopy.consentCancel, role: .cancel) { model.cancelEnable() }
+          .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.consentCancel)
+        Button(PodcastDataSettingsCopy.consentEnable) { model.confirmEnable() }
+          .keyboardShortcut(.defaultAction)
+          .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.consentEnable)
+      } message: {
+        Text(PodcastDataSettingsCopy.consentMessage)
+      }
+      .alert(
+        PodcastDataSettingsCopy.enableFailedTitle,
+        isPresented: Binding(
+          get: { model.enableFailed }, set: { if $0 == false { model.dismissEnableFailure() } })
+      ) {
+        Button("OK", role: .cancel) { model.dismissEnableFailure() }
+      } message: {
+        Text(PodcastDataSettingsCopy.enableFailedMessage)
+      }
+  }
+}
+
+extension View {
+  func podcastCloudSyncConsentAlert(model: PodcastCloudSyncConsentModel) -> some View {
+    modifier(PodcastCloudSyncConsentAlert(model: model))
   }
 }
 

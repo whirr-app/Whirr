@@ -30,6 +30,7 @@ final class FakePlayerItemHandle: AudioPlayerItemHandle {
   var onFailedToPlayToEnd: (@MainActor @Sendable (Error, Int) -> Void)?
   var onDidPlayToEnd: (@MainActor @Sendable () -> Void)?
   var onDurationChanged: (@MainActor @Sendable (Double) -> Void)?
+  var onErrorLogEntry: (@MainActor @Sendable (Int) -> Void)?
 
   /// A recorded seek, including the tolerances that decide whether it lands sample-accurately.
   struct SeekRequest: Equatable {
@@ -100,6 +101,16 @@ final class FakePlayerItemHandle: AudioPlayerItemHandle {
     isUnusable = true
     onFailedToPlayToEnd?(
       error ?? AudioEngineAdapterError.unknownPlaybackFailure, responseStatusCode)
+  }
+
+  /// An error-log entry with no failure, as AVFoundation records a refused range request on an
+  /// item it keeps waiting on.
+  func simulateErrorLogEntry(statusCode: Int) {
+    onErrorLogEntry?(statusCode)
+  }
+
+  func markUnusable() {
+    isUnusable = true
   }
 
   func simulateDidPlayToEnd() {

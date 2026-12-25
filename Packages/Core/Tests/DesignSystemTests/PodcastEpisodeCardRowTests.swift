@@ -13,13 +13,6 @@ struct PodcastEpisodeCardRowTests {
     #expect(row.metadataText == "12 July 2026 · 42 minutes")
   }
 
-  @Test("an episode number trails the time, after the duration")
-  func episodeNumberTrailsTheTime() {
-    #expect(makeRow(episodeNumberText: "Ep 247").metadataText == "12 July 2026 · 42 minutes · Ep 247")
-    #expect(makeRow(dateText: nil, episodeNumberText: "Ep 247").metadataText == "42 minutes · Ep 247")
-    #expect(makeRow(dateText: nil, episodeNumberText: "Ep 247").showTitle == "Decoder Ring")
-  }
-
   @Test("visible text follows the row's reading order")
   func visibleTextFollowsReadingOrder() {
     let row = makeRow()
@@ -216,25 +209,95 @@ struct PodcastEpisodeCardRowTests {
     #expect(selecting.spokenLabel == idle.spokenLabel)
   }
 
+  // MARK: - Plain style
+
+  @Test("the card style keeps the show above the title")
+  func cardStyleKeepsTheShowEyebrow() {
+    let row = makeRow()
+
+    #expect(row.style == .card)
+    #expect(row.showsShowTitleAsEyebrow)
+  }
+
+  @Test("the plain style leads with the title and carries the show on the time line")
+  func plainStyleLeadsWithTheTitle() {
+    let row = makeRow(style: .plain)
+
+    #expect(row.showsShowTitleAsEyebrow == false)
+    #expect(
+      row.visibleText == [
+        "The Mystery of the Missing Hit", "Decoder Ring", "12 July 2026", "42 minutes",
+      ])
+    #expect(row.metadataText == "12 July 2026 · 42 minutes")
+  }
+
+  @Test("the plain style paints no card and sits flush with the page column")
+  func plainStyleSitsFlushWithThePageColumn() {
+    let insets = makeRow(style: .plain).contentInsets
+
+    #expect(PodcastEpisodeCardRow<Color>.paintsCardBackground == false)
+    #expect(insets.leading == 0)
+    #expect(insets.trailing == 0)
+    #expect(insets.top == WhirrSpacing.small)
+    #expect(insets.bottom == WhirrSpacing.small)
+  }
+
+  @Test("the card style keeps its inner padding on every edge")
+  func cardStyleKeepsItsPadding() {
+    let insets = makeRow().contentInsets
+    let padding = PodcastEpisodeCardRow<Color>.cardContentPadding
+
+    #expect([insets.top, insets.leading, insets.bottom, insets.trailing].allSatisfy { $0 == padding })
+  }
+
+  @Test("plain rows touch, card rows keep their gap")
+  func plainRowsTouch() {
+    #expect(PodcastEpisodeCardRowMetrics.verticalInset(for: .plain) == 0)
+    #expect(
+      PodcastEpisodeCardRowMetrics.verticalInset(for: .card)
+        == PodcastEpisodeCardRowMetrics.verticalInset)
+  }
+
+  @Test("the plain separator starts at the copy column, not the artwork")
+  func plainSeparatorAlignsWithTheCopyColumn() {
+    #expect(
+      PodcastEpisodeCardRowMetrics.plainSeparatorLeadingInset
+        == PodcastEpisodeCardRowMetrics.coverSize + WhirrSpacing.small)
+  }
+
+  @Test("the plain play control keeps the minimum touch target")
+  func plainPlayControlKeepsTheTouchTarget() {
+    #expect(PodcastEpisodeCardRowMetrics.plainPlayDiameter < WhirrMetric.minimumTouchTarget)
+    #expect(makeRow(style: .plain).playTargetSize == WhirrMetric.minimumTouchTarget)
+    #expect(makeRow().playTargetSize == WhirrMetric.minimumTouchTarget)
+  }
+
+  @Test("selecting a plain row hands its tap and play control to the list, as a card does")
+  func selectingAPlainRow() {
+    let row = makeRow(isSelecting: true, style: .plain)
+
+    #expect(row.ownsRowSelection == false)
+    #expect(row.showsPlayControl == false)
+  }
+
   private func makeRow(
     title: String = "The Mystery of the Missing Hit",
     showTitle: String = "Decoder Ring",
     dateText: String? = "12 July 2026",
-    episodeNumberText: String? = nil,
     wash: CoverWash? = nil,
     isPlaying: Bool = false,
     isSelecting: Bool = false,
     progressText: String? = nil,
     progressFraction: Double? = nil,
     downloadedLabel: String? = nil,
-    isCheckingForAds: Bool = false
+    isCheckingForAds: Bool = false,
+    style: ArtworkLedRowStyle = .card
   ) -> PodcastEpisodeCardRow<Color> {
     PodcastEpisodeCardRow(
       title: title,
       showTitle: showTitle,
       dateText: dateText,
       durationText: "42 minutes",
-      episodeNumberText: episodeNumberText,
       accessibilityLabel:
         "The Mystery of the Missing Hit, Decoder Ring, 12 July 2026, 42 minutes",
       coverSize: 72,
@@ -245,6 +308,7 @@ struct PodcastEpisodeCardRowTests {
       progressFraction: progressFraction,
       downloadedLabel: downloadedLabel,
       isCheckingForAds: isCheckingForAds,
+      style: style,
       cover: { Color.clear },
       onSelect: {},
       onPlay: {}

@@ -134,11 +134,11 @@ struct PodcastShowViewPresentationTests {
   /// colour under most of the screen. The palette spends it on marks instead. No surface takes a
   /// fill, and the accent goes to the row's glyph and bar and to the selected filter chip.
   ///
-  /// The page's one surface use of the wash is a region painted behind the top of the page, not a
-  /// fill handed to a card. That is why the two fills stay nil whilst `headerWash` is the cover's
+  /// The page's one surface use of the wash is the page itself, painted flat behind the whole
+  /// list, not a fill handed to a card. That is why the two fills stay nil whilst `headerWash` is the cover's
   /// own wash: if a change hands `headerWash`'s value to a card, this fails.
   @Test(
-    "a tinted show spends its wash on marks and the top region, never on a card fill",
+    "a tinted show spends its wash on marks and the page, never on a card fill",
     arguments: [
       WashColour(hue: 0.97, saturation: 0.6, brightness: 0.5),
       WashColour(hue: 0.55, saturation: 0.8, brightness: 0.7),
@@ -157,8 +157,8 @@ struct PodcastShowViewPresentationTests {
   }
 
   /// A cover too grey to yield an accent leaves the marks on the shared tint, as
-  /// `PodcastEpisodeCardRow` does. A gradient between two near-identical greys is a smudge, so no
-  /// wash region is rendered either.
+  /// `PodcastEpisodeCardRow` does. Its page colour sits within a few percent of the plain
+  /// background, so the page stays plain.
   @Test func aNeutralWashLeavesTheMarksOnTheirDefaultInkAndPaintsNoRegion() {
     let palette = PodcastShowViewPresentation.palette(for: .neutral)
 
@@ -167,49 +167,6 @@ struct PodcastShowViewPresentationTests {
     #expect(palette.usesWashAccent == false)
     #expect(palette.accent == nil)
     #expect(palette.headerWash == nil)
-  }
-
-  /// The fade must finish inside its region, or the first episode row sits on colour.
-  @Test func theWashFadesOutWithinItsOwnRegion() {
-    #expect(PodcastShowViewPresentation.headerWashHeight > 0)
-    #expect(PodcastShowViewPresentation.headerWashSolidFraction > 0)
-    #expect(PodcastShowViewPresentation.headerWashSolidFraction < 1)
-  }
-
-  nonisolated struct WashOffsetCase: Sendable {
-    let contentOffsetY: CGFloat
-    let topInset: CGFloat
-    let expected: CGFloat
-  }
-
-  /// At rest the wash sits against the physical top edge, behind the navigation bar.
-  /// `contentInsets.top` is what the bar costs the content, so a resting list reports a content
-  /// offset of exactly its negation. Scrolled, the wash moves exactly as far as the content does,
-  /// so it belongs to the header rather than the screen.
-  ///
-  /// Rubber-banding at the top must not peel the wash off the top edge: following a negative
-  /// offset would expose plain page above it, and fire on every frame of a pull-to-refresh. Once
-  /// the region has left the screen, every larger offset draws the same frame, so the value stops
-  /// changing and the action stops firing; a long episode list then scrolls at no cost for the rest
-  /// of its travel.
-  @Test(
-    "the wash offset follows the content, clamped to the region it paints",
-    arguments: [
-      WashOffsetCase(contentOffsetY: -96, topInset: 96, expected: 0),
-      WashOffsetCase(contentOffsetY: 4, topInset: 96, expected: 100),
-      WashOffsetCase(contentOffsetY: -260, topInset: 96, expected: 0),
-      WashOffsetCase(
-        contentOffsetY: PodcastShowViewPresentation.headerWashHeight, topInset: 0,
-        expected: PodcastShowViewPresentation.headerWashHeight),
-      WashOffsetCase(
-        contentOffsetY: PodcastShowViewPresentation.headerWashHeight * 40, topInset: 0,
-        expected: PodcastShowViewPresentation.headerWashHeight),
-    ])
-  func washOffsetIsClampedToItsRegion(_ testCase: WashOffsetCase) {
-    #expect(
-      PodcastShowViewPresentation.washOffset(
-        contentOffsetY: testCase.contentOffsetY, topInset: testCase.topInset)
-        == testCase.expected)
   }
 
   /// `scrollContentBackground(.hidden)` leaves each cell on `systemBackground` (see
@@ -222,8 +179,16 @@ struct PodcastShowViewPresentationTests {
 
     let rows = ViewSourceScan.occurrences(of: [".listRowSeparator("], in: text)
     let cleared = ViewSourceScan.occurrences(of: [".listRowBackground(Color.clear)"], in: text)
-    let carded = ViewSourceScan.occurrences(of: [".editorialCardListRow("], in: text)
+    // The card is declared once, inside the `episodeRow` builder, so each call of the builder
+    // (the list's ForEach and the Continue slot) is one carded row.
+    let cards = ViewSourceScan.occurrences(of: [".editorialCardListRow("], in: text)
+    let builderCalls =
+      ViewSourceScan.occurrences(of: ["episodeRow(\n"], in: text)
+      - ViewSourceScan.occurrences(of: ["func episodeRow(\n"], in: text)
+    let carded = cards * builderCalls
 
+    #expect(cards == 1, "the card belongs to the episodeRow builder alone")
+    #expect(builderCalls == 2)
     #expect(rows > 0)
     #expect(
       cleared + carded == rows,
@@ -248,27 +213,14 @@ struct PodcastShowViewPresentationTests {
       "an episode row's fill is `editorialCardListRow`'s to declare; a second one is discarded")
   }
 
-  /// Performance guardrails, whose bans live in `Scripts/source-rules/podcasts.toml`
-  /// (`show-page-scroll-state-is-reference-held` and its neighbours). What a regex cannot say is
-  /// how many of each there are: the wash is the one scroll observer, with one write to its
-  /// offset; the header-title callback has one write; and the bar title is one principal item that
-  /// is always present and fades by opacity. A second observer or writer is a second way to
-  /// invalidate the list; a second principal item lays out against the toolbar group mid-push,
-  /// clipped, then reflowed.
-  @Test("the show screen has one scroll observer, one wash writer and one bar-title writer")
-  func theShowScreenHasOneObserverAndOneWriterForEachPiece() throws {
-    let text = try Self.showViewSource()
-
-    #expect(
-      ViewSourceScan.occurrences(of: ["onScrollGeometryChange"], in: text) == 1,
-      "the wash is the one scroll observer; the bar title stays fixed for the whole visit")
-    #expect(
-      ViewSourceScan.occurrences(of: ["washOffset.value"], in: text) == 1,
-      "the only write is the scroll action; the read belongs to PodcastShowWashBackground")
-    #expect(
-      ViewSourceScan.occurrences(of: ["barTitleState.setHeaderTitleVisible("], in: text) == 1,
-      "the only write is the header's visibility callback")
-    #expect(ViewSourceScan.occurrences(of: ["ToolbarItem(placement: .principal)"], in: text) == 1)
+  /// The field is out of the list until the magnifier reveals it, and a query keeps it on screen
+  /// after the keyboard goes, so a filtered list always shows what filtered it.
+  @Test("the episode search field shows when revealed or holding text")
+  func theEpisodeSearchFieldShowsWhenRevealedOrHoldingText() {
+    #expect(PodcastShowViewPresentation.showsEpisodeSearchField(isRevealed: false, query: "") == false)
+    #expect(PodcastShowViewPresentation.showsEpisodeSearchField(isRevealed: true, query: ""))
+    #expect(PodcastShowViewPresentation.showsEpisodeSearchField(isRevealed: false, query: "nixon"))
+    #expect(PodcastShowViewPresentation.showsEpisodeSearchField(isRevealed: false, query: " "))
   }
 
   /// Visibility is reported again as rows are reused; an unchanged value must not notify.
@@ -357,7 +309,7 @@ struct PodcastShowViewPresentationTests {
       ).listening
 
       #expect(row.progressText == listening.progressText)
-      #expect(row.playbackProgressFraction == listening.progressFraction)
+      #expect(row.playPill.state.progressFraction == listening.progressFraction)
       #expect(
         row.playbackStatus
           == PodcastShowViewPresentation.playbackStatus(for: listening.playbackStatus))
@@ -494,6 +446,17 @@ struct PodcastShowViewPresentationTests {
           title: PodcastShowListCopy.noMatchingEpisodesTitle,
           message: "No unplayed episodes match “Islam”. Try another search or choose a different filter.",
           systemImage: PodcastShowListCopy.noMatchingEpisodesSystemImage))
+  }
+
+  @Test func failedFirstLoadOffersRetryOnlyWhenThereAreNoCachedEpisodes() {
+    #expect(
+      PodcastShowViewPresentation.placeholder(
+        state: .recoverableError, episodeCount: 0, filteredEpisodeCount: 0, filter: .all)
+        == .failed(message: PodcastShowModel.State.recoverableError.copyText))
+    #expect(
+      PodcastShowViewPresentation.placeholder(
+        state: .recoverableError, episodeCount: 2, filteredEpisodeCount: 0, filter: .played)?
+        .message == PodcastShowListCopy.noMatches(.played))
   }
 
   @Test func anEmptyCacheKeepsItsLoadingAndEmptyPlaceholders() {
@@ -648,37 +611,16 @@ struct PodcastShowViewPresentationTests {
     #expect(items.allSatisfy { $0.label.localizedCaseInsensitiveContains("last checked") == false })
   }
 
-  /// Mark-all is bounded by the visible filter, so the label has to say so. "Mark All as Played"
-  /// under the Unplayed filter would read as the whole show, and be wrong.
-  @Test func markAllLabelNamesTheFilteredScope() {
-    #expect(
-      PodcastShowViewPresentation.markAllLabel(filter: .all, isFinished: true)
-        == "Mark All as Played")
-    #expect(
-      PodcastShowViewPresentation.markAllLabel(filter: .unplayed, isFinished: true)
-        == "Mark All Unplayed as Played")
-    #expect(
-      PodcastShowViewPresentation.markAllLabel(filter: .downloaded, isFinished: false)
-        == "Mark All Downloaded as Unplayed")
-    #expect(
-      PodcastShowViewPresentation.markAllLabel(filter: .all, isFinished: false)
-        == "Mark All as Unplayed")
+  @Test func activeSearchNamesTheDownloadRemovalScope() {
+    let items = PodcastShowViewPresentation.showMenu(removableCount: 1, isSearchActive: true)
+    #expect(items.last?.label == "Remove Shown Downloads")
   }
 
-  @Test func activeSearchNamesTheVisibleBulkActionScope() {
+  @Test func nativeMenuKeepsEpisodeActionsInSelection() {
     let items = PodcastShowViewPresentation.showMenu(
-      filter: .unplayed, unplayedCount: 3, playedCount: 2, downloadableCount: 2,
-      removableCount: 1, isSearchActive: true)
-
-    #expect(
-      items.first { $0.id == PodcastShowMenuAction.markAllPlayed.rawValue }?.label
-        == "Mark Shown as Played")
-    #expect(
-      items.first { $0.id == PodcastShowMenuAction.downloadAll.rawValue }?.label
-        == "Download All Shown")
-    #expect(
-      items.first { $0.id == PodcastShowMenuAction.removeAllDownloads.rawValue }?.label
-        == "Remove Shown Downloads")
+      removableCount: 1, isNativeFeed: true, offersSaveShow: true,
+      shareURL: URL(string: "https://example.com/show"))
+    #expect(items.map(\.label) == ["Share Show", "Save to Server…", "Show Settings", "Unfollow Show"])
   }
 
   /// A mark-all that would change one row needs no ceremony. One that would change forty is worth
@@ -695,24 +637,6 @@ struct PodcastShowViewPresentationTests {
       "played and unplayed ask different questions")
   }
 
-  /// The rows exist whatever the filter, but disable themselves when the filtered list holds
-  /// nothing they would change. An enabled row that does nothing reads as a broken one.
-  @Test func markAllRowsDisableWhenThereIsNothingToChange() {
-    let live = Self.showMenu(unplayedCount: 3, playedCount: 1)
-    #expect(
-      live.first { $0.id == PodcastShowMenuAction.markAllPlayed.rawValue }?.isEnabled == true)
-    #expect(
-      live.first { $0.id == PodcastShowMenuAction.markAllUnplayed.rawValue }?.isEnabled == true)
-
-    let allPlayed = Self.showMenu(filter: .played, unplayedCount: 0, playedCount: 9)
-    #expect(
-      allPlayed.first { $0.id == PodcastShowMenuAction.markAllPlayed.rawValue }?.isEnabled
-        == false)
-    #expect(
-      allPlayed.first { $0.id == PodcastShowMenuAction.markAllUnplayed.rawValue }?.isEnabled
-        == true)
-  }
-
   /// Deleting files off the device is destructive and irreversible in one gesture, so it always
   /// asks. Unlike mark-all, which asks only past a bulk threshold. The copy names what goes and
   /// says it can come back, following the existing purge convention.
@@ -725,25 +649,14 @@ struct PodcastShowViewPresentationTests {
 
     // Nothing to delete asks nothing. The row is disabled in that state anyway.
     #expect(PodcastShowViewPresentation.removeAllConfirmation(count: 0) == nil)
-
-    // Downloading is not destructive and needs no question.
-    #expect(PodcastShowViewPresentation.downloadAllConfirmation(count: 40) == nil)
   }
 
-  @Test func bulkDownloadRowsDisableWhenThereIsNothingToTransfer() {
-    let live = Self.showMenu(downloadableCount: 4, removableCount: 2)
-    #expect(
-      live.first { $0.id == PodcastShowMenuAction.downloadAll.rawValue }?.isEnabled == true)
-    #expect(
-      live.first { $0.id == PodcastShowMenuAction.removeAllDownloads.rawValue }?.isEnabled
-        == true)
-
-    let nothing = Self.showMenu(downloadableCount: 0, removableCount: 0)
-    #expect(
-      nothing.first { $0.id == PodcastShowMenuAction.downloadAll.rawValue }?.isEnabled == false)
-    #expect(
-      nothing.first { $0.id == PodcastShowMenuAction.removeAllDownloads.rawValue }?.isEnabled
-        == false)
+  @Test func serverMenuKeepsOnlyDownloadRemovalAfterSettings() {
+    let items = Self.showMenu()
+    #expect(items.map(\.label) == ["Show Settings", "Remove All Downloads"])
+    #expect(items.last?.isEnabled == true)
+    #expect(Self.showMenu(removableCount: 0).last?.isEnabled == false)
+    #expect(items.first?.group != items.last?.group)
   }
 
   /// The destructive row sits last, so a mis-tap never lands on it by muscle memory.
@@ -758,20 +671,13 @@ struct PodcastShowViewPresentationTests {
     #expect(items.last?.id == PodcastShowMenuAction.removeAllDownloads.rawValue)
   }
 
-  /// A device-owned feed replaces the bulk download group with Unfollow alone. A copy-feed-address
-  /// row would copy a string with no destination inside the app, so "copy-feed-url" is asserted
-  /// absent here, not only missing from the enum.
-  /// Unfollow stays last and alone in its group, whether or not Save Show to Audiobookshelf… (group
-  /// 2, beside Show Settings) is offered.
   @Test func nativeShowMenuOffersUnfollowOnly() {
     let items = PodcastShowViewPresentation.showMenu(
-      filter: .all, unplayedCount: 1, playedCount: 1, downloadableCount: 4,
       removableCount: 2, isNativeFeed: true)
     let ids = Set(items.map(\.id))
 
     #expect(ids.contains(PodcastShowMenuAction.unsubscribe.rawValue))
     #expect(ids.contains("copy-feed-url") == false)
-    #expect(ids.contains(PodcastShowMenuAction.downloadAll.rawValue) == false)
     #expect(ids.contains(PodcastShowMenuAction.removeAllDownloads.rawValue) == false)
     #expect(items.last?.id == PodcastShowMenuAction.unsubscribe.rawValue)
     #expect(items.last?.isDestructive == true)
@@ -792,24 +698,6 @@ struct PodcastShowViewPresentationTests {
     ] {
       #expect(ids.contains(forbidden) == false)
     }
-  }
-
-  /// The show overflow's Show Settings entry is navigation, not server management, so it sits above
-  /// the destructive download group. This matches the show screen, which leads with informational
-  /// rows before anything irreversible.
-  @Test func showMenuOffersShowSettingsBeforeDestructiveGroup() {
-    let items = Self.showMenu(downloadableCount: 1, removableCount: 1)
-    let settingsIndex = items.firstIndex { $0.id == PodcastShowMenuAction.openSettings.rawValue }
-    let downloadIndex = items.firstIndex { $0.id == PodcastShowMenuAction.downloadAll.rawValue }
-    let removeIndex = items.firstIndex {
-      $0.id == PodcastShowMenuAction.removeAllDownloads.rawValue
-    }
-
-    #expect(settingsIndex != nil)
-    #expect(downloadIndex != nil)
-    #expect(removeIndex != nil)
-    #expect(settingsIndex! < downloadIndex!)
-    #expect(settingsIndex! < removeIndex!)
   }
 
   @Test func showSettingsActionIsNonDestructive() {
@@ -981,28 +869,13 @@ struct PodcastShowViewPresentationTests {
 
   // MARK: - Fixtures
 
-  // Keep the screen and its extracted content separate, so source-level checks follow the code that
-  // owns the policy they describe.
-  private static func showViewSource() throws -> String {
-    try ViewSourceScan.executableText(ofViewNamed: "PodcastShowView")
-  }
-
   private static func showContentSource() throws -> String {
     let source = try ViewSourceScan.source(declaring: "PodcastShowContentView")
     return try ViewSourceScan.executableText(of: source)
   }
 
-  private static func showMenu(
-    filter: PodcastEpisodeFilter = .all,
-    unplayedCount: Int = 1,
-    playedCount: Int = 1,
-    downloadableCount: Int = 1,
-    removableCount: Int = 1
-  ) -> [PodcastShowViewPresentation.ShowMenuItem] {
-    PodcastShowViewPresentation.showMenu(
-      filter: filter, unplayedCount: unplayedCount,
-      playedCount: playedCount, downloadableCount: downloadableCount,
-      removableCount: removableCount)
+  private static func showMenu(removableCount: Int = 1) -> [PodcastShowViewPresentation.ShowMenuItem] {
+    PodcastShowViewPresentation.showMenu(removableCount: removableCount)
   }
 
   static func episode(

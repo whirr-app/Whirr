@@ -2,5 +2,7 @@
   - action: Optional<() -> ()>.none
   - actionLabel: Optional<String>.none
   - message: "Items you add to your library will show up here."
+  - secondaryAction: Optional<() -> ()>.none
+  - secondaryActionLabel: Optional<String>.none
   - systemImage: "books.vertical"
   - title: "No audiobooks yet"

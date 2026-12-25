@@ -106,7 +106,10 @@ extension AdSkipCoordinatorTests {
     await first.run([a, b])
 
     let harness = try Harness(reusing: first)
+    let source: any PlaybackSkipRangeSource = harness.coordinator
+    #expect(await !source.isReadyForSkipRanges)
     await harness.coordinator.setEnabled(true)
+    #expect(await !source.isReadyForSkipRanges)
     #expect(await harness.coordinator.skipRanges(for: Self.request(b)).isEmpty)
 
     let signalled = Locked(false)
@@ -116,6 +119,7 @@ extension AdSkipCoordinatorTests {
     }
     defer { listener.cancel() }
     await harness.coordinator.setLocalEpisodes([a, b])
+    #expect(await source.isReadyForSkipRanges)
     #expect(await waitUntil("the ranges to be signalled") { signalled.value })
     #expect(await harness.coordinator.skipRanges(for: Self.request(b)).count == 1)
   }

@@ -1,3 +1,5 @@
+import Persistence
+
 /// Pick-up's copy.
 extension ReaderCopy {
   public static let readFromHere = "Read from Here"
@@ -47,6 +49,41 @@ extension ReaderCopy {
       gap.map { "Your audio is \(FormatGap.phrase($0)) past this page." }
         ?? "Your audio is past this page."
     case .alreadyPast: "You’ve already read past where you stopped listening."
+    case .needsAudio: "This needs the audiobook on this device."
+    case .waitingForAudio(let status): audioWaitMessage(status)
+    case .audioRequestFailed: "Couldn’t download the audiobook."
+    }
+  }
+
+  public static let audioDialogTitle = "Download Audiobook?"
+  public static let audioDialogConfirm = "Download Audiobook"
+  public static let audioDialogCancel = "Cancel"
+  public static let audioRetry = "Try Again"
+  public static let audioStopWaiting = "Stop Waiting"
+
+  /// The dialog's sentence for the action waiting on the audiobook.
+  static func audioDialogMessage(for action: ReaderPickUpAction) -> String {
+    switch action {
+    case .listenFromHere:
+      "To listen from this page, Whirr needs the audiobook on this device."
+    case .readAlong:
+      "To read along, Whirr needs the audiobook on this device."
+    case .readFromHere, .readFromOffer, .readFromPlayhead:
+      "To find where you’re listening, Whirr needs the audiobook on this device."
+    }
+  }
+
+  /// The wait's line, naming the audiobook and the audio format's own status.
+  static func audioWaitMessage(_ status: ItemDownloadStatus) -> String {
+    switch status {
+    case .downloading(let fraction):
+      "Downloading the audiobook… \(Int((fraction * 100).rounded()))%"
+    case .waitingForWiFi: "Audiobook waiting for Wi-Fi."
+    case .paused: "Audiobook download paused."
+    case .pausedAuth: "Audiobook download paused. Sign in to continue."
+    case .interrupted: "Audiobook download interrupted."
+    case .failed: "Audiobook download failed."
+    case .queued, .notDownloaded, .deleting, .completed: "Waiting for the audiobook…"
     }
   }
 }

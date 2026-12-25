@@ -8,9 +8,9 @@ import WidgetProtocol
 /// The process-lifetime owner of the widget publisher, as `WatchCompanionRuntime` is for the
 /// Watch, and independent of it: the publisher runs whether or not a Watch is paired.
 ///
-/// `RootComposition` binds it for an authenticated graph; logout unbinds through
-/// `PlaybackLogoutPreflight`. Rebinding for another account skips the signed-out write, so the new
-/// snapshot replaces the old directly.
+/// `RootComposition` binds it for a graph that may play and unbinds through
+/// `PlaybackLogoutPreflight`. Rebinding for another account or the device skips the signed-out
+/// write, so the new snapshot replaces the old directly.
 @MainActor
 final class WidgetRuntime {
   /// The controls read the same snapshot (the play or pause toggle's value, the skip-back
@@ -60,7 +60,7 @@ final class WidgetRuntime {
   /// `applicationSupportDirectory` is the composition's own: a test graph gets a store under its
   /// temporary directory rather than the real App Group container.
   func bind(
-    identity: AccountIdentity, dependencies: AppDependencies, playback: PlaybackModel,
+    identity: WidgetBindingIdentity, dependencies: AppDependencies, playback: PlaybackModel,
     artwork: (any ArtworkServing)?, smartLists: SmartListServices? = nil,
     applicationSupportDirectory: URL?
   ) -> WidgetSnapshotPublisher? {
@@ -81,8 +81,8 @@ final class WidgetRuntime {
     return publisher
   }
 
-  /// A widget row's token, resolved for the bound account only: with no binding, or a map
-  /// written for another account, nothing resolves.
+  /// A widget row's token, resolved for the current binding only: with no binding, or a map
+  /// written for another binding, nothing resolves.
   func selection(for token: String) -> CompanionSelection? {
     guard let publisher, let map = store?.readTokenMap(), map.belongs(to: publisher.stamp) else {
       return nil

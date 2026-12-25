@@ -319,6 +319,63 @@ struct WatchNativeJournalTests {
     #expect(listen.lastListenedAt == nil)
   }
 
+  /// Received copies moved from an account's folder to the device's (ADR 0022); the listens move
+  /// with them, reported state and all, whatever stamp wrote them.
+  @Test func importsALegacyJournalsRowsWhateverItsStamp() async throws {
+    let clock = ProgressStoreClock(start)
+    let legacyRoot = try temporaryDirectory()
+    let deviceRoot = try temporaryDirectory()
+    defer {
+      try? FileManager.default.removeItem(at: legacyRoot)
+      try? FileManager.default.removeItem(at: deviceRoot)
+    }
+    let legacy = try openJournal(at: legacyRoot, account: "old", now: { clock.date })
+    let lifecycle = WatchLocalProgressLifecycle(
+      store: legacy, selection: try episode().selection, duration: 100, sharedPosition: nil,
+      sharedObservedAt: nil)
+    try await lifecycle.play(at: 10)
+    clock.date = Date(timeIntervalSince1970: 130)
+    _ = try await lifecycle.pause(at: 40, listened: 30)
+
+    let device = try WatchNativeProgressJournal(
+      fileURL: deviceRoot.appendingPathComponent("native-progress.json"),
+      accountStamp: try WatchAccountStamp.device(installID: "install"), now: { clock.date })
+    let legacyURL = legacyRoot.appendingPathComponent("native-progress.json")
+    #expect(try await device.importLegacyRows(from: legacyURL) == 1)
+    #expect(try await device.pendingReport(excluding: []).map(\.position) == [40])
+    #expect(try await device.importLegacyRows(from: legacyURL) == 0)
+
+    let reopened = try WatchNativeProgressJournal(
+      fileURL: deviceRoot.appendingPathComponent("native-progress.json"),
+      accountStamp: try WatchAccountStamp.device(installID: "install"), now: { clock.date })
+    #expect(await reopened.rowCount == 1)
+  }
+
+  @Test func importingAMissingOrUnreadableJournalBringsNothing() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let start = self.start
+    let journal = try openJournal(at: root, now: { start })
+    let missing = root.appendingPathComponent("missing.json")
+    #expect(try await journal.importLegacyRows(from: missing) == 0)
+    let garbage = root.appendingPathComponent("garbage.json")
+    try Data("not json".utf8).write(to: garbage)
+    #expect(try await journal.importLegacyRows(from: garbage) == 0)
+    #expect(await journal.rowCount == 0)
+  }
+
+  /// A journal that exists but cannot be read now (before first unlock, an I/O error) may hold
+  /// unreported listens, so the import throws and the caller keeps the folder for a later launch.
+  @Test func aJournalThatCannotBeReadYetThrowsRatherThanBringingNothing() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let start = self.start
+    let journal = try openJournal(at: root, now: { start })
+    let unreadable = root.appendingPathComponent("unreadable.json", isDirectory: true)
+    try FileManager.default.createDirectory(at: unreadable, withIntermediateDirectories: true)
+    await #expect(throws: (any Error).self) { try await journal.importLegacyRows(from: unreadable) }
+  }
+
   private func openJournal(
     at root: URL, account: String = "a", now: @escaping @Sendable () -> Date
   ) throws -> WatchNativeProgressJournal {

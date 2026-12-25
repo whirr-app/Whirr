@@ -172,6 +172,56 @@ import Testing
     #expect(await store.fetchQueue().map(\.position) == [0, 1])
   }
 
+  @Test("each row carries its title's length, stored position and finished flag, per source")
+  func rowsCarryDurationAndProgress() async throws {
+    let database = try AppDatabase.inMemory()
+    let fixture = try await Self.seed(database)
+    try await database.writeAsync { db in
+      let bookID = try #require(
+        try Int64.fetchOne(db, sql: "SELECT id FROM item WHERE serverItemId = 'book'"))
+      let showID = try #require(
+        try Int64.fetchOne(db, sql: "SELECT id FROM item WHERE serverItemId = 'abs-show'"))
+      let episodeID = try #require(try Int64.fetchOne(db, sql: "SELECT id FROM podcastEpisode"))
+      try db.execute(sql: "UPDATE item SET durationSeconds = 36000 WHERE id = ?", arguments: [bookID])
+      try db.execute(
+        sql: "UPDATE podcastEpisode SET durationSeconds = 2880 WHERE id = ?", arguments: [episodeID])
+      try db.execute(
+        sql: "UPDATE rssEpisode SET durationSeconds = 1800, measuredDurationSeconds = 1750 WHERE id = ?",
+        arguments: [fixture.rssEpisodeRowIDs[0]])
+      var bookProgress = MediaProgressRecord(
+        accountId: fixture.accountID, itemId: bookID, currentTime: 600, isFinished: false,
+        localSequence: 1, origin: .local, originKey: "mixed-source-client")
+      try bookProgress.insert(db)
+      var episodeProgress = MediaProgressRecord(
+        accountId: fixture.accountID, itemId: showID, podcastEpisodeId: episodeID,
+        currentTime: 2880, isFinished: true, localSequence: 1, origin: .local,
+        originKey: "mixed-source-client")
+      try episodeProgress.insert(db)
+      try RSSEpisodeStateRecord(
+        episodeId: fixture.rssEpisodeRowIDs[0], position: 300, finished: false, localSequence: 1,
+        updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
+      ).insert(db)
+    }
+    let store = ListeningQueueStore(database: database, accountId: fixture.accountID)
+    try await store.append(identity: fixture.book)
+    try await store.append(identity: fixture.absEpisode)
+    try await store.append(identity: try fixture.rssEpisode(0))
+    try await store.append(identity: try fixture.rssEpisode(1))
+
+    let rows = await store.fetchQueue()
+    #expect(rows[0].durationSeconds == 36000)
+    #expect(rows[0].progressSeconds == 600)
+    #expect(rows[0].isFinished == false)
+    #expect(rows[1].durationSeconds == 2880)
+    #expect(rows[1].isFinished)
+    // The feed's declaration wins over the enclosure measurement without a completed download.
+    #expect(rows[2].durationSeconds == 1800)
+    #expect(rows[2].progressSeconds == 300)
+    #expect(rows[3].durationSeconds == nil)
+    #expect(rows[3].progressSeconds == nil)
+    #expect(rows[3].isFinished == false)
+  }
+
   private struct Fixture {
     let accountID: Int64
     let book: ListeningIdentity

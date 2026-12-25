@@ -103,6 +103,18 @@ extension ABSClient {
     return stampedPlaybackStreamAuthorization(accessToken: tokens.accessToken)
   }
 
+  /// The cheap stamp for a reader that is not the player (streamed Look Back): the cached token,
+  /// with no network call, unless the account's transport has latched on a definitive rejection.
+  /// Then the stored token is one the server refused, so this throws `APIError.unauthorized`
+  /// rather than stamping it.
+  public func currentPlaybackStreamAuthorization(account: TokenAccount) async throws
+    -> PlaybackStreamAuthorization
+  {
+    try refuseOtherAccount(account)
+    if await isReauthenticationRequired(for: account) { throw APIError.unauthorized }
+    return try makePlaybackStreamAuthorization(account: account)
+  }
+
   /// The stream half of the download queue's one-renewed-retry path
   /// (`renewAuthorizedDownloadRequest`): forces one single-flight refresh, then re-stamps. A Bearer
   /// minted at `/play` ages with the session and a listen can outlive it, but AVFoundation fetches

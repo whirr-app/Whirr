@@ -64,7 +64,7 @@ struct SwipeActionTintTests {
     let files = Set(try Self.swipeBlocks().map(\.file))
 
     #expect(files.contains("PlayerBookmarks.swift"))
-    #expect(files.contains("ListeningQueueSheet.swift"))
+    #expect(files.contains("ListeningQueueSheet+Rows.swift"))
     #expect(files.contains("DownloadsViewRows.swift"))
     #expect(files.count >= 8)
   }

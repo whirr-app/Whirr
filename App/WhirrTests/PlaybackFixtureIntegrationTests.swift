@@ -75,7 +75,13 @@ struct PlaybackFixtureIntegrationTests {
     #expect(sawNextTrackReady)
 
     engine.seek(toLocalOffset: 0.1)
+    #if DEBUG || PERF_INVESTIGATION
+      #expect(engine.flagItem?.skipTrace.seeks.last?.target == 0.1)
+    #endif
     engine.stop()
+    #if DEBUG || PERF_INVESTIGATION
+      #expect(engine.flagItem == nil)
+    #endif
   }
 
   private final class BundleToken {}

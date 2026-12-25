@@ -70,6 +70,7 @@ enum AdSkipComposition {
       isEnabled: AdSkipPreference.changes(),
       isAllowed: AdSkipAnalysisConditions.changes(),
       priorityConditions: AdSkipAnalysisConditions.changesIgnoringCharging())
+    AdSkipBackgroundGrace.start(coordinator: coordinator)
   }
 
   private static func makeCoordinator(database: AppDatabase) -> AdSkipCoordinator? {
@@ -258,10 +259,14 @@ nonisolated enum AdSkipAnalysisConditions {
   static func pauseReason(_ snapshot: Snapshot) -> AdSkipPauseReason? {
     if snapshot.onlyWhileCharging, snapshot.isOnExternalPower == false { return .notCharging }
     if snapshot.isLowPowerModeEnabled { return .lowPowerMode }
-    switch snapshot.thermalState {
-    case .nominal, .fair: return nil
-    case .serious, .critical: return .warm
-    @unknown default: return .warm
+    return isTooHot(snapshot.thermalState) ? .warm : nil
+  }
+
+  static func isTooHot(_ state: ProcessInfo.ThermalState) -> Bool {
+    switch state {
+    case .nominal, .fair: false
+    case .serious, .critical: true
+    @unknown default: true
     }
   }
 

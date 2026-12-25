@@ -100,16 +100,18 @@ extension AdSkipCoordinator {
       rows: rows, stageOnes: stageOnes, evidence: evidence, crossShows: crossShows,
       sameShows: sameShows, unreadable: &unreadable, local: local, now: now, audio: audio,
       groups: groups, library: library, analysedKeys: analysedKeys, store: store, draft: &draft)
-
     let storeIds = try await persistLearnedSignatures(
       draft: draft, seen: scored.seen, audio: audio, now: now)
+    // After the store change: a newly learned ad replans stage 1, and the queue reads that plan.
+    let pending = try await refreshesPending(
+      rows: rows, settled: scored.settled, unreadable: unreadable)
 
     if unreadable.isEmpty == false {
       // Analysed again on the next pass, once.
       try await discardUnreadable(Array(unreadable))
     }
     let saved = try await saveScoredRanges(
-      rows: rows, unreadable: unreadable, settled: scored.settled,
+      rows: rows, unreadable: unreadable, settled: scored.settled, pending: pending,
       rangesByRow: scored.rangesByRow, surviving: storeIds.surviving, successors: storeIds.successors)
     Self.logTallies(scored.phraseTally, scored.edgeTally)
     isRecomputePending = false
@@ -285,7 +287,24 @@ extension AdSkipCoordinator {
       tail: weighed.tail, now: now, seen: &seen, matched: &matched)
     // A confirmed ad's audio is served whole, over what the steps above found.
     let reach = try await confirmedMatches(for: row, rowId: rowId, audio: audio)
-    saved = Self.laying(reach, over: saved)
+    if !reach.isEmpty {
+      saved = Self.laying(reach, over: saved)
+      let fills = Self.breakFills(
+        between: saved.map { TimeSpan(start: $0.startTime, end: $0.endTime) },
+        touching: reach.map(\.span), covered: covered, store: store)
+      saved += try await savedRanges(
+        fills.map { (nil, $0) }, candidates: [], steps: steps, fileName: fileName,
+        tail: nil, now: now, seen: &seen, matched: &matched)
+      saved.sort { $0.startTime < $1.startTime }
+    }
+
+    // Use the final playback edge, leaving the learned match and listener marks unchanged.
+    if let last = saved.indices.last,
+      PostRollTail.shouldFinish(after: saved[last].endTime, views: views, store: store)
+    {
+      saved[last].endTime = covered.transcript.duration
+      saved[last].endsItem = true
+    }
 
     let result = try await settleRanges(
       saved, for: row, rowId: rowId, stageOne: stageOne, views: views, kept: kept,
@@ -387,11 +406,29 @@ extension AdSkipCoordinator {
     return (surviving, successorIds)
   }
 
+  /// The rows that are, or are about to be, `.analysed` and still have windows to transcribe, by
+  /// the queue's own rule (`outstandingWindows`): the post-roll tail counts here, though it does
+  /// not count towards settling a row. A status read and the queue's next pick then agree.
+  private func refreshesPending(
+    rows: [AdSkipEpisodeRecord], settled: Set<AdSkipEpisodeIdentity>,
+    unreadable: Set<AdSkipEpisodeIdentity>
+  ) async throws -> Set<AdSkipEpisodeIdentity> {
+    var pending: Set<AdSkipEpisodeIdentity> = []
+    for row in rows
+    where (row.state == .analysed || settled.contains(row.identity))
+      && unreadable.contains(row.identity) == false
+    {
+      if try await outstandingWindows(of: row).isEmpty == false { pending.insert(row.identity) }
+    }
+    return pending
+  }
+
   /// Saves every readable row's ranges, remapping a creative that was merged or evicted, and
   /// answers how many rows were saved.
   private func saveScoredRanges(
     rows: [AdSkipEpisodeRecord], unreadable: Set<AdSkipEpisodeIdentity>,
-    settled: Set<AdSkipEpisodeIdentity>, rangesByRow: [Int64: [AdSkipRange]],
+    settled: Set<AdSkipEpisodeIdentity>, pending: Set<AdSkipEpisodeIdentity>,
+    rangesByRow: [Int64: [AdSkipRange]],
     surviving: Set<Int64>, successors: [Int64: Int64]
   ) async throws -> Int {
     var saved = 0
@@ -400,7 +437,16 @@ extension AdSkipCoordinator {
       guard let rowId = row.id else { continue }
       var updated = row
       updated.rulesRevision = AdSkipRules.revision
-      if settled.contains(row.identity) { updated.state = .analysed }
+      if settled.contains(row.identity) {
+        // A first analysis puts the failures on the way to it behind it. A refresh keeps its
+        // back-off while it still has windows the queue would retry.
+        let isRefreshWithWindowsLeft = row.state == .analysed && pending.contains(row.identity)
+        if isRefreshWithWindowsLeft == false {
+          updated.failureCount = 0
+        }
+        updated.state = .analysed
+      }
+      updated.refreshPending = pending.contains(row.identity)
       let ranges = (rangesByRow[rowId] ?? []).map { range -> AdSkipRange in
         var range = range
         // A range matched only through a creative since evicted no longer counts as the store's.

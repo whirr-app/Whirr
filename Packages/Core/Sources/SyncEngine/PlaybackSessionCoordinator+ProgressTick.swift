@@ -74,11 +74,12 @@ extension PlaybackSessionCoordinator {
     // `nil` when there is nothing to compare against (a fresh stream, or one that just switched
     // item/episode). A not-finished to finished transition is itself a boundary, so only an
     // immediate decision needs to check it.
+    let tickAt = clock.now()
     let decision = progressThrottle.record(
       ProgressPersistThrottle.Tick(
         itemID: itemID, episodeID: episodeID, currentTime: currentTime,
-        listenedDelta: listenedDelta, isFinished: isFinished),
-      isSeek: isSeek, isPlaying: cadencePhase == .playing, now: clock.now())
+        listenedDelta: listenedDelta, isFinished: isFinished, heardAt: tickAt),
+      isSeek: isSeek, isPlaying: cadencePhase == .playing, now: tickAt)
     // A boundary flushes the held tick into its own segment first, then persists itself. The
     // reopen signal comes from the last write only.
     var landedSessionless = false
@@ -86,7 +87,7 @@ extension PlaybackSessionCoordinator {
       let record = persistTick(
         itemID: write.tick.itemID, episodeID: write.tick.episodeID,
         currentTime: write.tick.currentTime, listenedDelta: write.tick.listenedDelta,
-        isFinished: write.tick.isFinished, isSeek: write.isSeek)
+        isFinished: write.tick.isFinished, isSeek: write.isSeek, heardAt: write.tick.heardAt)
       landedSessionless = record.outcome == .persisted(.sessionless)
     }
     if decision.isImmediate {
@@ -132,6 +133,6 @@ extension PlaybackSessionCoordinator {
     guard let held = progressThrottle.takePending(now: clock.now()) else { return }
     persistTick(
       itemID: held.itemID, episodeID: held.episodeID, currentTime: held.currentTime,
-      listenedDelta: held.listenedDelta, isFinished: held.isFinished, isSeek: false)
+      listenedDelta: held.listenedDelta, isFinished: held.isFinished, isSeek: false, heardAt: held.heardAt)
   }
 }

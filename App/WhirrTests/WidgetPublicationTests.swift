@@ -278,8 +278,9 @@ struct WidgetPublicationTests {
     String(repeating: fill, count: 32) + ".jpg"
   }
 
-  nonisolated static func identity(id: Int64 = 1) -> AccountIdentity {
-    AccountIdentity(id: id, clientUUID: "client-\(id)", serverIdentityFingerprint: "server")
+  nonisolated static func identity(id: Int64 = 1) -> WidgetBindingIdentity {
+    .account(
+      AccountIdentity(id: id, clientUUID: "client-\(id)", serverIdentityFingerprint: "server"))
   }
 
   static func bookmark(_ id: String) -> PlaybackBookmark {
@@ -403,7 +404,7 @@ private final class PublisherHarness {
   }
 
   func makePublisher(
-    identity: AccountIdentity = WidgetPublicationTests.identity(),
+    identity: WidgetBindingIdentity = WidgetPublicationTests.identity(),
     listeningStats: any ListeningStatsProviding = NoOpListeningStatsProviding()
   ) throws -> WidgetSnapshotPublisher {
     let reloads = reloads

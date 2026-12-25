@@ -83,8 +83,10 @@ public enum HomeCopy {
   /// Home, and therefore what the Home Screen settings toggles must be labelled with.
   public static func sectionTitle(_ section: HomeMoreSection) -> String {
     switch section {
+    case .upNext: return upNextTitle
     case .continueListening: return continueListeningTitle
     case .continueReading: return continueReadingTitle
+    case .recentlyFinished: return "Recently Finished"
     case .continueSeries: return continueSeriesTitle
     case .newEpisodes: return latestEpisodesTitle
     case .recentlyAdded: return recentlyAddedTitle
@@ -95,6 +97,8 @@ public enum HomeCopy {
     }
   }
 
+  public static let upNextTitle = "Up Next"
+  public static let upNextEmpty = "Nothing in Up Next."
   public static let smartListsTitle = "Smart Lists"
   public static let smartListsEmpty = "No smart lists yet."
 
@@ -111,8 +115,10 @@ public enum HomeCopy {
 
   public static func moreEmptyMessage(section: HomeMoreSection, filter: MediaFilter) -> String {
     switch section {
+    case .upNext: return upNextEmpty
     case .continueListening: return continueListeningEmpty
     case .continueReading: return continueReadingEmpty
+    case .recentlyFinished: return "Nothing finished in the last 30 days."
     case .continueSeries: return continueSeriesEmpty
     case .newEpisodes: return newPodcastEpisodesEmpty
     case .recentlyAdded:

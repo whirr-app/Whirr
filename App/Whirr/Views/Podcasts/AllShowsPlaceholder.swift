@@ -27,10 +27,11 @@ nonisolated enum AllShowsPlaceholder: Equatable {
 /// The reset-to-alphabetical copy, identical for both sources. Each presentation type re-exports
 /// these under its own name so the screens' alert call sites, which source scans pin, keep their
 /// spelling.
+/// Server shows only: their Alphabetical is reached by deleting the custom order (D4 in the
+/// podcast UI consolidation plan). Followed shows switch sort without losing it.
 nonisolated enum AllShowsResetCopy {
-  static let menuActionLabel = "Reset to Alphabetical"
-  static let title = "Reset show order?"
+  static let title = "Sort shows alphabetically?"
   static let message = "This removes your custom order and sorts shows alphabetically."
-  static let confirmLabel = "Reset Order"
+  static let confirmLabel = "Sort Alphabetically"
   static let cancelLabel = "Cancel"
 }

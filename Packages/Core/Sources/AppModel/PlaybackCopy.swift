@@ -4,6 +4,8 @@ import SyncEngine
 /// strings, mirroring `SetupFlowCopy`.
 public enum PlaybackCopy {
   public static let preparing = "Loading…"
+  /// The mini player's long-press action: stops playback and forgets the last-played title.
+  public static let closePlayer = "Close Player"
   public static let buffering = "Buffering…"
   public static let stalled = "Playback stopped"
   public static let nativeFeedStalled = "Couldn't continue playing. Try again."

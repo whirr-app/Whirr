@@ -1,3 +1,4 @@
+import AppModel
 import CoreGraphics
 import DesignSystem
 import Persistence
@@ -160,7 +161,8 @@ nonisolated extension PodcastsViewPresentation {
   /// A card's fixed chrome (two 12 pt content paddings, a 56 pt cover, two 12 pt inner gaps and
   /// a 44 pt play control) takes 148 pt before any metadata. Below roughly 172 additional points
   /// the title/date/duration column is too narrow to stay legible, which sets this floor at 320 pt.
-  static let episodeTwoColumnCardMinWidth: CGFloat = 320
+  static let episodeTextWidth: CGFloat = 172
+  static let episodeTwoColumnCardMinWidth: CGFloat = 148 + episodeTextWidth
 
   /// Two minimum-width cards plus the gutter between them. Measured against the page column's own
   /// width, not the raw container width, so the threshold means the same thing everywhere it is
@@ -172,10 +174,13 @@ nonisolated extension PodcastsViewPresentation {
   /// clear the threshold; an unmeasured or invalid column stays at one rather than guessing.
   static func episodeColumnCount(
     columnWidth: CGFloat,
-    horizontalSizeClass: UserInterfaceSizeClass?
+    horizontalSizeClass: UserInterfaceSizeClass?,
+    textWidth: CGFloat = episodeTextWidth,
+    isAccessibilitySize: Bool = false
   ) -> Int {
-    guard horizontalSizeClass == .regular, columnWidth.isFinite, columnWidth > 0 else { return 1 }
-    return columnWidth >= episodeTwoColumnThreshold ? 2 : 1
+    guard horizontalSizeClass == .regular, columnWidth.isFinite, !isAccessibilitySize else { return 1 }
+    let extraPerCard = max(0, textWidth - episodeTextWidth)
+    return columnWidth >= episodeTwoColumnThreshold + 2 * extraPerCard ? 2 : 1
   }
 
   /// How many Latest Episodes rows the page itself shows. The heading opens the full list.
@@ -183,6 +188,20 @@ nonisolated extension PodcastsViewPresentation {
 
   static func latestEpisodePreview(_ episodes: [HomePodcastEpisode]) -> [HomePodcastEpisode] {
     Array(episodes.prefix(latestEpisodePreviewLimit))
+  }
+
+  enum LatestEpisodeLayout {
+    case days([HomePodcastEpisodeDaySection])
+    case pairs([[HomePodcastEpisode]])
+  }
+
+  /// Grouping before pairing would leave half of every one-episode day empty.
+  static func latestEpisodeLayout(
+    _ episodes: [HomePodcastEpisode], columns: Int
+  ) -> LatestEpisodeLayout {
+    let preview = latestEpisodePreview(episodes)
+    if columns == 2 { return .pairs(episodePairs(preview)) }
+    return .days(HomePodcastEpisodeDaySection.sections(preview, now: .now, calendar: .current))
   }
 
   /// Row-major pairing for the two-column layout: newest at top-left, next at top-right, and so on.
@@ -243,10 +262,14 @@ nonisolated extension PodcastsViewPresentation {
   }
 
   /// The eager grid has no adaptive column to size from before the page's first geometry pass, so
-  /// it assumes the compact phone's two columns rather than one, which would regroup and rebuild
-  /// every tile when the width arrives.
-  static func showGridRowColumnCount(columnWidth: CGFloat, tileWidth: CGFloat) -> Int {
-    guard columnWidth.isFinite, columnWidth > 0 else { return 2 }
+  /// it assumes the compact phone's two columns, or Compact's three, rather than one, which would
+  /// regroup and rebuild every tile when the width arrives.
+  static func showGridRowColumnCount(
+    columnWidth: CGFloat, tileWidth: CGFloat, isCompact: Bool = false
+  ) -> Int {
+    guard columnWidth.isFinite, columnWidth > 0 else {
+      return isCompact ? compactUnmeasuredColumnCount : 2
+    }
     return showGridColumnCount(columnWidth: columnWidth, tileWidth: tileWidth)
   }
 
@@ -257,13 +280,23 @@ nonisolated extension PodcastsViewPresentation {
     filter: Filter,
     columnWidth: CGFloat,
     horizontalSizeClass: UserInterfaceSizeClass?,
-    isAccessibilitySize: Bool
+    isAccessibilitySize: Bool,
+    density: PodcastShowGridDensity = .standard
   ) -> Int {
     guard filter != .yourShows else { return .max }
     return showsPreviewLimit(
       columnWidth: columnWidth, horizontalSizeClass: horizontalSizeClass,
-      isAccessibilitySize: isAccessibilitySize)
+      isAccessibilitySize: isAccessibilitySize, density: density)
   }
+
+  /// List rows are tall and full width, so the preview is a short run rather than a grid's rows.
+  static let listPreviewLimit = 5
+
+  /// Compact's preview on a compact width: four full rows, like Standard's curated eight.
+  static let compactPreviewRows = 4
+
+  /// Compact's columns before the page is measured: the narrowest current phone fits three.
+  static let compactUnmeasuredColumnCount = 3
 
   /// `previewLimit` is a curated taste on compact, unrelated to how many would fit. Regular has
   /// the width for full rows, so the preview is two rows of whatever the grid can lay out, never
@@ -271,8 +304,13 @@ nonisolated extension PodcastsViewPresentation {
   static func showsPreviewLimit(
     columnWidth: CGFloat,
     horizontalSizeClass: UserInterfaceSizeClass?,
-    isAccessibilitySize: Bool
+    isAccessibilitySize: Bool,
+    density: PodcastShowGridDensity = .standard
   ) -> Int {
+    if density == .list { return listPreviewLimit }
+    if density.drawsCompactTiles(isAccessibilitySize: isAccessibilitySize) {
+      return compactPreviewLimit(columnWidth: columnWidth, horizontalSizeClass: horizontalSizeClass)
+    }
     // An unmeasured width (before the page's first geometry pass) keeps the curated count rather
     // than a one-column count that would shrink the preview for a frame.
     guard horizontalSizeClass == .regular, columnWidth.isFinite, columnWidth > 0 else {
@@ -282,5 +320,18 @@ nonisolated extension PodcastsViewPresentation {
       columnWidth: columnWidth,
       tileWidth: showGridTileWidth(isAccessibilitySize: isAccessibilitySize))
     return columns * 2
+  }
+
+  /// Full rows of the compact grid, so the preview never leaves a hole in its last row: two on
+  /// regular, as Standard previews, and four on compact.
+  private static func compactPreviewLimit(
+    columnWidth: CGFloat, horizontalSizeClass: UserInterfaceSizeClass?
+  ) -> Int {
+    let isMeasured = columnWidth.isFinite && columnWidth > 0
+    // The eager grid's own count, so the preview fills the rows it first lays out.
+    let columns = showGridRowColumnCount(
+      columnWidth: columnWidth, tileWidth: PodcastShowGridDensity.compactTileWidth, isCompact: true)
+    let rows = horizontalSizeClass == .regular && isMeasured ? 2 : compactPreviewRows
+    return columns * rows
   }
 }

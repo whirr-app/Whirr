@@ -19,6 +19,12 @@ struct PodcastShowsView<Header: View>: View {
   /// The combined all-shows host asks the active child to finish its normal Done path before a
   /// source switch. Nil keeps this view source-compatible for focused previews/tests.
   let sourceSwitchGate: PodcastShowsSourceSwitchGate?
+  /// The layout choice, where the screen offers one. Nil draws `.standard` with no Layout row.
+  let layout: PodcastShowGridDensityStore?
+  /// Recent-release counts for the covers, observed by the host. Nil draws no badges.
+  let episodeBadges: PodcastEpisodeBadgeCounts?
+  /// The Arrange menu's switch. Nil omits it.
+  let episodeBadgePreference: PodcastEpisodeBadgePreference?
   /// The host's source picker, rendered as this scroll view's first row rather than above it.
   /// See `PodcastShowsHostView` for why the navigation bar needs it to be scroll content.
   let header: Header
@@ -36,6 +42,9 @@ struct PodcastShowsView<Header: View>: View {
     onSelectShow: @escaping (ItemSummary) -> Void,
     onSearch: @escaping (String) -> Void,
     sourceSwitchGate: PodcastShowsSourceSwitchGate? = nil,
+    layout: PodcastShowGridDensityStore? = nil,
+    episodeBadges: PodcastEpisodeBadgeCounts? = nil,
+    episodeBadgePreference: PodcastEpisodeBadgePreference? = nil,
     @ViewBuilder header: () -> Header
   ) {
     _model = Bindable(model)
@@ -46,6 +55,9 @@ struct PodcastShowsView<Header: View>: View {
     self.onSelectShow = onSelectShow
     self.onSearch = onSearch
     self.sourceSwitchGate = sourceSwitchGate
+    self.layout = layout
+    self.episodeBadges = episodeBadges
+    self.episodeBadgePreference = episodeBadgePreference
     self.header = header()
   }
 
@@ -57,25 +69,12 @@ struct PodcastShowsView<Header: View>: View {
       .itemActionErrorAlert(actions)
       .refreshable { await model.refresh() }
       .toolbar {
-        if PodcastShowsViewPresentation.editButtonIsAvailable(
-          isEditing: session.isEditing, isEditingAllowed: model.isEditingAllowed)
-        {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(PodcastShowsViewPresentation.editButtonTitle(isEditing: session.isEditing)) {
-              withAnimation(
-                PodcastShowsViewPresentation.editModeAnimation(reduceMotion: reduceMotion)
-              ) {
-                if session.isEditing {
-                  session.endEditing()
-                } else {
-                  session.beginEditing(order: modelOrder)
-                }
-              }
-            }
+        ToolbarItem(placement: .topBarTrailing) {
+          if PodcastShowsViewPresentation.arrangeMenuIsAvailable(isEditing: session.isEditing) {
+            arrangeMenu
+          } else {
+            Button(PodcastShowsViewPresentation.doneButtonTitle) { setEditing(false) }
           }
-        }
-        if PodcastShowsViewPresentation.sortMenuIsAvailable(isEditing: session.isEditing) {
-          ToolbarItem(placement: .topBarTrailing) { sortMenu }
         }
       }
       .onAppear {
@@ -98,9 +97,9 @@ struct PodcastShowsView<Header: View>: View {
       } message: {
         Text(model.actionErrorMessage ?? "")
       }
-      // Only the Reset row's `resetConfirmation.request()` presents this, and only its Reset
-      // Order button calls the model, so a reset cannot happen accidentally. The menu has
-      // collapsed by then, so the confirmation needs a stable, centred alert host.
+      // Only choosing Alphabetical under Custom presents this, and only its confirm button calls
+      // the model, so the order cannot be lost by accident. The menu has collapsed by then, so
+      // the confirmation needs a stable, centred alert host.
       .alert(
         PodcastShowsViewPresentation.resetConfirmationTitle,
         isPresented: Binding(
@@ -130,23 +129,54 @@ struct PodcastShowsView<Header: View>: View {
     return true
   }
 
-  /// Read-only mode only: reports the current sort mode and, only in Custom, offers Reset to
-  /// Alphabetical. The row only requests confirmation; it never calls the model.
-  private var sortMenu: some View {
+  private func setEditing(_ editing: Bool) {
+    withAnimation(PodcastShowsViewPresentation.editModeAnimation(reduceMotion: reduceMotion)) {
+      if editing {
+        session.beginEditing(order: modelOrder)
+      } else {
+        session.endEditing()
+      }
+    }
+  }
+
+  /// The followed menu's shape (`NativePodcastShowsToolbar`). Sort By never calls the model:
+  /// Alphabetical asks before deleting the custom order, and Custom starts Edit Order.
+  private var arrangeMenu: some View {
     Menu {
-      Text(PodcastShowsViewPresentation.sortModeLabel(model.sortMode))
-      if PodcastShowsViewPresentation.resetIsOffered(mode: model.sortMode) {
-        Button(role: .destructive) {
-          resetConfirmation.request()
-        } label: {
-          Label(
-            PodcastShowsViewPresentation.resetMenuActionLabel,
-            systemImage: "arrow.counterclockwise")
+      PodcastShowsArrangeMenuItems.layoutSections(layout, episodeBadges: episodeBadgePreference)
+      Section {
+        PodcastShowsArrangeMenuItems.sortByPicker(
+          selection: Binding(get: { model.sortMode }, set: chooseSortMode),
+          modes: PodcastShowsViewPresentation.sortModeMenuOrder,
+          label: PodcastShowsViewPresentation.sortModeLabel)
+        if PodcastShowsViewPresentation.reorderIsOffered(isEditingAllowed: model.isEditingAllowed) {
+          PodcastShowsArrangeMenuItems.editOrderButton { setEditing(true) }
         }
       }
     } label: {
-      Label("Sort", systemImage: "arrow.up.arrow.down")
+      PodcastShowsArrangeMenuItems.label
     }
+  }
+
+  private func chooseSortMode(_ mode: PodcastShowSortMode) {
+    switch PodcastShowsViewPresentation.sortChoice(
+      mode, current: model.sortMode, isEditingAllowed: model.isEditingAllowed)
+    {
+    case .none: break
+    case .confirmAlphabetical: resetConfirmation.request()
+    case .beginEditing: setEditing(true)
+    }
+  }
+
+  /// Server shows' local episode lists are usually incomplete, so a List row names only recent
+  /// releases, from the badge counts, and states no total.
+  private var serverActivity: PodcastLibraryActivity {
+    PodcastLibraryActivity(
+      counts: [:], needsAttention: { _ in false }, isRecentOnly: { _ in true },
+      recentCount: {
+        PodcastShowsViewPresentation.tileEpisodeBadgeCount(
+          episodeBadges?.count(for: $0), isEditing: session.isEditing)
+      })
   }
 
   private var content: some View {
@@ -170,6 +200,9 @@ struct PodcastShowsView<Header: View>: View {
       },
       // Reuses `PodcastShowsModel.move`, the funnel drag reordering also commits through.
       move: { itemID, destination in await model.move(itemID: itemID, to: destination) },
+      density: layout?.density ?? .standard,
+      activity: serverActivity,
+      episodeBadges: episodeBadges,
       header: { header },
       editingOverlay: { _ in EmptyView() })
   }

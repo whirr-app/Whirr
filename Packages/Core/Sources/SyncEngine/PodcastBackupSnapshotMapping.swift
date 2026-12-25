@@ -61,6 +61,8 @@ public enum PodcastBackupSnapshotMapping {
               deleteAfterPlayed: settings.deleteAfterPlayed, rateStep: settings.rateStep,
               includeInLatest: settings.includeInLatest, notificationOverride: settings.notificationOverride,
               trimSilencesOverride: settings.trimSilencesOverride, voiceBoostOverride: settings.voiceBoostOverride,
+              episodeSortOrder: settings.episodeSortOrder ?? FeedSettingsSnapshot.defaultSortOrder,
+              introSeconds: settings.introSeconds, outroSeconds: settings.outroSeconds,
               stamp: try stamp(at: feed.subscribedAt, "settings", [key], "settings"))
           },
           customOrder: try feed.customSortIndex.map {
@@ -119,6 +121,7 @@ public enum PodcastBackupSnapshotMapping {
           identityKey: episode.identityKey, alternateIdentityKey: alternate, guid: episode.guid,
           enclosureURL: enclosure, title: clipped(episode.title ?? ""), publishedAt: episode.publishedAt,
           duration: episode.duration.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }, state: state, saved: saved,
+          archivedAt: episode.archivedAt,
           resolution: .resolved))
     }
 
@@ -173,7 +176,10 @@ public enum PodcastBackupSnapshotMapping {
             deleteAfterPlayed: settings.deleteAfterPlayed, rateStep: settings.rateStep,
             includeInLatest: settings.includeInLatest, notificationOverride: settings.notificationOverride,
             trimSilencesOverride: settings.trimSilencesOverride ?? TrimSilencesShowOverride.inherit.rawValue,
-            voiceBoostOverride: settings.voiceBoostOverride ?? VoiceBoostShowOverride.inherit.rawValue)
+            voiceBoostOverride: settings.voiceBoostOverride ?? VoiceBoostShowOverride.inherit.rawValue,
+            episodeSortOrder: settings.episodeSortOrder.flatMap {
+              $0 == FeedSettingsSnapshot.defaultSortOrder ? nil : $0
+            }, introSeconds: settings.introSeconds ?? 0, outroSeconds: settings.outroSeconds ?? 0)
         })
     }
 
@@ -189,7 +195,9 @@ public enum PodcastBackupSnapshotMapping {
       identityKeys[reference] = episode.identityKey
       let saved = episode.saved?.isSaved == true ? episode.saved?.savedAt : nil
       // A removal marker alone asks restore for nothing: restore never removes a save.
-      guard episode.state != nil || saved != nil || reference == bookmarked else { continue }
+      guard episode.archivedAt != nil || episode.state != nil || saved != nil || reference == bookmarked else {
+        continue
+      }
       episodes.append(
         NativePodcastBackupContents.Episode(
           feedURL: address, identityKey: episode.identityKey, alternateIdentityKey: episode.alternateIdentityKey,
@@ -200,7 +208,7 @@ public enum PodcastBackupSnapshotMapping {
               position: state.state.position, finished: state.state.isFinished, dismissed: state.state.isDismissed,
               updatedAt: state.updatedAt)
           },
-          savedAt: saved))
+          savedAt: saved, archivedAt: episode.archivedAt))
     }
 
     var bookmark: NativePodcastBackupContents.Bookmark?

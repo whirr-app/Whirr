@@ -8,7 +8,7 @@ import Testing
 /// so a tick that reads at the target is taken as the landing; otherwise the playhead would stay
 /// frozen for as long as the audio plays.
 @MainActor
-@Suite("AVQueuePlayerAudioEngine positioning recovery")
+@Suite("AVQueuePlayerAudioEngine positioning recovery", .timeLimit(.minutes(1)))
 struct AVAudioEnginePositioningRecoveryTests {
   private static let target = 6_848.0
 

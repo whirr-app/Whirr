@@ -1,5 +1,7 @@
+import ABSApi
 import AppModel
 import Foundation
+import TestSupport
 import Testing
 
 @testable import Whirr
@@ -76,5 +78,30 @@ struct PlayerLookBackPresentationTests {
     #expect(LookBackComposition.assetState(.notInstalled) == .downloadable)
     #expect(LookBackComposition.assetState(.downloading) == .downloadable)
     #expect(LookBackComposition.assetState(.unavailable) == .unsupported)
+  }
+
+  @Test("a link it cannot see counts as metered, so nothing streamed is prefetched on it")
+  func meteredUntilConditionsAreInstalled() {
+    #expect(LookBackComposition.isMetered(nil))
+    #expect(LookBackComposition.isMetered(FakeNetworkConditions(isConstrainedOrCellular: true)))
+    #expect(LookBackComposition.isMetered(FakeNetworkConditions(isConstrainedOrCellular: false)) == false)
+  }
+
+  @Test("a streamed book's failures say the book is fine, and one that needs its download says so")
+  func streamedFailureCopy() {
+    #expect(LookBackCopy.failureTitle(.unreachable) == "Can’t Reach the Server")
+    #expect(LookBackCopy.failureTitle(.lowDataMode) == "Low Data Mode Is On")
+    #expect(LookBackCopy.failureTitle(.needsDownload) == LookBackCopy.notDownloadedTitle)
+    #expect(LookBackCopy.failureMessage(.needsDownload).contains("Download it"))
+    #expect(LookBackCopy.failureMessage(.lowDataMode).contains("Low Data Mode"))
+  }
+
+  @Test("a stamp refused for the account reads as signed out; anything else as the server out of reach")
+  func lookBackStampFailures() {
+    #expect(StreamConfiguringPlaybackSyncing.meansSignedOut(.unauthorized))
+    #expect(StreamConfiguringPlaybackSyncing.meansSignedOut(.forbidden))
+    #expect(StreamConfiguringPlaybackSyncing.meansSignedOut(.cancelled))
+    #expect(StreamConfiguringPlaybackSyncing.meansSignedOut(.transport) == false)
+    #expect(StreamConfiguringPlaybackSyncing.meansSignedOut(.serverFailure(statusCode: 503)) == false)
   }
 }

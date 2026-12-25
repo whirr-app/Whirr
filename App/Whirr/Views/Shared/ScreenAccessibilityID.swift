@@ -80,6 +80,8 @@ enum ScreenAccessibilityID {
   static let settingsLibraryTogglePrefix = "settings.library.toggle."
   /// The Settings root's read-only Server & Account row.
   static let settingsServerAccountLink = "settings.serverAccountLink"
+  /// The Settings root's podcasts-only row that presents setup as a sheet.
+  static let settingsAudiobookshelfLink = "settings.audiobookshelfLink"
   static let serverAddressesLink = "settings.serverAddressesLink"
   static let serverAddressRowPrefix = "settings.serverAddress.row."
   static let serverAddressAddButton = "settings.serverAddress.add"
@@ -104,6 +106,23 @@ enum ScreenAccessibilityID {
     settingsStorageLink,
     settingsClearArtworkButton,
     settingsResolutionCenterLink,
+  ]
+
+  // MARK: - Bring Your Shows (podcasts-only onboarding)
+
+  static let bringYourShowsSheet = "podcasts.bringYourShows"
+  static let bringYourShowsImportOPML = "podcasts.bringYourShows.importOPML"
+  static let bringYourShowsAddPodcast = "podcasts.bringYourShows.addPodcast"
+  static let bringYourShowsRestoreBackup = "podcasts.bringYourShows.restoreBackup"
+  static let bringYourShowsTurnOnICloudSync = "podcasts.bringYourShows.turnOnICloudSync"
+  static let bringYourShowsNotNow = "podcasts.bringYourShows.notNow"
+
+  static let bringYourShowsRowOrder: [String] = [
+    bringYourShowsAddPodcast,
+    bringYourShowsImportOPML,
+    bringYourShowsRestoreBackup,
+    bringYourShowsTurnOnICloudSync,
+    bringYourShowsNotNow,
   ]
 
   // MARK: - Removal-pending screen

@@ -10,7 +10,7 @@ extension PlaybackSessionCoordinator {
   @discardableResult
   func persistTick(
     itemID: String, episodeID: String?, currentTime: Double, listenedDelta: Double,
-    isFinished: Bool, isSeek: Bool
+    isFinished: Bool, isSeek: Bool, heardAt: Date? = nil
   ) -> PlaybackTickTrace.Record {
     var failedRoutes: [PlaybackTickTrace.Route] = []
 
@@ -26,7 +26,7 @@ extension PlaybackSessionCoordinator {
 
     switch persistCachedOnlineTick(
       itemID: itemID, episodeID: episodeID, currentTime: currentTime,
-      listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek)
+      listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek, heardAt: heardAt)
     {
     case .persisted: return finish(.persisted(.cachedOnline))
     case .writeFailed: failedRoutes.append(.cachedOnline)
@@ -46,7 +46,7 @@ extension PlaybackSessionCoordinator {
     switch persistLocalTickIfActive(
       accountId: rows.accountId, accountRecord: rows.accountRecord, itemRowId: rows.itemRowId,
       episodeRowId: rows.episodeRowId, currentTime: currentTime, listenedDelta: listenedDelta,
-      isFinished: isFinished, isSeek: isSeek)
+      isFinished: isFinished, isSeek: isSeek, heardAt: heardAt)
     {
     case .persisted: return finish(.persisted(.local))
     case .writeFailed: failedRoutes.append(.local)
@@ -57,7 +57,7 @@ extension PlaybackSessionCoordinator {
       accountId: rows.accountId, accountRecord: rows.accountRecord, itemID: itemID,
       episodeID: episodeID, itemRowId: rows.itemRowId, episodeRowId: rows.episodeRowId,
       currentTime: currentTime, listenedDelta: listenedDelta, isFinished: isFinished,
-      isSeek: isSeek)
+      isSeek: isSeek, heardAt: heardAt)
     {
     case .persisted: return finish(.persisted(.online))
     case .writeFailed: failedRoutes.append(.online)
@@ -67,7 +67,7 @@ extension PlaybackSessionCoordinator {
     switch persistSessionlessTick(
       accountId: rows.accountId, itemID: itemID, episodeID: episodeID, itemRowId: rows.itemRowId,
       episodeRowId: rows.episodeRowId, accountRecord: rows.accountRecord, currentTime: currentTime,
-      listenedDelta: listenedDelta, isFinished: isFinished)
+      listenedDelta: listenedDelta, isFinished: isFinished, heardAt: heardAt)
     {
     case .persisted: return finish(.persisted(.sessionless))
     case .writeFailed:
@@ -77,7 +77,7 @@ extension PlaybackSessionCoordinator {
       switch persistDisplacedTick(
         accountId: rows.accountId, itemID: itemID, episodeID: episodeID, itemRowId: rows.itemRowId,
         episodeRowId: rows.episodeRowId, accountRecord: rows.accountRecord, currentTime: currentTime,
-        listenedDelta: listenedDelta, isFinished: isFinished)
+        listenedDelta: listenedDelta, isFinished: isFinished, heardAt: heardAt)
       {
       case .persisted: return finish(.persisted(.displaced))
       case .writeFailed:
@@ -140,7 +140,7 @@ extension PlaybackSessionCoordinator {
 
   private func persistCachedOnlineTick(
     itemID: String, episodeID: String?, currentTime: Double, listenedDelta: Double,
-    isFinished: Bool, isSeek: Bool
+    isFinished: Bool, isSeek: Bool, heardAt: Date?
   ) -> TickBranch {
     guard var target = cachedOnlineTickTarget, target.itemID == itemID,
       target.episodeID == episodeID, let sessionId = target.session.id
@@ -151,7 +151,7 @@ extension PlaybackSessionCoordinator {
     let tick = buildTick(
       sessionId: sessionId, existing: target.session, accountRecord: target.accountRecord,
       itemRowId: target.itemRowId, currentTime: currentTime, listenedDelta: listenedDelta,
-      isFinished: isFinished, isSeek: isSeek, advanceSequenceInStore: true)
+      isFinished: isFinished, isSeek: isSeek, heardAt: heardAt, advanceSequenceInStore: true)
     if let updated = try? tickWriter.recordNextTick(sessionId: sessionId, tick: tick) {
       target.session = updated
       cachedOnlineTickTarget = target
@@ -193,7 +193,7 @@ extension PlaybackSessionCoordinator {
 
   private func persistLocalTickIfActive(
     accountId: Int64, accountRecord: AccountRecord, itemRowId: Int64, episodeRowId: Int64?,
-    currentTime: Double, listenedDelta: Double, isFinished: Bool, isSeek: Bool
+    currentTime: Double, listenedDelta: Double, isFinished: Bool, isSeek: Bool, heardAt: Date?
   ) -> TickBranch {
     guard let activeLocal = try? sessionStore.fetchActiveOfflineSession(accountId: accountId),
       activeLocal.itemId == itemRowId, activeLocal.podcastEpisodeId == episodeRowId,
@@ -204,7 +204,7 @@ extension PlaybackSessionCoordinator {
     // of `recordTick` whenever a local session, not an online one, is this item's active session.
     let tick = buildTick(
       sessionId: sessionId, existing: activeLocal, accountRecord: accountRecord, itemRowId: itemRowId,
-      currentTime: currentTime, listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek)
+      currentTime: currentTime, listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek, heardAt: heardAt)
     guard (try? tickWriter.recordLocalTick(sessionId: sessionId, tick: tick)) != nil else {
       return .writeFailed
     }
@@ -214,7 +214,7 @@ extension PlaybackSessionCoordinator {
   private func persistOnlineTickIfActive(
     accountId: Int64, accountRecord: AccountRecord, itemID: String, episodeID: String?,
     itemRowId: Int64, episodeRowId: Int64?, currentTime: Double, listenedDelta: Double,
-    isFinished: Bool, isSeek: Bool
+    isFinished: Bool, isSeek: Bool, heardAt: Date?
   ) -> TickBranch {
     guard let existing = try? sessionStore.fetchActiveSession(accountId: accountId),
       let sessionId = existing.id, existing.itemId == itemRowId,
@@ -223,7 +223,7 @@ extension PlaybackSessionCoordinator {
 
     let tick = buildTick(
       sessionId: sessionId, existing: existing, accountRecord: accountRecord, itemRowId: itemRowId,
-      currentTime: currentTime, listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek,
+      currentTime: currentTime, listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek, heardAt: heardAt,
       advanceSequenceInStore: true)
     guard let updated = try? tickWriter.recordNextTick(sessionId: sessionId, tick: tick) else {
       return .writeFailed
@@ -246,7 +246,7 @@ extension PlaybackSessionCoordinator {
   /// noteworthy and `persistTick` emits the line.
   private func persistSessionlessTick(
     accountId: Int64, itemID: String, episodeID: String?, itemRowId: Int64, episodeRowId: Int64?,
-    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool
+    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool, heardAt: Date?
   ) -> TickBranch {
     let identity = ActivePlaybackItem(
       itemID: itemID, episodeID: episodeID, itemRowId: itemRowId, episodeRowId: episodeRowId,
@@ -295,7 +295,7 @@ extension PlaybackSessionCoordinator {
           localSequence: 0,
           originKey: accountRecord.clientUUID,
           segmentKey: "sessionless",
-          now: clock.now(),
+          now: clock.now(), heardAt: heardAt,
           // This route writes no listening delta, so a delta gate on the write would silence the
           // safety net. Activity is audio still playing, or listening the player measured: a
           // switch straggler arrives after the phase has moved to the new item (PSW.9).
@@ -310,7 +310,7 @@ extension PlaybackSessionCoordinator {
   /// claiming another item's displaced slot.
   private func persistDisplacedTick(
     accountId: Int64, itemID: String, episodeID: String?, itemRowId: Int64, episodeRowId: Int64?,
-    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool
+    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool, heardAt: Date?
   ) -> DisplacedTickBranch {
     guard let displaced = displacedPlaybackItem, displaced.accountId == accountId,
       displaced.itemID == itemID, displaced.episodeID == episodeID,
@@ -327,7 +327,7 @@ extension PlaybackSessionCoordinator {
           localSequence: 0,
           originKey: accountRecord.clientUUID,
           segmentKey: "sessionless",
-          now: clock.now(),
+          now: clock.now(), heardAt: heardAt,
           // This route writes no listening delta, so a delta gate on the write would silence the
           // safety net. Activity is audio still playing, or listening the player measured: a
           // switch straggler arrives after the phase has moved to the new item (PSW.9).
@@ -345,7 +345,7 @@ extension PlaybackSessionCoordinator {
   private func buildTick(
     sessionId: Int64, existing: PlaybackSessionRecord, accountRecord: AccountRecord, itemRowId: Int64,
     currentTime: Double, listenedDelta: Double, isFinished: Bool, isSeek: Bool,
-    advanceSequenceInStore: Bool = false
+    heardAt: Date?, advanceSequenceInStore: Bool = false
   ) -> PlaybackTick {
     let previousFinished = lastFinishedBySessionID[sessionId] ?? isFinished
     let crossedFinishedLine = previousFinished != isFinished
@@ -372,7 +372,7 @@ extension PlaybackSessionCoordinator {
       localSequence: nextLocalSequence,
       originKey: accountRecord.clientUUID,
       segmentKey: "tick-\(segment)",
-      now: clock.now(),
+      now: clock.now(), heardAt: heardAt,
       // Opening the player, a pause or a cadence tick with nothing listened is not activity: it
       // saves the resume position locally and writes nothing to the server (PSW.9).
       isActivity: listenedDelta > 0 || isSeek || moved || crossedFinishedLine

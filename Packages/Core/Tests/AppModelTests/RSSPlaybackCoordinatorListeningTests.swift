@@ -7,8 +7,7 @@ import Testing
 
 @testable import AppModel
 
-/// Native listening is credited to the device ledger from the coordinator's persisted writes
-/// (native listening stats plan, NLS.2).
+/// Native listening is credited to the device ledger from the coordinator's persisted writes.
 extension RSSPlaybackCoordinatorTests {
 
   // MARK: - Listening credit

@@ -47,7 +47,7 @@ enum OvernightTranscription {
 
   // MARK: - Conditions
 
-  /// Nil when a run may start. Power always, whatever Only While Charging says (§4.4); heat and
+  /// Nil when a run may start. Power always, whatever Only While Charging says; heat and
   /// Low Power Mode as for ad skip; and only once ad skip has nothing left to do.
   static func skipReason(
     isEnabled: Bool, conditions: AdSkipAnalysisConditions.Snapshot, hasAdSkipDrained: Bool
@@ -100,7 +100,7 @@ enum OvernightTranscription {
     return SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// Tonight's list: the order of §4.3, with episodes started earlier tonight counted toward the
+  /// Tonight's list: episodes started earlier tonight counted toward the
   /// episode cap even once they are complete.
   static func tonightsEpisodes(
     incomplete: [AdSkipEpisodeIdentity], playing: ListeningIdentity?,
@@ -223,7 +223,7 @@ enum OvernightTranscription {
   }
 
   /// Runs `body`, cancelling it when external power goes, so the session stops at a checkpoint
-  /// (§4.2: the transcript conditions ignore charging).
+  /// (the transcript conditions ignore charging).
   private static func stoppingOnUnplug(
     _ body: @escaping @MainActor () async -> OvernightTranscriptionReport
   ) async -> OvernightTranscriptionReport {

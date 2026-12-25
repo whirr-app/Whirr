@@ -15,14 +15,21 @@ public struct LibraryEntityGroup: Sendable, Equatable, Identifiable {
   /// sequence for a series, title for an author.
   public let items: [ItemSummary]
   /// Whether a filter was active when this row was derived. Carried on the row so every consumer
-  /// answers it the same way (a subtitle counting the whole shelf beside badges counting only
-  /// the match would disagree).
+  /// answers it the same way. Counts, badges and series describe the match; only the labelled
+  /// `shelfBookCount` speaks for the whole shelf.
   public let isFiltered: Bool
+  /// How many local items the entity holds with no filter applied. Set only on a filtered row: its
+  /// destination opens the complete shelf, so the row states the match against this ("1 of 6").
+  public let shelfBookCount: Int?
 
-  public init(entity: AuthorSeriesEntity, items: [ItemSummary], isFiltered: Bool) {
+  public init(
+    entity: AuthorSeriesEntity, items: [ItemSummary], isFiltered: Bool,
+    shelfBookCount: Int? = nil
+  ) {
     self.entity = entity
     self.items = items
     self.isFiltered = isFiltered
+    self.shelfBookCount = shelfBookCount
   }
 
   public var kind: SearchResultKind { entity.kind }
@@ -62,11 +69,11 @@ public struct LibraryEntityGroup: Sendable, Equatable, Identifiable {
     LibraryEntityGrouping.primaryAuthorName(among: items.map(\.author))
   }
 
-  /// The book count the row states.
+  /// The number of matched books, the count the filter's badges and series segment agree with.
   ///
-  /// Matched items win when present, as that count agrees with the opened row. The server's
-  /// `numBooks` is the fallback for an entity not stored locally yet, and only while unfiltered:
-  /// it counts the whole shelf and would contradict the filter.
+  /// Matched items win when present. The server's `numBooks` is the fallback for an entity not
+  /// stored locally yet, and only while unfiltered: it counts the whole shelf and would contradict
+  /// the filter. Under a filter, `shelfBookCount` says what this is a part of.
   public var bookCount: Int? {
     if items.isEmpty == false { return items.count }
     if isFiltered { return 0 }
@@ -148,19 +155,26 @@ public enum LibraryEntityGrouping {
   ///
   /// `filters` only decides the empty-entity rule: while active, an entity with no matching item is
   /// hidden (a dead end); unfiltered it is kept so a library still syncing lists its authors.
+  ///
+  /// `shelfItems` is the unfiltered library, counted only under an active filter so a row can state
+  /// its match against the whole shelf its destination opens.
   public static func groups(
     kind: SearchResultKind,
     entities: [AuthorSeriesEntity],
     items: [ItemSummary],
+    shelfItems: [ItemSummary]? = nil,
     filters: BrowseFilters
   ) -> [LibraryEntityGroup] {
-    let membership = membership(kind: kind, items: items)
+    let matches = membership(kind: kind, items: items)
     let isFiltered = filters.isActive
+    let shelf = isFiltered ? shelfItems.map { membership(kind: kind, items: $0) } : nil
     return entities.compactMap { entity in
-      let members = membership[normalized(entity.name)] ?? []
+      let key = normalized(entity.name)
+      let members = matches[key] ?? []
       guard members.isEmpty == false || isFiltered == false else { return nil }
       return LibraryEntityGroup(
-        entity: entity, items: sorted(members, kind: kind), isFiltered: isFiltered)
+        entity: entity, items: sorted(members, kind: kind), isFiltered: isFiltered,
+        shelfBookCount: shelf.map { $0[key]?.count ?? members.count })
     }
   }
 

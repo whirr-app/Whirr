@@ -1,3 +1,4 @@
+import CoreSupport
 import Foundation
 import Persistence
 import SyncEngine
@@ -236,14 +237,16 @@ public actor RSSFeedRefreshCoordinator: RSSFeedRefreshCoordinating {
     guard Task.isCancelled == false, let first else { return .gated }
     switch first {
     case .work(let result): return result
-    case .deadline: return .timedOut
+    case .deadline:
+      Self.log.notice("\(String(describing: trigger), privacy: .public) pass timed out")
+      return .timedOut
     }
   }
 
   private func performWork(
     trigger: RSSFeedRefreshTrigger, policy: RSSFeedRefreshPassPolicy
   ) async -> RSSFeedRefreshPassResult {
-    guard await refreshIsAllowed(),
+    guard await refreshIsAllowed(trigger),
       let feedIDs = try? await candidates.refreshFeedIDs(),
       Task.isCancelled == false
     else { return .gated }
@@ -266,7 +269,7 @@ public actor RSSFeedRefreshCoordinator: RSSFeedRefreshCoordinating {
       source: trigger.isSystemScheduled ? .background : .foreground,
       globalEnabled: globalEnabled, discoveredAt: Date())
     for feedID in boundedFeedIDs {
-      guard await refreshIsAllowed() else { break }
+      guard await refreshIsAllowed(trigger) else { break }
       // Stamped before the refresh, not on its outcome: a deadline that cuts this feed off
       // mid-fetch leaves nothing to record afterwards, and the feed must still rotate back. A
       // failed stamp costs the feed one pass's place, never its refresh.
@@ -285,24 +288,55 @@ public actor RSSFeedRefreshCoordinator: RSSFeedRefreshCoordinating {
         break
       } catch {
         failedCount += 1
+        Self.logFeedFailure(trigger: trigger, error: error)
       }
     }
     if trigger.isSystemScheduled, Task.isCancelled == false {
       await backgroundCompletion.completeBackgroundRefresh(now: Date())
     }
-    return RSSFeedRefreshPassResult(
+    let result = RSSFeedRefreshPassResult(
       attemptedCount: attemptedCount,
       succeededCount: succeededCount,
       failedCount: failedCount,
       hitFeedBudget: hitFeedBudget)
+    Self.log.notice(
+      """
+      \(String(describing: trigger), privacy: .public) pass: \(attemptedCount) attempted, \
+      \(succeededCount) succeeded, \(failedCount) failed, budget hit \(hitFeedBudget)
+      """)
+    return result
   }
 
-  private func refreshIsAllowed() async -> Bool {
-    guard Task.isCancelled == false,
-      await nativeSubscriptions.isEnabled(),
-      networkConditions.isLowPowerMode == false,
-      networkConditions.isConstrainedOrCellular == false
-    else { return false }
-    return true
+  /// A system-scheduled pass keeps ADR 0001's rule: never on a cellular or constrained path or in
+  /// Low Power Mode. The foreground pass is the correctness path and runs on any connection, as
+  /// the Audiobookshelf sync beside it does (ADR 0004, amended 2026-12-15).
+  private func refreshIsAllowed(_ trigger: RSSFeedRefreshTrigger) async -> Bool {
+    guard Task.isCancelled == false, await nativeSubscriptions.isEnabled() else { return false }
+    let refusal: String? =
+      if trigger.isSystemScheduled, networkConditions.isLowPowerMode {
+        "Low Power Mode"
+      } else if trigger.isSystemScheduled, networkConditions.isConstrainedOrCellular {
+        "cellular or constrained path"
+      } else {
+        nil
+      }
+    guard let refusal else { return true }
+    Self.log.notice(
+      "\(String(describing: trigger), privacy: .public) pass refused: \(refusal, privacy: .public)")
+    return false
   }
+
+  /// Closed error metadata only (type, `NSError` domain and code), never a feed, URL or an error's
+  /// free-form description (SECURITY.md). A blocked host and a proxy's refusal read differently.
+  private static func logFeedFailure(trigger: RSSFeedRefreshTrigger, error: any Error) {
+    let nsError = error as NSError
+    log.notice(
+      """
+      \(String(describing: trigger), privacy: .public) feed failed: \
+      \(String(describing: type(of: error)), privacy: .public) \
+      \(nsError.domain, privacy: .public) \(nsError.code)
+      """)
+  }
+
+  private static let log = CoreLogging.logger(category: "RSSFeedRefresh")
 }

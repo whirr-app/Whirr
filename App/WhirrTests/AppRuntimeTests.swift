@@ -80,6 +80,48 @@ struct AppRuntimeTests {
     #expect(factory.modes == [.automatic])
   }
 
+  @Test("connecting from podcasts-only preserves playback until logout")
+  func loginKeepsPlaybackOwner() throws {
+    let factory = Factory()
+    let runtime = factory.runtime(bootstrap: { factory.ready(podcastsOnlyModeEnabled: true) })
+    let original = runtime.composition.root.playback
+    let accounts = AccountDAO(database: factory.database)
+    var account = try accounts.save(
+      AccountRecord(
+        clientUUID: UUID().uuidString, serverBaseURL: "https://first.invalid",
+        serverUserId: "listener", serverVersion: "2.35.1"))
+    runtime.rebuild()
+    let backend = try #require(runtime.composition.environment.runtimePlayback?.accountCoordinator)
+    #expect(runtime.composition.root.playback === original)
+    account.serverBaseURL = "https://second.invalid"
+    _ = try accounts.save(account)
+    runtime.rebuild(keepingPreparedArtwork: true, keepingNavigation: true)
+    #expect(runtime.composition.environment.runtimePlayback?.accountCoordinator === backend)
+    #expect(runtime.composition.root.playback === original)
+    #expect(original.phase == .idle)
+    runtime.resetAfterLogout()
+    #expect(runtime.composition.root.playback !== original)
+  }
+
+  @Test("a different user cannot inherit playback even when keeping navigation")
+  func accountChangeRetiresPlayback() throws {
+    let factory = Factory()
+    let accounts = AccountDAO(database: factory.database)
+    var account = try accounts.save(
+      AccountRecord(
+        clientUUID: UUID().uuidString, serverBaseURL: "https://account.invalid",
+        serverUserId: "first", serverVersion: "2.35.1"))
+    let runtime = factory.runtime()
+    runtime.rebuild()
+    let original = runtime.composition.root.playback
+    account.serverUserId = "second"
+    _ = try accounts.save(account)
+    runtime.rebuild(keepingNavigation: true)
+    #expect(original.isQuiescedForLogout)
+    #expect(runtime.composition.root.playback !== original)
+    #expect(runtime.composition.root.playback.loadedItemID == nil)
+  }
+
   @Test("a rebuild replaces the graph with a runtime one and invalidates its readers")
   func rebuildReplacesGraph() {
     let factory = Factory()
@@ -148,6 +190,116 @@ struct AppRuntimeTests {
     #expect(runtime.composition !== launch)
     #expect(runtime.generation == 1)
     #expect(launch.root.navigation.section == .home)
+  }
+
+  @Test("entering podcasts-only writes the flag and installs the mode's graph with no account")
+  func enterPodcastsOnlyLandsInTheMode() throws {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let factory = Factory()
+    let runtime = factory.runtime(setPodcastsOnlyModeEnabled: { [factory] in
+      factory.podcastsOnlyModeEnabled = true
+    })
+    let setup = runtime.composition
+    #expect(setup.environment.composition == .setup)
+
+    #expect(runtime.enterPodcastsOnly(from: setup.root.setupFlow))
+    #expect(!runtime.enterPodcastsOnly(from: setup.root.setupFlow))
+
+    #expect(factory.podcastsOnlyModeEnabled)
+    #expect(factory.modes == [.automatic, .automatic])
+    #expect(runtime.composition !== setup)
+    #expect(runtime.generation == 1)
+    #expect(runtime.composition.environment.composition == .podcastsOnly)
+    #expect(runtime.composition.root.navigation.presentation == .podcastsOnly)
+    #expect(try AccountDAO(database: factory.database).fetch() == nil)
+  }
+
+  @Test("a delayed podcast action cannot replace a newer setup graph")
+  func rejectsStaleSetup() {
+    let factory = Factory()
+    let runtime = factory.runtime(setPodcastsOnlyModeEnabled: { factory.podcastsOnlyModeEnabled = true })
+    let old = runtime.composition.root.setupFlow
+    runtime.resetAfterLogout()
+    #expect(!runtime.enterPodcastsOnly(from: old))
+    #expect(!factory.podcastsOnlyModeEnabled)
+    #expect(runtime.generation == 1)
+  }
+
+  @Test("signing in keeps the podcasts-only flag so a later logout returns to the mode")
+  func signInKeepsThePodcastsOnlyFlag() {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let factory = Factory()
+    let runtime = factory.runtime(setPodcastsOnlyModeEnabled: { [factory] in
+      factory.podcastsOnlyModeEnabled = true
+    })
+    #expect(runtime.enterPodcastsOnly(from: runtime.composition.root.setupFlow))
+
+    runtime.rebuild()
+
+    #expect(runtime.composition.environment.composition == .runtime)
+    #expect(runtime.composition.environment.dependencies.isPodcastsOnlyModeEnabled)
+    #expect(factory.podcastsOnlyModeEnabled)
+
+    runtime.resetAfterLogout()
+
+    #expect(runtime.composition.environment.composition == .podcastsOnly)
+  }
+
+  @Test("logout lands in the mode with the flag set and in setup without it")
+  func logoutLandsByTheFlag() {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let flagged = Factory()
+    flagged.podcastsOnlyModeEnabled = true
+    let flaggedRuntime = flagged.runtime()
+    flaggedRuntime.rebuild()
+
+    flaggedRuntime.resetAfterLogout()
+
+    #expect(flaggedRuntime.composition.environment.composition == .podcastsOnly)
+
+    let unflagged = Factory()
+    let unflaggedRuntime = unflagged.runtime()
+    unflaggedRuntime.rebuild()
+
+    unflaggedRuntime.resetAfterLogout()
+
+    #expect(unflaggedRuntime.composition.environment.composition == .setup)
+  }
+
+  @Test("a rebuild tears down an outgoing download coordinator that its successor replaces")
+  func rebuildTearsDownReplacedDownloads() async throws {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let runtime = Factory().runtime()
+    runtime.rebuild()
+    let outgoing = try #require(runtime.composition.environment.downloadCoordinator)
+
+    // A setup graph has no download spine, so the incoming coordinator is provably a different one.
+    runtime.resetAfterLogout()
+
+    #expect(await waitUntil("outgoing coordinator torn down") { await outgoing.teardownCount == 1 })
+    #expect(runtime.composition.environment.downloadCoordinator == nil)
+  }
+
+  @Test("a rebuild that keeps the cached coordinator does not tear the live queue down")
+  func rebuildKeepsASharedCoordinator() async throws {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let runtime = Factory().runtime()
+    runtime.rebuild()
+    let first = try #require(runtime.composition.environment.downloadCoordinator)
+
+    runtime.rebuild(keepingPreparedArtwork: true, keepingNavigation: true)
+
+    let second = try #require(runtime.composition.environment.downloadCoordinator)
+    #expect(second === first)
+    // The teardown would run in an unawaited task, so let any such task settle before proving it
+    // never ran; a single yield need not reach it.
+    await awaitQuiescence("no teardown of the kept coordinator") { "\(await first.teardownCount)" }
+    #expect(await first.teardownCount == 0)
   }
 
   @Test("starting runs the launch sequence once, however many entry points ask")
@@ -320,6 +472,44 @@ struct AppRuntimeTests {
     #expect(first.generation != runtime.carPlayActions?.generation)
   }
 
+  @Test("the car builds its graph in podcasts-only with Smart Lists available")
+  func carPlayBuildsInPodcastsOnly() throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let factory = Factory()
+    let runtime = factory.runtime(bootstrap: { factory.ready(podcastsOnlyModeEnabled: true) })
+
+    #expect(runtime.prepare()?.environment.composition == .podcastsOnly)
+    let composition = try #require(runtime.current)
+    let browse = try #require(runtime.carPlayBrowse)
+    let actions = try #require(runtime.carPlayActions)
+
+    #expect(browse.generation == runtime.generation)
+    #expect(actions.generation == runtime.generation)
+    // The Podcasts tab's Smart Lists need both the services and a list's run starter.
+    #expect(composition.environment.smartListServices != nil)
+    #expect(composition.smartListPlayback != nil)
+  }
+
+  @Test("the car's root state follows the graph: signed out in setup, ready in podcasts-only")
+  func carPlayRootStateFollowsTheGraph() async throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let setupRuntime = Factory().runtime()
+    setupRuntime.prepare()
+    #expect(try Self.carPlayEnvironment(for: setupRuntime).rootState() == .signedOut)
+
+    let factory = Factory()
+    let runtime = factory.runtime(bootstrap: { factory.ready(podcastsOnlyModeEnabled: true) })
+    runtime.prepare()
+    let car = try Self.carPlayEnvironment(for: runtime)
+
+    #expect(car.rootState() == .ready)
+    let graph = try #require(car.graph())
+    #expect(graph.tabs == [.continueListening, .podcasts, .downloads])
+    // Listen offers and Resume are book-only; the mode leaves both unset.
+    #expect(graph.listenOffer("book") == nil)
+    #expect(await graph.resumeBookID() == nil)
+  }
+
   /// The fixture's removal cannot finish, since its journal names no reachable account. That half
   /// is pinned here. The reset after a completed removal needs the real removal sequence and is not
   /// covered by this suite.
@@ -363,35 +553,53 @@ struct AppRuntimeTests {
 
     private(set) var modes: [AppEnvironment.Mode] = []
     private(set) var clears: [Clear] = []
+    /// What the device's podcasts-only flag would be. The factory passes it through
+    /// `AccountLaunchState` so the real composition chooses the mode without any test writing
+    /// `UserDefaults.standard`.
+    var podcastsOnlyModeEnabled = false
     /// The one store every graph of this factory's runtime is composed against, as on disk. An
     /// in-memory store cannot fail to open, so a trap here means a broken fixture.
     private let opened: AppDatabase
+    private let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
+
+    var database: AppDatabase { opened }
 
     init(database: AppDatabase? = nil) {
       opened = database ?? (try! AppDatabase.inMemory())
     }
 
     /// What a successful bootstrap hands the runtime: one store for every graph it composes.
-    func ready() -> AppBootstrap.Outcome {
-      AppBootstrap.run(database: { [self] in opened }, isProtectedDataAvailable: { true })
+    func ready(podcastsOnlyModeEnabled: Bool = false) -> AppBootstrap.Outcome {
+      AppBootstrap.run(
+        database: { [self] in opened }, isProtectedDataAvailable: { true },
+        podcastsOnlyModeEnabled: podcastsOnlyModeEnabled)
     }
 
     func runtime(
       bootstrap: (@MainActor () -> AppBootstrap.Outcome)? = nil,
-      storageWakeUps: @escaping @MainActor () -> AsyncStream<Void> = { AsyncStream { $0.finish() } }
+      storageWakeUps: @escaping @MainActor () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
+      setPodcastsOnlyModeEnabled: @escaping @MainActor () -> Void = {}
     ) -> AppRuntime {
       AppRuntime(
         bootstrap: bootstrap ?? { [self] in ready() },
-        makeComposition: { [self] mode, database, accountState in
+        makeComposition: { [self] mode, database, accountState, continuing in
           modes.append(mode)
           let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
             "whirr-app-runtime-\(UUID().uuidString)", isDirectory: true)
+          // A replacement graph reads the flag from the store in production; here the factory is
+          // the store's answer, so tests choose the mode without touching process defaults.
+          let state =
+            accountState
+            ?? AccountLaunchState(
+              account: try? AccountDAO(database: database).fetch(), removalIsPending: false,
+              podcastsOnlyModeEnabled: podcastsOnlyModeEnabled)
           return RootComposition(
-            hardware: PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
-            mode: mode, database: database, accountState: accountState,
-            applicationSupportDirectory: directory, watchCompanionRuntime: nil)
+            hardware: hardware,
+            mode: mode, database: database, accountState: state,
+            applicationSupportDirectory: directory, watchCompanionRuntime: nil, continuing: continuing)
         }, storageWakeUps: storageWakeUps,
         clearNotificationRoutes: { [self] in clears.append(.notificationRoutes) },
+        setPodcastsOnlyModeEnabled: setPodcastsOnlyModeEnabled,
         // Inert. The production triggers watch the process's real player and network.
         makeEndpointTriggers: { _ in
           EndpointSwitchTriggers(
@@ -402,6 +610,16 @@ struct AppRuntimeTests {
             }, hasGraph: { false }, perform: { _ in }, networkChanges: { _ in })
         })
     }
+  }
+
+  private static func carPlayEnvironment(for runtime: AppRuntime) throws -> CarPlayEnvironment {
+    let defaults = try #require(UserDefaults(suiteName: "car-play-\(UUID().uuidString)"))
+    return CarPlayEnvironment.production(
+      runtime: runtime, defaults: defaults,
+      limits: {
+        CarPlayLimits(
+          maximumTabCount: 4, maximumItemCount: 12, imagePixelSize: 90, isDark: false)
+      })
   }
 
   private static let noNetworkPath = ServerReachability.unreachable(

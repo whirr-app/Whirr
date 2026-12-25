@@ -70,6 +70,8 @@ struct EditorialPageBackgroundTests {
       ".editorialListRow(",
       ".editorialCardListRow(",
       ".editorialCardSurface(",
+      // The artwork-led plain row clears its fill along with its insets and separator.
+      ".plainArtworkListRow(",
       // The app's wide compact card applies `editorialCardListRow` on the row's behalf, so a page
       // made of those cards never names the chrome itself.
       "WideCompactCard(",

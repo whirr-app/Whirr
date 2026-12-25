@@ -58,6 +58,7 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
   public let skipForwardAccessibilityLabel: String
   public let skipForwardAccessibilityHint: String
   public let skipForwardSystemImage: String
+  public let skipForwardBadge: String?
   /// Resolved by a small modifier around the info target, not by the parent body. Lazy so a caller
   /// can read a high-frequency playhead for VoiceOver without the visible artwork and transport
   /// depending on every position tick.
@@ -156,6 +157,7 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
     skipForwardAccessibilityLabel: String,
     skipForwardAccessibilityHint: String,
     skipForwardSystemImage: String,
+    skipForwardBadge: String? = nil,
     progressAccessibilityValue: @escaping () -> String,
     expandAccessibilityHint: String,
     coverAccessibilityLabel: String?,
@@ -182,6 +184,7 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
     self.skipForwardAccessibilityLabel = skipForwardAccessibilityLabel
     self.skipForwardAccessibilityHint = skipForwardAccessibilityHint
     self.skipForwardSystemImage = skipForwardSystemImage
+    self.skipForwardBadge = skipForwardBadge
     self.progressAccessibilityValue = progressAccessibilityValue
     self.expandAccessibilityHint = expandAccessibilityHint
     self.coverAccessibilityLabel = coverAccessibilityLabel
@@ -298,6 +301,7 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
         if showsSkipControls {
           Button(action: onSkipForwardTap) {
             Image(systemName: skipForwardSystemImage)
+              .overlay { SkipSymbolBadge(text: skipForwardBadge) }
               .frame(width: skipButtonSize, height: skipButtonSize)
               .contentShape(Rectangle())
           }
@@ -351,6 +355,7 @@ extension MiniPlayerView where Accessory == EmptyView {
     skipForwardAccessibilityLabel: String,
     skipForwardAccessibilityHint: String,
     skipForwardSystemImage: String,
+    skipForwardBadge: String? = nil,
     progressAccessibilityValue: @escaping () -> String,
     expandAccessibilityHint: String,
     coverAccessibilityLabel: String?,
@@ -374,6 +379,7 @@ extension MiniPlayerView where Accessory == EmptyView {
       skipForwardAccessibilityLabel: skipForwardAccessibilityLabel,
       skipForwardAccessibilityHint: skipForwardAccessibilityHint,
       skipForwardSystemImage: skipForwardSystemImage,
+      skipForwardBadge: skipForwardBadge,
       progressAccessibilityValue: progressAccessibilityValue,
       expandAccessibilityHint: expandAccessibilityHint,
       coverAccessibilityLabel: coverAccessibilityLabel, layout: layout,

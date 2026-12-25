@@ -3,10 +3,12 @@ import Foundation
 /// What a transcript session's feed does next. Pure, so
 /// the decisions are tested apart from the analyser.
 ///
-/// The feed stays `leadSeconds` ahead of what the analyser has finalised: enough to keep it busy
-/// (measured: one stall in three hour-long runs at 30 s), little enough that a hold idles it within
-/// about a second and a checkpoint discards at most one lead. With a full lead queued and nothing
-/// final for `stallSeconds`, the lead widens by one.
+/// The feed stays `leadSeconds` ahead of what the analyser has finalised: enough to keep it busy,
+/// little enough that a hold idles it within about two seconds and a checkpoint discards at most
+/// one lead. With a full lead queued and nothing final for `stallSeconds`, the lead widens by one.
+/// Some shows hold back final results for longer than 30 s, and every stall idles the analyser
+/// for the whole wait: measured on a Mac, 60 s and 0.5 s finished those shows 3–15% sooner than
+/// 30 s and 2 s with the same words, and left the rest unchanged.
 nonisolated struct TranscriptFeedPacer: Sendable {
   enum Decision: Sendable, Equatable {
     /// Hand the analyser the next read.
@@ -25,7 +27,7 @@ nonisolated struct TranscriptFeedPacer: Sendable {
   private var lastFinalized: Double = 0
   private var lastProgressAt: Double?
 
-  init(leadSeconds: Double = 30, stallSeconds: Double = 2) {
+  init(leadSeconds: Double = 60, stallSeconds: Double = 0.5) {
     self.leadSeconds = leadSeconds
     self.stallSeconds = stallSeconds
   }

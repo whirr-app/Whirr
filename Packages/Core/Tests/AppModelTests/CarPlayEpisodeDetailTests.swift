@@ -24,14 +24,14 @@ import Testing
   @Test func anUnstartedEpisodeSaysWhenItCameOutAndHowLongItIs() {
     let detail = Self.detail()
 
-    #expect(detail.text == "Nov 3 · 45 min")
+    #expect(detail.text == "Nov 3 · 45m")
     #expect(detail.progress == nil)
   }
 
   @Test func aPartPlayedEpisodeSaysWhatIsLeft() {
     let detail = Self.detail(daysAgo: 1, progress: 900)
 
-    #expect(detail.text == "Yesterday · 30 min left")
+    #expect(detail.text == "Yesterday · 30m left")
     #expect(detail.progress == 900.0 / 2_700.0)
   }
 
@@ -45,12 +45,12 @@ import Testing
   @Test func insideTheLastMinuteTheLengthIsShownInsteadOfARemainder() {
     let detail = Self.detail(progress: 2_690)
 
-    #expect(detail.text == "Nov 3 · 45 min")
+    #expect(detail.text == "Nov 3 · 45m")
     #expect(detail.progress == 2_690.0 / 2_700.0)
   }
 
   @Test func missingFactsAreLeftOutRatherThanGuessed() {
-    #expect(Self.detail(daysAgo: nil).text == "45 min")
+    #expect(Self.detail(daysAgo: nil).text == "45m")
     #expect(Self.detail(duration: nil, progress: 50).text == "Nov 3")
     #expect(Self.detail(duration: nil, progress: 50).progress == nil)
     #expect(Self.detail(daysAgo: nil, duration: 0).text == nil)

@@ -1,6 +1,9 @@
 # ADR 0009: Standalone podcasts and private CloudKit state
 
-- Status: Accepted; delivered in part and closed by the 2026-09-25 scope amendment
+- Status: Accepted; delivered in part and closed by the 2026-09-25 scope amendment; an opt-in
+  podcasts-only mode reopened on 2026-12-08 (see
+  [Podcasts-only amendment](#podcasts-only-amendment-2026-12-08)), since built; its Watch sentence
+  amended by [ADR 0022](0022-watch-episode-copies-are-device-owned.md) (2026-12-16)
 - Date: 2026-09-05
 - Amended: 2026-09-06 (keyed record names; see the
   record-name unlinkability amendment in the private podcast data settings plan);
@@ -10,7 +13,9 @@
   2026-11-08 (Release moves to Production for TestFlight; see
   [TestFlight amendment](#testflight-amendment-2026-11-08));
   2026-11-26 (native listening ledger; see
-  [Native listening amendment](#native-listening-amendment-2026-11-26))
+  [Native listening amendment](#native-listening-amendment-2026-11-26));
+  2026-12-08 (opt-in podcasts-only mode; see
+  [Podcasts-only amendment](#podcasts-only-amendment-2026-12-08))
 - Authorization: Rhys requested implementation of revision 3 of the standalone podcast plan.
 
 ## Decision
@@ -149,7 +154,8 @@ already exist, and Whirr is a personal app.
   background refresh still requires an account row. ADR 0004's account requirement therefore
   stands for the app shell; its other supersessions above (RSS state may reach private iCloud,
   native rows survive logout) remain in force because the delivered sync and native tables rely
-  on them.
+  on them. (Reopened on 2026-12-08 for a mode the listener chooses; see the
+  [Podcasts-only amendment](#podcasts-only-amendment-2026-12-08).)
 - **Automatic backup:** the full rotating design is not planned. A foreground-only minimal
   version, which needs no new capability, was approved on 2026-09-25 as IC5-min in the
   private plan.
@@ -183,3 +189,32 @@ dirty-log trigger. Since the plan's revision 3 (2026-11-26, NLS-OD2 revised) it 
 `listeningHistory` section of `.whirrpodcasts.json`, merged by keeping the larger figure
 (NLS-OD10); iCloud sync of it is a later plan (NLS-OD11). Like the other native tables it survives logout and account removal; unlike them
 it also survives unfollowing, because it is keyed by feed fingerprint rather than by `rssFeed` row.
+
+## Podcasts-only amendment (2026-12-08)
+
+Rhys reopened account-free native podcasts on 2026-12-08 as a mode the listener chooses, not as the
+default. The podcasts-only mode plan (private) specifies it. Until that work lands the app still
+requires an Audiobookshelf account to reach any screen, and nothing in this amendment describes
+shipped behaviour.
+
+- **What changed since 2026-09-25.** That amendment gave three reasons. "Whirr is a personal app"
+  no longer holds: Whirr has been distributed through external TestFlight since 2026-11-08 and is
+  headed for the App Store. And the native queue, saved and settings tables it kept have since made
+  the data layer account-free, so the remaining work is composition, not migration. The other two
+  reasons stand and shape the mode. Whirr remains an Audiobookshelf client first, so setup still
+  leads with the server and offers podcasts-only as a secondary choice. Good standalone podcast
+  apps exist, so the mode reuses Whirr's existing podcast surfaces rather than growing new ones.
+- **The mode.** A device-local flag, set only by a control on the setup screen, selects a
+  podcasts-only composition and a three-tab podcast shell. The flag is not mirrored to iCloud
+  settings, backups or CloudKit. In that mode native episodes download, and the RSS leg of the
+  background refresh runs without an account row, under ADR 0001's single identifier and pass
+  budget; the Audiobookshelf leg is unchanged. Signing in to a server from the mode adds the
+  Audiobookshelf features without a data merge, because Up Next and Saved for Later already union
+  both sources. The flag survives sign-in, so logging out returns to the podcasts. An interrupted
+  account removal still outranks the mode. The Apple Watch was out of scope; ADR 0022 (2026-12-16)
+  brings it in for the episodes the phone sends, with no account on either device.
+- **Unchanged.** D1: there is still no Whirr server, account, backend or public database. The
+  private CloudKit design, its device-local default-off consent, and the backup format are
+  unchanged.
+- **Superseded.** The 2026-09-25 "Dropped" bullet, for the opt-in mode only. ADR 0004's account
+  requirement is amended to match.

@@ -72,6 +72,10 @@ final class WatchEpisodeSendPublisher {
 
   /// The last offer actually queued in this process, so an unchanged generation is not re-queued.
   private var lastSentOffer: SentOffer?
+  /// The generation the Watch last acknowledged, as this process saw it. One that goes down means
+  /// the Watch lost its applied set (its copies moved to a new store, ADR 0022), so the offer it
+  /// already received must be sent again.
+  private var lastAcknowledgedGeneration: Int64?
 
   init(
     copies: RSSWatchCopyStore, reader: Reader, sender: Sender,
@@ -101,14 +105,6 @@ final class WatchEpisodeSendPublisher {
   /// Waits for the pending planning pass; tests observe the result through it.
   func settle() async {
     await coalescer.settle()
-  }
-
-  /// The phone account boundary: the previous account's desired set is gone, and the next
-  /// empty offer is what makes the Watch drop the copies. The Watch's identity and sequence stay.
-  func clearForAccountChange() async {
-    try? await copies.clearForAccountChange()
-    lastSentOffer = nil
-    refresh()
   }
 
   // MARK: - Planning
@@ -197,6 +193,8 @@ final class WatchEpisodeSendPublisher {
   private func sendIfNewer(
     _ offer: WatchEpisodeSendOffer?, acknowledgedGeneration: Int64
   ) {
+    if let last = lastAcknowledgedGeneration, acknowledgedGeneration < last { lastSentOffer = nil }
+    lastAcknowledgedGeneration = acknowledgedGeneration
     guard let offer, sender.isWatchInstalled(),
       offer.generation > UInt64(clamping: acknowledgedGeneration)
     else { return }

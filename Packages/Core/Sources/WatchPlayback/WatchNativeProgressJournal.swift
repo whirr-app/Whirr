@@ -29,9 +29,8 @@ public enum WatchNativeProgressJournalError: Error, Sendable, Equatable {
   case storageFailure
 }
 
-/// Progress for received RSS episodes on the Watch. Native RSS state is device-owned, but a copy's
-/// lifetime is fenced by the Watch's own account stamp, so the journal lives beside the
-/// received copies and reads as empty under another account.
+/// Progress for received RSS episodes on the Watch. It lives beside the received copies and shares
+/// their stamp, the Watch install's device stamp (ADR 0022), so it reads as empty under any other.
 ///
 /// The journal does not own a copy: opening a row does not make an episode playable, and removing
 /// one is `retainOnly`'s job. It holds no listening total, so the only thing it can hand the phone
@@ -199,6 +198,34 @@ public actor WatchNativeProgressJournal: WatchProgressJournaling {
 
   public func removeAll() throws {
     try applying { rows in rows = [] }
+  }
+
+  /// Moves the rows of a journal another stamp wrote (one written under an Audiobookshelf account,
+  /// before received copies became device-owned) into this one, so a listen not yet reported
+  /// survives the move. Rows this journal already holds win; a missing or corrupt file brings
+  /// nothing, and one that cannot be read now throws so the caller keeps it.
+  /// Returns how many rows came across.
+  @discardableResult
+  public func importLegacyRows(from legacyURL: URL) throws -> Int {
+    let legacy = WatchAccountFencedJSONStore<Payload>(location: .file(legacyURL), accountStamp: accountStamp)
+    let loaded: Payload?
+    do {
+      loaded = try legacy.loadIgnoringAccount()
+    } catch WatchFencedStoreError.io(let error) {
+      // Unreadable for now, not unreadable for good: the caller keeps the file for a later launch.
+      throw WatchFencedStoreError.io(error)
+    } catch {
+      return 0
+    }
+    guard let payload = loaded else { return 0 }
+    let known = Set(rows.map(\.id))
+    let incoming = Self.validRows(payload.rows).filter { !known.contains($0.id) }
+    guard !incoming.isEmpty else { return 0 }
+    try applying { rows in
+      // Open order is start order, which compaction relies on to keep each episode's newest rows.
+      rows = Self.compacted((rows + incoming).sorted { $0.startedAt < $1.startedAt })
+    }
+    return incoming.count
   }
 
   // MARK: WatchProgressJournaling

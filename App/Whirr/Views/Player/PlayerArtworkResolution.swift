@@ -30,6 +30,13 @@ nonisolated struct PlayerArtworkResolution: Equatable, Sendable {
     showSource == source ? nil : showSource
   }
 
+  /// A delayed report from the previous episode or a superseded show must not retint this cover.
+  func paletteKey(for request: ArtworkKey, fallback: DrawnArtwork.Fallback?) -> ArtworkKey {
+    guard let fallback, fallback.requested == request, fallback.displayed.source == fallbackSource
+    else { return request }
+    return fallback.displayed
+  }
+
   /// The palette identity for `key`, the cover this resolution draws: the episode image's own row
   /// when it is not the show's, else the item's.
   func paletteIdentity(for key: ArtworkKey, isProvisional: Bool) -> CoverPaletteIdentity {

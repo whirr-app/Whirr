@@ -65,7 +65,8 @@ struct LibrarySelectionTests {
     #expect(!eligible(.saveForLater, book, saved: nil))
     #expect(!eligible(.saveForLater, book, saved: true))
     #expect(eligible(.saveForLater, book, saved: false))
-    #expect(!eligible(.addToUpNext, book))
+    // Up Next is reachable without the player, so nothing playing still offers it.
+    #expect(eligible(.addToUpNext, book))
     #expect(!eligible(.addToUpNext, book, nowPlaying: current))
     #expect(eligible(.addToUpNext, book, nowPlaying: .audiobook(itemID: "other")))
     #expect(!eligible(.addToUpNext, item(.ebook, readable: true), nowPlaying: current))

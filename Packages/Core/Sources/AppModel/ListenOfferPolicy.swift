@@ -38,10 +38,10 @@ public struct ListenOfferInputs: Sendable, Equatable {
   }
 }
 
-/// Whether item detail's Play asks to start the audio where reading stopped (§4.1). The setting
+/// Whether item detail's Play asks to start the audio where reading stopped. The setting
 /// is checked by the caller.
 public enum ListenOfferPolicy {
-  /// How far the page may be behind the audio and still be offered: the pick-up offer's margin, mirrored.
+  /// How far the page may be behind the audio and still be offered, mirroring the pick-up offer.
   public static let behindMargin = PickUpOfferPolicy.behindMargin
 
   public static func shouldOffer(_ inputs: ListenOfferInputs) -> Bool {

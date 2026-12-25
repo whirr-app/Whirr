@@ -99,9 +99,8 @@ enum AdSkipBackgroundAnalysis {
             // Record what the background session finished while the app was gone, and start
             // queued downloads. Awaited explicitly: composing only launches the coordinator's
             // reconcile.
-            if let services = PodcastBackgroundRefreshHardware.backgroundServices() {
-              await services.downloadCoordinator.reconcileAfterLaunch()
-            }
+            await reconcileDeliveredTransfers(
+              services: PodcastBackgroundRefreshHardware.backgroundServices())
           }
         },
         refresh: {
@@ -153,6 +152,16 @@ enum AdSkipBackgroundAnalysis {
         completion.finish(success: false)
       }
     }
+  }
+
+  /// Records what the background session finished while the app was gone and starts queued
+  /// downloads. Composing only launches the coordinator's reconcile, so this awaits it. The
+  /// bundle is the account-free one in podcasts-only mode.
+  @MainActor
+  static func reconcileDeliveredTransfers(
+    services: PodcastBackgroundRefreshHardware.SharedServices?
+  ) async {
+    await services?.accountFree.downloadCoordinator.reconcileAfterLaunch()
   }
 
   /// Delivery first, so finished transfers are recorded before the refresh plans against what is

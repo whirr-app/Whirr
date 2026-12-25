@@ -9,6 +9,11 @@ import SyncEngine
 /// shelf layout and cards are standalone child views. This type retains ownership of
 /// the single List, filter geometry, loading overlay, refresh, and screen-lifetime artwork state.
 struct HomeView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
+  @State private var finished = FinishedResults()
+  let includeNativeFinishes: Bool
   @Bindable var model: HomeModel
   /// The same instance rendered by Podcasts and the pushed Latest Episodes list.
   @Bindable var latestEpisodesModel: HomeMoreModel
@@ -18,6 +23,9 @@ struct HomeView: View {
   let playback: PlaybackModel
   /// One screen-scoped model behind every card's long-press menu.
   let actions: ItemActionsModel
+  /// The listening queue's rows and sheet, shared with the Podcasts tab. `nil` leaves Up Next out.
+  let upNext: PodcastsUpNext?
+  private let paletteService: CoverPaletteService
   /// Resolves a server title to its catalogue row, for the stats split's book/podcast sides.
   let catalogued: (String) -> ItemSummary?
   let onSelectItem: (ItemSummary) -> Void
@@ -65,11 +73,13 @@ struct HomeView: View {
   init(
     model: HomeModel,
     latestEpisodesModel: HomeMoreModel,
+    includeNativeFinishes: Bool = false,
     listeningStatsModel: ListeningStatsModel? = nil,
     coverClient: any ArtworkServing,
     paletteService: CoverPaletteService,
     playback: PlaybackModel,
     actions: ItemActionsModel,
+    upNext: PodcastsUpNext? = nil,
     catalogued: @escaping (String) -> ItemSummary? = { _ in nil },
     onSelectItem: @escaping (ItemSummary) -> Void,
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void = { _, _, _ in },
@@ -86,12 +96,15 @@ struct HomeView: View {
           "HomeView.init", elapsed: ProcessInfo.processInfo.systemUptime - perfInitStart)
       }
     #endif
+    self.includeNativeFinishes = includeNativeFinishes
     _model = Bindable(model)
     _latestEpisodesModel = Bindable(latestEpisodesModel)
     self.listeningStatsModel = listeningStatsModel
     self.coverClient = coverClient
     self.playback = playback
     self.actions = actions
+    self.upNext = upNext
+    self.paletteService = paletteService
     self.catalogued = catalogued
     self.onSelectItem = onSelectItem
     self.onPresentReader = onPresentReader
@@ -110,12 +123,16 @@ struct HomeView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("HomeView")
+    #endif
     #if PERF_INVESTIGATION
       let _ = MicrostutterAblation.logViewChanges ? Self._logChanges() : ()
       let _ = MicrostutterProbe.shared.note("HomeView.body")
     #endif
     CleanRoomPerformanceSignposts.withInterval("HomeView.body") {
       content.itemActionErrorAlert(actions)
+        .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
         #if PERF_INVESTIGATION
           .modifier(MicrostutterHomeGeometryAblation())
         #endif
@@ -157,8 +174,8 @@ struct HomeView: View {
           case .tipPrompt:
             if let tipJar {
               TipPromptCard(
-                store: tipJar, stage: tipStage, timeSaved: timeSaved?.totals ?? .zero,
-                horizontalInset: pageInset, onAnswer: answerTipPrompt
+                store: tipJar, stage: tipStage, horizontalInset: pageInset,
+                onAnswer: answerTipPrompt
               )
               .transition(.opacity)
               .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: false))
@@ -217,6 +234,7 @@ struct HomeView: View {
     }
     .navigationTitle("Home")
     // Each appearance decides the tip card afresh; it holds until Home next appears.
+    .modifier(FinishedObservation(results: finished, reader: model.finishedReader, request: finishedRequest))
     .task { await evaluateTipPrompt() }
     // Appearance refreshes are throttled by the coordinator. Keyed so switching back to All, or
     // showing the section again in Settings, asks once more. Native listening (background play
@@ -241,12 +259,11 @@ struct HomeView: View {
 
   @ViewBuilder
   private func sectionView(_ section: HomeViewPresentation.Section) -> some View {
-    if case .listeningStats(let summary?) = section.content {
+    if case .listeningStats(isAvailable: true) = section.content, let listeningStatsModel {
       let washSubject = ListeningStatsScreenPresentation.homeCardWashSubject(
         continueListening: model.continueListening)
-      HomeListeningStatsSection(
-        summary: summary,
-        timeSaved: timeSaved?.totals ?? .zero,
+      ListeningStatsCardHost(
+        model: listeningStatsModel,
         wash: washSubject.map { homeWashProvider.wash(for: $0) } ?? .neutral,
         horizontalInset: pageInset,
         catalogued: catalogued,
@@ -262,6 +279,14 @@ struct HomeView: View {
       }
     } else if section.kind == .smartLists {
       smartListsSection
+    } else if section.kind == .upNext, let upNext {
+      PodcastsUpNextSectionView(
+        upNext: upNext,
+        rows: upNextRows,
+        coverClient: coverClient,
+        playback: playback,
+        paletteService: paletteService,
+        horizontalInset: pageInset)
     } else {
       shelfView(section)
     }
@@ -292,6 +317,12 @@ struct HomeView: View {
       )
       .smartListEditorSheet(request: $smartListEditorRequest)
     }
+  }
+
+  /// The Podcasts tab's preview of the queue: its first few live rows.
+  private var upNextRows: [ListeningQueueViewPresentation.Row] {
+    guard let upNext else { return [] }
+    return PodcastsViewPresentation.upNextPreview(upNext.model.items)
   }
 
   private var smartListCount: Int {
@@ -333,6 +364,7 @@ struct HomeView: View {
       displayScale: displayScale,
       reduceMotion: reduceMotion,
       horizontalInset: pageInset,
+      finishedReference: section.kind == .recentlyFinished ? finished.referenceDate : nil,
       onOpenSection: onOpenSection)
   }
 
@@ -388,8 +420,10 @@ struct HomeView: View {
       newPodcastEpisodes: latestEpisodesModel.podcastEpisodes,
       downloaded: model.downloaded,
       savedForLater: model.savedForLater,
-      listeningStats: listeningStatsModel?.summary,
+      recentlyFinished: finished.entries(for: finishedRequest),
+      hasListeningStats: listeningStatsModel?.hasSummary ?? false,
       smartListCount: smartListCount,
+      upNextCount: upNextRows.count,
       filter: model.filter,
       hiddenSections: HomeSectionVisibility.hidden(in: sectionPreferences.hiddenSections),
       sectionOrder: sectionPreferences.sectionOrder,
@@ -407,8 +441,15 @@ struct HomeView: View {
     tipStage = .none
   }
 
+  private var finishedRequest: FinishedRequest {
+    FinishedRequest(
+      filter: model.filter, includeRSS: includeNativeFinishes, limit: nil,
+      enabled: HomeSectionVisibility.isVisible(.recentlyFinished, in: sectionPreferences.hiddenSections))
+  }
+
   private var pageState: HomeModel.State {
-    HomeViewPresentation.pageState(
+    if model.state == .empty && !finished.entries(for: finishedRequest).isEmpty { return .loaded }
+    return HomeViewPresentation.pageState(
       home: model.state,
       latestEpisodes: latestEpisodesModel.state,
       filter: model.filter)

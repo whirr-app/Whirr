@@ -72,9 +72,46 @@ nonisolated enum PodcastShowsViewPresentation {
     }
   }
 
-  static func editButtonTitle(isEditing: Bool) -> String {
-    isEditing ? "Done" : "Edit"
+  /// Layout, sort and Edit Order share one menu, so the bar carries one control for all three.
+  /// While editing, the menu gives way to Done.
+  static let arrangeMenuLabel = "Arrange"
+  static let arrangeMenuSystemImage = "ellipsis"
+  static let sortByMenuLabel = "Sort By"
+  static let reorderSystemImage = "arrow.up.and.down.and.arrow.left.and.right"
+
+  /// A Compact tile's spoken label: everything the standard tile shows, in its order.
+  static func compactTileAccessibilityLabel(
+    title: String, author: String?, warning: String?
+  ) -> String {
+    [title, author, warning].compactMap(\.self).joined(separator: ", ")
   }
+  /// The tile's spoken value: where the show came from, then its episode badge. The corner marks
+  /// are decorative, so both are said here; the label (title, publisher, warning) is unchanged.
+  static func tileAccessibilityValue(sourceLabel: String?, episodeBadgeCount: Int?) -> String {
+    let badge = episodeBadgeCount.flatMap { count -> String? in
+      guard count > 0 else { return nil }
+      return count == 1
+        ? "1 unplayed episode from the last 30 days"
+        : "\(count) unplayed episodes from the last 30 days"
+    }
+    return [sourceLabel, badge].compactMap(\.self).joined(separator: ", ")
+  }
+  /// The native editing overlay (unfollow) sits in the cover's leading corner, where the badge
+  /// would draw, so reordering shows no count.
+  static func tileEpisodeBadgeCount(_ count: Int?, isEditing: Bool) -> Int? {
+    isEditing ? nil : count
+  }
+
+  /// The badge switch belongs to the tiles. Podcasts-only List rows carry full counts and no
+  /// badge; connected List rows draw the recent count for server shows, so they keep it.
+  static func episodeBadgeControlIsOffered(
+    density: PodcastShowGridDensity, scope: PodcastShowGridDensity.Scope
+  ) -> Bool {
+    density != .list || scope == .connected
+  }
+  static let layoutMenuLabel = "Layout"
+  static let reorderActionLabel = "Edit Order"
+  static let doneButtonTitle = "Done"
 
   /// Which accessibility move actions a tile at `index` of `count` items offers: none outside
   /// edit mode. The boundary action is omitted rather than disabled, so VoiceOver never announces
@@ -103,15 +140,14 @@ nonisolated enum PodcastShowsViewPresentation {
     }
   }
 
-  /// Entering editing needs a stable snapshot; leaving it never does, so Done survives a gate
-  /// that closes mid-edit rather than stranding the user inside a mode with no exit.
-  static func editButtonIsAvailable(isEditing: Bool, isEditingAllowed: Bool) -> Bool {
-    isEditing || isEditingAllowed
+  /// Entering editing needs a stable snapshot. Leaving it never does: Done replaces the menu
+  /// whenever editing is on, so a gate that closes mid-edit cannot strand the user in the mode.
+  static func reorderIsOffered(isEditingAllowed: Bool) -> Bool {
+    isEditingAllowed
   }
 
-  // MARK: - Mode display and confirmed reset
+  // MARK: - Sort By and confirmed reset
 
-  /// The sort menu's current-mode row, one label per `PodcastShowSortMode` case.
   static func sortModeLabel(_ mode: PodcastShowSortMode) -> String {
     switch mode {
     case .alphabetical: "Alphabetical"
@@ -119,19 +155,34 @@ nonisolated enum PodcastShowsViewPresentation {
     }
   }
 
-  /// Reset only has a custom order to discard once one exists. Under Alphabetical it would be a
-  /// no-op with nothing to confirm.
-  static func resetIsOffered(mode: PodcastShowSortMode) -> Bool {
-    mode == .custom
+  static let sortModeMenuOrder: [PodcastShowSortMode] = [.alphabetical, .custom]
+
+  /// What choosing a Sort By row does. A server show's mode is derived from whether a stored order
+  /// exists, so neither row can simply switch it.
+  enum SortChoice: Equatable {
+    case none
+    /// Alphabetical deletes the custom order, so it asks first.
+    case confirmAlphabetical
+    /// Custom has no order to show until the listener arranges one.
+    case beginEditing
   }
 
-  /// The sort/reset menu is a read-only mode control: a reset mid-drag would race the working
-  /// order a completed drop is about to commit.
-  static func sortMenuIsAvailable(isEditing: Bool) -> Bool {
+  static func sortChoice(
+    _ chosen: PodcastShowSortMode, current: PodcastShowSortMode, isEditingAllowed: Bool
+  ) -> SortChoice {
+    guard chosen != current else { return .none }
+    switch chosen {
+    case .alphabetical: return .confirmAlphabetical
+    case .custom: return reorderIsOffered(isEditingAllowed: isEditingAllowed) ? .beginEditing : .none
+    }
+  }
+
+  /// The Arrange menu is withdrawn while editing: a sort or reset mid-drag would race the working
+  /// order a completed drop is about to commit. Done stands in its place.
+  static func arrangeMenuIsAvailable(isEditing: Bool) -> Bool {
     !isEditing
   }
 
-  static let resetMenuActionLabel = AllShowsResetCopy.menuActionLabel
   static let resetConfirmationTitle = AllShowsResetCopy.title
   static let resetConfirmationMessage = AllShowsResetCopy.message
   static let resetConfirmationConfirmLabel = AllShowsResetCopy.confirmLabel

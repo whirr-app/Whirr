@@ -49,6 +49,11 @@ public final class ItemDownloadModel {
   /// not back), so compact controls do not present `.notDownloaded` as real.
   public private(set) var hasResolvedInitialStatus = false
 
+  /// False while `formatStatus` is the placeholder (no `initialFormatStatus` and its own read not
+  /// back). The placeholder reads as "neither format", so a mixed-format control that picks its
+  /// glyph from `formatStatus` waits for this too, or a partial pair flashes the full-download bin.
+  public private(set) var hasResolvedFormatStatus = false
+
   /// The last user-initiated intent's failure, as renderable copy; `nil` whenever the most recent
   /// intent succeeded. Surfaced so a rejected download doesn't look like a dead button.
   public private(set) var actionErrorMessage: String?
@@ -78,6 +83,7 @@ public final class ItemDownloadModel {
     }
     if let initialFormatStatus {
       self.formatStatus = initialFormatStatus
+      self.hasResolvedFormatStatus = true
     }
 
     // Subscribed synchronously in `init`, so no emission is missed before the `Task` below runs.
@@ -104,6 +110,7 @@ public final class ItemDownloadModel {
       let seed = await downloadReading.currentItemFormatDownloadStatusAsync(itemId: itemID)
       guard Task.isCancelled == false else { return }
       self.formatStatus = seed
+      self.hasResolvedFormatStatus = true
 
       for await formatStatus in formatStream {
         self.formatStatus = formatStatus
@@ -173,12 +180,40 @@ public final class ItemDownloadModel {
     await perform(.resume) { try await $0.resumeItemDownload(itemID: $1) }
   }
 
-  /// Removes this item's download (cancel in flight, remove failed, or delete completed) through
-  /// one uniform purge. A no-op while `isActionable == false` (already removing).
+  /// Removes this item's download (cancel in flight, remove failed, or delete completed). A no-op
+  /// while `isActionable == false` (already removing).
+  ///
+  /// While one format is complete and the other is still in flight or failed, the control's
+  /// aggregate state is the unfinished format's, so only that format is purged: cancelling the
+  /// audiobook beside a downloaded ebook must not delete the ebook. Otherwise the purge is
+  /// item-wide.
   public func remove() async {
+    let scope = Self.removalScope(for: formatStatus)
     await perform(.remove) {
-      try await $0.purgeItemDownload(itemID: $1, source: .itemDetail)
+      switch scope {
+      case .audio: try await $0.purgeItemAudioDownload(itemID: $1, source: .itemDetail)
+      case .ebook: try await $0.purgeEbookDownload(itemID: $1, source: .itemDetail)
+      case .both: try await $0.purgeItemDownload(itemID: $1, source: .itemDetail)
+      }
     }
+  }
+
+  /// What `remove()` purges: the one unfinished format beside a completed one, else everything.
+  nonisolated static func removalScope(for formats: ItemFormatDownloadStatus) -> ItemDownloadFormat {
+    if formats.ebook == .completed, hasOwnUnfinishedRow(formats.audio) { return .audio }
+    if formats.audio == .completed, hasOwnUnfinishedRow(formats.ebook) { return .ebook }
+    return .both
+  }
+
+  /// The format which `remove()` would purge on its own, or nil when it purges the whole item.
+  /// Lets item detail name the format its Cancel and Remove act on.
+  public var removalFormat: ItemDownloadFormat? {
+    let scope = Self.removalScope(for: formatStatus)
+    return scope == .both ? nil : scope
+  }
+
+  private nonisolated static func hasOwnUnfinishedRow(_ status: ItemDownloadStatus) -> Bool {
+    status != .notDownloaded && status != .completed
   }
 
   /// Clears a surfaced failure once its presentation has been dismissed.

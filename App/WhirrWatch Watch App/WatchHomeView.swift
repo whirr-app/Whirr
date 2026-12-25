@@ -14,17 +14,7 @@ struct WatchHomeView: View {
     List {
       if model.currentSelection != nil || companion.currentItem != nil { currentPlayback }
       Section {
-        NavigationLink {
-          WatchAudiobooksView(client: model.browseClient)
-        } label: {
-          WatchCategoryLabel(
-            title: "Audiobooks", systemImage: "books.vertical.fill", color: WatchVisualStyle.audiobooks)
-        }.frame(minHeight: 44)
-        NavigationLink {
-          WatchPodcastsView(client: model.browseClient)
-        } label: {
-          WatchCategoryLabel(title: "Podcasts", systemImage: "mic.fill", color: WatchVisualStyle.podcasts)
-        }.frame(minHeight: 44)
+        if !model.isPodcastsOnly { libraryLinks }
         NavigationLink {
           WatchDownloadsView()
         } label: {
@@ -42,6 +32,20 @@ struct WatchHomeView: View {
       WatchConnectionStatusView()
     }
     .task { await model.refreshReceivedEpisodes() }
+  }
+
+  @ViewBuilder private var libraryLinks: some View {
+    NavigationLink {
+      WatchAudiobooksView(client: model.browseClient)
+    } label: {
+      WatchCategoryLabel(
+        title: "Audiobooks", systemImage: "books.vertical.fill", color: WatchVisualStyle.audiobooks)
+    }.frame(minHeight: 44)
+    NavigationLink {
+      WatchPodcastsView(client: model.browseClient)
+    } label: {
+      WatchCategoryLabel(title: "Podcasts", systemImage: "mic.fill", color: WatchVisualStyle.podcasts)
+    }.frame(minHeight: 44)
   }
 
   @ViewBuilder private var currentPlayback: some View {

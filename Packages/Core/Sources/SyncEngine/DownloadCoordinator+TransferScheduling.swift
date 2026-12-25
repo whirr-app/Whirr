@@ -57,9 +57,9 @@ extension DownloadCoordinator {
   private func performSchedule() async {
     // The purge's trailing `schedule()` must not restart anything once removal has begun.
     guard isRemovingAccount == false else { return }
-    guard let accountRecord = try? await accountDAO.fetchAsync(), accountRecord.id != nil else {
-      return
-    }
+    // An account is optional: RSS rows are device-owned and transfer without one. The token is
+    // resolved once and tolerated as absent, because only an Audiobookshelf row needs it.
+    let accountRecord = try? await accountDAO.fetchAsync()
     await requeueDueAutomaticRetries()
 
     var rows = (try? await downloadStore.fetchAllAsync()) ?? []
@@ -78,9 +78,9 @@ extension DownloadCoordinator {
     // policy and low disk all look like one stalled row in the UI).
     emitScheduleTrace(rows: rows, activeCount: activeCount, availableSlots: availableSlots)
     guard availableSlots > 0 else { return }
-    guard let account = try? tokenAccount(for: accountRecord) else { return }
 
     let pendingRows = pendingScheduleRows(abs: rows, rss: rssRows)
+    let account = accountRecord.flatMap { try? tokenAccount(for: $0) }
     await startPendingRows(pendingRows, availableSlots: availableSlots, account: account)
   }
 
@@ -123,12 +123,16 @@ extension DownloadCoordinator {
 
   /// Admits rows in order until the slots run out. `availableSlots` is this pass's own budget;
   /// each admitted row spends one, and a low-disk read pauses the queue and ends the pass.
+  /// `account` is nil in a composition with no Audiobookshelf account: RSS rows start, and an
+  /// Audiobookshelf row stays `.pending` without spending a slot or a low-disk read.
   private func startPendingRows(
-    _ pendingRows: [ScheduledRow], availableSlots: Int, account: TokenAccount
+    _ pendingRows: [ScheduledRow], availableSlots: Int, account: TokenAccount?
   ) async {
     var availableSlots = availableSlots
     for scheduled in pendingRows {
       guard availableSlots > 0, let downloadId = scheduled.id else { break }
+
+      if case .abs = scheduled, account == nil { continue }
 
       if networkConditions.isConstrainedOrCellular, downloadPreferences.allowCellular == false {
         switch scheduled {
@@ -169,6 +173,9 @@ extension DownloadCoordinator {
       let didStart: Bool
       switch scheduled {
       case .abs(let row):
+        // The skip above already excluded an Audiobookshelf row without an account; this keeps
+        // the token non-optional at the one call that mints an Audiobookshelf request.
+        guard let account else { continue }
         didStart = await startTransfer(row: row, downloadId: downloadId, account: account)
       case .rss(let row): didStart = await startRSSTransfer(row: row, downloadId: downloadId)
       }

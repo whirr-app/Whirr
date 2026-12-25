@@ -50,11 +50,12 @@ public enum ListeningQueueActionPolicy {
   }
 
   /// `nowPlaying` is the player's active or retained identity (`PlaybackModel.nowPlayingIdentity`,
-  /// not `activeItemID` alone). The mini-player retains the last successful item, so keying to the
-  /// active session would withdraw every queue action when playback stopped.
+  /// not `activeItemID` alone). It only withholds the queue actions from the row that is playing.
   ///
-  /// `nil` is the cleared "nothing playing" state: a finished retained title is not `nowPlaying`
-  /// either, so every menu falls back to Play rather than offering a queue nothing can reach.
+  /// `nil` is the cleared "nothing playing" state, and it still offers both actions: Up Next is
+  /// reachable without the player (the Home and Podcasts sections, the podcasts-only tab, CarPlay),
+  /// so a queue can be built before anything plays. Play Next and Add to Up Next still differ there,
+  /// because the queue may already hold rows.
   ///
   /// `isAlreadyQueued` comes from the caller, and only the queue's own rows pass `true`: a browse
   /// row cannot answer it without observing the whole queue from a recycled list row. The store's
@@ -64,8 +65,6 @@ public enum ListeningQueueActionPolicy {
     nowPlaying: ListeningIdentity?,
     isAlreadyQueued: Bool = false
   ) -> ListeningQueueActionAvailability {
-    // With nothing playing or retained, menus offer Play rather than a queue nobody can reach.
-    guard nowPlaying != nil else { return .none }
     guard let identity else { return .none }
     // A queue action on the thing already playing is meaningless, and an identity is never both
     // Now Playing and Up Next.

@@ -8,6 +8,10 @@ private struct DrainedCoverWashKey: EnvironmentKey {
   static let defaultValue: CoverWash? = nil
 }
 
+private struct CoverWashKey: EnvironmentKey {
+  static let defaultValue: CoverWash? = nil
+}
+
 extension EnvironmentValues {
   /// Whether this content is drawn on a cover wash (a card's fill, or the washed top of a page).
   /// Set through `drawnOnCoverWash(_:)`; read by `WashInk` and `PlaybackProgressBar`.
@@ -22,6 +26,13 @@ extension EnvironmentValues {
     get { self[DrainedCoverWashKey.self] }
     set { self[DrainedCoverWashKey.self] = newValue }
   }
+
+  /// The wash this content is drawn on, drained or not; see `WashInk.lightWash`. Set alongside
+  /// `isOnCoverWash`.
+  var coverWash: CoverWash? {
+    get { self[CoverWashKey.self] }
+    set { self[CoverWashKey.self] = newValue }
+  }
 }
 
 extension View {
@@ -32,16 +43,19 @@ extension View {
   public func drawnOnCoverWash(_ wash: CoverWash?) -> some View {
     transformEnvironment(\.isOnCoverWash) { if wash != nil { $0 = true } }
       .transformEnvironment(\.drainedCoverWash) { if let wash { $0 = wash.drainsDark ? wash : nil } }
+      .transformEnvironment(\.coverWash) { if let wash { $0 = wash } }
   }
 }
 
 /// Ink for text drawn on a cover wash.
 ///
 /// Both washes leave the cover's colour to the marks. In the light appearance the wash is a pale
-/// tint, so text draws as normal (the grey token, the accent). In the dark appearance text steps
-/// back to a near-white set (the grey sits on the 4.5:1 line on the neutral dark card) and the
-/// cover's colour goes to the marks; see `drainedMark(colorScheme:wash:increasedContrast:)`.
-/// Resolved from the environment at draw time, so a site off a wash or in light is unchanged.
+/// tint, so text draws as normal, except secondary copy: on a hued wash it takes a dark shade of
+/// the cover's hue (`CoverWash.lightSecondaryInk`), since the neutral slate grey reads dirty on a
+/// warm tint. In the dark appearance text steps back to a near-white set (the grey sits on the
+/// 4.5:1 line on the neutral dark card) and the cover's colour goes to the marks; see
+/// `drainedMark(colorScheme:wash:increasedContrast:)`. Resolved from the environment at draw
+/// time, so a site off a wash is unchanged.
 public struct WashInk: ShapeStyle, Sendable {
   private enum Dark: Sendable {
     case secondary
@@ -68,7 +82,16 @@ public struct WashInk: ShapeStyle, Sendable {
   public func resolve(in environment: EnvironmentValues) -> Color {
     guard
       Self.drawsDarkInk(colorScheme: environment.colorScheme, isOnWash: environment.isOnCoverWash)
-    else { return standard }
+    else {
+      if case .secondary = dark,
+        let ink = Self.lightWash(
+          colorScheme: environment.colorScheme, wash: environment.coverWash,
+          increasedContrast: environment.colorSchemeContrast == .increased)?.lightSecondaryInk
+      {
+        return ink.color
+      }
+      return standard
+    }
     switch dark {
     case .secondary:
       return .white.opacity(
@@ -80,6 +103,18 @@ public struct WashInk: ShapeStyle, Sendable {
 
   static func drawsDarkInk(colorScheme: ColorScheme, isOnWash: Bool) -> Bool {
     colorScheme == .dark && isOnWash
+  }
+
+  /// The wash whose light secondary ink and control fill apply, or `nil` where content draws as
+  /// normal: in the dark appearance, off a wash, and under Increase Contrast, which paints the
+  /// neutral card in the wash's place. A wash with no hue passes through but carries neither.
+  static func lightWash(colorScheme: ColorScheme, wash: CoverWash?, increasedContrast: Bool)
+    -> CoverWash?
+  {
+    guard colorScheme == .light, let wash,
+      WhirrContrastPolicy.decide(prefersIncreasedContrast: increasedContrast).usesArtworkWash
+    else { return nil }
+    return wash
   }
 
   /// The cover colour a drained wash hands back to the marks drawn on it, or `nil` where they draw
@@ -114,4 +149,17 @@ public struct WashInk: ShapeStyle, Sendable {
     let (red, green, blue) = OKLab(lightness: 0.82, chroma: 0.10, hueRadians: 25 * .pi / 180).rgb
     return WhirrRGBColor(red, green, blue)
   }()
+}
+
+/// The fill under an unselected chip and a play pill: on a hued light wash, a step-deeper shade of
+/// the wash (`CoverWash.lightControlFill`); everywhere else, the shared translucent system fill.
+public struct WashFill: ShapeStyle, Sendable {
+  public static let control = WashFill()
+
+  public func resolve(in environment: EnvironmentValues) -> Color {
+    WashInk.lightWash(
+      colorScheme: environment.colorScheme, wash: environment.coverWash,
+      increasedContrast: environment.colorSchemeContrast == .increased)?.lightControlFill?.color
+      ?? Color.absSecondarySystemFill
+  }
 }

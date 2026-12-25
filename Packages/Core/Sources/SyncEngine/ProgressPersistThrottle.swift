@@ -17,16 +17,19 @@ public struct ProgressPersistThrottle: Sendable {
     public var currentTime: Double
     public var listenedDelta: Double
     public var isFinished: Bool
+    /// Actual listen time survives a delayed flush or a zero-delta position update.
+    public var heardAt: Date?
 
     public init(
       itemID: String, episodeID: String?, currentTime: Double, listenedDelta: Double,
-      isFinished: Bool
+      isFinished: Bool, heardAt: Date? = nil
     ) {
       self.itemID = itemID
       self.episodeID = episodeID
       self.currentTime = currentTime
       self.listenedDelta = listenedDelta
       self.isFinished = isFinished
+      self.heardAt = listenedDelta > 0 ? heardAt : nil
     }
   }
 
@@ -94,6 +97,7 @@ public struct ProgressPersistThrottle: Sendable {
         listenedDelta: 0, isFinished: tick.isFinished)
     merged.currentTime = tick.currentTime
     merged.listenedDelta += tick.listenedDelta
+    if let heardAt = tick.heardAt { merged.heardAt = heardAt }
     merged.isFinished = tick.isFinished
     current.lastFinished = tick.isFinished
     if now.timeIntervalSince(current.lastPersistedAt) >= interval {

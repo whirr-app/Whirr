@@ -110,9 +110,13 @@ struct SleptThroughPresentationTests {
 
   // MARK: - When it starts
 
-  @Test func onlyALoadedDownloadedBookIsPrefetched() {
-    #expect(SleptThroughPresentation.prefetches(isDownloaded: true, isLoaded: true))
-    #expect(SleptThroughPresentation.prefetches(isDownloaded: true, isLoaded: false) == false)
-    #expect(SleptThroughPresentation.prefetches(isDownloaded: false, isLoaded: true) == false)
+  /// A loaded book: downloaded on any link, streamed only off cellular and Low Data Mode.
+  @Test func aLoadedBookIsPrefetchedAndAStreamedOneOnlyOffAMeteredLink() {
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: true, isLoaded: true, isMetered: true))
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: true, isLoaded: true, isMetered: false))
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: false, isLoaded: true, isMetered: false))
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: false, isLoaded: true, isMetered: true) == false)
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: true, isLoaded: false, isMetered: false) == false)
+    #expect(SleptThroughPresentation.prefetches(isDownloaded: false, isLoaded: false, isMetered: false) == false)
   }
 }

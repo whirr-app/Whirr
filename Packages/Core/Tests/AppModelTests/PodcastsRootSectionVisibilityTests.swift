@@ -7,13 +7,18 @@ struct PodcastsRootSectionVisibilityTests {
 
   @Test("the built-in order is the layout's current order")
   func builtInOrder() {
-    #expect(PodcastsRootSection.allCases == [.continueListening, .latestEpisodes, .smartLists, .yourShows])
+    #expect(
+      PodcastsRootSectionScope.connected.defaultOrder
+        == [
+          .upNext, .continueListening, .recentlyFinished, .latestEpisodes, .smartLists,
+          .savedForLater, .yourShows,
+        ])
   }
 
   @Test("nothing is hidden by default")
   func emptyStoreHidesNothing() {
     #expect(PodcastsRootSectionVisibility.hidden(in: "").isEmpty)
-    for section in PodcastsRootSection.allCases {
+    for section in PodcastsRootSectionScope.connected.defaultOrder {
       #expect(PodcastsRootSectionVisibility.isVisible(section, in: ""))
     }
   }

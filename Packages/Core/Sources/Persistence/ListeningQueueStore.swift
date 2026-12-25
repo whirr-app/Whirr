@@ -482,13 +482,24 @@ public struct ListeningQueueStore: ListeningQueueReading, ListeningQueuePrefixRe
           rssFeed.feedURL AS rssFeedURL,
           rssFeed.artworkURL AS rssArtworkURL,
           rssEpisode.artworkURL AS rssEpisodeArtworkURL,
-          rssFeed.refreshGeneration AS rssRefreshGeneration
+          rssFeed.refreshGeneration AS rssRefreshGeneration,
+          CASE WHEN queue.rssEpisodeId IS NOT NULL
+            THEN \(RSSDownloadDurationStore.preferredDurationSQL(episode: "rssEpisode", download: "rssDl"))
+            WHEN episode.id IS NOT NULL THEN episode.durationSeconds
+            ELSE item.durationSeconds END AS queueDurationSeconds,
+          COALESCE(rssState.position, progress.currentTime) AS queueProgressSeconds,
+          COALESCE(rssState.finished, progress.isFinished, 0) AS queueIsFinished
         FROM (\(NativeListeningQueueWriter.unionSQL)) AS queue
         LEFT JOIN item ON item.id = queue.itemId AND item.accountId = queue.accountId
         LEFT JOIN podcastEpisode AS episode
           ON episode.id = queue.podcastEpisodeId AND episode.accountId = queue.accountId
         LEFT JOIN rssEpisode ON rssEpisode.id = queue.rssEpisodeId
         LEFT JOIN rssFeed ON rssFeed.id = rssEpisode.feedId
+        LEFT JOIN rssDownload AS rssDl ON rssDl.episodeId = rssEpisode.id
+        LEFT JOIN rssEpisodeState AS rssState ON rssState.episodeId = rssEpisode.id
+        LEFT JOIN mediaProgress AS progress
+          ON progress.accountId = queue.accountId AND progress.itemId = queue.itemId
+          AND progress.podcastEpisodeId IS queue.podcastEpisodeId
         WHERE (queue.accountId = ? OR queue.rssEpisodeId IS NOT NULL)
           \(liveOnly)
         ORDER BY queue.position, queue.sourceTag, queue.rowID
@@ -514,7 +525,10 @@ public struct ListeningQueueStore: ListeningQueueReading, ListeningQueuePrefixRe
           isTombstone: lastSeen < refreshGeneration,
           artworkURL: (row["rssArtworkURL"] as String?).flatMap { URL(string: $0) },
           artworkFeedURL: (row["rssFeedURL"] as String?).flatMap { URL(string: $0) },
-          episodeArtworkURL: (row["rssEpisodeArtworkURL"] as String?).flatMap { URL(string: $0) })
+          episodeArtworkURL: (row["rssEpisodeArtworkURL"] as String?).flatMap { URL(string: $0) },
+          durationSeconds: row["queueDurationSeconds"],
+          progressSeconds: row["queueProgressSeconds"],
+          isFinished: row["queueIsFinished"])
       }
 
       let itemID: String = row["serverItemId"]
@@ -538,7 +552,10 @@ public struct ListeningQueueStore: ListeningQueueReading, ListeningQueuePrefixRe
           secondaryTitle: itemTitle,
           category: category,
           isTombstone: itemSoftDeleted || (row["episodeSoftDeleted"] as Bool),
-          serverUpdatedAt: row["itemServerUpdatedAt"])
+          serverUpdatedAt: row["itemServerUpdatedAt"],
+          durationSeconds: row["queueDurationSeconds"],
+          progressSeconds: row["queueProgressSeconds"],
+          isFinished: row["queueIsFinished"])
       } else {
         guard let identity = ListeningIdentity.audiobook(itemID: itemID) else { return nil }
         return ListeningQueueItem(
@@ -550,7 +567,10 @@ public struct ListeningQueueStore: ListeningQueueReading, ListeningQueuePrefixRe
           category: category,
           isTombstone: itemSoftDeleted,
           serverUpdatedAt: row["itemServerUpdatedAt"],
-          chapter: Self.chapter(row))
+          chapter: Self.chapter(row),
+          durationSeconds: row["queueDurationSeconds"],
+          progressSeconds: row["queueProgressSeconds"],
+          isFinished: row["queueIsFinished"])
       }
     }
   }

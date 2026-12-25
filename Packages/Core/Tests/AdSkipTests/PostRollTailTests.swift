@@ -71,6 +71,25 @@ import Testing
       duration: 127.2),
     silences: [Silence(start: 106, end: 107.2)])
 
+  @Test func finalBreakNeedsCoverageAndRespectsUndo() {
+    func views(to end: Double) -> TranscriptViews {
+      TranscriptViews(
+        transcript: Self.covered.transcript, silences: [],
+        coverage: [TimeSpan(start: 100, end: end)], stageOne: nil)
+    }
+    let full = views(to: 127.2)
+    let empty = SignatureStore(creatives: [])
+    #expect(PostRollTail.shouldFinish(after: 117.2, views: full, store: empty))
+    #expect(!PostRollTail.shouldFinish(after: 117.1, views: full, store: empty))
+    #expect(!PostRollTail.shouldFinish(after: 117.2, views: views(to: 125), store: empty))
+    let undone = SignatureStore(creatives: [
+      SignatureCreative(
+        id: 5, kind: .tombstone, lastSeen: Date(), start: 120, end: 127.2, teachers: [],
+        hashes: Set(full.covered.shingles.filter { $0.start >= 120 }.map(\.hash)))
+    ])
+    #expect(!PostRollTail.shouldFinish(after: 117.2, views: full, store: undone))
+  }
+
   @Test func aTailTombstoneNamesNoShingleTheIndexHolds() throws {
     // The outro was in a stage-1 window; the tail's words never are.
     let index = PreparedTranscript(

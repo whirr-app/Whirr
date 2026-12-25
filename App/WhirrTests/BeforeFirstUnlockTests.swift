@@ -40,18 +40,54 @@ struct BeforeFirstUnlockTests {
   @Test("with no database a background wake composes nothing")
   func noDatabaseComposesNothing() {
     #expect(PodcastBackgroundRefreshHardware.backgroundAccount(database: nil) == nil)
-    #expect(PodcastBackgroundRefreshHardware.backgroundServices(database: nil) == nil)
+    #expect(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: nil, podcastsOnlyModeEnabled: false) == nil)
+    #expect(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: nil, podcastsOnlyModeEnabled: true) == nil)
   }
 
   @Test("with no database the refresh request is kept, so the wake chain survives")
   func noDatabaseKeepsTheRefreshRequest() {
-    #expect(PodcastBackgroundRefreshHardware.refreshRequestAction(database: nil) == .submit)
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: nil, podcastsOnlyModeEnabled: false) == .submit)
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: nil, podcastsOnlyModeEnabled: true) == .submit)
   }
 
   @Test("a readable database with no account cancels the refresh request")
   func noAccountCancelsTheRefreshRequest() throws {
     let database = try AppDatabase.inMemory()
-    #expect(PodcastBackgroundRefreshHardware.refreshRequestAction(database: database) == .cancel)
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: database, podcastsOnlyModeEnabled: false) == .cancel)
+  }
+
+  @Test("a readable database with no account and the podcasts-only flag submits the refresh request")
+  func noAccountWithTheModeSubmitsTheRefreshRequest() throws {
+    let database = try AppDatabase.inMemory()
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: database, podcastsOnlyModeEnabled: true) == .submit)
+  }
+
+  @Test("a removal in flight outranks the podcasts-only flag and cancels the refresh request")
+  func removalPendingCancelsTheRefreshRequestInTheMode() throws {
+    let database = try AppDatabase.inMemory()
+    try AccountRemovalJournalStore(database: database).create(
+      AccountRemovalJournalRecord(
+        serverBaseURL: "https://before-first-unlock.invalid",
+        serverUserId: "before-first-unlock-user",
+        accountRowId: 1,
+        downloadsRootRelativePath: "Downloads",
+        createdAt: Date()))
+
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: database, podcastsOnlyModeEnabled: true) == .cancel)
   }
 
   @Test("a readable database with an account submits the refresh request")
@@ -63,7 +99,9 @@ struct BeforeFirstUnlockTests {
         serverBaseURL: "https://before-first-unlock.invalid",
         serverUserId: "before-first-unlock-user",
         serverVersion: "2.35.1"))
-    #expect(PodcastBackgroundRefreshHardware.refreshRequestAction(database: database) == .submit)
+    #expect(
+      PodcastBackgroundRefreshHardware.refreshRequestAction(
+        database: database, podcastsOnlyModeEnabled: false) == .submit)
   }
 }
 

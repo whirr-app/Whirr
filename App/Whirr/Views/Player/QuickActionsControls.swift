@@ -9,6 +9,9 @@ import SwiftUI
 /// Equatable on the visible menu presentation only, so playback position ticks do not rebuild
 /// this subtree. The live sleep-timer text is isolated in `SleepTimerQuickActionLabel`.
 struct QuickActionsControls: View, Equatable {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let itemID: String
   let episodeID: String?
@@ -88,6 +91,9 @@ struct QuickActionsControls: View, Equatable {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("QuickActionsControls")
+    #endif
     HStack(spacing: WhirrSpacing.small) {
       sleepTimerMenu(completion: sleepTimerCompletion)
         .accessibilityIdentifier(PlayerAccessibilityID.expandedSleepTimer)
@@ -370,10 +376,16 @@ private struct StopTimesKey: Equatable {
 /// The only quick-action leaf that reads the live timer value. Its parent menu reads only the
 /// stable timer mode, so countdown ticks update this label without rebuilding native menu sources.
 private struct SleepTimerQuickActionLabel: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let player: any PlaybackControlling
   let completion: SleepTimerMenuPresentation.Completion
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SleepTimerQuickActionLabel")
+    #endif
     let timer = player.quickActionsSleepTimer
     let label = SleepTimerMenuPresentation.activeLabel(for: timer, completion: completion)
     QuickActionLabel(
@@ -436,12 +448,12 @@ private struct QuickActionLabel: View {
           if let progress {
             ProgressRing(fraction: progress)
               .frame(
-                width: PlayerMetric.quickActionSymbolSize + 4,
-                height: PlayerMetric.quickActionSymbolSize + 4
+                width: PlayerMetric.quickActionSymbolSize + 2,
+                height: PlayerMetric.quickActionSymbolSize + 2
               )
               .overlay {
                 Image(systemName: "moon.fill")
-                  .font(.system(size: PlayerMetric.quickActionSymbolSize * 0.45, weight: .semibold))
+                  .font(.system(size: PlayerMetric.quickActionSymbolSize * 0.65, weight: .medium))
               }
               .transition(.opacity)
           }
@@ -490,18 +502,20 @@ private struct QuickActionLabel: View {
 }
 
 /// A countdown's remaining share drawn as an arc from twelve o'clock, over a faint full track.
-/// Drawn in primary ink at the selected plate's strength so it reads on any artwork canvas.
+/// Primary ink keeps the timer consistent with the other controls across artwork changes.
 private struct ProgressRing: View {
   let fraction: Double
 
   var body: some View {
-    let style = StrokeStyle(lineWidth: 2, lineCap: .round)
+    let style = StrokeStyle(lineWidth: 1.45, lineCap: .round)
     ZStack {
-      Circle().stroke(.primary.opacity(0.16), style: style)
+      Circle().stroke(.primary.opacity(0.22), style: style)
       Circle()
         .trim(from: 0, to: min(1, max(0, fraction)))
         .stroke(.primary, style: style)
         .rotationEffect(.degrees(-90))
+        // Follow existing timer ticks without inheriting the caption's animation on every second.
+        .animation(nil, value: fraction)
     }
   }
 }

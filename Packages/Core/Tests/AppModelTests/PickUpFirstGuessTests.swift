@@ -16,7 +16,7 @@ import Testing
   @Test func titlesPairWhicheverWayTheNumberIsWritten() {
     let pairs = PickUpFirstGuess.pairs(
       book: book(["Chapter 1", "2", "Three", "Chapter Twelve"]),
-      audio: audio(["One", "Chapter 2", "chapter three", "A Trade of Blood: Chapter 12"]))
+      audio: audio(["One", "Chapter 2", "chapter three", "The Long Road: Chapter 12"]))
     #expect(pairs.map(\.book) == [0, 1, 2, 3])
     #expect(pairs.map(\.audio) == [0, 1, 2, 3])
   }

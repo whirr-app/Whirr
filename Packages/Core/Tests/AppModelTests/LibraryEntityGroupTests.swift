@@ -198,6 +198,33 @@ import Testing
     #expect(group.bookCount == 1)
   }
 
+  // MARK: - Shelf counts
+
+  /// The destination opens the whole shelf, so a filtered row states both figures ("1 of 6").
+  @Test("a filtered row also counts the entity's whole shelf")
+  func filteredRowCountsWholeShelf() {
+    let shelf = (1...6).map { Self.item(id: "\($0)", title: "Book \($0)", author: "Haruki Murakami") }
+    let groups = LibraryEntityGrouping.groups(
+      kind: .author,
+      entities: [Self.author("Haruki Murakami")],
+      items: [shelf[2]],
+      shelfItems: shelf,
+      filters: BrowseFilters(playback: .unfinished))
+
+    #expect(groups[0].bookCount == 1)
+    #expect(groups[0].shelfBookCount == 6)
+  }
+
+  @Test("an unfiltered row has no separate shelf count")
+  func unfilteredRowHasNoShelfCount() {
+    let items = [Self.item(id: "1", title: "A Book", author: "Someone")]
+    let groups = LibraryEntityGrouping.groups(
+      kind: .author, entities: [Self.author("Someone")], items: items, shelfItems: nil,
+      filters: .unfiltered)
+
+    #expect(groups[0].shelfBookCount == nil)
+  }
+
   // MARK: - Fixtures
 
   private static func author(_ name: String, bookCount: Int? = nil) -> AuthorSeriesEntity {

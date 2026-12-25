@@ -13,6 +13,15 @@
   bounded warm of the newest 30 Latest episodes; see the RSS Latest episode artwork warm plan)
 - Amended: 2026-12-02 (class 3 adds one iTunes Lookup request for a pasted Apple Podcasts or
   Overcast show link; see the Apple Podcasts link paste plan)
+- Amended: 2026-12-08 (class 3 adds a genre-scoped show search and an episode search; the account
+  requirement under Gating does not apply to ADR 0009's opt-in podcasts-only mode; see the
+  podcasts-only mode plan)
+- Amended: 2026-12-14 (class 3's typed-query search may also be sent from the connected Search's
+  Include Podcast Directory checkbox, a tap that covers one query; see the connected-search
+  podcast directory plan)
+- Amended: 2026-12-15 (class 1 names when a followed feed is fetched: a foreground refresh runs
+  on any connection and in Low Power Mode, as the Audiobookshelf sync does; only a
+  system-scheduled pass keeps ADR 0001's network and power rule)
 
 ## Decision
 
@@ -29,12 +38,34 @@ PRODUCT-REQUIREMENTS requirement 7, for exactly five classes of non-ABS traffic:
    lets it stand without a follow. A preview persists nothing: no subscription or episode row, no
    persisted validator, no feed-declared artwork fetch, and no enclosure request. It carries no feed
    credential unless the user supplied one for that preview.
+   **Amended 2026-12-15: when class 1 runs.** A followed feed is fetched by a foreground refresh
+   (the app becoming active, choosing the Podcasts tab, pulling to refresh, or Retry) or by a
+   system-scheduled pass (the app-refresh wake and the overnight processing task). ADR 0001 makes
+   the foreground refresh the correctness path because the system may delay or skip background work,
+   so the foreground refresh runs on any satisfied path, cellular and constrained (Low Data Mode)
+   included, and in Low Power Mode, exactly as the Audiobookshelf sync it sits beside. A feed fetch
+   is a conditional GET of one document per show, and the foreground pass keeps its feed and time
+   budget. A system-scheduled pass keeps ADR 0001's rule: it never runs on a cellular or constrained
+   path or in Low Power Mode. What a refresh sets off keeps its own rules: automatic downloads
+   honour the cellular automatic-download setting and Low Power Mode, and the class 4 Latest artwork
+   warm stays foreground and unmetered. Before this amendment the shared refresh coordinator applied
+   the system-scheduled rule to every trigger, which no decision chose: a refresh on a constrained
+   network was refused silently and the page went on showing stale episodes.
 2. **Enclosure transfer** — streaming or downloading a subscribed episode's audio from the URL the
    feed declares, including the cross-origin CDN redirects real feeds use.
 3. **Directory origin** — show discovery through the iTunes Search API, and resolving an Apple
    Podcasts or Overcast show link the user pasted, which carries an iTunes ID, into the show's feed
    URL through the iTunes Lookup API: one request per paste, only on the user's submit (keyless,
    accountless, same transport and bounds as search). Add-by-URL and OPML import work without it.
+   **Amended 2026-12-08:** discovery is a show search, a genre-scoped show search
+   (`attribute=genreIndex`, the genre named by a chip the user tapped) and an episode search
+   (`entity=podcastEpisode`), all on the Search API with the same transport, bounds and storefront.
+   Each is sent only on a typed query or a tap, never when a screen opens, on launch or in the
+   background, and its results are cached in memory only. An episode result is followed through
+   its show's preview; its enclosure is not streamed or downloaded before the show is followed.
+   **Amended 2026-12-14:** the connected Search's Include Podcast Directory checkbox is such a tap.
+   It sends the show and episode searches for the current query only and is withdrawn by any
+   change of query.
 4. **Artwork fetch** — show artwork explicitly declared by a followed feed, and an image a
    followed feed declares for one of its stored episodes with an item-level `<itunes:image href>`,
    plus iTunes thumbnail URLs returned on directory-search results. An episode image is fetched
@@ -119,6 +150,9 @@ into `SyncEngine`, expose an enclosure to AppModel, or create a direct AppModel-
 Settings gains a "Native podcast subscriptions" toggle, on by default and inert until the first
 subscription. Off means the app behaves exactly as before this ADR: no RSS UI, no RSS network, the
 background refresh leg disarmed, and active RSS playback stopped — data retained dormant.
+**Amended 2026-12-08:** the account requirement does not apply to the opt-in podcasts-only mode in
+ADR 0009's 2026-12-08 amendment, once it is built. In that mode the toggle is hidden and on,
+because the mode has nothing else to show. Everywhere else this paragraph stands.
 
 ## What remains prohibited
 
@@ -165,7 +199,8 @@ background refresh leg disarmed, and active RSS playback stopped — data retain
 - Because the lifecycle is device-owned, native subscriptions are invisible to iCloud
   settings mirroring and to any future multi-account work; a future standalone (no-ABS-account)
   mode remains possible but is a separate decision — no task may newly bake in an auth assumption
-  beyond what exists today.
+  beyond what exists today. (That decision was taken on 2026-12-08: ADR 0009's podcasts-only
+  amendment.)
 - The Podcasts tab becomes RSS-primary. The later accepted One Your Shows amendment presents native
   and ABS shows in one mixed root grid, marks each tile with its source, and keeps each source
   reachable through the `Followed` / `On your server` picker. Each source still orders itself, and

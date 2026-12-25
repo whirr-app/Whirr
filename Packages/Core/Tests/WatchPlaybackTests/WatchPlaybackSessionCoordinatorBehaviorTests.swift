@@ -131,6 +131,28 @@ func offlinePreparationOpensNoSession() async throws {
   try await fixture.coordinator.seek(to: 5)
 }
 
+/// A Watch with no Audiobookshelf account still plays its received copies (ADR 0022).
+@Test("an accountless coordinator drives local files and refuses to stream")
+func accountlessCoordinatorDrivesLocalFiles() async throws {
+  let fixture = try await makeFixture()
+  let preparation = try await fixture.coordinator.prepareIndependent(selection: absSelection())
+  let audio = await MainActor.run { RecordingWatchAudio() }
+  let accountless = WatchPlaybackSessionCoordinator(audio: audio)
+
+  try await accountless.prepareOffline(preparation, position: 4, rate: 1.5)
+  try await accountless.play()
+  try await accountless.seek(to: 5)
+  try await accountless.setRate(2)
+  try await accountless.pause()
+  #expect(await MainActor.run { audio.loads } == 1)
+  await #expect(throws: WatchLibraryError.notAuthenticated) {
+    try await accountless.prepareIndependent(selection: absSelection())
+  }
+  await #expect(throws: WatchLibraryError.notAuthenticated) {
+    try await accountless.renewIndependent(selection: absSelection())
+  }
+}
+
 @Test("preparation and setRate reject invalid rates with the same coordinator error")
 func invalidRatesUseCoordinatorError() async throws {
   let fixture = try await makeFixture()

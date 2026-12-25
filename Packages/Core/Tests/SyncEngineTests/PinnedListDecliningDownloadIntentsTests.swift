@@ -22,6 +22,16 @@ import Testing
       ])
   }
 
+  @Test("cancelling an item's audio by hand declines it; an automatic audio purge does not")
+  func aHandAudioPurgeDeclinesTheMember() async throws {
+    let (intents, wrapped, declines) = make()
+    try await intents.purgeItemAudioDownload(itemID: "book-1", source: .itemDetail)
+    try await intents.purgeItemAudioDownload(itemID: "book-1", source: .pinnedListRelease)
+
+    #expect(wrapped.calls.count == 2)
+    #expect(declines.declined == [member("book-1")])
+  }
+
   @Test func automaticAndReleasePurgesNeverDecline() async throws {
     let (intents, _, declines) = make()
     for source in [

@@ -125,7 +125,7 @@ struct PlaybackModelOfflineStartGateTests {
     await waitUntil { model.nextPlayStartsFresh(itemID: "item-1", episodeID: nil) }
     model.isUnplayableOffline = { _, _ in true }
 
-    #expect(model.resumeThroughFreshLocalSessionIfLatched())
+    #expect(model.resumeThroughFreshSessionIfNeeded())
     await waitUntil { model.startFailureMessage == PlaybackCopy.unplayableOffline }
 
     #expect(Fixtures.startSessionCount(sync.calls) == 1)

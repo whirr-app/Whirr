@@ -6,6 +6,10 @@ import PlayerCore
 /// The coordinator as the player's range source.
 extension AdSkipCoordinator: PlaybackSkipRangeSource {
 
+  public var isReadyForSkipRanges: Bool {
+    isEnabled == false || (isEnabled == true && localEpisodes != nil)
+  }
+
   /// The loaded file's ranges under the current rules, or none: the setting is off, the file is
   /// not an analysed local episode, or its fingerprint no longer matches the analysis. Asking also
   /// puts the episode first in the analysis queue.
@@ -41,9 +45,10 @@ extension AdSkipCoordinator: PlaybackSkipRangeSource {
     guard settled.speaks(about: isSchedulable(local)) else { return .none }
     let row = try? await dependencies.episodes.episode(for: local.identity)
     if let row, row.state != .decoded, needsDecode(local, stored: row) == false,
+      row.refreshPending == false || refreshBackedOff(row),
       dependencies.fingerprinting.fingerprint(ofFileAt: request.fileURL) == row.fingerprint
     {
-      // Analysed, or given up on under this transcriber: nothing more is coming.
+      // No known gaps, or a refresh waiting out its back-off.
       return .none
     }
     switch settled.standing(of: local.identity) {

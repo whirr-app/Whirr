@@ -88,6 +88,9 @@
     let playbackRate: PlaybackRateCoordinator
     let playback: PlaybackModel
     let dependencies: AdSkipOfferDependencies
+    /// Podcasts-only's one device store, empty with automatic downloads off, so the setup sheet
+    /// shows its Download New Episodes row.
+    let setupDependencies: AdSkipSetupDependencies
 
     private init() {
       let suite = "whirr.harness.reduce-ads-offer"
@@ -114,6 +117,12 @@
           installer: HarnessSpeechAsset(), network: HarnessNeverUnmeteredNetwork(),
           defaults: defaults, onInstalled: {}, onForget: {}),
         store: AdSkipOfferStore(defaults: defaults))
+      let database = try! AppDatabase.inMemory()
+      let podcastSettings = NativePodcastSettingsStore(database: database)
+      setupDependencies = AdSkipSetupDependencies(
+        podcastSettingsReading: podcastSettings, podcastSettingsWriting: podcastSettings,
+        nativePodcastSettingsAccess: podcastSettings,
+        nativePodcastSubscriptionsReading: NoOpNativePodcastSubscriptionsReading())
     }
   }
 
@@ -206,6 +215,7 @@
         )
       }
       .environment(\.adSkipOfferDependencies, offer.dependencies)
+      .environment(\.adSkipSetupDependencies, offer.setupDependencies)
       .task {
         await offer.playback.start(
           itemID: UIHarnessFixtures.itemID, episodeID: HarnessReduceAdsOffer.episodeID)

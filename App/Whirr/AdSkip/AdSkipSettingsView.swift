@@ -5,12 +5,15 @@ import SwiftUI
 /// feature does and does not do.
 struct AdSkipSettingsView: View {
   @Bindable var model: AdSkipSettingsModel
+  var store: AdSkipOfferStore = .shared
   @State private var isHowItWorksExpanded = false
+  /// Its own flag, never the model's: the player's offer may raise the same sheet.
+  @State private var isShowingSetup = false
 
   var body: some View {
     Form {
       settingSection
-      explanationSection(AdSkipSettingsCopy.goodToKnow, rows: AdSkipSettingsCopy.goodToKnowRows)
+      explanationSection(AdSkipSettingsCopy.whatToExpect, rows: AdSkipSettingsCopy.limitRows)
       explanationSection(
         AdSkipSettingsCopy.whenItGetsItWrong, rows: AdSkipSettingsCopy.whenItGetsItWrongRows)
       howItWorksSection
@@ -28,6 +31,10 @@ struct AdSkipSettingsView: View {
       onConfirm: { model.confirmDownload(allowingCellular: $0) },
       onCancel: { model.cancelDownloadConfirmation() }
     )
+    .sheet(isPresented: $isShowingSetup) {
+      AdSkipSetupSheet(origin: .settings, settings: model, store: store)
+        .adaptiveSheetPresentation(role: .form, compactDetents: [.large])
+    }
     .alert(AdSkipSettingsCopy.forgetTitle, isPresented: $model.isConfirmingForget) {
       Button(AdSkipSettingsCopy.cancel, role: .cancel) {}
       Button(AdSkipSettingsCopy.forget, role: .destructive) { model.confirmForget() }
@@ -40,23 +47,22 @@ struct AdSkipSettingsView: View {
     Section {
       Toggle(
         AdSkipSettingsCopy.title,
-        isOn: Binding(get: { model.isToggleOn }, set: { model.setToggle($0) })
+        // Reads on while the setup sheet is up, as it does while the download prompt is.
+        isOn: Binding(get: { model.isToggleOn || isShowingSetup }, set: setToggle)
       )
       .tint(AppChrome.brandTint)
       assetRow
       if model.isEnabled {
-        Toggle(
-          AdSkipSettingsCopy.onlyWhileCharging,
+        AdSkipChoiceToggle(
+          title: AdSkipSettingsCopy.onlyWhileCharging,
+          reason: AdSkipSettingsCopy.onlyWhileChargingDetail,
           isOn: Binding(
-            get: { model.isOnlyWhileCharging }, set: { model.setOnlyWhileCharging($0) })
-        )
-        .tint(AppChrome.brandTint)
-        Toggle(
-          AdSkipSettingsCopy.transcribeOvernight,
+            get: { model.isOnlyWhileCharging }, set: { model.setOnlyWhileCharging($0) }))
+        AdSkipChoiceToggle(
+          title: AdSkipSettingsCopy.transcribeOvernight,
+          reason: AdSkipSettingsCopy.transcribeOvernightDetail,
           isOn: Binding(
-            get: { model.isTranscribingOvernight }, set: { model.setTranscribeOvernight($0) })
-        )
-        .tint(AppChrome.brandTint)
+            get: { model.isTranscribingOvernight }, set: { model.setTranscribeOvernight($0) }))
       }
       if model.isEnabled, model.asset == .installed, let progress = model.progress {
         progressRow(
@@ -65,6 +71,18 @@ struct AdSkipSettingsView: View {
             ? AdSkipProgressCopy.transcription(model.transcribed, isCharging: model.isCharging)
             : nil)
       }
+    } footer: {
+      Text(AdSkipSettingsCopy.privacyFootnote)
+    }
+  }
+
+  private func setToggle(_ on: Bool) {
+    if AdSkipSetupPresentation.presentsFromSettings(
+      turningOn: on, hasChosenSetting: store.hasChosenSetting)
+    {
+      isShowingSetup = true
+    } else {
+      model.setToggle(on)
     }
   }
 
@@ -93,7 +111,7 @@ struct AdSkipSettingsView: View {
     _ title: String, rows: [(title: String, detail: String?, systemImage: String)]
   ) -> some View {
     Section {
-      explanationRows(rows)
+      AdSkipExplanationRow.rows(rows)
     } header: {
       Text(title)
     }
@@ -104,32 +122,10 @@ struct AdSkipSettingsView: View {
   private var howItWorksSection: some View {
     Section {
       DisclosureGroup(isExpanded: $isHowItWorksExpanded) {
-        explanationRows(AdSkipSettingsCopy.howItWorksRows)
+        AdSkipExplanationRow.rows(AdSkipSettingsCopy.howItWorksRows)
       } label: {
         Text(AdSkipSettingsCopy.howItWorks)
       }
-    }
-  }
-
-  @ViewBuilder
-  private func explanationRows(_ rows: [(title: String, detail: String?, systemImage: String)])
-    -> some View
-  {
-    ForEach(rows, id: \.title) { row in
-      Label {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(row.title)
-          if let detail = row.detail {
-            Text(detail)
-              .font(.footnote)
-              .foregroundStyle(.secondary)
-          }
-        }
-      } icon: {
-        Image(systemName: row.systemImage)
-          .foregroundStyle(AppChrome.brandTint)
-      }
-      .accessibilityElement(children: .combine)
     }
   }
 

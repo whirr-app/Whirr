@@ -162,6 +162,22 @@ struct WatchWireValueTests {
     #endif
   }
 
+  /// The device stamp fences the Watch's own received copies and dates its native playing report
+  /// (ADR 0022). It is stable per install, differs between installs, and can never equal an
+  /// account stamp, because its inputs carry a domain tag no account stamp's inputs do.
+  @Test func deviceStampIsPerInstallAndNeverAnAccount() throws {
+    #if canImport(CryptoKit)
+      let first = try WatchAccountStamp.device(installID: "install-a")
+      #expect(try WatchAccountStamp.device(installID: "install-a") == first)
+      #expect(try WatchAccountStamp.device(installID: "install-b") != first)
+      #expect(first.isDevice)
+      #expect(try !WatchAccountStamp.authenticated(serverIdentity: "install-a", userID: "u").isDevice)
+      #expect(first.accountIdentityHash.count == 64)
+      try first.validate()
+      #expect(throws: WatchProtocolCodingError.invalidValue) { try WatchAccountStamp.device(installID: "") }
+    #endif
+  }
+
   @Test func bothSourcesRoundTrip() throws {
     let values: [WatchSelection] = [
       WatchProtocolFixtures.absSelection().watchSelection,

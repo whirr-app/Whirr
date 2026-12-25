@@ -73,9 +73,40 @@ struct MediaItemSummaryRowTests {
     #expect(makeRow(wash: .neutral).usesWashAccent == false)
   }
 
+  // MARK: - Plain style
+
+  @Test("a plain row draws no eyebrow line and leads the metadata line with its text")
+  func plainRowFoldsTheEyebrowIntoTheMetadataLine() {
+    let row = makeRow(eyebrow: "Penguin", style: .plain)
+
+    #expect(row.isCard == false)
+    #expect(row.showsEyebrow == false)
+    #expect(row.metadataLead == "Penguin")
+    #expect(row.visibleText == ["Project Hail Mary", "Andy Weir", "Penguin", "Audiobook"])
+  }
+
+  @Test("a plain row with no eyebrow shows the metadata alone")
+  func plainRowWithoutEyebrow() {
+    #expect(makeRow(style: .plain).metadataLead == nil)
+    #expect(makeRow(eyebrow: "", style: .plain).metadataLead == nil)
+    #expect(makeRow(style: .plain).visibleText == ["Project Hail Mary", "Andy Weir", "Audiobook"])
+  }
+
+  @Test("a card never leads its metadata line with the eyebrow")
+  func cardKeepsTheEyebrowAboveTheTitle() {
+    #expect(makeRow(wash: .neutral, eyebrow: "Penguin").metadataLead == nil)
+  }
+
+  @Test("a plain row pads above and below inside its tap shape; a card leaves that to its chrome")
+  func plainRowPadsItself() {
+    #expect(makeRow(style: .plain).verticalPadding == ArtworkLedRowMetrics.plainVerticalPadding)
+    #expect(makeRow().verticalPadding == 0)
+  }
+
   private func makeRow(
     wash: CoverWash? = nil,
-    eyebrow: String? = nil
+    eyebrow: String? = nil,
+    style: ArtworkLedRowStyle = .card
   ) -> MediaItemSummaryRow<Color, EmptyView, EmptyView> {
     MediaItemSummaryRow(
       title: "Project Hail Mary",
@@ -85,6 +116,7 @@ struct MediaItemSummaryRowTests {
       coverSize: 56,
       wash: wash,
       eyebrow: eyebrow,
+      style: style,
       cover: { Color.clear },
       inlineContent: { EmptyView() },
       trailingContent: { EmptyView() }

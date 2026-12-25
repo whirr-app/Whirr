@@ -38,11 +38,13 @@ extension AppEnvironment {
 
   @MainActor
   static func makePlaybackComposition(
+    playbackOwner: RuntimePlayback,
     hardware: PlaybackHardware,
     database: AppDatabase,
     smartListServices: SmartListServices,
     accountDAO: AccountDAO,
-    client: ABSClient,
+    audiobookshelf: AudiobookshelfContext?,
+    accountFree: PodcastBackgroundRefreshHardware.AccountFreeServices,
     diagnostics: DiagnosticsStore,
     networkConditions: NetworkConditionsReducer,
     downloadStore: DownloadStore,
@@ -51,39 +53,13 @@ extension AppEnvironment {
     downloadPreferences: any DownloadPreferences,
     rssFileStore: RSSFileStore,
     feedCredentialStore: any FeedCredentialStoring,
-    podcastServices: PodcastBackgroundRefreshHardware.SharedServices,
-    nativePodcastSubscriptions: NativePodcastSubscriptionsPreference,
+    nativeSubscriptionsEnabledNow: @escaping @Sendable () -> Bool,
     isSignedIn: Bool
   ) -> PlaybackComposition {
     // `OutboxStore.init` only fails if recovering stale `sending` rows itself fails, which cannot
     // happen against a database this file already proved is openable/writable moments ago
     // (`makeDatabase()`'s `fatalError` guard).
     let outboxStore = try! OutboxStore(database: database)
-
-    // Ties the knot between `PlaybackSessionCoordinator` (needs `requestDrain` at construction)
-    // and the `OutboxDrainer` that closure builds (needs a `notifySessionGoneRecovery` callback
-    // into that same coordinator). See `PlaybackCoordinatorBox`.
-    let coordinatorBox = PlaybackCoordinatorBox()
-    // Both drain triggers below go through one requester, which owns the single `OutboxDrainer`
-    // they share. Every serialisation guard that drainer documents is instance state, so a
-    // drainer built per trigger would never fire one (see `OutboxDrainRequester`).
-    let drainRequester = OutboxDrainRequester(
-      accountDAO: accountDAO,
-      outboxStore: outboxStore,
-      database: database,
-      absClient: client,
-      diagnostics: diagnostics,
-      notifySessionGoneRecovery: { itemID, episodeID in
-        await coordinatorBox.coordinator?.recoverFromSessionGone(itemID: itemID, episodeID: episodeID)
-      }
-    )
-    let requestDrain: @Sendable () async -> Void = { await drainRequester.drainOutbox() }
-
-    // The bounded `local-all` batch drain rather than the keyed per-entity one. Same drainer,
-    // different entry point.
-    let requestLocalSessionUploadDrain: @concurrent @Sendable () async -> Void = {
-      await drainRequester.drainLocalSessionUploads()
-    }
 
     // Playback completion and an explicit "Mark as Finished" are the same user-visible state
     // transition, so both routes share one medium-aware download cleanup action.
@@ -98,23 +74,58 @@ extension AppEnvironment {
       }
     }
 
-    let playbackCoordinator = PlaybackSessionCoordinator.make(
-      client: client,
-      database: database,
-      outbox: outboxStore,
-      networkConditions: networkConditions,
-      deviceMetadata: deviceMetadata,
-      requestDrain: requestDrain,
-      downloadStore: downloadStore,
-      downloadFileStore: downloadFileStore,
-      requestLocalSessionUploadDrain: requestLocalSessionUploadDrain,
-      // Reaps only after playback completion, against the same shared reaper
-      // `PodcastBackgroundRefreshHardware.handle()` uses.
-      requestPodcastAutoDownloadReap: { await podcastServices.podcastAutoDownloadReaper?.reap() },
-      downloadPreferences: downloadPreferences,
-      requestFinishedDownloadDeletion: requestFinishedDownloadDeletion
-    )
-    coordinatorBox.coordinator = playbackCoordinator
+    // Ties the knot between `PlaybackSessionCoordinator` (needs `requestDrain` at construction)
+    // and the `OutboxDrainer` that closure builds (needs a `notifySessionGoneRecovery` callback
+    // into that same coordinator). See `PlaybackCoordinatorBox`.
+    //
+    // Both drain triggers go through one requester, which owns the single `OutboxDrainer` they
+    // share. Every serialisation guard that drainer documents is instance state, so a drainer
+    // built per trigger would never fire one (see `OutboxDrainRequester`). Without an
+    // Audiobookshelf client there is no outbox destination, so both triggers are empty.
+    let playbackCoordinator: PlaybackSessionCoordinator?
+    let requestDrain: @Sendable () async -> Void
+    let requestLocalSessionUploadDrain: @concurrent @Sendable () async -> Void
+    let podcastAutoDownloadReaper = audiobookshelf?.services.podcastAutoDownloadReaper
+    if let client = audiobookshelf?.client {
+      let coordinatorBox = PlaybackCoordinatorBox()
+      let drainRequester = OutboxDrainRequester(
+        accountDAO: accountDAO,
+        outboxStore: outboxStore,
+        database: database,
+        absClient: client,
+        diagnostics: diagnostics,
+        notifySessionGoneRecovery: { itemID, episodeID in
+          await coordinatorBox.coordinator?.recoverFromSessionGone(
+            itemID: itemID, episodeID: episodeID)
+        }
+      )
+      requestDrain = { await drainRequester.drainOutbox() }
+      // The bounded `local-all` batch drain rather than the keyed per-entity one. Same drainer,
+      // different entry point.
+      requestLocalSessionUploadDrain = { await drainRequester.drainLocalSessionUploads() }
+      let coordinator = PlaybackSessionCoordinator.make(
+        continuing: playbackOwner.accountCoordinator,
+        client: client,
+        database: database,
+        outbox: outboxStore,
+        networkConditions: networkConditions,
+        deviceMetadata: deviceMetadata,
+        requestDrain: requestDrain,
+        downloadStore: downloadStore,
+        downloadFileStore: downloadFileStore,
+        requestLocalSessionUploadDrain: requestLocalSessionUploadDrain,
+        // Reaps only after playback completion, against the same shared reaper
+        // `PodcastBackgroundRefreshHardware.handle()` uses.
+        requestPodcastAutoDownloadReap: { await podcastAutoDownloadReaper?.reap() },
+        downloadPreferences: downloadPreferences,
+        requestFinishedDownloadDeletion: requestFinishedDownloadDeletion)
+      coordinatorBox.coordinator = coordinator
+      playbackCoordinator = coordinator
+    } else {
+      requestDrain = {}
+      requestLocalSessionUploadDrain = {}
+      playbackCoordinator = nil
+    }
 
     let itemProgressCoordinator = try! ItemProgressCoordinator(
       database: database,
@@ -131,35 +142,34 @@ extension AppEnvironment {
     // Natural completion of a device-owned episode is the same finish as an account-owned one, so
     // it takes the same preference and the same cleanup action as `PlaybackSessionCoordinator`.
     let rssEpisodeStore = RSSEpisodeStore(database: database)
-    let rssPlaybackCoordinator = RSSPlaybackCoordinator(
-      episodeStore: rssEpisodeStore,
-      stateStore: RSSEpisodeStateStore(database: database),
-      durationResolver: RSSEpisodeDurationResolver(
+    playbackOwner.deleteFinished = requestFinishedDownloadDeletion
+    playbackOwner.reapNative = { [reaper = accountFree.rssPodcastAutoDownloadReaper] in await reaper.reap() }
+    let playbackSyncing = playbackOwner.bind(
+      identity: audiobookshelf?.account.flatMap(AccountIdentity.init(record:)), coordinator: playbackCoordinator
+    ) {
+      RSSPlaybackCoordinator(
         episodeStore: rssEpisodeStore,
-        downloadDurationStore: RSSDownloadDurationStore(database: database),
-        loader: AVAssetEnclosureDurationLoader()),
-      chapterResolver: RSSEpisodeChapterResolver(
-        chapterStore: RSSEpisodeChapterStore(database: database),
-        loader: AVAssetEmbeddedChapterLoader()),
-      fileStore: rssFileStore,
-      activePlaybackTracker: podcastServices.rssActivePlaybackTracker,
-      feedStore: RSSFeedStore(database: database),
-      credentialStore: feedCredentialStore,
-      downloadPreferences: downloadPreferences,
-      requestFinishedDownloadDeletion: requestFinishedDownloadDeletion,
-      requestPodcastAutoDownloadReap: { await podcastServices.rssPodcastAutoDownloadReaper?.reap() },
-      settleObserver: PodcastCloudSyncComposition.runtime,
-      // Device-owned and unsynced: native listening never reaches the server (SECURITY.md rule 23).
-      listeningLedger: NativeListeningLedgerStore(database: database))
-    let routedPlaybackSyncing = RoutingPlaybackSyncing(
-      abs: playbackCoordinator, rss: rssPlaybackCoordinator)
-
-    // `AVQueuePlayerAudioEngine.configure(tracks:)` must run against `PreparedPlayback`'s resolved
-    // stream URLs before the matching `.load`, and this decorator does that (see its doc
-    // comment). `hardware.engine`/`hardware.player` are the process-lifetime singleton every
-    // `AppEnvironment` rebuild shares, never rebuilt here.
-    let playbackSyncing = StreamConfiguringPlaybackSyncing(
-      underlying: routedPlaybackSyncing, engine: hardware.engine)
+        stateStore: RSSEpisodeStateStore(database: database),
+        durationResolver: RSSEpisodeDurationResolver(
+          episodeStore: rssEpisodeStore,
+          downloadDurationStore: RSSDownloadDurationStore(database: database),
+          loader: AVAssetEnclosureDurationLoader()),
+        chapterResolver: RSSEpisodeChapterResolver(
+          chapterStore: RSSEpisodeChapterStore(database: database),
+          loader: AVAssetEmbeddedChapterLoader()),
+        fileStore: rssFileStore,
+        activePlaybackTracker: accountFree.rssActivePlaybackTracker,
+        feedStore: RSSFeedStore(database: database),
+        credentialStore: feedCredentialStore,
+        downloadPreferences: downloadPreferences,
+        requestFinishedDownloadDeletion: { [weak playbackOwner] itemID, episodeID in
+          await playbackOwner?.deleteFinished(itemID, episodeID)
+        },
+        requestPodcastAutoDownloadReap: { [weak playbackOwner] in await playbackOwner?.reapNative() },
+        settleObserver: PodcastCloudSyncComposition.runtime,
+        // Device-owned and unsynced: native listening never reaches the server (SECURITY.md rule 23).
+        listeningLedger: NativeListeningLedgerStore(database: database))
+    }
     // The same decorator is also what re-mints stream credentials when the engine reports a 401.
     // It owns both the account's `PlaybackSyncing` and the engine whose resources have to be
     // re-stamped.
@@ -172,9 +182,9 @@ extension AppEnvironment {
       runs: SmartListRunStore(database: database),
       reading: {
         SmartListEpisodesReading(
-          database: database, nativeEnabled: nativePodcastSubscriptions.isEnabledNow)
+          database: database, nativeEnabled: nativeSubscriptionsEnabledNow())
       },
-      hasAvailableSource: { nativePodcastSubscriptions.isEnabledNow || isSignedIn })
+      hasAvailableSource: { nativeSubscriptionsEnabledNow() || isSignedIn })
     let smartListRun = SmartListRunModel(
       services: smartListServices, continuation: smartListContinuation)
 

@@ -39,12 +39,22 @@ final class UserDefaultsTimeSaved: TimeSavedRecording {
     "\(cloudKeyPrefix)\(deviceID).\(source.rawValue)"
   }
 
-  /// This device's own totals.
-  private(set) var local: TimeSavedTotals
+  /// This device's own totals, exact. Not observed: playback adds to them on every progress event,
+  /// twice a second at speed above 1×, and a screen that read them would rebuild with each one.
+  @ObservationIgnored private(set) var local: TimeSavedTotals {
+    didSet { publishShownMinutes() }
+  }
+  /// This device's totals in whole minutes, the precision every reader shows. Readers are
+  /// invalidated through this, so they hear of a change at most once a minute per source.
+  private var shownLocalMinutes = TimeSavedTotals.zero
   /// Every other device's, from iCloud.
   private(set) var otherDevices: TimeSavedTotals = .zero
-  /// What Home and the Stats screen show.
-  var totals: TimeSavedTotals { local + otherDevices }
+  /// What Home and the Stats screen show: exact whenever read, but observed only through
+  /// `shownLocalMinutes` and `otherDevices`.
+  var totals: TimeSavedTotals {
+    _ = shownLocalMinutes
+    return local + otherDevices
+  }
 
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let cloud: (any TimeSavedCloudStoring)?
@@ -66,6 +76,7 @@ final class UserDefaultsTimeSaved: TimeSavedRecording {
       local[source] = Self.sanitised(defaults.double(forKey: Self.localKey(source)))
     }
     self.local = local
+    publishShownMinutes()
     adoptRestoredTotals()
     refreshFromCloud()
   }
@@ -119,6 +130,14 @@ final class UserDefaultsTimeSaved: TimeSavedRecording {
       defaults.set(0.0, forKey: Self.localKey(source))
     }
     defaults.set(deviceID, forKey: Self.cloudDeviceKey)
+  }
+
+  private func publishShownMinutes() {
+    var minutes = TimeSavedTotals.zero
+    for source in TimeSavedSource.allCases {
+      minutes[source] = (local[source] / 60).rounded(.down)
+    }
+    if minutes != shownLocalMinutes { shownLocalMinutes = minutes }
   }
 
   static func parseCloudKey(_ key: String) -> (deviceID: String, source: TimeSavedSource)? {

@@ -17,6 +17,22 @@ import Testing
     #expect(CarPlayRootLayout(maximumTabCount: maximum) == .list(CarPlayTab.allCases))
   }
 
+  @Test func connectedGraphDrawsEveryDestination() {
+    #expect(
+      CarPlayTabSet.connected.tabs == [.continueListening, .books, .podcasts, .downloads])
+    #expect(CarPlayTabSet.connected.tabs == CarPlayTab.allCases)
+  }
+
+  @Test func podcastsOnlyGraphOmitsBooks() {
+    #expect(CarPlayTabSet.podcastsOnly.tabs == [.continueListening, .podcasts, .downloads])
+  }
+
+  @Test func rootLayoutFitsTheGraphsOwnTabs() {
+    let tabs = CarPlayTabSet.podcastsOnly.tabs
+    #expect(CarPlayRootLayout(maximumTabCount: 3, tabs: tabs) == .tabs(tabs))
+    #expect(CarPlayRootLayout(maximumTabCount: 2, tabs: tabs) == .list(tabs))
+  }
+
   // MARK: - Navigation budget
 
   @Test func deepestTabRouteLeavesNowPlayingAtLevelThree() throws {

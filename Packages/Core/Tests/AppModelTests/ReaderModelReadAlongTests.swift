@@ -28,7 +28,8 @@ import Testing
     }
   }
 
-  @Test func itIsOfferedOnlyWithTheAudioOnThePhoneAndARecogniserToFollowIt() async {
+  /// The audio need not be on the phone.
+  @Test func itIsOfferedWithARecogniserToFollowItWhetherOrNotTheAudioIsOnThePhone() async {
     let without = await PickUpReader(transcriber: narrating(scenario))
     #expect(without.model.canListenFromHere)
     #expect(without.model.canReadAlong == false)
@@ -36,7 +37,7 @@ import Testing
     let notDownloaded = await PickUpReader(
       transcriber: narrating(scenario), readAlong: playing(at: 0)
     ) { $0.isDownloaded = false }
-    #expect(notDownloaded.model.canReadAlong == false)
+    #expect(notDownloaded.model.canReadAlong)
 
     let offered = await PickUpReader(transcriber: narrating(scenario), readAlong: playing(at: 0))
     #expect(offered.model.canReadAlong)

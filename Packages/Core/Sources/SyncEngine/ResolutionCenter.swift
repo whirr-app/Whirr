@@ -258,7 +258,8 @@ public actor ResolutionCenter {
 
     try await sessionStore.discardHeldLocalUploadAsync(
       operationId: operationId, sessionId: sessionId, applyingServerCurrentTime: serverCurrentTime,
-      serverIsFinished: serverRow.isFinished, serverUpdatedAt: serverRow.lastUpdate)
+      serverIsFinished: serverRow.isFinished, serverFinishedAt: serverRow.finishedAt,
+      serverUpdatedAt: serverRow.lastUpdate)
   }
 
   // MARK: - Dead letters

@@ -165,4 +165,16 @@ private struct GatedTranscriber: EpisodeTranscribing {
       throw error
     }
   }
+
+  func transcript(of audio: TranscriptionAudio, windows: [TimeSpan]) async throws -> Transcript {
+    try await gate.acquire(for: .adSkip)
+    do {
+      let transcript = try await base.transcript(of: audio, windows: windows)
+      await gate.release()
+      return transcript
+    } catch {
+      await gate.release()
+      throw error
+    }
+  }
 }

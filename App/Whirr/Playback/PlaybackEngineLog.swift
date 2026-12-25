@@ -16,9 +16,21 @@ enum PlaybackEngineLog {
     case positioning
   }
 
-  static func load(generation: Int, localOffset: Double, reused: Bool) {
+  static func load(generation: Int, localOffset: Double, reused: Bool, isLocal: Bool) {
     log.notice(
-      "load gen=\(generation) offset=\(Int(localOffset)) \(reused ? "reuse" : "replace", privacy: .public)")
+      "load gen=\(generation) offset=\(Int(localOffset)) \(reused ? "reuse" : "replace", privacy: .public) source=\(isLocal ? "local" : "stream", privacy: .public)"
+    )
+  }
+
+  /// Why AVPlayer is waiting, logged as a buffering spell starts.
+  static func waiting(generation: Int, reason: AudioWaitingReason?) {
+    log.notice("waiting gen=\(generation) reason=\(reason?.rawValue ?? "none", privacy: .public)")
+  }
+
+  /// A new entry in the current item's error log. Only its HTTP status: the entry's URI and
+  /// comment are server-controlled text.
+  static func errorLogEntry(generation: Int, statusCode: Int) {
+    log.error("errorLog gen=\(generation) status=\(statusCode)")
   }
 
   static func play(generation: Int, alreadyRequested: Bool, rate: Float) {

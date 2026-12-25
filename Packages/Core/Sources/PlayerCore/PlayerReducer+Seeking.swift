@@ -44,6 +44,8 @@ extension PlayerReducer {
   mutating func handleSeek(toGlobalOffset target: Double, now: Double) -> PlayerStepResult {
     guard let item = state.item, let currentIndex = state.currentTrackIndex else { return .none }
     guard isLegalForPlayheadMovement else { return .none }
+    podcastPass.introPending = false
+    podcastPass.positioningGeneration = nil
 
     // A target inside a cut is where the engine cannot land; it lands at the cut's end, so the
     // target says so too and the landing guard recognises it however long the cut.
@@ -71,6 +73,19 @@ extension PlayerReducer {
       progressEvents: [event])
   }
 
+  /// Shared by the transport preview and the skip itself. A segment stop takes precedence,
+  /// and a deliberate landing in the credits plays them even when an ad overlaps the outro.
+  func adForSkip(by delta: Double) -> PlayerSkipRange? {
+    guard !skip.ranges.isEmpty, let item = state.item, isLegalForPlayheadMovement,
+      delta.isFinite, delta > 0
+    else { return nil }
+    let target = state.globalPosition + delta
+    if let segment, state.globalPosition < segment.end, target >= segment.end { return nil }
+    if target > item.timeline.totalDuration + Self.itemEndBoundaryTolerance { return nil }
+    if let outro = podcastOutro, target >= outro { return nil }
+    return forwardSkipCarry(landingAt: target)
+  }
+
   /// Relative movement, and the only path that may complete the item: skipping past the end means
   /// the listener is done, so it completes instead of parking on the last frame. An absolute
   /// `seek` does not (see `PlayerIntent`).
@@ -85,7 +100,7 @@ extension PlayerReducer {
 
     let target = state.globalPosition + delta
     guard target > item.timeline.totalDuration + Self.itemEndBoundaryTolerance else {
-      if delta > 0, let carried = forwardSkipCarry(landingAt: target) {
+      if let carried = adForSkip(by: delta) {
         return skippingPast(carried, now: now)
       }
       return handleSeek(toGlobalOffset: target, now: now)

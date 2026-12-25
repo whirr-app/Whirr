@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Foundation
 import Persistence
 import Testing
@@ -27,7 +28,7 @@ struct DownloadsViewPresentationTests {
         homeState: .loaded, hasLoadedDownloadedItems: true, hasRows: true) == nil)
   }
 
-  @Test("a downloaded episode's published date uses the pinned GMT calendar")
+  @Test("a downloaded episode's line is its published date, on the pinned GMT calendar, and length")
   func episodeDetailUsesThePinnedGMTCalendar() {
     let episode = PodcastEpisodeSummary(
       id: "episode", title: "Episode", subtitle: nil, episodeDescription: nil, seasonNumber: nil,
@@ -36,23 +37,56 @@ struct DownloadsViewPresentationTests {
       isPlayed: false, isFinished: false, downloadStatus: .completed,
       isAvailableOnServer: true)
 
-    #expect(DownloadsViewPresentation.episodeDetail(episode) == "Jun 15, 2024")
+    #expect(DownloadsViewPresentation.episodeDetail(episode) == "Jun 15, 2024 · \(Self.hour)")
+  }
+
+  @Test("an episode line leaves out what the feed did not give")
+  func episodeDetailOmitsUnknownParts() {
+    let date = Date(timeIntervalSince1970: 1_718_494_200)
+    #expect(
+      DownloadsViewPresentation.episodeDetail(
+        publishedAt: date, durationSeconds: nil, episodeNumber: nil) == "Jun 15, 2024")
+    #expect(
+      DownloadsViewPresentation.episodeDetail(
+        publishedAt: nil, durationSeconds: 3_600, episodeNumber: nil) == Self.hour)
+    #expect(
+      DownloadsViewPresentation.episodeDetail(
+        publishedAt: nil, durationSeconds: 0, episodeNumber: 12) == "Ep 12")
+    #expect(
+      DownloadsViewPresentation.episodeDetail(
+        publishedAt: nil, durationSeconds: nil, episodeNumber: nil
+      ).isEmpty)
+  }
+
+  @Test("a show's header counts its downloaded episodes before its size")
+  func showMetadataCountsEpisodes() {
+    #expect(
+      DownloadsViewPresentation.showMetadata(episodeCount: 3, sizeText: "51.5 MB")
+        == "3 episodes · 51.5 MB")
+    #expect(
+      DownloadsViewPresentation.showMetadata(episodeCount: 1, sizeText: "8 MB")
+        == "1 episode · 8 MB")
+    // Nothing finished yet (or the storage row not in): the kind stands in for the count.
+    #expect(
+      DownloadsViewPresentation.showMetadata(episodeCount: 0, sizeText: "8 MB") == "Podcast · 8 MB")
+    #expect(DownloadsViewPresentation.showMetadata(episodeCount: 2, sizeText: nil) == "2 episodes")
   }
 
   @Test("a numbered downloaded episode shows its title bare and ends its detail with the number")
   func numberedEpisodeMovesItsNumberToTheDetail() {
     let numbered = Self.episode(title: "247. Why It Will Backfire", episodeNumber: nil)
     #expect(DownloadsViewPresentation.episodeTitle(numbered) == "Why It Will Backfire")
-    #expect(DownloadsViewPresentation.episodeDetail(numbered) == "Jun 15, 2024 · Ep 247")
+    #expect(
+      DownloadsViewPresentation.episodeDetail(numbered) == "Jun 15, 2024 · \(Self.hour) · Ep 247")
 
     let plain = Self.episode(title: "10 Things I Learned", episodeNumber: nil)
     #expect(DownloadsViewPresentation.episodeTitle(plain) == "10 Things I Learned")
-    #expect(DownloadsViewPresentation.episodeDetail(plain) == "Jun 15, 2024")
+    #expect(DownloadsViewPresentation.episodeDetail(plain) == "Jun 15, 2024 · \(Self.hour)")
 
     // A stored number that disagrees with the prefix leaves the title whole.
     let conflicting = Self.episode(title: "247. Why It Will Backfire", episodeNumber: "12")
     #expect(DownloadsViewPresentation.episodeTitle(conflicting) == "247. Why It Will Backfire")
-    #expect(DownloadsViewPresentation.episodeDetail(conflicting) == "Jun 15, 2024")
+    #expect(DownloadsViewPresentation.episodeDetail(conflicting) == "Jun 15, 2024 · \(Self.hour)")
 
     let empty = Self.episode(title: "", episodeNumber: nil)
     #expect(DownloadsViewPresentation.episodeTitle(empty) == PodcastCopy.untitledEpisode)
@@ -62,17 +96,30 @@ struct DownloadsViewPresentationTests {
   func numberedFeedEpisodeMovesItsNumberToTheStatus() {
     #expect(RSSDownloadsViewPresentation.episodeTitle("Ep. 12: Hello") == "Hello")
     #expect(
-      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Ep. 12: Hello", status: "Downloaded")
-        == "Downloaded · Ep 12")
+      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Ep. 12: Hello", status: "Paused")
+        == "Paused · Ep 12")
     #expect(RSSDownloadsViewPresentation.episodeTitle("Hello") == "Hello")
     #expect(
-      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Hello", status: "Downloaded")
-        == "Downloaded")
+      RSSDownloadsViewPresentation.episodeDetail(rawTitle: "Hello", status: "Downloading")
+        == "Downloading")
   }
 
-  @Test("podcasts use the system disclosure interaction")
+  @Test("a finished device-feed episode shows its date and length, not a status")
+  func finishedFeedEpisodeShowsDateAndLength() {
+    let date = Date(timeIntervalSince1970: 1_718_494_200)
+    #expect(
+      RSSDownloadsViewPresentation.completedEpisodeDetail(
+        rawTitle: "Ep. 12: Hello", publishedAt: date, durationSeconds: 3_600)
+        == "Jun 15, 2024 · \(Self.hour) · Ep 12")
+    #expect(
+      RSSDownloadsViewPresentation.completedEpisodeDetail(
+        rawTitle: "Hello", publishedAt: nil, durationSeconds: nil
+      ).isEmpty)
+  }
+
+  @Test("expanding a show does not animate under Reduce Motion")
   func podcastDisclosure() {
-    #expect(DownloadsViewPresentation.podcastExpansion == .systemDisclosure)
+    #expect(DownloadsViewPresentation.expansionMotion(reduceMotion: true) == nil)
   }
 
   @Test("folder content preserves loading, empty, and unavailable states")
@@ -190,7 +237,7 @@ struct DownloadsViewPresentationTests {
     // collection-view batch update, the planned and applied item counts can disagree, and the
     // update aborts with `Invalid_Number_Of_Items_In_Section`.
     #expect(DownloadsViewPresentation.podcastDeleteActionVisibility == .always)
-    #expect(DownloadsViewPresentation.podcastDeleteActionPlacement == .disclosureLabel)
+    #expect(DownloadsViewPresentation.podcastDeleteActionPlacement == .headerRow)
     #expect(DownloadsViewPresentation.installsPodcastDeleteSwipeAction(isExpanded: false))
     #expect(DownloadsViewPresentation.installsPodcastDeleteSwipeAction(isExpanded: true))
   }
@@ -203,8 +250,8 @@ struct DownloadsViewPresentationTests {
     #expect(RSSDownloadsViewPresentation.feedEyebrow(author: "") == nil)
     #expect(RSSDownloadsViewPresentation.feedEyebrow(author: nil) == nil)
     #expect(
-      RSSDownloadsViewPresentation.feedMetadata(totalBytes: 51_500_000)
-        == "Podcast · \(StorageCopy.itemSizeDetail(totalBytes: 51_500_000, removedEpisodeBytes: 0))")
+      RSSDownloadsViewPresentation.feedMetadata(episodeCount: 3, totalBytes: 51_500_000)
+        == "3 episodes · \(StorageCopy.itemSizeDetail(totalBytes: 51_500_000, removedEpisodeBytes: 0))")
     #expect(
       RSSDownloadsViewPresentation.feedDeleteAction(title: "A Show")
         == "Remove downloads for A Show")
@@ -272,6 +319,8 @@ struct DownloadsViewPresentationTests {
     #expect(plan.rssEpisodeIDs.count == 1)
     #expect(plan.rssFeedIDs.isEmpty)
   }
+
+  private static let hour = PodcastCopy.duration(seconds: 3_600)
 
   private static func episode(title: String, episodeNumber: String?) -> PodcastEpisodeSummary {
     PodcastEpisodeSummary(

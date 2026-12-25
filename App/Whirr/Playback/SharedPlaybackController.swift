@@ -10,8 +10,7 @@ import PlayerCore
 ///    `PlayerController` (`PlaybackHardware`), so its own interruption `.pause`/`.play` never loops
 ///    back here as a user pause.
 /// 2. Progress-event fan-out: `PlayerController.progressEvents` is one `AsyncStream`, safe with one
-///    consumer, but consumers (a fresh `PlaybackModel` and `NowPlayingMetadataAdapter` per
-///    `AppEnvironment` rebuild) are shorter-lived than this controller, and a torn-down consumer
+///    consumer, but consumers (the playback model and the Now Playing adapter) are shorter-lived than this controller, and a torn-down consumer
 ///    cancels the iterating task, which ends an `AsyncStream` for good and freezes phase and
 ///    position. So this type owns the one subscription and multicasts it: each
 ///    `progressEvents`/`secondaryProgressEvents` access gets a fresh stream, and a torn-down
@@ -32,6 +31,9 @@ final class SharedPlaybackController: PlaybackControlling, @unchecked Sendable {
   /// Forwarded explicitly: the protocol default answers out of `state`, which would put every
   /// play/pause surface back on the position's invalidation cadence.
   var isPlaybackIntended: Bool { underlying.isPlaybackIntended }
+  @MainActor func skipsAd(forwardSeconds: Int) -> Bool {
+    underlying.skipsAd(forwardSeconds: forwardSeconds)
+  }
   /// Forwarded explicitly: the protocol default is zero, which would hide every Turn Off from the
   /// Focus sleep timer.
   var sleepTimerTurnOffCount: Int { underlying.sleepTimerTurnOffCount }
@@ -94,6 +96,9 @@ struct SecondaryPlaybackControllingView: PlaybackControlling {
   var quickActions: PlayerQuickActionsState { shared.quickActions }
   var quickActionsSleepTimer: SleepTimerState { shared.quickActionsSleepTimer }
   var isPlaybackIntended: Bool { shared.isPlaybackIntended }
+  @MainActor func skipsAd(forwardSeconds: Int) -> Bool {
+    shared.skipsAd(forwardSeconds: forwardSeconds)
+  }
   var sleepTimerTurnOffCount: Int { shared.sleepTimerTurnOffCount }
   var sleepTimerEnding: SleepTimerEnding? { shared.sleepTimerEnding }
   var progressEvents: AsyncStream<PlaybackProgressEvent> { shared.secondaryProgressEvents }

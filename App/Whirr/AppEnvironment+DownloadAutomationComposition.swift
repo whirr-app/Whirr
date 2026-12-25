@@ -26,7 +26,7 @@ extension AppEnvironment {
   @MainActor
   static func makeDownloadAutomationComposition(
     database: AppDatabase,
-    resolvedAccount: AccountRecord?,
+    audiobookshelf: AudiobookshelfContext?,
     lifecycle: ScenePhaseAppLifecycle,
     networkConditions: NetworkConditionsReducer,
     diagnostics: DiagnosticsStore,
@@ -37,6 +37,7 @@ extension AppEnvironment {
     pinnedListReconciler: PinnedListDownloadReconciler?,
     smartListDownloads: (reconciler: SmartListDownloadReconciler, store: SmartListDownloadStore)?
   ) -> DownloadAutomationComposition {
+    let accountId = audiobookshelf?.account?.id
     // Account-scoped: `listeningQueueEntry` cascades with the account.
     let listeningQueueReading: any ListeningQueueReading
     let listeningQueueStoring: any ListeningQueueStoring
@@ -54,7 +55,7 @@ extension AppEnvironment {
     let podcastShowOrdering: any PodcastShowOrdering
     // The car's show page reads the account's show order, so its readers are account-scoped too.
     let carPlayBrowseSources: CarPlayBrowseSources
-    if let accountId = resolvedAccount?.id {
+    if let accountId {
       let listeningQueue = ListeningQueueStore(database: database, accountId: accountId)
       listeningQueueReading = listeningQueue
       listeningQueueStoring = QueueAutoDownload(
@@ -108,6 +109,44 @@ extension AppEnvironment {
         serverPodcasts: DefaultPodcastBrowsePaging(database: database, accountId: accountId),
         followedPodcasts: RSSPodcastReading(database: database),
         serverDownloads: audioPaging,
+        followedDownloads: DefaultRSSDownloadsReading(database: database))
+    } else if audiobookshelf == nil {
+      // Podcasts-only: the accountless queue and native saved shelf are the whole store, so Up
+      // Next and Saved for Later keep working for RSS episodes. The saved reading must be real:
+      // nil means "no saved source", which stalls `HomeModel`'s readiness barrier.
+      let listeningQueue = ListeningQueueStore(database: database)
+      listeningQueueReading = listeningQueue
+      listeningQueueStoring = QueueAutoDownload(
+        store: listeningQueue,
+        requesting: downloadCoordinator.requests(from: .upNext),
+        preferences: downloadPreferences,
+        networkConditions: networkConditions,
+        diagnostics: diagnostics,
+        declines: listeningQueue)
+      queueAutoDownloadReconciler = QueueAutoDownloadReconciler(
+        candidateProvider: listeningQueue,
+        requesting: downloadCoordinator.requests(from: .upNext),
+        preferences: downloadPreferences,
+        networkConditions: networkConditions,
+        diagnostics: diagnostics,
+        declines: listeningQueue)
+      seriesSuccessors = nil
+      let savedShelf = NativeSavedShelfStore(database: database)
+      savedShelfStoring = SavedShelfAutoDownload(
+        store: savedShelf,
+        targets: savedShelf,
+        requesting: downloadCoordinator.requests(from: .savedForLater),
+        preferences: downloadPreferences,
+        networkConditions: networkConditions,
+        diagnostics: diagnostics)
+      savedShelfReading = DefaultSavedShelfReading(database: database)
+      recentSearchStore = NoOpRecentSearchStoring()
+      podcastShowOrdering = NoOpPodcastShowOrdering()
+      // The car browses the device's own queue, followed shows and RSS downloads; the server's
+      // book, entity and podcast lists have no source, so they read empty.
+      carPlayBrowseSources = CarPlayBrowseSources(
+        nativeQueue: listeningQueue,
+        followedPodcasts: RSSPodcastReading(database: database),
         followedDownloads: DefaultRSSDownloadsReading(database: database))
     } else {
       listeningQueueReading = NoOpListeningQueueStore()
@@ -239,29 +278,26 @@ extension AppEnvironment {
   @MainActor
   static func makeStorageComposition(
     database: AppDatabase,
-    resolvedAccount: AccountRecord?,
-    podcastServices: PodcastBackgroundRefreshHardware.SharedServices,
+    audiobookshelf: AudiobookshelfContext?,
+    accountFree: PodcastBackgroundRefreshHardware.AccountFreeServices,
     downloadCoordinator: DownloadCoordinator,
     downloadPreferences: any DownloadPreferences
   ) -> StorageComposition {
-    let storageCeilingSummaryStore = UserDefaultsStorageCeilingSummaryStore(
-      accountId: resolvedAccount?.id)
+    let accountId = audiobookshelf?.account?.id
+    let storageCeilingSummaryStore = UserDefaultsStorageCeilingSummaryStore(accountId: accountId)
     let storageReading: any StorageReading = DefaultStorageReading(database: database)
-    let storageCeilingCoordinator: StorageCeilingCoordinator?
-    if let accountId = resolvedAccount?.id {
-      storageCeilingCoordinator = StorageCeilingCoordinator(
-        preferences: downloadPreferences,
-        storageReading: storageReading,
-        evictionClaiming: StorageEvictionStore(
-          database: database, accountId: accountId,
-          activeRSSExclusionProvider: {
-            podcastServices.rssActivePlaybackTracker.activeEpisodeRowIDs
-          }),
-        purging: downloadCoordinator,
-        summaryStoring: storageCeilingSummaryStore)
-    } else {
-      storageCeilingCoordinator = nil
-    }
+    // Built signed out too: the RSS half of the eviction query ignores the account, so the
+    // podcasts-only graph still enforces the ceiling over its downloads.
+    let storageCeilingCoordinator = StorageCeilingCoordinator(
+      preferences: downloadPreferences,
+      storageReading: storageReading,
+      evictionClaiming: StorageEvictionStore(
+        database: database, accountId: accountId,
+        activeRSSExclusionProvider: {
+          accountFree.rssActivePlaybackTracker.activeEpisodeRowIDs
+        }),
+      purging: downloadCoordinator,
+      summaryStoring: storageCeilingSummaryStore)
     return StorageComposition(
       storageCeilingSummaryReading: storageCeilingSummaryStore,
       storageReading: storageReading,

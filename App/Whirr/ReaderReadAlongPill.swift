@@ -8,7 +8,7 @@ import SwiftUI
 /// plays, and stays while it has something to say (`ReaderReadAlongChrome`).
 ///
 /// Following never moves VoiceOver focus: the pill announces only a change of status, never the
-/// sentence being read (RA.5).
+/// sentence being read.
 struct ReaderReadAlongPill: View {
   let status: ReadAlongStatus
   /// Nil when the reader was opened without the player, as previews and tests are.
@@ -88,7 +88,7 @@ struct ReaderReadAlongPill: View {
     .padding(.vertical, 6)
   }
 
-  /// Resume Following after a user move; Find It Again once the place is lost (§4.7).
+  /// Resume Following after a user move; Find It Again once the place is lost.
   private var recovery: (title: String, action: () -> Void)? {
     switch status {
     case .pausedByUser: (ReaderCopy.readAlongResume, onResume)

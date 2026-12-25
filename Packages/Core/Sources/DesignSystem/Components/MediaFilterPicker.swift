@@ -130,18 +130,16 @@ public struct MediaFilterPicker: View {
               guard isDisabled == false else { return }
               onSelect(index)
             } label: {
-              Text(label)
-                .font(.subheadline.weight(isSelected(index) ? .semibold : .regular))
-                .foregroundStyle(
-                  isSelected(index) ? selectionInk : WhirrColorToken.textSecondary.color
-                )
-                .padding(.horizontal, WhirrSpacing.small)
-                .padding(.vertical, WhirrSpacing.xSmall)
-                .background(
-                  isSelected(index) ? selectionFill : Color.absSecondarySystemFill,
-                  in: Capsule()
-                )
-                .opacity(isDisabled ? 0.45 : 1)
+              FilterChipLabel(
+                label: label, isSelected: isSelected(index), selectionInk: selectionInk
+              )
+              .padding(.horizontal, WhirrSpacing.small)
+              .padding(.vertical, WhirrSpacing.xSmall)
+              .background(
+                isSelected(index) ? AnyShapeStyle(selectionFill) : AnyShapeStyle(WashFill.control),
+                in: Capsule()
+              )
+              .opacity(isDisabled ? 0.45 : 1)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected(index) ? .isSelected : [])
@@ -155,6 +153,33 @@ public struct MediaFilterPicker: View {
       .accessibilityElement(children: .contain)
       .accessibilityLabel(title)
     }
+  }
+}
+
+/// A chip's label, drawn at both weights with only the opacity changing. A font weight cannot
+/// interpolate, so swapping it inside the selection animation left the old chip bold until the
+/// transaction finished, after its fill had already gone. The semibold copy also reserves the
+/// width, so a pick never reflows the strip.
+private struct FilterChipLabel: View {
+  let label: String
+  let isSelected: Bool
+  let selectionInk: Color
+
+  var body: some View {
+    ZStack {
+      Text(label)
+        .font(.subheadline.weight(.regular))
+        .foregroundStyle(WashInk.secondary)
+        .opacity(isSelected ? 0 : 1)
+      Text(label)
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(selectionInk)
+        .opacity(isSelected ? 1 : 0)
+    }
+    // One label for both copies: VoiceOver would otherwise read it twice, or skip the one at zero
+    // opacity.
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label)
   }
 }
 

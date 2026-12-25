@@ -3,7 +3,7 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// One expanded podcast folder. Its show model belongs to the screen rather than to this subtree
+/// One open show's episode rows, each its own `List` row beneath the show's header. Its show model belongs to the screen rather than to this subtree
 /// (see `DownloadsViewPresentation.episodeObservationWarmUp` for why the observation must be open
 /// before the folder is built). Every episode removal is handed up to the screen to confirm,
 /// because this subtree's rows are the ones a swipe tears down.
@@ -29,8 +29,7 @@ struct DownloadedPodcastEpisodesView: View {
         Text(Self.emptyFolderText)
           .font(WhirrTypeToken.caption.font)
           .redacted(reason: .placeholder)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, WhirrSpacing.small)
+          .downloadedEpisodeListRow()
           .accessibilityLabel("Loading…")
           .selectionDisabled()
           .transition(.opacity)
@@ -38,15 +37,13 @@ struct DownloadedPodcastEpisodesView: View {
         Text(Self.emptyFolderText)
           .font(WhirrTypeToken.caption.font)
           .foregroundStyle(WashInk.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, WhirrSpacing.small)
+          .downloadedEpisodeListRow()
           .selectionDisabled()
       case .unavailable(let state):
         Text(state.copyText)
           .font(WhirrTypeToken.caption.font)
           .foregroundStyle(WashInk.secondary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, WhirrSpacing.small)
+          .downloadedEpisodeListRow()
           .selectionDisabled()
       }
 
@@ -54,8 +51,7 @@ struct DownloadedPodcastEpisodesView: View {
         Text(error)
           .font(WhirrTypeToken.caption2.font)
           .foregroundStyle(WashInk.destructive)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.bottom, WhirrSpacing.xSmall)
+          .downloadedEpisodeListRow()
           .selectionDisabled()
       }
     }
@@ -65,19 +61,17 @@ struct DownloadedPodcastEpisodesView: View {
   private static let emptyFolderText: LocalizedStringResource = "No downloaded episodes"
 
   @ViewBuilder private func episodeRow(_ episode: PodcastEpisodeSummary) -> some View {
-    let label = VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-      Text(DownloadsViewPresentation.episodeTitle(episode))
-        .font(WhirrTypeToken.subheadline.font.weight(.semibold))
-        .lineLimit(2)
-      Text(DownloadsViewPresentation.episodeDetail(episode))
-        .font(WhirrTypeToken.caption2.font)
-        .foregroundStyle(WashInk.secondary)
-        .lineLimit(1)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.vertical, WhirrSpacing.xSmall)
-    .contentShape(Rectangle())
-    // Only reached through an expanded folder, which selection does not draw (the show is
+    // Its own view over the episode value: the folder re-runs on any episode's download edge in
+    // the show, and only a row whose episode changed needs to redraw.
+    let label = DownloadedEpisodeLabel(
+      title: DownloadsViewPresentation.episodeTitle(episode),
+      detail: DownloadsViewPresentation.episodeDetail(episode),
+      spokenDetail: DownloadsViewPresentation.spokenEpisodeDetail(episode),
+      sizeText: DownloadsViewPresentation.episodeSize(bytes: episode.sizeBytes.map(Int64.init))
+    )
+    .equatable()
+    .downloadedEpisodeListRow()
+    // Only reached through an open show, whose episodes selection does not draw (the show is
     // selected whole). Removing one episode is this swipe.
     label
       .downloadDeleteSwipeAction(
@@ -99,7 +93,97 @@ struct DownloadedPodcastEpisodesView: View {
 
 }
 
+/// One downloaded episode under its show, the same for a server show and a device feed: the
+/// title, a date · length line, and the size on the trailing edge.
+struct DownloadedEpisodeLabel: View, Equatable {
+  let title: String
+  let detail: String
+  /// `detail` as VoiceOver reads it, the length in words.
+  let spokenDetail: String
+  let sizeText: String?
+
+  var body: some View {
+    HStack {
+      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+        Text(title)
+          .font(WhirrTypeToken.subheadline.font.weight(.semibold))
+          .lineLimit(2)
+        if detail.isEmpty == false {
+          Text(detail)
+            .font(WhirrTypeToken.caption2.font)
+            .foregroundStyle(WashInk.secondary)
+            .lineLimit(1)
+        }
+      }
+      Spacer(minLength: WhirrSpacing.small)
+      if let sizeText {
+        Text(sizeText)
+          .font(WhirrTypeToken.caption.font)
+          .monospacedDigit()
+          .foregroundStyle(WashInk.secondary)
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(
+      [title, spokenDetail.isEmpty ? nil : spokenDetail, sizeText].compactMap { $0 }
+        .joined(separator: ", "))
+  }
+}
+
+/// A show header's trailing glyph (`DownloadsViewPresentation.expansionChevronSymbol`). The
+/// header's hint says what a tap does, so the glyph is not read.
+struct DownloadsExpansionChevron: View {
+  let isExpanded: Bool
+
+  var body: some View {
+    Image(systemName: DownloadsViewPresentation.expansionChevronSymbol(isExpanded: isExpanded))
+      .font(WhirrTypeToken.caption.font.weight(.semibold))
+      .foregroundStyle(WashInk.secondary)
+      .contentTransition(.symbolEffect(.replace))
+      .accessibilityHidden(true)
+  }
+}
+
 extension View {
+  /// A show's episode as a `List` row of its own, set in to the header's copy column
+  /// (`DownloadsViewPresentation.episodeRowLeadingInset`), with a hairline under it from that
+  /// column, as the plain rows around it draw theirs.
+  func downloadedEpisodeListRow() -> some View {
+    downloadedEpisodeRowBody().downloadedEpisodeListRowTraits()
+  }
+
+  /// The episode row's own drawing: its padding, tap shape and hairline.
+  func downloadedEpisodeRowBody() -> some View {
+    frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.vertical, ArtworkLedRowMetrics.plainVerticalPadding)
+      .contentShape(Rectangle())
+      .plainRowSeparator(isShown: true, leadingInset: 0)
+  }
+
+  /// The episode row's `List` traits. They must be applied outside any `.equatable()` wrapping
+  /// the row: `List` does not read row traits from inside an `EquatableView`, and the row falls
+  /// back to the system inset, separator and fill.
+  func downloadedEpisodeListRowTraits() -> some View {
+    listRowInsets(
+      EdgeInsets(
+        top: 0, leading: DownloadsViewPresentation.episodeRowLeadingInset, bottom: 0,
+        trailing: WhirrSpacing.medium)
+    )
+    .listRowSeparator(.hidden)
+    .listRowBackground(Color.clear)
+  }
+
+  /// The header row of a show that opens into its episodes: the row, then the chevron, with the
+  /// row's hairline drawn under both.
+  func downloadsShowHeader(isExpanded: Bool) -> some View {
+    HStack(spacing: WhirrSpacing.small) {
+      self
+      DownloadsExpansionChevron(isExpanded: isExpanded)
+    }
+    .contentShape(Rectangle())
+    .plainRowSeparator(isShown: true)
+  }
+
   func downloadPurgeConfirmationAlert(
     isPresented: Binding<Bool>,
     title: String,

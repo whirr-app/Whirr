@@ -65,13 +65,14 @@ extension PlayerReducer {
     itemID: String, episodeID: String?, ranges: [PlayerSkipRange], now: Double
   ) -> PlayerStepResult {
     guard let item = state.item, item.id == itemID, item.episodeID == episodeID else { return .none }
-    // Only the load's first delivery may catch up. A recompute that finds an ad where the listener
-    // already is must not pull them out of what they have been hearing.
-    if skip.itemID != nil { skip.origin = nil }
+    // A repeated notification before the first playing tick is still the same delivery.
+    // A changed analysis must never reach back into audio already being heard.
+    let updated = ranges.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }
+      .sorted { $0.start < $1.start }
+    if skip.itemID != nil && skip.ranges != updated { skip.origin = nil }
     skip.itemID = itemID
     skip.episodeID = episodeID
-    skip.ranges = ranges.filter { $0.start.isFinite && $0.end.isFinite && $0.start < $0.end }
-      .sorted { $0.start < $1.start }
+    skip.ranges = updated
     // Not playing, there is nothing to seek away from yet; the next playing tick judges it.
     guard state.phase == .playing, state.isPlaybackIntended, let range = rangeEnteredFromOrigin()
     else { return .none }
@@ -85,8 +86,10 @@ extension PlayerReducer {
 
   /// Run once the load has positioned the playhead.
   mutating func noteSkipOrigin(for intent: PlayerIntent) {
-    guard case .load = intent, state.item != nil else { return }
-    skip.origin = (state.globalPosition, false)
+    guard case .load(_, let start, _, _) = intent, state.item != nil else { return }
+    // Trimming opening silence can move a fresh start past the pre-roll boundary.
+    // A genuine resume inside the same cut still counts as a resume.
+    skip.origin = (start == 0 ? 0 : state.globalPosition, false)
   }
 
   /// The range playback is in because it ran there uninterrupted from `skip.origin`, which is
@@ -138,6 +141,7 @@ extension PlayerReducer {
       return
     }
     guard result.effects.isEmpty == false else { return }
+    podcastPass.introFloor = nil
     let position = state.globalPosition
     if skip.origin != nil { skip.origin = (position, true) }
     guard appliesToLoadedItem else { return }
@@ -215,9 +219,22 @@ extension PlayerReducer {
   /// or completes the item, reporting it on the last progress event for the receipt.
   mutating func skippingPast(_ joined: PlayerSkipRange, now: Double) -> PlayerStepResult {
     // Matched by overlap, the joined range consumes every range it covers.
+    var joined = joined
+    if let floor = podcastPass.introFloor, joined.start < floor, floor < joined.end {
+      joined = PlayerSkipRange(start: floor, end: joined.end, endsItem: joined.endsItem)
+    }
+    let crossesOutro =
+      podcastOutro.map {
+        state.globalPosition < $0 && joined.start < $0 && joined.end >= $0
+      } ?? false
+    if crossesOutro, let outro = podcastOutro {
+      joined = PlayerSkipRange(start: joined.start, end: outro, endsItem: true)
+    }
     skip.consumed.append(joined)
     let step: PlayerStepResult
-    if joined.endsItem {
+    if crossesOutro {
+      step = finishPodcast(now: now)
+    } else if joined.endsItem {
       step = completeItem(now: now, endBehavior: endBehaviorAtItemEnd())
     } else {
       step = handleSeek(toGlobalOffset: joined.end, now: now)
@@ -262,7 +279,7 @@ extension PlayerReducer {
     let desired = desiredBoundary
     let repositioned = result.effects.contains {
       switch $0 {
-      case .loadEngine, .seekEngine: true
+      case .loadEngine, .seekEngine, .positionAfterIntro: true
       default: false
       }
     }
@@ -289,6 +306,7 @@ extension PlayerReducer {
     {
       candidates.append(next.start)
     }
+    if let outro = podcastOutro, outro > position { candidates.append(outro) }
     if let segment, segment.end > position { candidates.append(segment.end) }
     guard let earliest = candidates.min() else { return nil }
     let (track, localOffset) = item.timeline.trackAndLocalOffset(atGlobalOffset: earliest)

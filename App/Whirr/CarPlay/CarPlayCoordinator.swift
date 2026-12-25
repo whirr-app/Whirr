@@ -162,7 +162,9 @@ final class CarPlayCoordinator {
       // Ready without a graph is the moment between a replacement and its lists.
       state: state == .ready && current == nil ? .starting : state,
       generation: current?.generation,
-      layout: current == nil ? nil : CarPlayRootLayout(maximumTabCount: limits.maximumTabCount))
+      layout: current.map {
+        CarPlayRootLayout(maximumTabCount: limits.maximumTabCount, tabs: $0.tabs)
+      })
     if key != rootKey { rebuildRoot(key, graph: current) }
     for (screen, entry) in screens { update(entry, with: content(for: screen, limits: limits)) }
     leaveDeletedSmartLists()

@@ -8,7 +8,8 @@ public struct DirectoryPodcastDetailDisplay: Sendable, Equatable {
   public enum Content: Sendable, Equatable {
     case loading
     case loaded(description: String?, episodes: [DirectoryEpisodeDisplay])
-    case failed(message: String)
+    /// `canRetry` is false where another attempt would fail the same way.
+    case failed(message: String, canRetry: Bool)
   }
 
   public let feedURL: URL
@@ -22,15 +23,22 @@ public struct DirectoryPodcastDetailDisplay: Sendable, Equatable {
   public let heroArtworkURL: URL?
   /// Genre and episode count; the count is the feed's once it has loaded.
   public let metadataText: String?
+  /// The line naming the episode whose search result opened this show's preview. Nil
+  /// for a preview opened from a show result.
+  public let episodeLine: String?
   public let content: Content
 
-  init(result: PodcastDirectoryResult, phase: AddFeedModel.DirectoryDetailPhase) {
+  init(
+    result: PodcastDirectoryResult, phase: AddFeedModel.DirectoryDetailPhase,
+    episodeTitle: String? = nil
+  ) {
     feedURL = result.feedURL
     title = result.title
     author = result.author
     artworkURL = result.artworkURL
     largeArtworkURL = result.largeArtworkURL
     heroArtworkURL = result.heroArtworkURL
+    episodeLine = episodeTitle.map(AddFeedSheetPresentation.directoryPreviewEpisodeLine)
 
     var episodeCount = result.episodeCount
     switch phase {
@@ -43,7 +51,8 @@ public struct DirectoryPodcastDetailDisplay: Sendable, Equatable {
           DirectoryEpisodeDisplay(position: $0.offset, episode: $0.element)
         })
     case .failed(let url, let error) where url == result.feedURL:
-      content = .failed(message: AddFeedSheetPresentation.directoryFollowMessage(for: error))
+      content = .failed(
+        message: AddFeedSheetPresentation.directoryFollowMessage(for: error), canRetry: error.canRetry)
     default:
       content = .loading
     }

@@ -8,12 +8,17 @@ import SyncEngine
 extension PlaybackModel {
 
   /// Every play-shaped entry point (the toggles below, and the lock-screen/Control Center commands
-  /// that otherwise send bare `PlayerIntent`s past this model) must consult the
-  /// `freshLocalSessionOnNextPlay` latch first: a play after a timer-owned close has to open a
-  /// fresh local session, never resume audio no session records. `true` means the command was
-  /// taken and the fresh start is underway.
+  /// that otherwise send bare `PlayerIntent`s past this model) must consult this first. A play
+  /// after a timer-owned close has to open a fresh local session, never resume audio no session
+  /// records; a play on a stream that stalled, or was paused before it recovered from buffering,
+  /// has to prepare a new session, since a bare intent would only restart the dead item. `true`
+  /// means the command was taken and the fresh start is underway.
   @discardableResult
-  public func resumeThroughFreshLocalSessionIfLatched() -> Bool {
+  public func resumeThroughFreshSessionIfNeeded() -> Bool {
+    resumeThroughFreshLocalSessionIfLatched() || resumeThroughFreshStreamSessionIfDead()
+  }
+
+  private func resumeThroughFreshLocalSessionIfLatched() -> Bool {
     guard let pending = freshLocalSessionOnNextPlay,
       isLoaded(itemID: pending.itemID, episodeID: pending.episodeID)
     else { return false }
@@ -23,13 +28,31 @@ extension PlaybackModel {
     return true
   }
 
+  /// A stalled stream is refused a bare intent by `PlayerReducer`, so without this the player's
+  /// own play button would do nothing there. A buffering stream nobody wants played has been
+  /// paused mid-wait and may never report ready. The latch stays set until the fresh session
+  /// loads (`setLoaded`), so a second play while it prepares is taken too and shares the one
+  /// in-flight preparation, rather than sending a bare intent to the dead item.
+  private func resumeThroughFreshStreamSessionIfDead() -> Bool {
+    guard isStreamingSource, player.isPlaybackIntended == false,
+      let itemID = loadedItemID, activeItemID == itemID, activeEpisodeID == loadedEpisodeID
+    else { return false }
+    let wasPausedWhileStarved =
+      freshStreamSessionOnNextPlay.map {
+        isLoaded(itemID: $0.itemID, episodeID: $0.episodeID)
+      } ?? false
+    guard wasPausedWhileStarved || phase == .stalled || phase == .buffering else { return false }
+    _ = issueFreshRecovery(itemID: itemID, episodeID: loadedEpisodeID, origin: .requested)
+    return true
+  }
+
   /// Whether the next play of this loaded title goes through `start` rather than resuming in place.
   public func nextPlayStartsFresh(itemID: String, episodeID: String?) -> Bool {
     freshLocalSessionOnNextPlay?.itemID == itemID && freshLocalSessionOnNextPlay?.episodeID == episodeID
   }
 
   public func togglePlayPause() {
-    if resumeThroughFreshLocalSessionIfLatched() { return }
+    if resumeThroughFreshSessionIfNeeded() { return }
     player.send(.toggle)
   }
 
@@ -38,7 +61,7 @@ extension PlaybackModel {
     guard activeItemID == itemID, loadedItemID == itemID, activeEpisodeID == loadedEpisodeID else {
       return
     }
-    if resumeThroughFreshLocalSessionIfLatched() { return }
+    if resumeThroughFreshSessionIfNeeded() { return }
     player.send(.toggle)
   }
 
@@ -46,7 +69,7 @@ extension PlaybackModel {
   /// affordance must not pause a sibling episode of the same show.
   public func togglePlayPause(itemID: String, episodeID: String?) {
     guard isLoaded(itemID: itemID, episodeID: episodeID) else { return }
-    if resumeThroughFreshLocalSessionIfLatched() { return }
+    if resumeThroughFreshSessionIfNeeded() { return }
     player.send(.toggle)
   }
 
@@ -141,7 +164,8 @@ extension PlaybackModel {
   }
 
   /// The item-detail chapter list's and history list's "jump to a specific position" affordance.
-  /// Seeks directly when `itemID` is already the active session, otherwise starts a fresh session
+  /// An episode carries its timestamp with the load to override the automatic intro. A book
+  /// seeks directly when `itemID` is already the active session, otherwise starts a fresh session
   /// first and then seeks. A failed `start` leaves nothing to seek (`activeItemID` stays `nil`),
   /// so no seek intent is sent in that case.
   public func startOrSeek(itemID: String, toGlobalOffset offset: Double, episodeID: String? = nil) async {
@@ -155,8 +179,15 @@ extension PlaybackModel {
       seek(itemID: itemID, toGlobalOffset: offset)
       return
     }
-    await start(itemID: itemID, episodeID: episodeID)
-    seek(itemID: itemID, toGlobalOffset: offset)
+    if let episodeID {
+      guard offset.isFinite else { return }
+      await start(
+        itemID: itemID, episodeID: episodeID, fromStart: false, origin: .requested,
+        forceFreshSession: false, expectedGeneration: playbackGeneration, initialPosition: max(0, offset))
+    } else {
+      await start(itemID: itemID)
+      seek(itemID: itemID, toGlobalOffset: offset)
+    }
   }
 
   /// Retries the failure represented by the current model state. Preparation failures start the

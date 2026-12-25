@@ -1,4 +1,5 @@
 import ABSApi
+import AdSkip
 import Foundation
 import PlayerCore
 import SyncEngine
@@ -9,7 +10,9 @@ import SyncEngine
 /// before any `load`. SyncEngine must never see AVFoundation or a stream URL (ARCHITECTURE.md),
 /// so this stays in the App target. Forwards everything unchanged except `startSession` and local
 /// promotion, which also configure the engine's track URLs before the matching `.load`.
-final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizationRenewing, @unchecked Sendable {
+final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizationRenewing, StreamCredentialProviding,
+  @unchecked Sendable
+{
   private let underlying: any PlaybackSyncing
   private let engine: AVQueuePlayerAudioEngine
   /// The last configured session's tracks, so a renewal can re-stamp them. Only the credential
@@ -17,6 +20,13 @@ final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizati
   /// Main-actor isolated, touched only where `engine.configure(tracks:)` already hops there, so it
   /// stays in step with the engine's resource table.
   @MainActor private var lastConfiguredTracks: [PreparedPlaybackTrack] = []
+
+  @MainActor private var retired = false
+
+  @MainActor func retire() {
+    retired = true
+    lastConfiguredTracks = []
+  }
 
   init(underlying: any PlaybackSyncing, engine: AVQueuePlayerAudioEngine) {
     self.underlying = underlying
@@ -38,11 +48,12 @@ final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizati
         headers: authorization?.httpHeaderFields(for: $0.url) ?? [:],
         mimeType: $0.mimeType)
     }
-    await MainActor.run {
+    return try await MainActor.run {
+      guard !retired else { throw CancellationError() }
       lastConfiguredTracks = prepared.tracks
       engine.configure(tracks: resources)
+      return prepared
     }
-    return prepared
   }
 
   func promoteStreamingSessionToLocalDownload(
@@ -65,11 +76,12 @@ final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizati
         headers: authorization?.httpHeaderFields(for: $0.url) ?? [:],
         mimeType: $0.mimeType)
     }
-    await MainActor.run {
+    return await MainActor.run {
+      guard !retired else { return nil }
       lastConfiguredTracks = prepared.tracks
       engine.configure(tracks: resources)
+      return prepared
     }
-    return prepared
   }
 
   func stopSession() async throws {
@@ -78,6 +90,44 @@ final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizati
 
   func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? {
     try await underlying.renewStreamAuthorization()
+  }
+
+  /// Forwarded untouched: Look Back's stamp configures nothing in the engine.
+  func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    try await underlying.streamAuthorization(renewing: renewing)
+  }
+
+  /// `StreamCredentialProviding`: Look Back's header for one read, built as the player's are,
+  /// through the authorization's origin and `/api/` gates. A retired decorator belongs to an
+  /// account that has gone, so it stamps nothing.
+  func lookBackHeaders(for url: URL, renewing: Bool) async throws -> [String: String] {
+    guard await MainActor.run(body: { retired }) == false else {
+      throw TranscriptionAudioUnreachable(.signedOut)
+    }
+    let authorization: PlaybackStreamAuthorization?
+    do {
+      authorization = try await streamAuthorization(renewing: renewing)
+    } catch let error as APIError where Self.meansSignedOut(error) {
+      throw TranscriptionAudioUnreachable(.signedOut)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw TranscriptionAudioUnreachable(.offline)
+    }
+    // The account can retire while the stamp is in flight, as `startSession` allows for.
+    guard let authorization, await MainActor.run(body: { retired }) == false else {
+      throw TranscriptionAudioUnreachable(.signedOut)
+    }
+    return authorization.httpHeaderFields(for: url)
+  }
+
+  /// A rejected or missing credential, or a call refused for another account. Anything else (a
+  /// transport failure, an armed refresh backoff) is the server out of reach.
+  nonisolated static func meansSignedOut(_ error: APIError) -> Bool {
+    switch error {
+    case .unauthorized, .forbidden, .cancelled: true
+    default: false
+    }
   }
 
   /// `StreamAuthorizationRenewing` (PlayerCore): the engine reported an authentication failure, so
@@ -99,10 +149,11 @@ final class StreamConfiguringPlaybackSyncing: PlaybackSyncing, StreamAuthorizati
         headers: authorization.httpHeaderFields(for: $0.url),
         mimeType: $0.mimeType)
     }
-    await MainActor.run {
+    return await MainActor.run {
+      guard !retired else { return false }
       engine.configure(tracks: resources)
+      return true
     }
-    return true
   }
 
   func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {

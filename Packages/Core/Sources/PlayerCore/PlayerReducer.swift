@@ -15,6 +15,7 @@ public struct PlayerReducer: Sendable {
   var generation = 0
   /// The loaded episode's skip ranges (`PlayerReducer+SkipRanges.swift`).
   var skip = SkipRangeState()
+  var podcastPass = PodcastPass()
   /// The loaded episode's trim map (`PlayerReducer+Trim.swift`).
   var trim = TrimState()
   /// The stretch of the loaded item to stop at the end of (`PlayerReducer+Segment.swift`).
@@ -78,6 +79,7 @@ public struct PlayerReducer: Sendable {
     switch intent {
     case .load(let item, let initialGlobalPosition, let rate, let trimMap):
       resetSkipRanges()
+      podcastPass = PodcastPass(item: item, start: initialGlobalPosition)
       resetTrim(for: item, map: trimMap)
       segment = segmentSurvivingReload(of: item, at: initialGlobalPosition)
       let isSameItem = state.item?.id == item.id && state.item?.episodeID == item.episodeID
@@ -196,7 +198,7 @@ public struct PlayerReducer: Sendable {
         currentTime: clamped, listenedDelta: 0))
 
     return PlayerStepResult(
-      effects: [
+      effects: (podcastPass.introPending ? [.pause] : []) + [
         .loadEngine(
           track: track, localOffset: localOffset, rate: rate, generation: generation, trim: trimMap(for: item))
       ],

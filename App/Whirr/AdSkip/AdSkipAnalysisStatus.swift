@@ -94,7 +94,7 @@ struct AdSkipStatusCapsule: View {
   }
 }
 
-/// Follows the loaded episode's status and why analysis waits, for `AdSkipReceiptOverlay`.
+/// Follows the loaded episode's status and why analysis waits, for `AdSkipStatusOverlay`.
 struct AdSkipStatusTracker: ViewModifier {
   let playback: PlaybackModel
   @Binding var content: AdSkipStatusPresentation.Content?

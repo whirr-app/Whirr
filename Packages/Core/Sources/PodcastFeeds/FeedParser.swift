@@ -10,6 +10,12 @@ public struct ParsedFeed: Sendable, Equatable {
   /// `nil` when absent, empty, or longer than `maximumLanguageBytes`; like `content:encoded`, an
   /// oversized value drops the field rather than failing the feed.
   public let language: String?
+  /// The channel's `<itunes:type>`, lowercased: `episodic` or `serial`. `nil` when absent or
+  /// anything else.
+  public let showType: String?
+  /// The channel's own RSS `<link>`, the show's website. `nil` when absent, not absolute
+  /// HTTP(S), credentialed, or over the string cap.
+  public let websiteURL: URL?
   public let items: [ParsedFeedItem]
 
   /// Generously above BCP 47's 35-character practical length; anything longer is not a tag.
@@ -17,13 +23,15 @@ public struct ParsedFeed: Sendable, Equatable {
 
   public init(
     title: String, author: String?, artworkURL: URL?, synopsis: String?, language: String? = nil,
-    items: [ParsedFeedItem]
+    showType: String? = nil, websiteURL: URL? = nil, items: [ParsedFeedItem]
   ) {
     self.title = title
     self.author = author
     self.artworkURL = artworkURL
     self.synopsis = synopsis
     self.language = language
+    self.showType = showType
+    self.websiteURL = websiteURL
     self.items = items
   }
 }
@@ -49,11 +57,17 @@ public struct ParsedFeedItem: Sendable, Equatable {
   /// The item's first `<itunes:image href>`, nil when absent, non-HTTP(S), credentialed, or over the
   /// string cap. Like `content`, an oversized value drops the field rather than failing the feed.
   public let artworkURL: URL?
+  /// The item's `<itunes:episodeType>`, lowercased: `full`, `trailer` or `bonus`. `nil` when absent
+  /// or anything else.
+  public let episodeType: String?
+  /// The item's own RSS `<link>`. `nil` when absent, not absolute HTTP(S), credentialed, or over
+  /// the string cap.
+  public let linkURL: URL?
 
   public init(
     guid: String?, title: String?, enclosure: ParsedEnclosure?, pubDate: String?, durationText: String?,
     synopsis: String? = nil, content: String? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil,
-    artworkURL: URL? = nil
+    artworkURL: URL? = nil, episodeType: String? = nil, linkURL: URL? = nil
   ) {
     self.guid = guid
     self.title = title
@@ -65,6 +79,8 @@ public struct ParsedFeedItem: Sendable, Equatable {
     self.seasonNumber = seasonNumber
     self.episodeNumber = episodeNumber
     self.artworkURL = artworkURL
+    self.episodeType = episodeType
+    self.linkURL = linkURL
   }
 }
 
@@ -297,6 +313,7 @@ public enum FeedParser {
     guard let title = delegate.channelTitle else { throw FeedParseError.missingChannelTitle }
     return ParsedFeed(
       title: title, author: delegate.author, artworkURL: delegate.artworkURL,
-      synopsis: delegate.synopsis, language: delegate.language, items: delegate.items)
+      synopsis: delegate.synopsis, language: delegate.language, showType: delegate.showType,
+      websiteURL: delegate.websiteURL, items: delegate.items)
   }
 }

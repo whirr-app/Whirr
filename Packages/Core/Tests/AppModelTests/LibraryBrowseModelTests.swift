@@ -797,6 +797,29 @@ import Testing
     #expect(model.titleSearchKeyComputations == 4)
   }
 
+  // MARK: - Shelf
+
+  /// Authors and Series count a filtered row against the whole shelf, so the model publishes the
+  /// snapshot's unfiltered items alongside its filtered state.
+  @MainActor
+  @Test("a filtered snapshot's shelf is published with the rows")
+  func filteredSnapshotPublishesShelf() async throws {
+    let library = FakeLibraryReading()
+    let filters = BrowseFilters(playback: .unfinished)
+    let model = try Self.model(library: library, startingFrom: filters)
+    let shelf = [Self.makeItem(id: "finished"), Self.makeItem(id: "unread")]
+
+    library.pushSyncStatus(
+      LibrarySyncStatus(isRunning: false, lastRunIncomplete: false, lastCompletedAt: Date()))
+    library.pushBrowseSnapshot(
+      filters: filters,
+      LibraryBrowseSnapshot(items: [shelf[1]], unfilteredItemCount: 2, shelfItems: shelf))
+    await waitUntil { model.state != .loading }
+
+    #expect(model.state == .loaded([shelf[1]]))
+    #expect(model.shelfItems == shelf)
+  }
+
   // MARK: - Helpers
 
   /// A model over a fresh, isolated defaults suite. Every test in this suite goes through here:

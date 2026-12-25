@@ -4,30 +4,29 @@ import Testing
 
 @testable import AppModel
 
-/// The ebook's place on the audio's scale through matching chapters (chapter-aligned offers plan
-/// §3.2). The fixture is "A Trade of Blood" as it stood on the phone on 2026-11-30, when the
-/// whole-book fractions put the two places 20 minutes apart at the same sentence.
+/// The ebook's place on the audio's scale through matching chapters.
+/// In this fixture the whole-book fractions put the same sentence 20 minutes apart.
 @Suite struct FormatAlignmentTests {
   static let duration = 50_820.855147
 
   static let chapters: [StoredItemChapter] = [
     (0, 0.0, "Opening Credits"), (3, 62.556, "Introduction"),
-    (4, 218.871, "Part I: A Most Curated Butchering - Chapter 1"),
-    (12, 10_390.144, "Part II: Fortune and Her Trail of Dead - Chapter 9"),
+    (4, 218.871, "Part I: The First Crossing - Chapter 1"),
+    (12, 10_390.144, "Part II: Across the Valley - Chapter 9"),
     (15, 15_379.374, "Chapter 12"), (16, 17_040.835, "Chapter 13"),
-    (17, 18_474.97, "Chapter 14"), (18, 20_433.783, "Part III: Calm, Calm - Chapter 15"),
+    (17, 18_474.97, "Chapter 14"), (18, 20_433.783, "Part III: Home, Again - Chapter 15"),
     (39, 50_316.574, "Author's Note"), (40, 50_773.864, "End Credits"),
   ].map { StoredItemChapter(serverChapterId: $0.0, position: $0.0, start: $0.1, end: 0, title: $0.2) }
 
   static let contents: [StoredEbookTOCEntry] = [
     (0, 0.0, "Cover"), (4, 0.014084507042253521, "Contents"),
     (10, 0.036619718309859155, "Introduction"),
-    (11, 0.042253521126760563, "Part I: A Most Curated Butchering"),
+    (11, 0.042253521126760563, "Part I: The First Crossing"),
     (12, 0.04507042253521127, "Chapter 1"),
-    (20, 0.23661971830985915, "Part II: Fortune and Her Trail of Dead"),
+    (20, 0.23661971830985915, "Part II: Across the Valley"),
     (21, 0.23943661971830985, "Chapter 9"), (24, 0.3323943661971831, "Chapter 12"),
     (25, 0.36056338028169016, "Chapter 13"), (26, 0.38873239436619717, "Chapter 14"),
-    (27, 0.42535211267605633, "Part III: Calm, Calm"), (28, 0.42816901408450703, "Chapter 15"),
+    (27, 0.42535211267605633, "Part III: Home, Again"), (28, 0.42816901408450703, "Chapter 15"),
     (52, 0.9830985915492958, "Author’s Note"), (53, 0.9943661971830986, "About the Author"),
   ].map {
     StoredEbookTOCEntry(position: $0.0, title: $0.2, href: nil, depth: 0, startProgression: $0.1)

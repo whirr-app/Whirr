@@ -20,6 +20,12 @@ struct PodcastShowTileView: View {
   /// `PodcastsViewPresentation.showTileSourceMark` decides which.
   let sourceMark: PodcastsViewPresentation.ShowTileSourceMark?
   let onSelect: () -> Void
+  /// The Library's Compact layout: a two-line title and no publisher line, which VoiceOver still
+  /// reads. Decided by `PodcastShowGridDensity.drawsCompactTiles`, never at accessibility sizes.
+  let isCompact: Bool
+  /// Recent unplayed releases, drawn in the cover's leading corner. `nil` wherever the surface
+  /// shows no badge (Downloads, edit mode, badges off) or the count is unavailable.
+  let episodeBadgeCount: Int?
 
   init(
     show: ItemSummary,
@@ -28,6 +34,8 @@ struct PodcastShowTileView: View {
     wash: CoverWash? = nil,
     attentionRow: PodcastsViewPresentation.ShowTileAttentionRow = .omitted,
     sourceMark: PodcastsViewPresentation.ShowTileSourceMark? = nil,
+    isCompact: Bool = false,
+    episodeBadgeCount: Int? = nil,
     onSelect: @escaping () -> Void
   ) {
     self.show = show
@@ -37,11 +45,13 @@ struct PodcastShowTileView: View {
     self.attentionRow = attentionRow
     self.sourceMark = sourceMark
     self.onSelect = onSelect
+    self.isCompact = isCompact
+    self.episodeBadgeCount = episodeBadgeCount
   }
 
   var body: some View {
     Button(action: onSelect) {
-      VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+      VStack(alignment: .leading, spacing: isCompact ? WhirrSpacing.xxSmall : WhirrSpacing.xSmall) {
         cover
           .aspectRatio(PodcastsViewPresentation.coverAspectRatio, contentMode: .fit)
           .frame(maxWidth: .infinity)
@@ -52,17 +62,20 @@ struct PodcastShowTileView: View {
         // doubled the text each one creates. The recovery line is reserved the same way, but
         // only when the grid shows it (`ShowTileAttentionRow`).
         Text(show.title)
-          .font(WhirrTypeToken.headline.font)
+          .font(isCompact ? WhirrTypeToken.subheadline.font.weight(.semibold) : WhirrTypeToken.headline.font)
           .foregroundStyle(.primary)
           .lineLimit(PodcastsViewPresentation.showTileTitleReservedLineCount, reservesSpace: true)
 
-        // A space, not an empty string: an empty `Text` reserves no line.
+        // A space, not an empty string: an empty `Text` reserves no line. Compact draws no
+        // publisher line; the label below still speaks it.
         let author = PodcastsViewPresentation.showTileAuthor(show.author)
-        Text(author ?? " ")
-          .font(WhirrTypeToken.caption.font)
-          .foregroundStyle(WashInk.secondary)
-          .lineLimit(1, reservesSpace: true)
-          .accessibilityHidden(author == nil)
+        if isCompact == false {
+          Text(author ?? " ")
+            .font(WhirrTypeToken.caption.font)
+            .foregroundStyle(WashInk.secondary)
+            .lineLimit(1, reservesSpace: true)
+            .accessibilityHidden(author == nil)
+        }
 
         if attentionRow != .omitted {
           Text(PodcastShowRecoveryPresentation.title)
@@ -83,8 +96,12 @@ struct PodcastShowTileView: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
-    // The corner mark is decorative, so the source it stands for is spoken here.
-    .accessibilityValue(sourceMark?.accessibilityLabel ?? "")
+    .modifier(CompactTileLabel(isCompact: isCompact, show: show, attentionRow: attentionRow))
+    // The corner marks are decorative, so the source and count they stand for are spoken here.
+    .accessibilityValue(
+      PodcastShowsViewPresentation.tileAccessibilityValue(
+        sourceLabel: sourceMark?.accessibilityLabel, episodeBadgeCount: episodeBadgeCount)
+    )
     .accessibilityHint(PodcastShowsViewPresentation.tileAccessibilityHint)
   }
 
@@ -95,9 +112,29 @@ struct PodcastShowTileView: View {
       itemID: show.serverItemId, title: show.title,
       displaySize: cardSize, client: coverClient, source: show.providerArtworkSource,
       role: .homeCard,
-      artworkMarks: CoverArtworkMarks(sourceSymbol: sourceMark?.symbolName),
+      artworkMarks: CoverArtworkMarks(sourceSymbol: sourceMark?.symbolName, count: episodeBadgeCount),
       artworkGlow: true,
       revision: show.artworkRevision
     )
+  }
+}
+
+/// Compact hides the publisher line, so the combined label would lose it. The full label is
+/// spelled out instead: title, publisher, then the feed warning when it is shown.
+private struct CompactTileLabel: ViewModifier {
+  let isCompact: Bool
+  let show: ItemSummary
+  let attentionRow: PodcastsViewPresentation.ShowTileAttentionRow
+
+  func body(content: Content) -> some View {
+    if isCompact {
+      content.accessibilityLabel(
+        PodcastShowsViewPresentation.compactTileAccessibilityLabel(
+          title: show.title,
+          author: PodcastsViewPresentation.showTileAuthor(show.author),
+          warning: attentionRow == .shown ? PodcastShowRecoveryPresentation.title : nil))
+    } else {
+      content
+    }
   }
 }

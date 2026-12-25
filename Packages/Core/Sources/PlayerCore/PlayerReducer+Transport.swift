@@ -4,6 +4,9 @@ extension PlayerReducer {
     state.isPlaybackIntended = true
     hasEverPlayedThisItem = true
     let restoreEffects = state.sleepTimer.mode == .off ? updateFadeVolume() : []
+    if positioningIntro || podcastPass.introPending {
+      return PlayerStepResult(effects: restoreEffects)
+    }
     switch state.phase {
     case .ready:
       state.pausedAt = nil

@@ -33,7 +33,7 @@ final class FakePlaybackAvailability: PlaybackAvailabilityProviding {
   var freshLocalSessionResumeResult = false
   private(set) var freshLocalSessionResumeCallCount = 0
 
-  func resumeThroughFreshLocalSessionIfLatched() -> Bool {
+  func resumeThroughFreshSessionIfNeeded() -> Bool {
     freshLocalSessionResumeCallCount += 1
     return freshLocalSessionResumeResult
   }

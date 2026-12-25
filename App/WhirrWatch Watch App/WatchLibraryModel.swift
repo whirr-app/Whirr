@@ -47,6 +47,12 @@ final class WatchLibraryModel {
   var audio: WatchAudioEngine { playback.audio }
   var setupReceiver: WatchSetupReceiver { session.setupReceiver }
   var browseClient: WatchLibraryClient? { session.context?.libraryClient }
+  /// Neither the Watch nor the phone has an Audiobookshelf account, as with a podcasts-only phone:
+  /// the Watch is for the episodes the phone sends (ADR 0022), so screens leave out library
+  /// browsing and Watch setup. It needs the phone's signed-out context: a Watch that has heard
+  /// nothing from its phone yet still offers setup, and one beside a signed-in phone browses
+  /// through it.
+  var isPodcastsOnly: Bool { account == nil && companion.phoneIsSignedOut }
 
   init(
     companion: WatchCompanionStore,

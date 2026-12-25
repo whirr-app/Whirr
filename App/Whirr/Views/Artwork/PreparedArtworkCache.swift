@@ -135,6 +135,12 @@ final class RetainedArtwork {
 /// the on-screen picture (the player's open morph) use this. Unobserved, like `RetainedArtwork`.
 @MainActor
 final class DrawnArtwork {
+  nonisolated struct Fallback: Equatable, Sendable {
+    let requested: ArtworkKey
+    let displayed: ArtworkKey
+  }
+
+  private var requestedKey: ArtworkKey?
   private var key: ArtworkKey?
   private var image: UIImage?
 
@@ -143,8 +149,31 @@ final class DrawnArtwork {
   /// Records the finished cover for `key`: the one a body pass drew, or `nil` when it drew a seed
   /// or a placeholder; or the one prepared ahead for the page.
   func note(_ image: UIImage?, for key: ArtworkKey) {
+    requestedKey = key
     self.key = key
     self.image = image
+  }
+
+  /// A temporary show cover can fly, but only a settled fallback can change the palette.
+  /// Keep the request separately so a reused anchor cannot borrow the previous episode's image.
+  func noteDisplay(
+    primary: UIImage?, fallback: UIImage?, standIn: UIImage?, for request: ArtworkKey,
+    fallbackSource: ArtworkSource?
+  ) -> Fallback? {
+    guard primary == nil, let substitute = fallback ?? standIn,
+      let displayed = request.fallingBack(to: fallbackSource)
+    else {
+      note(primary, for: request)
+      return nil
+    }
+    requestedKey = request
+    key = displayed
+    image = substitute
+    return fallback == nil ? nil : Fallback(requested: request, displayed: displayed)
+  }
+
+  func displayedKey(for request: ArtworkKey) -> ArtworkKey {
+    requestedKey == request ? key ?? request : request
   }
 
   /// The image last recorded for `key`.

@@ -18,6 +18,9 @@ import SyncEngine
 /// makes UIKit re-run the large title's appearance ("Library" flashes on every mode tap), so both
 /// presentations live under one retained screen.
 struct LibraryBrowseRootView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   @Binding var mode: LibraryBrowsePresentation.Mode
   let selectionEntry: LibrarySelectionEntry
   @Bindable var browseModel: LibraryBrowseModel
@@ -104,6 +107,9 @@ struct LibraryBrowseRootView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("LibraryBrowseRootView")
+    #endif
     @Bindable var entry = selectionEntry
     // Derived once per evaluation, not once per observer: recomputing `selectableTitles` per
     // `onChange` operand would run the O(n) selection filter over the whole library twice on the
@@ -222,9 +228,8 @@ struct LibraryBrowseRootView: View {
       // modes can't disagree about the filter and the presentation deferral holds all three.
       // Only the engaged mode is fed (`selectMode` pushes when one becomes visible); regrouping an
       // offscreen model on every commit is wasted work.
-      .onChange(of: browseModel.state) { _, state in
-        entityModel(for: mode)?.updateItems(LibraryBrowsePresentation.items(in: state))
-      }
+      .onChange(of: browseModel.state) { _, _ in pushProjection(to: entityModel(for: mode)) }
+      .onChange(of: browseModel.shelfItems) { _, _ in pushProjection(to: entityModel(for: mode)) }
       // Any query change resets the prefetcher: `DirectionalArtworkPrefetcher.observe` is driven
       // only by a row's `.onAppear`, and a row that survives a narrowing is never re-created, so
       // it would keep the pre-query `orderedIDs` and a stale `previousVisibleIndex`.
@@ -511,6 +516,11 @@ struct LibraryBrowseRootView: View {
     }
   }
 
+  private func pushProjection(to model: AuthorSeriesBrowseModel?) {
+    model?.updateItems(
+      LibraryBrowsePresentation.items(in: browseModel.state), shelf: browseModel.shelfItems)
+  }
+
   private func selectMode(_ nextMode: LibraryBrowsePresentation.Mode) {
     guard nextMode != mode else { return }
     switch nextMode {
@@ -519,13 +529,13 @@ struct LibraryBrowseRootView: View {
         authorsModel = AuthorSeriesBrowseModel(
           kind: .author, reading: authorSeriesReading, filters: browseModel.filters)
       }
-      authorsModel?.updateItems(LibraryBrowsePresentation.items(in: browseModel.state))
+      pushProjection(to: authorsModel)
     case .series:
       if seriesModel == nil {
         seriesModel = AuthorSeriesBrowseModel(
           kind: .series, reading: authorSeriesReading, filters: browseModel.filters)
       }
-      seriesModel?.updateItems(LibraryBrowsePresentation.items(in: browseModel.state))
+      pushProjection(to: seriesModel)
     case .collections:
       // Read from the local snapshot, so it needs no projection; created on first visit so a
       // cold cache is fetched only when the reader asks for the mode.

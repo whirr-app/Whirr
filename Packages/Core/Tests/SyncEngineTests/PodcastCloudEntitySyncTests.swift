@@ -372,6 +372,94 @@ import Testing
     try await Self.expectQuiet([a, b], server: server)
   }
 
+  /// A show's episode sort follows it to the listener's other devices, a reset to the default
+  /// travels too, and saving another setting keeps it.
+  @Test func podcastCutPairAndResetTravelTogether() async throws {
+    let server = FakePodcastCloudServer()
+    let a = try await Device.make(key: key, server: server)
+    let b = try await Device.make(key: key, server: server)
+    let feed = try await a.subscribe()
+    let first = PodcastCutStore(database: a.database, accountID: nil)
+    let second = PodcastCutStore(database: b.database, accountID: nil)
+    let pair = PodcastCutSettings(intro: 45, outro: 90)
+    try await first.save(pair, itemID: "rss:\(feed)")
+    try await Self.settle([a, b])
+    let remote = try #require(try await b.feedID())
+    #expect(try await second.read(itemID: "rss:\(remote)") == pair)
+    server.advance(by: 10)
+    try await second.save(.off, itemID: "rss:\(remote)")
+    try await Self.settle([a, b])
+    #expect(try await first.read(itemID: "rss:\(feed)") == .off)
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
+  @Test func aFeedsEpisodeSortTravelsAndItsResetTravelsToo() async throws {
+    let server = FakePodcastCloudServer()
+    let a = try await Device.make(key: key, server: server)
+    let b = try await Device.make(key: key, server: server)
+    let feed = try await a.subscribe()
+    try await RSSFeedSettingsStore(database: a.database).setEpisodeSortOrder(feedId: feed, order: .oldestFirst)
+    try await Self.settle([a, b])
+
+    let bFeed = try #require(try await b.feedID())
+    let aStore = RSSFeedSettingsStore(database: a.database)
+    let bStore = RSSFeedSettingsStore(database: b.database)
+    #expect(try await bStore.episodeSortOrder(feedId: bFeed) == .oldestFirst)
+
+    server.advance(by: 10)
+    try await bStore.setKeepLatestOverride(feedId: bFeed, count: 2)
+    try await Self.settle([a, b])
+    #expect(try await aStore.episodeSortOrder(feedId: feed) == .oldestFirst)
+
+    server.advance(by: 10)
+    try await bStore.setEpisodeSortOrder(feedId: bFeed, order: nil)
+    try await Self.settle([a, b])
+    #expect(try await aStore.episodeSortOrder(feedId: feed) == nil)
+    #expect(try await aStore.settings(feedId: feed)?.keepLatest == 2)
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
+  /// A record from a build before the episode sort leaves the local sort alone.
+  @Test func aSettingsRecordFromAnOlderBuildKeepsTheEpisodeSort() async throws {
+    let server = FakePodcastCloudServer()
+    let a = try await Device.make(key: key, server: server)
+    let b = try await Device.make(key: key, server: server)
+    let feed = try await a.subscribe()
+    let cuts = PodcastCutSettings(intro: 45, outro: 90)
+    try await PodcastCutStore(database: a.database, accountID: nil).save(cuts, itemID: "rss:\(feed)")
+    try await RSSFeedSettingsStore(database: a.database).setEpisodeSortOrder(feedId: feed, order: .newestFirst)
+    try await Self.settle([a, b])
+
+    let (recordName, published) = try #require(
+      server.fields.compactMap { name, fields in
+        (try? PodcastCloudRecordCodec.decodeFeedSettings(fields)).map { (name, $0) }
+      }.first)
+    #expect(published.episodeSortOrder == "newestFirst")
+    server.advance(by: 10)
+    let olderBuild = FeedSettingsSnapshot(
+      autoDownload: published.autoDownload, keepLatest: 9, deleteAfterPlayed: published.deleteAfterPlayed,
+      rateStep: published.rateStep, includeInLatest: published.includeInLatest,
+      notificationOverride: published.notificationOverride,
+      stamp: try PodcastCloudMutationStamp(
+        physicalMilliseconds: Int64(server.now.timeIntervalSince1970 * 1_000), logicalCounter: 0,
+        installationUUID: UUID(uuidString: "00000000-0000-4000-8000-0000000000aa")!,
+        mutationUUID: UUID(uuidString: "00000000-0000-4000-8000-0000000000ab")!))
+    let olderFields = try PodcastCloudRecordCodec.encode(feedSettings: olderBuild, recordName: recordName)
+    #expect(olderFields.encrypted["episodeSortOrder"] == nil)
+    server.saveAsAnotherDevice(olderFields)
+    try await Self.settle([a, b])
+
+    let bFeed = try #require(try await b.feedID())
+    for (device, feedId) in [(a, feed), (b, bFeed)] {
+      let store = RSSFeedSettingsStore(database: device.database)
+      #expect(try await store.settings(feedId: feedId)?.keepLatest == 9)
+      #expect(try await store.episodeSortOrder(feedId: feedId) == .newestFirst)
+      let cutStore = PodcastCutStore(database: device.database, accountID: nil)
+      #expect(try await cutStore.read(itemID: "rss:\(feedId)") == cuts)
+    }
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
   // MARK: - Episode state
 
   /// B's still-unsent tick outranks A's later, newer finish, and B's session keeps its sequence

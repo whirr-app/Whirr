@@ -55,7 +55,25 @@ extension AdSkipCoordinator {
         rulesRevision: AdSkipRules.revision, fromStore: false, endsItem: $0.endsItem,
         creativeId: nil, fromHostRead: true)
     }
-    return (ranges, undoneBy)
+    guard !ranges.isEmpty else { return ([], undoneBy) }
+    // A listener mark is laid over the result last. It must not become a new anchor
+    // for a fill just because the transcript finished after the mark was made.
+    let detected = shipped.filter { !$0.fromHostRead && !$0.fromListener }
+    let all = (detected + ranges).map { TimeSpan(start: $0.startTime, end: $0.endTime) }
+      .sorted { $0.start < $1.start }
+    let fills = Self.breakFills(
+      between: all, touching: ranges.map { TimeSpan(start: $0.startTime, end: $0.endTime) },
+      covered: prepared, store: store)
+    // The fill belongs to this transcript and goes away with it.
+    let extra = fills.map { gap in
+      let indices = Arbiter.stepIndices(
+        overlapping: [CandidateRange(start: gap.start, end: gap.end)], in: steps)
+      let mean = indices.isEmpty ? 0 : indices.map { probabilities[$0] }.reduce(0, +) / Double(indices.count)
+      return AdSkipRange(
+        startTime: gap.start, endTime: gap.end, meanAdProbability: mean,
+        rulesRevision: AdSkipRules.revision, fromStore: false, endsItem: false, fromHostRead: true)
+    }
+    return ((ranges + extra).sorted { $0.startTime < $1.startTime }, undoneBy)
   }
 
   /// P(ad) for every step of a listener transcript, scored once per file and process.

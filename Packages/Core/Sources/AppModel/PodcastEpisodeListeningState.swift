@@ -6,8 +6,10 @@ import Persistence
 public struct PodcastEpisodeListeningState: Sendable, Equatable {
   /// `nil` for an unplayed episode, as `MediaProgressActionPolicy.playbackStatus` resolves it.
   public let playbackStatus: ItemPlaybackStatus?
-  /// The show row's progress line: "23 min played", "Played" or "Not played".
+  /// The show row's progress line: "23m played", "Played" or "Not played".
   public let progressText: String
+  /// `progressText` as VoiceOver reads it: "23 min played".
+  public let spokenProgressText: String
   /// The bar's fill, present only part way through. Neither end draws one: an unplayed episode
   /// has nothing to show, and a finished one keeps the position it was marked done at, so the
   /// state rather than the fraction closes that end. `nil` too when the duration is unknown.
@@ -17,6 +19,7 @@ public struct PodcastEpisodeListeningState: Sendable, Equatable {
     playbackStatus = MediaProgressActionPolicy.playbackStatus(
       progressSeconds: progressSeconds, isFinished: isFinished)
     progressText = PodcastCopy.progress(seconds: progressSeconds, isFinished: isFinished)
+    spokenProgressText = PodcastCopy.spokenProgress(seconds: progressSeconds, isFinished: isFinished)
     progressFraction =
       if playbackStatus == .inProgress, let durationSeconds, durationSeconds.isFinite,
         let fraction = HomeRowPresentation.progressFraction(
@@ -33,5 +36,10 @@ public struct PodcastEpisodeListeningState: Sendable, Equatable {
   /// card is unchanged rather than reading "Not played".
   public var startedProgressText: String? {
     playbackStatus == nil ? nil : progressText
+  }
+
+  /// `startedProgressText` as VoiceOver reads it.
+  public var startedSpokenProgressText: String? {
+    playbackStatus == nil ? nil : spokenProgressText
   }
 }

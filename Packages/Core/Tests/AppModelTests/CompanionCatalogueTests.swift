@@ -24,6 +24,23 @@ import Testing
     #expect(same.combined == CompanionCatalogueBuilder.identityHashes(for: base).combined)
   }
 
+  @Test func deviceHashesAreStableAndDomainSeparatedFromEveryAccount() {
+    let token = "install-token"
+    let device = CompanionCatalogueBuilder.deviceIdentityHashes(token: token)
+
+    #expect(device == CompanionCatalogueBuilder.deviceIdentityHashes(token: token))
+    #expect(device.account != device.server)
+    #expect(device.account != CompanionCatalogueBuilder.deviceIdentityHashes(token: "other").account)
+    for identity in [
+      AccountIdentity(id: 1, clientUUID: "install-token", serverIdentityFingerprint: "install-token"),
+      AccountIdentity(id: 0, clientUUID: "", serverIdentityFingerprint: ""),
+    ] {
+      let account = CompanionCatalogueBuilder.identityHashes(for: identity)
+      #expect(device.account != account.account)
+      #expect(device.server != account.server)
+    }
+  }
+
   @Test("builds mixed shelves from ABS and native persisted projections")
   func buildsMixedCatalogue() {
     let book = Self.item(id: "book", title: "Book", category: .audiobook, progress: 90)

@@ -33,6 +33,9 @@ public final class SearchModel {
     /// in an exact section. Never paged: every section's `hasMore` is `false`. `completeness` is
     /// the settled fan-out's, so a set found while libraries failed still says so.
     case closeMatches(sections: [SearchSection], completeness: ResultsCompleteness)
+    /// The field holds a link or link-shaped text. Nothing was read, sent or recorded: a feed
+    /// address can carry a private token (see `isLinkShaped`).
+    case link
   }
 
   /// Why a result set might not be everything. Two of the four cases need no annotation.
@@ -72,7 +75,7 @@ public final class SearchModel {
   private let library: any LibraryReading
   private let searchReading: any SearchReading
   private let sync: any SyncCoordinating
-  private let recentSearchStore: any RecentSearchStoring
+  let recentSearchStore: any RecentSearchStoring
   private let clock: any SearchClock
   private let defaults: any BrowseFilterDefaults
   private let minimumQueryLength: Int
@@ -171,6 +174,11 @@ public final class SearchModel {
       state = .queryTooShort
       return
     }
+    guard Self.isLinkShaped(trimmed) == false else {
+      resetLocalSearchState()
+      state = .link
+      return
+    }
 
     searchTask = Task { [weak self] in
       guard let self else { return }
@@ -185,7 +193,7 @@ public final class SearchModel {
   /// settled query eligible for recent history.
   public func submitSearch() {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard trimmed.count >= minimumQueryLength else { return }
+    guard trimmed.count >= minimumQueryLength, Self.isLinkShaped(trimmed) == false else { return }
 
     guard let thisGeneration = generation.currentToken else { return }
     submittedGeneration = thisGeneration
@@ -270,7 +278,7 @@ public final class SearchModel {
   }
 
   private func applyRecents(_ value: [RecentSearchQuery]) {
-    recents = value
+    recents = purgingLinkShapedRecents(value)
   }
 
   // MARK: - Paging
@@ -567,7 +575,7 @@ public final class SearchModel {
     _ state: State, query: String, generation: GenerationFence.Token
   ) async {
     guard submittedGeneration == generation else { return }
-    guard recordedRecentGeneration != generation else { return }
+    guard recordedRecentGeneration != generation, Self.isLinkShaped(query) == false else { return }
     guard case .results(let sections, _) = state, sections.isEmpty == false else { return }
     recordedRecentGeneration = generation
     try? await recentSearchStore.record(query: query)
@@ -586,6 +594,11 @@ public final class SearchModel {
     guard trimmed.count >= minimumQueryLength else {
       resetLocalSearchState()
       state = .queryTooShort
+      return
+    }
+    guard Self.isLinkShaped(trimmed) == false else {
+      resetLocalSearchState()
+      state = .link
       return
     }
 

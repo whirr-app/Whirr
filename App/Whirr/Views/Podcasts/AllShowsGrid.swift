@@ -43,6 +43,12 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
   /// See `PodcastShowsHostView` for why the navigation bar needs it as scroll content.
   let header: Header
   let editingOverlay: (ItemSummary) -> EditingOverlay
+  /// The screen's layout choice: the podcasts-only Library's, or the connected Your Shows page's.
+  /// `.list` needs `activity`: without it a List falls back to tiles in one column.
+  let density: PodcastShowGridDensity
+  let activity: PodcastLibraryActivity?
+  /// Recent-release counts for the tiles. Nil, or edit mode, draws none.
+  let episodeBadges: PodcastEpisodeBadgeCounts?
 
   /// Measured because the header moves with Dynamic Type and the placeholder must be centred in
   /// what is left below it. Otherwise the interactive error placeholder would cover the picker and
@@ -50,6 +56,9 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
   @State private var headerHeight: CGFloat = 0
   @State private var availableWidth: CGFloat = 0
   @State private var homeWashProvider: HomeWashProvider
+  /// Tracks the first visible tile so a density change re-anchors on the same show rather than
+  /// on whatever lands at the old offset once the column count changes.
+  @State private var scrollPosition = ScrollPosition(idType: ItemSummary.ID.self)
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -75,6 +84,9 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
     onRetry: @escaping () -> Void = {},
     commit: @escaping ([String]) async -> Void,
     move: @escaping (_ showID: String, _ destination: Int) async -> Void,
+    density: PodcastShowGridDensity = .standard,
+    activity: PodcastLibraryActivity? = nil,
+    episodeBadges: PodcastEpisodeBadgeCounts? = nil,
     @ViewBuilder header: () -> Header,
     @ViewBuilder editingOverlay: @escaping (ItemSummary) -> EditingOverlay
   ) {
@@ -94,6 +106,9 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
     self.move = move
     self.header = header()
     self.editingOverlay = editingOverlay
+    self.density = density
+    self.activity = activity
+    self.episodeBadges = episodeBadges
     _homeWashProvider = State(
       initialValue: HomeWashProvider(
         service: paletteService,
@@ -139,11 +154,14 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
               show, index: index, count: tiles.count, gridNeedsAttention: gridNeedsAttention)
           }
         }
+        .scrollTargetLayout()
         .animation(reorderAnimation, value: shows.map(\.serverItemId))
         .padding(.horizontal, pageColumnInset)
         .padding(.vertical, WhirrSpacing.medium)
       }
     }
+    .scrollPosition($scrollPosition, anchor: .top)
+    .onChange(of: density) { reanchorOnFirstVisibleShow() }
     .scrollContentBackground(.hidden)
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -157,7 +175,8 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
     }
     .onDisappear { homeWashProvider.retireScrollSource(source) }
     // Keyed on the id set so a reorder does not repeat the records-only warm.
-    .task(id: Set(shows.map(\.serverItemId))) {
+    .task(id: density == .list ? nil : Set(shows.map(\.serverItemId))) {
+      guard density != .list else { return }
       await homeWashProvider.preloadCachedWashes(shows.map(\.washSubject))
     }
     // An overlay, not grid content: the placeholder must never add height to the scroll host.
@@ -195,39 +214,34 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
   }
 
   private var showColumns: [GridItem] {
-    [
+    if density == .list { return [GridItem(.flexible())] }
+    return [
       GridItem(
         .adaptive(
-          minimum: PodcastsViewPresentation.showGridTileWidth(
-            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)),
+          minimum: density.tileWidth(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)),
         spacing: WhirrSpacing.small,
         alignment: .top)
     ]
+  }
+
+  private var drawsCompactTiles: Bool {
+    density.drawsCompactTiles(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+  }
+
+  /// Nothing to keep at the top: the position may hold no ID, or the first show's after a scroll
+  /// back up, and scrolling to that tile would push the header out of view.
+  private func reanchorOnFirstVisibleShow() {
+    guard let showID = scrollPosition.viewID(type: ItemSummary.ID.self),
+      showID != shows.first?.id
+    else { return }
+    scrollPosition.scrollTo(id: showID, anchor: .top)
   }
 
   @ViewBuilder
   private func showTile(
     _ show: ItemSummary, index: Int, count: Int, gridNeedsAttention: Bool
   ) -> some View {
-    let tile = PodcastShowTileView(
-      show: show, coverClient: coverClient, cardSize: Self.cardSize,
-      wash: homeWashProvider.wash(for: show.washSubject),
-      attentionRow: needsAttention.map {
-        PodcastsViewPresentation.showTileAttentionRow(
-          needsAttention: $0(show.serverItemId), gridNeedsAttention: gridNeedsAttention)
-      } ?? .omitted,
-      onSelect: {
-        guard PodcastShowsViewPresentation.tileIsSelectable(isEditing: session.isEditing) else {
-          return
-        }
-        onSelectShow(show)
-      }
-    )
-    .onAppear {
-      homeWashProvider.request(
-        [show.washSubject], intent: .visible, displayScale: displayScale, artworkRole: .homeCard)
-    }
-
+    let tile = showContent(show, gridNeedsAttention: gridNeedsAttention)
     if PodcastShowsViewPresentation.contextMenuIsEnabled(isEditing: session.isEditing) {
       tile.itemContextMenu(
         ItemMenuSubject(
@@ -236,6 +250,38 @@ struct AllShowsGrid<Header: View, EditingOverlay: View>: View {
         onOpen: { onSelectShow(show) }, onSearch: onSearch)
     } else {
       editingShowTile(tile, show: show, index: index, count: count)
+    }
+  }
+
+  @ViewBuilder
+  private func showContent(_ show: ItemSummary, gridNeedsAttention: Bool) -> some View {
+    let select = {
+      if PodcastShowsViewPresentation.tileIsSelectable(isEditing: session.isEditing) {
+        onSelectShow(show)
+      }
+    }
+    if density == .list, let activity {
+      PodcastLibraryShowRow(
+        show: show, coverClient: coverClient, status: activity.label(show.serverItemId),
+        needsAttention: activity.needsAttention(show.serverItemId), onSelect: select)
+    } else {
+      PodcastShowTileView(
+        show: show, coverClient: coverClient,
+        cardSize: drawsCompactTiles ? PodcastShowGridDensity.compactCardSize : Self.cardSize,
+        wash: homeWashProvider.wash(for: show.washSubject),
+        attentionRow: needsAttention.map {
+          PodcastsViewPresentation.showTileAttentionRow(
+            needsAttention: $0(show.serverItemId), gridNeedsAttention: gridNeedsAttention)
+        } ?? .omitted,
+        isCompact: drawsCompactTiles,
+        episodeBadgeCount: PodcastShowsViewPresentation.tileEpisodeBadgeCount(
+          episodeBadges?.count(for: show.serverItemId), isEditing: session.isEditing),
+        onSelect: select
+      )
+      .onAppear {
+        homeWashProvider.request(
+          [show.washSubject], intent: .visible, displayScale: displayScale, artworkRole: .homeCard)
+      }
     }
   }
 

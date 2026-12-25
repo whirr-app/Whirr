@@ -26,7 +26,7 @@ extension WatchPhoneBrowseModel {
     self.browseEpoch = nextGeneration
     let session = BrowseSession(
       shows: orderedShows, episodes: built.episodeRows, inProgress: built.inProgress,
-      generation: nextGeneration)
+      archived: built.archived, generation: nextGeneration)
     self.sessions[nextGeneration] = session
     if sessions.count > 3, let oldest = sessions.keys.filter({ $0 != nextGeneration }).min() {
       sessions.removeValue(forKey: oldest)
@@ -108,12 +108,13 @@ extension WatchPhoneBrowseModel {
   private func buildRows(
     shows: inout [(WatchBrowseShowRow, String)],
     episodeResults: [(WatchBrowseShowRow, String, [PodcastEpisodeSummary]?)]
-  ) throws -> (episodeRows: [WatchBrowseEpisodeRow], inProgress: Set<WatchSelection>) {
+  ) throws -> (episodeRows: [WatchBrowseEpisodeRow], inProgress: Set<WatchSelection>, archived: Set<WatchSelection>) {
     var episodeRows: [WatchBrowseEpisodeRow] = []
     var inProgress: Set<WatchSelection> = []
+    var archived: Set<WatchSelection> = []
     for (show, _, episodeValue) in episodeResults {
       guard let episodes = episodeValue else { throw BrowseLoadError.unavailable }
-      let latest = episodes.compactMap(\.publishedAt).max()
+      let latest = episodes.filter { !$0.isArchived }.compactMap(\.publishedAt).max()
       if let index = shows.firstIndex(where: { $0.0.id == show.id }),
         let updated = try? WatchBrowseShowRow(
           id: show.id, title: show.title, author: show.author, latestPublishedAt: latest,
@@ -124,16 +125,18 @@ extension WatchPhoneBrowseModel {
       let built = projectedRows(for: show, episodes: episodes)
       episodeRows.append(contentsOf: built.rows)
       inProgress.formUnion(built.inProgress)
+      archived.formUnion(built.archived)
     }
     guard episodeRows.count <= 20_000 else { throw BrowseLoadError.unavailable }
-    return (episodeRows, inProgress)
+    return (episodeRows, inProgress, archived)
   }
 
   private func projectedRows(
     for show: WatchBrowseShowRow, episodes: [PodcastEpisodeSummary]
-  ) -> (rows: [WatchBrowseEpisodeRow], inProgress: Set<WatchSelection>) {
+  ) -> (rows: [WatchBrowseEpisodeRow], inProgress: Set<WatchSelection>, archived: Set<WatchSelection>) {
     var rows: [WatchBrowseEpisodeRow] = []
     var inProgress: Set<WatchSelection> = []
+    var archived: Set<WatchSelection> = []
     for episode in episodes {
       // Display only: the Watch row has no line for the number, so it is dropped with the prefix.
       let title = bounded(
@@ -170,9 +173,10 @@ extension WatchPhoneBrowseModel {
         rows.append(row)
         // isPlayed includes partially listened episodes; only isFinished excludes them.
         if progress > 0 && !episode.isFinished { inProgress.insert(selection) }
+        if episode.isArchived { archived.insert(selection) }
       }
     }
-    return (rows, inProgress)
+    return (rows, inProgress, archived)
   }
 
   private func bounded(_ value: String, fallback: String) -> String {

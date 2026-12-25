@@ -317,6 +317,27 @@ struct PodcastPlaybackModelTests {
     #expect(sync.notifyPlaybackPhaseCalls.last == .playing)
   }
 
+  @MainActor
+  @Test("a show hides resume before authorization and releases it on refusal or pause")
+  func episodeStartCoversPreparation() async {
+    let (model, player, sync, _) = Self.makeModel()
+    model.authorizePlaybackStart = { [unowned model] _, _ in
+      #expect(model.isStartingOrPlayingEpisode(for: "show"))
+      #expect(!model.isStartingOrPlayingEpisode(for: "other"))
+      return .denied(message: "Unavailable")
+    }
+    await model.start(itemID: "show", episodeID: "episode-a")
+    #expect(!model.isStartingOrPlayingEpisode(for: "show"))
+
+    model.authorizePlaybackStart = nil
+    sync.stubStartSession(.success(Self.prepared(episodeID: "episode-a")))
+    await model.start(itemID: "show", episodeID: "episode-a")
+    player.isPlaybackIntended = true
+    #expect(model.isStartingOrPlayingEpisode(for: "show"))
+    player.isPlaybackIntended = false
+    #expect(!model.isStartingOrPlayingEpisode(for: "show"))
+  }
+
   /// The item-scoped `isPlaybackIntended(for:)` answers "this show", which every episode of that
   /// show shares, so a card for episode B would light up as playing while episode A ran. The
   /// episode-scoped overload is what a per-episode play/pause affordance has to read.

@@ -177,8 +177,13 @@ public struct AppDependencies: Sendable {
   public let rssNotificationLifecycle: any RSSNotificationLifecycleHandling
   /// The local RSS show collection, kept separate from the account-owned ABS library reader.
   public let nativePodcastShowsReading: any NativePodcastShowsReading
+  /// Recent unplayed releases per show for the shows grids' episode badges: followed shows, plus
+  /// the signed-in account's server shows.
+  public let podcastShowActivityReading: any PodcastShowActivityReading
   /// The image an RSS episode declares, observed for the players' covers.
   public let rssEpisodeArtworkReading: any RSSEpisodeArtworkReading
+  /// Local search over the followed RSS shows and episodes, for the podcasts-only mode.
+  public let rssSearchReading: any RSSSearchReading
   public let nativeFeedRecoveryReading: any NativeFeedRecoveryReading
   /// Previewing opens the bounded RSS transport only when the user asks; the default client is the
   /// production transport. Following and managing remain inert until the composition root supplies
@@ -201,6 +206,15 @@ public struct AppDependencies: Sendable {
   /// asynchronously, so `RootModel.init` can raise the removal gate before the first frame. The
   /// async boundary still performs the resume; this only decides the launch presentation.
   public let isRemovalPendingSynchronously: @Sendable () -> Bool
+  /// Whether this composition is the device-local podcasts-only mode, decided once when the graph
+  /// was built, from a flag read once at the composition boundary; it never changes for the
+  /// lifetime of the graph.
+  public let isPodcastsOnlyModeEnabled: Bool
+  /// Whether this graph may play at all: true for the connected runtime and the podcasts-only
+  /// graph, false for setup and removal. Playback actions combine it with
+  /// `PlaybackModel.isQuiescedForLogout` and never ask the account, which podcasts-only does not
+  /// authenticate. Defaults to false so a graph that forgets to opt in refuses rather than plays.
+  public let canPlayPlayback: Bool
   /// A playback stall asks the configured server monitor for one debounced detection probe. The
   /// callback stays a closure so AppModel does not depend on the monitor's actor or on
   /// `ConnectivityModel`.
@@ -223,6 +237,8 @@ public struct AppDependencies: Sendable {
     isLibrarySelectionPending: @escaping @Sendable () -> Bool = { false },
     hasConfiguredIncludedLibrary: @escaping @Sendable () -> Bool = { false },
     isRemovalPendingSynchronously: @escaping @Sendable () -> Bool = { false },
+    isPodcastsOnlyModeEnabled: Bool = false,
+    canPlayPlayback: Bool = false,
     requestReachabilityProbe: @escaping @Sendable () -> Void = {},
     downloadReading: any DownloadReading,
     storageReading: any StorageReading,
@@ -285,7 +301,9 @@ public struct AppDependencies: Sendable {
     localNotificationAuthorizer: any RSSLocalNotificationAuthorizing,
     rssNotificationLifecycle: any RSSNotificationLifecycleHandling,
     nativePodcastShowsReading: any NativePodcastShowsReading,
+    podcastShowActivityReading: any PodcastShowActivityReading = NoOpPodcastShowActivityReading(),
     rssEpisodeArtworkReading: any RSSEpisodeArtworkReading = NoOpRSSEpisodeArtworkReading(),
+    rssSearchReading: any RSSSearchReading = NoOpRSSSearchReading(),
     nativeFeedRecoveryReading: any NativeFeedRecoveryReading,
     librarySelectionWriting: any LibrarySelectionWriting,
     librarySelectionDiscovery: any LibrarySelectionDiscovering = NoOpLibrarySelectionDiscovery(),
@@ -310,6 +328,8 @@ public struct AppDependencies: Sendable {
     self.isLibrarySelectionPending = isLibrarySelectionPending
     self.hasConfiguredIncludedLibrary = hasConfiguredIncludedLibrary
     self.isRemovalPendingSynchronously = isRemovalPendingSynchronously
+    self.isPodcastsOnlyModeEnabled = isPodcastsOnlyModeEnabled
+    self.canPlayPlayback = canPlayPlayback
     self.requestReachabilityProbe = requestReachabilityProbe
     self.downloadReading = downloadReading
     self.downloadActivityReading = downloadActivityReading
@@ -373,7 +393,9 @@ public struct AppDependencies: Sendable {
     self.localNotificationAuthorizer = localNotificationAuthorizer
     self.rssNotificationLifecycle = rssNotificationLifecycle
     self.nativePodcastShowsReading = nativePodcastShowsReading
+    self.podcastShowActivityReading = podcastShowActivityReading
     self.rssEpisodeArtworkReading = rssEpisodeArtworkReading
+    self.rssSearchReading = rssSearchReading
     self.nativeFeedRecoveryReading = nativeFeedRecoveryReading
     self.librarySelectionWriting = librarySelectionWriting
     self.librarySelectionDiscovery = librarySelectionDiscovery
@@ -406,6 +428,7 @@ public struct AppDependencies: Sendable {
     appLifecycle: any AppLifecycle,
     diagnostics: any DiagnosticsRecording,
     isRemovalPendingSynchronously: @escaping @Sendable () -> Bool = { false },
+    isPodcastsOnlyModeEnabled: Bool = false,
     isLibrarySelectionPending: @escaping @Sendable () -> Bool = { false },
     librarySelectionReading: any LibrarySelectionReading = NoOpLibrarySelectionStore(),
     librarySelectionWriting: any LibrarySelectionWriting = NoOpLibrarySelectionStore(),
@@ -424,6 +447,7 @@ public struct AppDependencies: Sendable {
       diagnostics: diagnostics,
       isLibrarySelectionPending: isLibrarySelectionPending,
       isRemovalPendingSynchronously: isRemovalPendingSynchronously,
+      isPodcastsOnlyModeEnabled: isPodcastsOnlyModeEnabled,
       downloadReading: NoOpDownloadReading(),
       storageReading: NoOpStorageReading(),
       rssDownloadsReading: NoOpRSSDownloadsReading(),

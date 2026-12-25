@@ -132,6 +132,52 @@ import Testing
     }
   }
 
+  /// A snapshot from a build before the episode sort has no such field and stays valid; a value
+  /// outside the set is refused rather than written into a CHECKed column.
+  @Test func cutsRequireACompletePairWithinTheAllowedRange() throws {
+    let data = try PodcastStateSnapshotCodec.encode(fixture())
+    for (intro, outro) in [(45, nil), (-1, 90), (45, 601), (0, 600)] as [(Int, Int?)] {
+      var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      var subscriptions = try #require(object["subscriptions"] as? [[String: Any]])
+      let index = try #require(subscriptions.firstIndex { $0["feedSettings"] != nil })
+      var settings = try #require(subscriptions[index]["feedSettings"] as? [String: Any])
+      settings["introSeconds"] = intro
+      settings["outroSeconds"] = outro
+      subscriptions[index]["feedSettings"] = settings
+      object["subscriptions"] = subscriptions
+      let changed = try JSONSerialization.data(withJSONObject: object)
+      if intro == 0 {
+        let decoded = try PodcastStateSnapshotCodec.decode(changed)
+        #expect(decoded.subscriptions.compactMap(\.feedSettings).first?.outroSeconds == 600)
+      } else {
+        #expect(throws: PodcastStateSnapshotCodecError.invalidValue) {
+          try PodcastStateSnapshotCodec.decode(changed)
+        }
+      }
+    }
+  }
+
+  @Test func episodeSortOrderIsOptionalButMustBeKnown() throws {
+    let data = try PodcastStateSnapshotCodec.encode(fixture())
+    for (value, valid) in [("default", true), ("oldestFirst", true), ("newestFirst", true), ("sideways", false)] {
+      var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      var subscriptions = try #require(object["subscriptions"] as? [[String: Any]])
+      let index = try #require(subscriptions.firstIndex { $0["feedSettings"] != nil })
+      var settings = try #require(subscriptions[index]["feedSettings"] as? [String: Any])
+      #expect(settings["episodeSortOrder"] == nil)
+      settings["episodeSortOrder"] = value
+      subscriptions[index]["feedSettings"] = settings
+      object["subscriptions"] = subscriptions
+      let changed = try JSONSerialization.data(withJSONObject: object)
+      if valid {
+        let decoded = try PodcastStateSnapshotCodec.decode(changed)
+        #expect(decoded.subscriptions.compactMap(\.feedSettings).first?.episodeSortOrder == value)
+      } else {
+        #expect(throws: PodcastStateSnapshotCodecError.invalidValue) { try PodcastStateSnapshotCodec.decode(changed) }
+      }
+    }
+  }
+
   @Test func rejectsEmptyOrUnregisteredResolvedEpisodeIdentity() throws {
     let bytes = try PodcastStateSnapshotCodec.encode(fixture())
     for invalidKey in ["", "unregistered"] {

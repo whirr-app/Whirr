@@ -87,6 +87,9 @@ extension DownloadCoordinator {
     account: TokenAccount,
     renewing: Bool
   ) async throws -> AuthorizedTransferRequest {
+    // An Audiobookshelf request needs the client that mints it. Without one the row stays exactly
+    // where a missing token leaves it: `startTransfer` returns false and the row stays `.pending`.
+    guard let client else { throw DownloadPlanningError.notAuthenticated }
     let authorized: AuthorizedDownloadRequest
     if row.expectedMimeType == EbookRequest.acceptedMIMETypes[0] {
       let request = try EbookRequest(itemID: itemID)

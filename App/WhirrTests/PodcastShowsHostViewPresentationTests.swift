@@ -6,6 +6,23 @@ import Testing
 
 @Suite("Podcast shows host presentation")
 struct PodcastShowsHostViewPresentationTests {
+  /// Followed List rows state full counts; every other view of either source draws a recent
+  /// count, on a cover or a server row. Reading both would count every feed twice.
+  @Test("each source reads only the counts its layout draws")
+  func countsFollowSourceAndLayout() {
+    typealias Presentation = PodcastShowsHostViewPresentation
+    for density in [PodcastShowGridDensity.standard, .compact] {
+      for source in Presentation.Source.allCases {
+        #expect(Presentation.readsLibraryActivity(density: density, source: source) == false)
+        #expect(Presentation.readsEpisodeBadges(density: density, scope: .connected, source: source))
+      }
+    }
+    #expect(Presentation.readsLibraryActivity(density: .list, source: .followed))
+    #expect(Presentation.readsLibraryActivity(density: .list, source: .server) == false)
+    #expect(Presentation.readsEpisodeBadges(density: .list, scope: .connected, source: .followed) == false)
+    #expect(Presentation.readsEpisodeBadges(density: .list, scope: .connected, source: .server))
+  }
+
   @Test("route identity selects the corresponding source")
   func routeSelectsSource() {
     #expect(

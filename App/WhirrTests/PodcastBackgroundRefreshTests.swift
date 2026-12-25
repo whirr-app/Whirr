@@ -11,8 +11,9 @@ import Testing
 /// The two background-specific auto-download trigger tests.
 ///
 /// `PodcastBackgroundRefreshHardware.handle()` resolves the account, keychain and on-disk
-/// database directly (cold-launch safety), so these drive its extracted core,
-/// `runBackgroundPass(shelfRefresh:podcastAutoDownload:podcastAutoDownloadReaper:)`. Here because
+/// database directly (cold-launch safety), so these drive its extracted cores,
+/// `runBackgroundPass(shelfRefresh:podcastAutoDownload:podcastAutoDownloadReaper:)` and
+/// `runPodcastsOnlyBackgroundPass(networkConditions:rssFeedRefreshCoordinator:)`. Here because
 /// Core tests cannot reach this App type; other triggers are tested in Core.
 @Suite("Podcast background refresh trigger wiring")
 struct PodcastBackgroundRefreshTests {
@@ -42,8 +43,28 @@ struct PodcastBackgroundRefreshTests {
     #expect(PodcastBackgroundRefreshHardware.backgroundPassTimeLimit == .seconds(25))
   }
 
-  @Test("an overnight pass asks the RSS leg for its overnight budget and cancels that flight")
+  // The deadline tests below assert only the cancellation: a 20 ms deadline may fire before the
+  // pass reaches the RSS leg, so whether `run` was entered is a race. Pass-through of the trigger
+  // is asserted with no deadline in play.
+
+  @Test("an overnight pass asks the RSS leg for its overnight budget")
   func overnightPassUsesTheOvernightRSSTrigger() async {
+    let rssRefresh = FakeBackgroundRSSFeedRefresh()
+
+    await PodcastBackgroundRefreshHardware.runBackgroundPass(
+      shelfRefresh: {
+        .init(writtenCount: 0, failedLibraryIDs: [], commitOutcome: .notCommitted)
+      },
+      podcastAutoDownload: nil,
+      podcastAutoDownloadReaper: nil,
+      rssFeedRefreshCoordinator: rssRefresh,
+      rssTrigger: .overnight)
+
+    #expect(await rssRefresh.triggers == [.overnight])
+  }
+
+  @Test("an overnight pass's deadline cancels the overnight flight")
+  func overnightDeadlineCancelsTheOvernightFlight() async {
     let rssRefresh = FakeBackgroundRSSFeedRefresh(suspendsUntilCancelled: true)
 
     await PodcastBackgroundRefreshHardware.runBackgroundPass(
@@ -56,7 +77,6 @@ struct PodcastBackgroundRefreshTests {
       rssTrigger: .overnight,
       timeLimit: .milliseconds(20))
 
-    #expect(await rssRefresh.triggers == [.overnight])
     #expect(await rssRefresh.cancellations == [.overnight])
   }
 
@@ -246,12 +266,129 @@ struct PodcastBackgroundRefreshTests {
       applicationSupportDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(
         "whirr-bg-bound-\(suffix)", isDirectory: true))
 
-    #expect(services.client.boundAccount == resolved.tokenAccount)
+    let audiobookshelf = try #require(services.audiobookshelf)
+    #expect(audiobookshelf.client.boundAccount == resolved.tokenAccount)
     let replacement = try TokenAccount(
       credentialNamespace: "account:bg-replacement-client", userID: "bg-replacement-user")
     await #expect(throws: APIError.cancelled) {
-      _ = try await services.client.listLibraries(account: replacement)
+      _ = try await audiobookshelf.client.listLibraries(account: replacement)
     }
+  }
+
+  // MARK: - Podcasts-only (no account)
+
+  @Test("the no-account entry runs the RSS leg under the network and power rule")
+  func podcastsOnlyEntryRunsTheRSSLeg() async {
+    let rssRefresh = FakeBackgroundRSSFeedRefresh()
+
+    await PodcastBackgroundRefreshHardware.runPodcastsOnlyBackgroundPass(
+      networkConditions: FakeNetworkConditions(),
+      rssFeedRefreshCoordinator: rssRefresh)
+
+    #expect(await rssRefresh.triggers == [.background])
+  }
+
+  @Test("the no-account entry skips on a cellular or constrained network")
+  func podcastsOnlyEntrySkipsOnCellularOrConstrained() async {
+    let rssRefresh = FakeBackgroundRSSFeedRefresh()
+
+    await PodcastBackgroundRefreshHardware.runPodcastsOnlyBackgroundPass(
+      networkConditions: FakeNetworkConditions(isConstrainedOrCellular: true),
+      rssFeedRefreshCoordinator: rssRefresh)
+
+    #expect(await rssRefresh.triggers.isEmpty)
+  }
+
+  @Test("the no-account entry skips in low power mode")
+  func podcastsOnlyEntrySkipsOnLowPower() async {
+    let rssRefresh = FakeBackgroundRSSFeedRefresh()
+
+    await PodcastBackgroundRefreshHardware.runPodcastsOnlyBackgroundPass(
+      networkConditions: FakeNetworkConditions(isLowPowerMode: true),
+      rssFeedRefreshCoordinator: rssRefresh)
+
+    #expect(await rssRefresh.triggers.isEmpty)
+  }
+
+  @Test("the no-account entry keeps the overnight trigger and whole-pass limit")
+  func podcastsOnlyEntryPassesTheOvernightBudgetThrough() async {
+    let passThrough = FakeBackgroundRSSFeedRefresh()
+    await PodcastBackgroundRefreshHardware.runPodcastsOnlyBackgroundPass(
+      networkConditions: FakeNetworkConditions(),
+      rssFeedRefreshCoordinator: passThrough,
+      rssTrigger: .overnight)
+    #expect(await passThrough.triggers == [.overnight])
+
+    let deadlined = FakeBackgroundRSSFeedRefresh(suspendsUntilCancelled: true)
+    await PodcastBackgroundRefreshHardware.runPodcastsOnlyBackgroundPass(
+      networkConditions: FakeNetworkConditions(),
+      rssFeedRefreshCoordinator: deadlined,
+      rssTrigger: .overnight,
+      timeLimit: .milliseconds(20))
+    #expect(await deadlined.cancellations == [.overnight])
+  }
+
+  @Test("a transfer wake with no account and the flag resolves the cached account-free coordinator")
+  @MainActor
+  func backgroundServicesComposesTheAccountFreeBundleInTheMode() throws {
+    // The cache is one process-wide slot; the App lane runs serially in one process.
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let database = try AppDatabase.inMemory()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "whirr-bg-mode-\(UUID().uuidString)", isDirectory: true)
+
+    let services = try #require(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: database, networkConditions: FakeNetworkConditions(),
+        podcastsOnlyModeEnabled: true, applicationSupportDirectory: directory))
+    let cached = try #require(PodcastBackgroundRefreshHardware.cachedServices)
+
+    #expect(services.audiobookshelf == nil)
+    #expect(cached.key == PodcastBackgroundRefreshHardware.podcastsOnlyKey)
+    #expect(
+      services.accountFree.downloadCoordinator === cached.value.accountFree.downloadCoordinator)
+  }
+
+  /// The unsigned test host cannot read the custom-header Keychain item, so `backgroundAccount()`
+  /// fails to resolve this row: the case of an account whose stores cannot be read.
+  @Test("an account row that cannot be resolved does not fall through to the mode's bundle")
+  @MainActor
+  func backgroundServicesWithAnUnresolvableAccountComposeNothingInTheMode() throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let database = try AppDatabase.inMemory()
+    let suffix = UUID().uuidString.lowercased()
+    _ = try AccountDAO(database: database).save(
+      AccountRecord(
+        clientUUID: "bg-unresolved-\(suffix)",
+        serverBaseURL: "not a url",
+        serverUserId: "bg-unresolved-user",
+        serverVersion: "2.35.1",
+        defaultLibraryId: "bg-unresolved-library"))
+
+    #expect(PodcastBackgroundRefreshHardware.hasNoAccountRow(in: database) == false)
+    #expect(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: database, networkConditions: FakeNetworkConditions(),
+        podcastsOnlyModeEnabled: true) == nil)
+    #expect(PodcastBackgroundRefreshHardware.cachedServices == nil)
+  }
+
+  @Test("a transfer wake during a removal composes nothing even in the mode")
+  @MainActor
+  func backgroundServicesStaysNilDuringRemovalInTheMode() throws {
+    let database = try AppDatabase.inMemory()
+    try AccountRemovalJournalStore(database: database).create(
+      AccountRemovalJournalRecord(
+        serverBaseURL: "https://bg-removal.invalid",
+        serverUserId: "bg-removal-user",
+        accountRowId: 1,
+        downloadsRootRelativePath: "Downloads",
+        createdAt: Date()))
+
+    #expect(
+      PodcastBackgroundRefreshHardware.backgroundServices(
+        database: database, networkConditions: FakeNetworkConditions(),
+        podcastsOnlyModeEnabled: true) == nil)
   }
 
   // MARK: - Fixtures
@@ -309,7 +446,9 @@ private actor FakeBackgroundRSSFeedRefresh: RSSFeedRefreshCoordinating {
 
   func run(_ trigger: RSSFeedRefreshTrigger) async -> RSSFeedRefreshPassResult {
     triggers.append(trigger)
-    if suspendsUntilCancelled {
+    // A deadline can fire before the pass reaches `run`; a cancel that came first must not leave
+    // this flight parked for ever.
+    if suspendsUntilCancelled, cancellations.isEmpty {
       await withCheckedContinuation { continuation = $0 }
     }
     return result

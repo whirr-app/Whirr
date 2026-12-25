@@ -27,7 +27,7 @@ struct RootCompositionTests {
       bootstrap: {
         AppBootstrap.run(database: { try? AppDatabase.inMemory() }, isProtectedDataAvailable: { true })
       },
-      makeComposition: { mode, database, _ in
+      makeComposition: { mode, database, _, _ in
         compositions += 1
         return try! Self.composition(mode: mode, database: database)
       })
@@ -186,6 +186,39 @@ struct RootCompositionTests {
     #expect(composition.root.savedStatus == nil)
   }
 
+  @Test("podcasts-only enables remote commands, voice and the widgets but no Watch account graph")
+  func podcastsOnlyBindsVoiceAndWidgetsButNoWatchAccountGraph() throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let center = FakeRemoteCommandRegistering()
+    let hardware = PlaybackHardware(remoteCommandCenter: center)
+    let widgetRuntime = WidgetRuntime(
+      store: { _ in
+        WidgetFileStore.production(
+          applicationSupportDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("whirr-root-widget-\(UUID().uuidString)", isDirectory: true))
+      },
+      reloadTimelines: {})
+    let composition = try Self.composition(
+      mode: .automatic,
+      hardware: hardware,
+      accountState: AccountLaunchState(
+        account: nil, removalIsPending: false, podcastsOnlyModeEnabled: true),
+      widgetRuntime: widgetRuntime,
+      deviceInstallIdentity: FixedDeviceIdentity(token: "root-composition-device"))
+
+    #expect(composition.environment.composition == .podcastsOnly)
+    // Construction registered the ten commands; the mode keeps them rather than tearing them down.
+    #expect(center.setterCallCount == 10)
+    #expect(center.removeAllTargetsCallCount == 0)
+    #expect(composition.voicePlaybackActions != nil)
+    #expect(composition.smartListPlayback != nil)
+    // Widgets bind to this device in podcasts-only. The Watch catalogue needs an account; the
+    // native start gate it still composes is pinned in WatchPodcastsOnlyPhoneTests.
+    #expect(composition.widgetSnapshotPublisher != nil)
+    #expect(composition.watchCataloguePublisher == nil)
+    #expect(composition.companionPlaybackActions == nil)
+  }
+
   @Test("login and logout swap in a fresh environment while keeping the one PlaybackHardware")
   func rebuildSwapsEnvironmentButKeepsHardware() throws {
     let center = FakeRemoteCommandRegistering()
@@ -293,15 +326,23 @@ struct RootCompositionTests {
   private static func composition(
     mode: AppEnvironment.Mode,
     hardware: PlaybackHardware? = nil,
-    database: AppDatabase? = nil
+    database: AppDatabase? = nil,
+    accountState: AccountLaunchState? = nil,
+    widgetRuntime: WidgetRuntime? = nil,
+    deviceInstallIdentity: (any DeviceInstallIdentity)? = nil
   ) throws -> RootComposition {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "whirr-root-composition-\(UUID().uuidString)", isDirectory: true)
+    let identity: any DeviceInstallIdentity =
+      deviceInstallIdentity ?? PodcastCloudSyncComposition.installIdentity
     return RootComposition(
       hardware: hardware ?? PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
       mode: mode,
       database: try database ?? AppDatabase.inMemory(),
-      applicationSupportDirectory: directory, watchCompanionRuntime: nil)
+      accountState: accountState,
+      applicationSupportDirectory: directory, watchCompanionRuntime: nil,
+      widgetRuntime: widgetRuntime,
+      deviceInstallIdentity: identity)
   }
 
   /// The observations behind a runtime composition are real GRDB `ValueObservation`s delivering
@@ -322,4 +363,11 @@ struct RootCompositionTests {
       until: { condition() }
     ).isObserved
   }
+}
+
+/// A device token the real `KeychainDeviceInstallIdentity` would read, injected where the unsigned
+/// test host has no readable Keychain item.
+private struct FixedDeviceIdentity: DeviceInstallIdentity {
+  let token: String
+  func currentToken() -> DeviceInstallTokenRead { .token(token) }
 }

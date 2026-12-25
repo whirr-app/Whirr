@@ -711,7 +711,7 @@ import Testing
     #expect(progress.originKey == ProgressOrigin.serverOriginKey)
   }
 
-  // MARK: - Local-session in-progress upload (PSW.2)
+  // MARK: - Local-session in-progress upload
 
   @Test func localTickQueuesTheSessionsInProgressUploadAndNoProgressPatch() async throws {
     let fixture = try await makeFixture()
@@ -774,7 +774,7 @@ import Testing
         originKey: "device-uuid", segmentKey: "seg-0",
         now: Date(timeIntervalSince1970: 1_700_000_012), isActivity: false))
 
-    #expect(try await outboxShapes(in: fixture).isEmpty, "opening the player is not a claim (PSW.9)")
+    #expect(try await outboxShapes(in: fixture).isEmpty, "opening the player is not a claim")
     #expect(try await sessionRows(in: fixture).first?.lastActivityAt == nil)
     #expect(try await progressRows(in: fixture).first?.currentTime == 12)
   }

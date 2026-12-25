@@ -5,6 +5,33 @@ import Testing
 @testable import Whirr
 
 struct ChapterSelectorPresentationTests {
+  @Test("Only explicit part headings are promoted")
+  func partHeadings() {
+    let titles = ["Part Two: Midnight", "PART III", "Part 4 – Dawn", "Part of Me", "Chapter 2: Part One"]
+    let rows = ChapterSelectorPresentation.rows(
+      chapters: titles.map { PlaybackChapter(title: $0, start: 0, end: 60) })
+    #expect(rows.map(\.partLabel) == ["Part Two", "PART III", "Part 4", nil, nil])
+    #expect(rows.map(\.displayTitle) == ["Midnight", "PART III", "Dawn", "Part of Me", "Chapter 2: Part One"])
+    #expect(rows.first?.title == titles.first)
+  }
+
+  @Test("Progress is relative to the chapter and ignores invalid ranges")
+  func chapterProgress() {
+    let row = ChapterSelectorPresentation.rows(chapters: chapters, currentIndex: 2)[2]
+    #expect(row.progress(at: 3_785)?.fraction == 0.5)
+    #expect(row.progress(at: 3_785)?.remaining == "1 min left")
+    #expect(row.progress(at: 3_725)?.fraction == 0)
+    #expect(row.progress(at: 3_820)?.remaining == "<1 min left")
+    #expect(row.progress(at: 3_845)?.fraction == 1)
+    #expect(row.progress(at: 3_846) == nil)
+    // Rows read the list playhead, which trails a natural chapter rollover by up to a minute.
+    #expect(row.progress(at: 3_700)?.fraction == 0)
+    #expect(row.progress(at: 3_700)?.remaining == "2 min left")
+    let invalid = ChapterSelectorPresentation.rows(
+      chapters: [PlaybackChapter(title: nil, start: 1, end: 1)], currentIndex: 0)[0]
+    #expect(invalid.progress(at: 1) == nil)
+  }
+
   private let chapters = [
     PlaybackChapter(id: "intro", title: "A Beginning", start: 0, end: 65),
     PlaybackChapter(id: "middle", title: nil, start: 65, end: 3_725),
@@ -18,16 +45,16 @@ struct ChapterSelectorPresentationTests {
     #expect(rows.map(\.number) == [1, 2, 3])
     #expect(rows.map(\.title) == ["A Beginning", "Chapter 2", "The Last Word"])
     #expect(rows.map(\.startLabel) == ["00:00", "01:05", "1:02:05"])
-    #expect(rows.map(\.durationLabel) == ["1 min", "1 hr 1 min", "2 min"])
+    #expect(rows.map(\.durationLabel) == ["1m", "1h 1m", "2m"])
   }
 
   /// The chapter selector used to round 90 seconds up to "2 min" while an episode length truncated
-  /// to "1 min". Both now share `DurationText.long`.
+  /// to "1 min". Both now truncate, as `DurationText.short` does.
   @Test("a ninety-second chapter reads the same minute a length does")
   func durationTruncatesLikeALength() {
     #expect(
       ChapterSelectorPresentation.duration(90) == PodcastCopy.duration(seconds: 90))
-    #expect(ChapterSelectorPresentation.duration(90) == "1 min")
+    #expect(ChapterSelectorPresentation.duration(90) == "1m")
   }
 
   /// Audiobookshelf servers very often name a chapter exactly "Chapter 1", as does this type's own
@@ -122,5 +149,29 @@ struct ChapterSelectorPresentationTests {
     // Finished is the item's own state, not a position: the chapters ahead of the playhead stay
     // completed rather than reverting as soon as playback restarts.
     #expect(rows.map(\.isCompleted) == [true, true, true])
+  }
+
+  /// The chapter sheets feed their lists this index rather than the playhead, so a list rebuilds
+  /// once a chapter. It must name the same chapter the time-based rows did, boundaries included.
+  @Test("the current chapter index changes only at a chapter boundary")
+  func currentIndexChangesOnlyAtBoundaries() {
+    let indexes = stride(from: 0.0, through: 64.5, by: 0.5).map {
+      ChapterSelectorPresentation.currentIndex(in: chapters, at: $0)
+    }
+
+    #expect(Set(indexes) == [0])
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, at: 65) == 1)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, at: 3_800) == 2)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, at: 4_000) == nil)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, at: nil) == nil)
+  }
+
+  @Test("rows built from the index match rows built from the time", arguments: [0.0, 65, 1_895, 3_800])
+  func indexRowsMatchTimeRows(time: Double) {
+    let index = ChapterSelectorPresentation.currentIndex(in: chapters, at: time)
+
+    #expect(
+      ChapterSelectorPresentation.rows(chapters: chapters, currentIndex: index, isFinished: false)
+        == ChapterSelectorPresentation.rows(chapters: chapters, currentTime: time))
   }
 }

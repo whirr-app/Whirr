@@ -45,4 +45,10 @@ public struct RoutingPlaybackBookmarkStoring: PlaybackBookmarkStoring, Sendable 
       try await abs.setBookmark(itemID: itemID, episodeID: episodeID)
     }
   }
+
+  /// Clears both surfaces through `reads`, in one write, bypassing `abs` and `rss` for the same
+  /// reason reads do: only the database gives one consistent step for both tables.
+  public func clearBookmark() async throws {
+    try await reads.clearBoth()
+  }
 }

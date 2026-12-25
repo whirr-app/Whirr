@@ -1,5 +1,6 @@
 import AppModel
 import Foundation
+import PlayerCore
 
 /// The chapters chosen in a chapter sheet's Select mode, in the order they were tapped. That order
 /// is the order "Add to Up Next" queues them in, so each chosen row shows its number.
@@ -40,6 +41,13 @@ struct ChapterSelection: Equatable {
 
   static func addLabel(count: Int) -> String {
     MediaActionCopy.addToUpNext(count: count)
+  }
+
+  func addLabel(in rows: [ChapterSelectorRow]) -> String {
+    let selected = self.rows(in: rows)
+    let label = Self.addLabel(count: selected.count)
+    let total = selected.reduce(0.0) { $0 + max(0, $1.chapter.end - $1.chapter.start) }
+    return total > 0 ? "\(label) · \(DurationText.long(total))" : label
   }
 
   static func accessibilityValue(number: Int?) -> String {

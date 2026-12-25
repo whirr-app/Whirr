@@ -62,6 +62,7 @@ public struct RSSLatestPodcastEpisodesReading: NativeLatestPodcastEpisodesReadin
             LEFT JOIN rssFeedSettings AS settings ON settings.feedId = feed.id
             WHERE episode.publishedAt >= ?
               AND episode.lastSeenGeneration = feed.refreshGeneration
+              AND NOT EXISTS (SELECT 1 FROM rssEpisodeArchive WHERE episodeId = episode.id AND archivedAt IS NOT NULL)
               AND COALESCE(settings.includeInLatest, 1) = 1
               AND COALESCE(state.finished, 0) = 0
               AND (

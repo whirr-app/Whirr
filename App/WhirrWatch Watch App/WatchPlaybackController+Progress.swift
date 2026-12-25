@@ -64,7 +64,7 @@ extension WatchPlaybackController {
   /// The phone reads this before it starts, to know whether to ask the Watch to pause.
   func publishPlayingReport(playing: Bool) {
     if !playing { playingReportedAt = nil }
-    guard let stamp = authenticatedStamp else { return }
+    guard let stamp = ownerStamp else { return }
     let selection = currentSelection.flatMap { try? WatchABSSelection(selection: $0) }
     // A received copy is named on its own field: the wire never claims Watch playability for an RSS
     // row, and the phone reads this to avoid a concurrent start (ADR 0019).
@@ -178,7 +178,7 @@ extension WatchPlaybackController {
   func saveBookmark(position override: Double? = nil) {
     let position = override ?? audio.position
     guard let selection = loadedSelection ?? currentSelection, position.isFinite,
-      let stamp = authenticatedStamp,
+      let stamp = ownerStamp,
       let bookmark = try? WatchResumeBookmark(accountStamp: stamp, selection: selection, position: position),
       let data = try? JSONEncoder().encode(bookmark)
     else { return }

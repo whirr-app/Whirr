@@ -1,6 +1,7 @@
 import ABSApi
 import Foundation
 import Persistence
+import Synchronization
 
 /// Production `PlaybackSyncing` conformance: orchestrates `/play`/`/close` around the durable
 /// `PlaybackSessionStore`. SyncEngine alone may call `/play`, `/sync` or `/close`
@@ -19,7 +20,18 @@ import Persistence
 /// after construction because a plain actor `init` cannot let `self` escape into a `Task` closure
 /// (see `SyncEngine.make`).
 public actor PlaybackSessionCoordinator: PlaybackSyncing {
-  let client: ABSClient
+  /// A same-account address change swaps these together before the new graph is visible.
+  /// Snapshot under the lock, then perform all I/O outside it.
+  private struct Endpoint: Sendable {
+    let client: ABSClient
+    let requestDrain: @Sendable () async -> Void
+    let requestLocalSessionUploadDrain: @Sendable () async -> Void
+    let requestPodcastAutoDownloadReap: @Sendable () async -> Void
+    let requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void
+  }
+  private nonisolated let endpoint: Mutex<Endpoint>
+
+  var client: ABSClient { endpoint.withLock { $0.client } }
   let accountDAO: AccountDAO
   let itemDAO: ItemDAO
   let itemChapterStore: ItemChapterStore
@@ -133,19 +145,25 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   // MARK: - Cadence state
 
   let scheduler: any PlaybackCadenceScheduling
-  let requestDrain: @Sendable () async -> Void
+  var requestDrain: @Sendable () async -> Void { endpoint.withLock { $0.requestDrain } }
   /// Requests a `local-all` reconciliation drain when an offline session closes on a switch to a
   /// streaming item. With no reachability boundary, a streaming resolution stands in for "now
   /// non-offline". Defaults to a no-op; the drainer's in-flight flag coalesces it with other
   /// triggers.
-  let requestLocalSessionUploadDrain: @Sendable () async -> Void
+  var requestLocalSessionUploadDrain: @Sendable () async -> Void {
+    endpoint.withLock { $0.requestLocalSessionUploadDrain }
+  }
   /// Reaps downloads after playback completion only. Fires from the coordinator's own durable
   /// "the episode just finished" signal (`performRecordProgressTick`'s not-finished to finished
   /// transition), so it runs once per genuine completion and never as a download pass. Defaults to
   /// a no-op.
-  let requestPodcastAutoDownloadReap: @Sendable () async -> Void
+  var requestPodcastAutoDownloadReap: @Sendable () async -> Void {
+    endpoint.withLock { $0.requestPodcastAutoDownloadReap }
+  }
   let downloadPreferences: any DownloadPreferences
-  let requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void
+  var requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void {
+    endpoint.withLock { $0.requestFinishedDownloadDeletion }
+  }
   var cadencePhase: PlaybackCadencePhase = .idle
   /// Bumped by every `notifyPlaybackPhase` call. `reopenSessionIfResumedWithoutOne` restores the
   /// `.playing` phase its `performStart` reset only if no newer notification arrived while it was
@@ -199,7 +217,11 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
     progressPersistInterval: TimeInterval = PlaybackSessionCoordinator.progressPersistInterval,
     resetCheckTimeout: TimeInterval = PlaybackSessionCoordinator.resetCheckTimeout
   ) {
-    self.client = client
+    endpoint = Mutex(
+      Endpoint(
+        client: client, requestDrain: requestDrain, requestLocalSessionUploadDrain: requestLocalSessionUploadDrain,
+        requestPodcastAutoDownloadReap: requestPodcastAutoDownloadReap,
+        requestFinishedDownloadDeletion: requestFinishedDownloadDeletion))
     accountDAO = AccountDAO(database: database)
     itemDAO = ItemDAO(database: database)
     itemChapterStore = ItemChapterStore(database: database)
@@ -214,13 +236,9 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
     generateClientSessionID = clientSessionIDGenerator
     self.scheduler = scheduler
     networkSnapshot = initialNetworkConditions
-    self.requestDrain = requestDrain
     self.downloadStore = downloadStore
     self.downloadFileStore = downloadFileStore
-    self.requestLocalSessionUploadDrain = requestLocalSessionUploadDrain
-    self.requestPodcastAutoDownloadReap = requestPodcastAutoDownloadReap
     self.downloadPreferences = downloadPreferences
-    self.requestFinishedDownloadDeletion = requestFinishedDownloadDeletion
     progressThrottle = ProgressPersistThrottle(interval: progressPersistInterval)
     self.resetCheckTimeout = resetCheckTimeout
   }
@@ -231,6 +249,7 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   /// plain `init`, so the subscription is wired here against a fully-constructed instance. The
   /// subscriber handle is stored by the coordinator and cancelled by `quiesceForLogout`.
   public static func make(
+    continuing: PlaybackSessionCoordinator? = nil,
     client: ABSClient,
     database: AppDatabase,
     outbox: OutboxStore,
@@ -247,6 +266,14 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
     downloadPreferences: any DownloadPreferences = NoOpDownloadPreferences(),
     requestFinishedDownloadDeletion: @escaping @Sendable (String, String?) async -> Void = { _, _ in }
   ) -> PlaybackSessionCoordinator {
+    if let continuing {
+      let next = Endpoint(
+        client: client, requestDrain: requestDrain, requestLocalSessionUploadDrain: requestLocalSessionUploadDrain,
+        requestPodcastAutoDownloadReap: requestPodcastAutoDownloadReap,
+        requestFinishedDownloadDeletion: requestFinishedDownloadDeletion)
+      continuing.endpoint.withLock { $0 = next }
+      return continuing
+    }
     let coordinator = PlaybackSessionCoordinator(
       client: client, database: database, outbox: outbox, deviceMetadata: deviceMetadata, clock: clock,
       clientSessionIDGenerator: clientSessionIDGenerator, scheduler: scheduler,

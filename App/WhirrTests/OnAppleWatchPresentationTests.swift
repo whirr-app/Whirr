@@ -9,6 +9,11 @@ import WatchProtocol
 
 @Suite("On Apple Watch presentation")
 struct OnAppleWatchPresentationTests {
+  /// 1.5 GB as the host locale writes it; `ByteCountFormatter` follows the locale's decimal
+  /// separator, so the expected figure comes from the same formatter.
+  private static let freeFigure = ByteCountFormatter.string(
+    fromByteCount: 1_500_000_000, countStyle: .file)
+
   @Test("each stored state and Watch report maps to the one sentence the screen says")
   func statusMapping() {
     func status(
@@ -304,7 +309,7 @@ struct OnAppleWatchPresentationTests {
     #expect(
       OnAppleWatchPresentation.storageFree(
         usedBytes: 500_000_000, totalBytes: 2_000_000_000, readiness: .canFetch)
-        == "1.5 GB free")
+        == "\(Self.freeFigure) free")
     #expect(
       OnAppleWatchPresentation.storageFree(
         usedBytes: 3_000_000_000, totalBytes: 2_000_000_000, readiness: .canFetch)
@@ -322,7 +327,7 @@ struct OnAppleWatchPresentationTests {
     #expect(
       OnAppleWatchPresentation.storageAccessibilityValue(
         usedBytes: 500_000_000, totalBytes: 2_000_000_000, readiness: .canFetch)
-        == "500 MB of 2 GB used, 1.5 GB free")
+        == "500 MB of 2 GB used, \(Self.freeFigure) free")
     #expect(
       OnAppleWatchPresentation.storageAccessibilityValue(
         usedBytes: nil, totalBytes: nil, readiness: .unknown)

@@ -23,6 +23,9 @@ extension SearchViewPresentation {
 /// the clear-all control and per-row swipe-to-delete go through `clearRecents()`/
 /// `clearRecent(_:)`, and are rendered only when there are recents to clear.
 struct SearchIdleView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let recents: [RecentSearchQuery]
   let onSelectRecent: (RecentSearchQuery) -> Void
   let onClearRecent: (RecentSearchQuery) -> Void
@@ -38,6 +41,9 @@ struct SearchIdleView: View {
 
   @ViewBuilder
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("SearchIdleView")
+    #endif
     if SearchViewPresentation.showsIdleEmptyState(recents: recents) {
       ZStack {
         Image(systemName: SearchViewPresentation.idleSystemImage)
@@ -55,6 +61,7 @@ struct SearchIdleView: View {
       List {
         Section {
           ForEach(recents) { recent in
+            // Plain rows, as the results are: a card per recent query was a block around one line.
             Button {
               onSelectRecent(recent)
             } label: {
@@ -62,13 +69,15 @@ struct SearchIdleView: View {
                 .font(WhirrTypeToken.body.font)
                 .frame(
                   maxWidth: SearchViewPresentation.recentRowFillsRow ? .infinity : nil,
+                  minHeight: WhirrMetric.minimumTouchTarget,
                   alignment: .leading
                 )
+                .padding(.vertical, ArtworkLedRowMetrics.plainVerticalPadding)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .editorialCardListRow(.neutral, horizontalInset: pageInset)
-            .listRowSeparator(.hidden)
+            .plainRowSeparator(isShown: recent.id != recents.last?.id, leadingInset: 0)
+            .plainArtworkListRow(horizontalInset: pageInset)
             .swipeActions(edge: .trailing) {
               Button(role: SearchViewPresentation.clearRecentAction.buttonRole) {
                 onClearRecent(recent)

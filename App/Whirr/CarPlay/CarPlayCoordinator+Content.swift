@@ -9,7 +9,7 @@ extension CarPlayCoordinator {
     let maximum = limits.maximumItemCount
     switch screen {
     case .root:
-      return .rootList(CarPlayTab.allCases)
+      return .rootList(graph.tabs)
     case .tab(.continueListening):
       return .observed(graph.snapshot(.continueListening), leading: [.resume], maximumItemCount: maximum)
     case .tab(.books):

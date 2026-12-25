@@ -50,6 +50,10 @@ public final class LibraryBrowseModel {
     }
   }
 
+  /// The unfiltered library while a filter is active, nil otherwise. Published with `state`, under
+  /// the same presentation deferral, so Authors and Series can count a row's whole shelf.
+  public private(set) var shelfItems: [ItemSummary]?
+
   /// Who turned Downloaded on, persisted with the filter so a relaunch can still undo the offline
   /// prompt's filter. Only `updateDownloadedOnly(_:)`, `clearFilters()` and the two offline intents
   /// write it. An origin-only change saves but never re-subscribes: the rows are the same.
@@ -330,6 +334,7 @@ public final class LibraryBrowseModel {
       }
     }
 
+    shelfItems = snapshot.shelfItems
     state = nextState
     generationHasPublished = true
     LibraryRefreshPerfTrace.emit(.projection(.published, items: items.count))

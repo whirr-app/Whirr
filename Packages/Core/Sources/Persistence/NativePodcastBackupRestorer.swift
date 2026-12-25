@@ -9,6 +9,7 @@ public struct NativePodcastRestoreOutcome: Sendable, Equatable {
   /// Episode state the device already had at the same age or newer.
   public var statesKeptLocal = 0
   public var savesAdded = 0
+  public var archivesAdded = 0
   /// Episodes the device does not have and the backup cannot describe well enough to add: no
   /// usable enclosure address. The show's next refresh does not bring their state back.
   public var episodesUnmatched = 0
@@ -29,7 +30,7 @@ public struct NativePodcastRestoreOutcome: Sendable, Equatable {
 ///
 /// Nothing local is deleted and no save is removed. Every write goes through the ordinary native
 /// tables in one transaction, so when sync is on the dirty log publishes the restored values as
-/// fresh local edits.
+/// fresh local edits. Device-only archive membership has no CloudKit dirty trigger.
 public struct NativePodcastBackupRestorer: Sendable {
   private let database: AppDatabase
 
@@ -71,6 +72,10 @@ public struct NativePodcastBackupRestorer: Sendable {
       }
       episodeIDs[key(episode.feedURL, episode.identityKey)] = episodeID
       try applyState(episode.state, episodeID: episodeID, in: db, outcome: &outcome)
+      if let date = episode.archivedAt, try !EpisodeArchiveStore.contains(episodeID, in: db) {
+        try EpisodeArchiveStore.write(episodeID, date: date, in: db)
+        outcome.archivesAdded += 1
+      }
       if let savedAt = episode.savedAt {
         try applySave(savedAt, episodeID: episodeID, feedID: feedID, in: db, outcome: &outcome)
       }
@@ -154,13 +159,14 @@ public struct NativePodcastBackupRestorer: Sendable {
           sql: """
             INSERT INTO rssFeedSettings
               (feedId, autoDownload, keepLatest, deleteAfterPlayed, rateStep, includeInLatest, notificationOverride,
-               trimSilencesOverride, voiceBoostOverride)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               trimSilencesOverride, voiceBoostOverride, episodeSortOrder, introSeconds, outroSeconds)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
           arguments: [
             feedID, settings.autoDownload, settings.keepLatest, settings.deleteAfterPlayed, settings.rateStep,
             settings.includeInLatest, settings.notificationOverride, settings.trimSilencesOverride,
-            settings.voiceBoostOverride,
+            settings.voiceBoostOverride, RSSEpisodeSortOrder.parse(settings.episodeSortOrder)?.rawValue,
+            settings.introSeconds, settings.outroSeconds,
           ])
       }
       local[normalized] = feedID

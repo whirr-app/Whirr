@@ -1,16 +1,19 @@
 import SwiftUI
 
-/// One podcast episode row. Playback and device transfer are separate textual+symbolic values, so
-/// none of the states relies on color alone. Server availability is spoken but never printed.
+/// One podcast episode row: an eyebrow, the title and synopsis at full width, then an action line
+/// of play pill, download and actions. Playback and device transfer are separate textual+symbolic
+/// values, so none of the states relies on color alone. Server availability is spoken but never
+/// printed.
 public struct PodcastEpisodeRowView: View {
   public let title: String
   /// One line of prose under the title: the server's episode subtitle, or the feed description
   /// reduced to plain text. Truncated rather than wrapped: the full text lives in the episode.
   public let synopsis: String?
   public let dateText: String
+  /// Spoken in the row's value; the pill prints the visible length.
   public let durationText: String
+  /// Spoken in the row's value; the pill draws how far through the episode is.
   public let progressText: String?
-  public let playbackProgressFraction: Double?
   public let playbackStatus: PodcastEpisodePlaybackStatus
   public let playbackStatusText: String
   public let serverAvailability: PodcastServerAudioAvailability
@@ -21,11 +24,19 @@ public struct PodcastEpisodeRowView: View {
   /// The Apple Watch copy, in its own slot before the download control. `nil` for an episode with
   /// no Watch copy and no Watch app.
   public let watchMark: PodcastEpisodeWatchMark?
-  /// The screen's cover accent, spent on this row's two marks and nowhere else (no fill, no text).
-  /// Nil leaves both on their default ink.
+  /// The play control, or `nil` for a row with none.
+  public let playPill: PodcastEpisodePlayPillState?
+  /// False for a pill whose tap cannot work now, such as starting an episode that is unplayable
+  /// offline.
+  public let isPlayPillEnabled: Bool
+  /// The screen's cover accent, spent on the play pill's ink and nowhere else (no fill). Nil
+  /// leaves it on its default ink.
   public let accent: Color?
   /// The episode is being checked for ads now; drawn only while it is downloaded.
   public let isCheckingForAds: Bool
+  /// Archived and shown anyway: the row keeps its place and its controls, in secondary ink, with
+  /// the state leading its eyebrow rather than folded into the title.
+  public let isArchived: Bool
   /// What tapping the row itself does. The caller names it, so the row can say "Opens the
   /// episode." on the show screen and something else elsewhere.
   public let selectionAccessibilityHint: String
@@ -37,6 +48,7 @@ public struct PodcastEpisodeRowView: View {
   public var contextActions: [MediaContextAction] { contextActionSections.flatMap { $0 } }
   public let onSelect: () -> Void
   public let onSelectAction: (MediaContextAction) -> Void
+  public let onPlayPill: () -> Void
 
   private static let ringDiameter: CGFloat = 20
 
@@ -59,7 +71,6 @@ public struct PodcastEpisodeRowView: View {
     dateText: String,
     durationText: String,
     progressText: String?,
-    playbackProgressFraction: Double?,
     playbackStatus: PodcastEpisodePlaybackStatus,
     playbackStatusText: String,
     serverAvailability: PodcastServerAudioAvailability,
@@ -67,21 +78,24 @@ public struct PodcastEpisodeRowView: View {
     deviceStatus: PodcastEpisodeDeviceDownloadStatus,
     downloadAction: MediaContextAction?,
     watchMark: PodcastEpisodeWatchMark? = nil,
+    playPill: PodcastEpisodePlayPillState? = nil,
+    isPlayPillEnabled: Bool = true,
     accent: Color? = nil,
     isCheckingForAds: Bool = false,
+    isArchived: Bool = false,
     selectionAccessibilityHint: String,
     contextMenuAccessibilityLabel: String,
     contextMenuAccessibilityHint: String,
     contextActionSections: [[MediaContextAction]],
     onSelect: @escaping () -> Void,
-    onSelectAction: @escaping (MediaContextAction) -> Void
+    onSelectAction: @escaping (MediaContextAction) -> Void,
+    onPlayPill: @escaping () -> Void = {}
   ) {
     self.title = title
     self.synopsis = synopsis
     self.dateText = dateText
     self.durationText = durationText
     self.progressText = progressText
-    self.playbackProgressFraction = playbackProgressFraction
     self.playbackStatus = playbackStatus
     self.playbackStatusText = playbackStatusText
     self.serverAvailability = serverAvailability
@@ -89,33 +103,22 @@ public struct PodcastEpisodeRowView: View {
     self.deviceStatus = deviceStatus
     self.downloadAction = downloadAction
     self.watchMark = watchMark
+    self.playPill = playPill
+    self.isPlayPillEnabled = isPlayPillEnabled
     self.accent = accent
     self.isCheckingForAds = isCheckingForAds
+    self.isArchived = isArchived
     self.selectionAccessibilityHint = selectionAccessibilityHint
     self.contextMenuAccessibilityLabel = contextMenuAccessibilityLabel
     self.contextMenuAccessibilityHint = contextMenuAccessibilityHint
     self.contextActionSections = contextActionSections
     self.onSelect = onSelect
     self.onSelectAction = onSelectAction
+    self.onPlayPill = onPlayPill
   }
-
-  /// Not the screen tint: a blue progress bar is rejected by the design. `textPrimary` is white in
-  /// the dark appearance and stays legible in the light one, which a literal `.white` would not.
-  public static let progressTint: Color = PlaybackProgressBar.progressTint
 
   /// Whether this row was handed a cover accent to spend.
   public var usesAccentMarks: Bool { accent != nil }
-
-  /// The bar takes the accent when there is one; `progressTint` is the fallback for a screen
-  /// with no palette.
-  public var progressBarTint: Color { accent ?? Self.progressTint }
-
-  /// The leading glyph takes the accent only while the episode still has something to offer. A
-  /// played one keeps the receding secondary style, since the accent is for what to hear next.
-  public var playbackGlyphTint: Color? {
-    guard let accent, playbackStatus != .played else { return nil }
-    return accent
-  }
 
   public static let surface: MediaContentSurface = .ordinaryContent
   public let isButton = true
@@ -126,35 +129,26 @@ public struct PodcastEpisodeRowView: View {
   public let selectionMinimumHeight: CGFloat = WhirrMetric.minimumTouchTarget
   public let contextActionMinimumWidth: CGFloat = WhirrMetric.minimumTouchTarget
   public let contextActionMinimumHeight: CGFloat = WhirrMetric.minimumTouchTarget
-  public var metadataTexts: [String] { [dateText, durationText] }
+  public static let topPadding: CGFloat = WhirrSpacing.xSmall
+  /// None: the pill is shorter than the 44pt line it is centred in, so the line already leaves
+  /// slack under the pill. Padding on top of that sat the controls visibly high in the row.
+  public static let actionLineBottomPadding: CGFloat = 0
+  /// The eyebrow: the date, number and type, led by Archived for an archived row. The length is
+  /// the pill's to print.
+  public var metadataTexts: [String] { isArchived ? [Self.archivedText, dateText] : [dateText] }
+  public static let archivedText = "Archived"
+  public static let archivedSystemImage = "archivebox"
+  /// Two lines in every playback state. The show's `List` snaps a row that changes height in
+  /// place, so a played row keeps its height and marking it finished is left to the pill's morph.
   public let synopsisLineLimit = 2
-  /// What `body` draws, in order. The row iterates this, so the order asserted in tests is the
-  /// order on screen.
+  /// What the open-card button draws, in order. The row iterates this, so the order asserted in
+  /// tests is the order on screen.
   public var contentLines: [PodcastEpisodeRowLine] {
-    var lines: [PodcastEpisodeRowLine] = [.title, .metadata]
+    var lines: [PodcastEpisodeRowLine] = [.metadata, .title]
     if let synopsis, synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
       lines.append(.synopsis)
     }
-    if visiblePlaybackProgressFraction != nil {
-      if let progressText, progressText.isEmpty == false { lines.append(.progressCaption) }
-      lines.append(.progressBar)
-    }
     return lines
-  }
-  /// A bar means "part way through". Neither end of the range draws one, as the leading glyph
-  /// already says as much. A played episode is not at the end of the range when the listener
-  /// marked it done partway (the stopped position survives the mark), so the state, not the
-  /// fraction alone, closes that end of the range.
-  public var visiblePlaybackProgressFraction: Double? {
-    guard playbackStatus != .played,
-      let fraction = clampedPlaybackProgressFraction, fraction > 0, fraction < 1
-    else {
-      return nil
-    }
-    return fraction
-  }
-  public var clampedPlaybackProgressFraction: Double? {
-    playbackProgressFraction.map(PlaybackProgressBar.clamp)
   }
   public var updatesFrequently: Bool { deviceStatus.updatesFrequently }
   /// The status strings the row prints as prose: none. Server availability says nothing an
@@ -170,9 +164,6 @@ public struct PodcastEpisodeRowView: View {
   /// The download control is a button when the caller named an action for this state, and an inert
   /// glyph when it did not.
   public var isDownloadControlInteractive: Bool { downloadAction != nil }
-  /// The playback state, as one leading glyph instead of a sentence. Distinct in shape per state,
-  /// never in colour alone (see `episodeRowGlyphsAreShapeDistinct`).
-  public var playbackGlyphSystemImage: String { playbackStatus.systemImage }
   public var essentialTextLineLimit: Int? { layoutValues.essentialTextLineLimit }
   private var layoutValues: MediaRowLayoutValues {
     MediaRowLayoutValues.resolve(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
@@ -195,10 +186,10 @@ public struct PodcastEpisodeRowView: View {
   }
 
   public var accessibilityValue: String {
-    [
-      dateText, durationText, progressText, playbackStatusText, serverAvailabilityText,
+    ((metadataTexts as [String?]) + [
+      durationText, progressText, playbackStatusText, serverAvailabilityText,
       deviceStatusText, watchMark?.accessibilityText,
-    ]
+    ])
     .compactMap { value in
       guard let value, value.isEmpty == false else { return nil }
       return value
@@ -217,41 +208,51 @@ public struct PodcastEpisodeRowView: View {
           .accessibilityElement(children: .ignore)
           .accessibilityLabel(accessibilityLabel)
           .accessibilityValue(accessibilityValue)
-      } else if layoutValues.axis == .vertical {
-        VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-          selectionButton
-          HStack(spacing: WhirrSpacing.small) {
-            downloadControl.layoutPriority(1)
-            contextMenu.layoutPriority(1)
-          }
-        }
+          .padding(.vertical, Self.topPadding)
       } else {
-        HStack(alignment: .top, spacing: WhirrSpacing.small) {
+        VStack(alignment: .leading, spacing: 0) {
           selectionButton
+          actionLine
+        }
+        .padding(.top, Self.topPadding)
+        .padding(.bottom, Self.actionLineBottomPadding)
+      }
+    }
+  }
+
+  /// The pill leads and download and the actions trail. At accessibility sizes the line wraps:
+  /// the pill on its own line, the two controls below it.
+  @ViewBuilder private var actionLine: some View {
+    if layoutValues.axis == .vertical {
+      VStack(alignment: .leading, spacing: 0) {
+        playPillControl
+        HStack(spacing: WhirrSpacing.small) {
           downloadControl.layoutPriority(1)
           contextMenu.layoutPriority(1)
         }
       }
+    } else {
+      HStack(spacing: WhirrSpacing.xSmall) {
+        playPillControl
+        Spacer(minLength: 0)
+        downloadControl.layoutPriority(1)
+        contextMenu.layoutPriority(1)
+      }
     }
-    .padding(.vertical, WhirrSpacing.xSmall)
   }
 
-  private var playbackGlyphStyle: AnyShapeStyle {
-    if let playbackGlyphTint { return AnyShapeStyle(playbackGlyphTint) }
-    return playbackStatus == .played ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+  @ViewBuilder private var playPillControl: some View {
+    if let playPill {
+      PodcastEpisodePlayPill(state: playPill, accent: accent, action: onPlayPill)
+        .disabled(isPlayPillEnabled == false)
+    }
   }
 
   private var selectionButton: some View {
     Button(action: onSelect) {
-      HStack(alignment: .top, spacing: WhirrSpacing.small) {
-        Image(systemName: playbackGlyphSystemImage)
-          .font(WhirrTypeToken.headline.font)
-          .foregroundStyle(playbackGlyphStyle)
-          .accessibilityHidden(true)
-        rowText
-      }
-      .frame(maxWidth: .infinity, minHeight: selectionMinimumHeight, alignment: .leading)
-      .contentShape(Rectangle())
+      rowText
+        .frame(maxWidth: .infinity, minHeight: selectionMinimumHeight, alignment: .leading)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .ignore)
@@ -287,35 +288,30 @@ public struct PodcastEpisodeRowView: View {
     case .title:
       Text(title)
         .font(WhirrTypeToken.headline.font)
+        .foregroundStyle(isArchived ? AnyShapeStyle(WashInk.secondary) : AnyShapeStyle(.primary))
         .fixedSize(horizontal: false, vertical: true)
     case .metadata:
       metadataText
         .font(WhirrTypeToken.caption.font)
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
+        .foregroundStyle(WashInk.secondary)
         .fixedSize(horizontal: false, vertical: true)
     case .synopsis:
       // The one place truncation is right: the full text belongs to the episode, not the row.
       Text(synopsis ?? "")
         .font(WhirrTypeToken.body.font)
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
+        .foregroundStyle(WashInk.secondary)
         .lineLimit(synopsisLineLimit)
-    case .progressCaption:
-      Text(progressText ?? "")
-        .font(WhirrTypeToken.caption.font)
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
-        .fixedSize(horizontal: false, vertical: true)
-    case .progressBar:
-      PlaybackProgressBar(fraction: visiblePlaybackProgressFraction ?? 0, tint: progressBarTint)
     }
   }
 
-  /// The date and duration, led by the Apple Watch mark when the episode has a Watch copy. Inline
+  /// The eyebrow, led by the Apple Watch mark when the episode has a Watch copy. Inline
   /// rather than a trailing slot, so the mark appearing never narrows the title. Delivered is
   /// primary ink and pending secondary; VoiceOver reads it as its own phrase in the row's value.
   private var metadataText: Text {
     let metadata = metadataTexts.joined(separator: " · ")
-    guard let watchMark else { return Text(metadata) }
-    return watchMark.leading(metadata)
+    let text = watchMark?.leading(metadata) ?? Text(metadata)
+    guard isArchived else { return text }
+    return Text("\(Image(systemName: Self.archivedSystemImage)) \(text)")
   }
 
   /// The device-transfer state, as one trailing control. A tap performs the state's single primary
@@ -361,6 +357,7 @@ public struct PodcastEpisodeRowView: View {
       } else {
         Image(systemName: deviceStatus.systemImage)
           .font(WhirrTypeToken.headline.font)
+          .foregroundStyle(downloadGlyphStyle)
       }
     }
     .frame(
@@ -368,6 +365,14 @@ public struct PodcastEpisodeRowView: View {
       minHeight: contextActionMinimumHeight
     )
     .contentShape(Rectangle())
+  }
+
+  /// The row's trailing glyphs sit back in secondary ink, so they never outweigh the text. A
+  /// downloaded episode's glyph is the one that takes the cover's colour: it reports a state worth
+  /// seeing down the list, where the others only offer an action.
+  private var downloadGlyphStyle: AnyShapeStyle {
+    guard deviceStatus.kind == .completed else { return AnyShapeStyle(WashInk.secondary) }
+    return accent.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary)
   }
 
   @ViewBuilder private var contextMenu: some View {

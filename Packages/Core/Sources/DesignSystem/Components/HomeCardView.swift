@@ -29,6 +29,9 @@ public struct HomeCardView<Cover: View>: View {
   /// track under a title that is done.
   public let showsEmptyProgressTrack: Bool
   public let trailingCaption: String?
+  /// Steps the caption down a size, for a card with no bar between it and the subtitle, which
+  /// shares the caption's font and colour: a finished card's "Finished yesterday".
+  public let subordinatesTrailingCaption: Bool
   /// The title area stays tall enough for this many lines so the metadata below it does not move
   /// when a neighbouring card's title wraps. `nil` removes the limit, and the reservation follows
   /// the title's own wrapped height instead, which accessibility sizes need because truncating
@@ -66,6 +69,7 @@ public struct HomeCardView<Cover: View>: View {
     reservesProgressLine: Bool = false,
     showsEmptyProgressTrack: Bool = false,
     trailingCaption: String? = nil,
+    subordinatesTrailingCaption: Bool = false,
     finishedLabel: String? = nil,
     titleLineLimit: Int? = 2,
     subtitleLineLimit: Int? = 1,
@@ -87,6 +91,7 @@ public struct HomeCardView<Cover: View>: View {
     self.reservesProgressLine = reservesProgressLine
     self.showsEmptyProgressTrack = showsEmptyProgressTrack
     self.trailingCaption = trailingCaption
+    self.subordinatesTrailingCaption = subordinatesTrailingCaption
     self.titleLineLimit = titleLineLimit
     self.subtitleLineLimit = subtitleLineLimit
     self.cover = cover()
@@ -252,7 +257,7 @@ public struct HomeCardView<Cover: View>: View {
 
       if let trailingCaption, !trailingCaption.isEmpty {
         Text(trailingCaption)
-          .font(WhirrTypeToken.caption.font)
+          .font((subordinatesTrailingCaption ? WhirrTypeToken.caption2 : WhirrTypeToken.caption).font)
           .foregroundStyle(resolvedSecondaryTextColor)
       }
     }

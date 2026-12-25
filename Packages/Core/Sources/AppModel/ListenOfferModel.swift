@@ -231,7 +231,7 @@ public final class ListenOfferModel {
 
   /// The saved place: the anchor's block when it resolved (exact), else the saved position within
   /// its resource stepped back one element, else total progression located in its resource, else
-  /// its plain share of the book's words (approximate, §4.3 step 3).
+  /// its plain share of the book's words (approximate).
   static func target(
     in book: BookText, contents: EPUBTextContents, position: SavedPlace
   ) -> Int? {

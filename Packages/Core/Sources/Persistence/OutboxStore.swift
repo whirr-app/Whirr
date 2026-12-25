@@ -39,14 +39,14 @@ public enum OutboxOperationKind: String, Sendable {
   case bookmarkRename
   case bookmarkDelete
   /// An open local session's position and cumulative listening, uploaded through `local-all`
-  /// while the listen goes on (progress-stale-write plan PSW.2). It replaces the rule-11a position
+  /// while the listen goes on. It replaces the rule-11a position
   /// PATCH: the server checks `local-all` newer-wins, so a stale upload cannot rewind another
   /// device. One unsent row per session under `session-progress:<clientSessionId>`, never the
   /// session's own `session:` key, whose queue holds the `localSessionUpload` close row. Each
   /// enqueue replaces the payload (the listening total is cumulative, never added). Sent by the
   /// ordinary drain; the close deletes any unsent row.
   case localSessionProgress
-  /// A stale online-session tail converted for upload (PSW.11): a body-less `/close`, then a
+  /// A stale online-session tail converted for upload: a body-less `/close`, then a
   /// one-session `local-all` under the server's session id carrying the session's cumulative
   /// listening. Its persisted phase (`SessionTailPhase`) makes a crash after the close resume at
   /// the upload. Not a session kind: a 404 or a transport failure must not reach the

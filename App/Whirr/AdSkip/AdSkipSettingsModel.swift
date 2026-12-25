@@ -46,7 +46,7 @@ final class AdSkipSettingsModel {
   var isConfirmingForget = false
   /// The coordinator's latest count; nil while the setting is off or not yet heard.
   private(set) var progress: AdSkipProgress?
-  /// Analyse only on external power (on by default).
+  /// Analyse only on external power (off by default).
   private(set) var isOnlyWhileCharging: Bool
   /// Why analysis is held back, read with each progress update.
   private(set) var pauseReason: AdSkipPauseReason?

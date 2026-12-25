@@ -15,6 +15,8 @@ struct WatchReceivedEpisodesSection: View {
   }
 
   private var watchStamp: WatchAccountStamp? { try? model.account?.authenticatedStamp() }
+  /// The phone's play command is account-bound, so a podcasts-only phone cannot take one.
+  private var phoneCanPlay: Bool { companion.snapshot?.accountStamp != nil }
 
   private var confirmingRemoval: Binding<Bool> {
     Binding(
@@ -31,7 +33,7 @@ struct WatchReceivedEpisodesSection: View {
             NavigationLink {
               WatchSelectionDetailView(
                 selection: row.selection, title: row.title, subtitle: subtitle(row),
-                capabilities: .init(phonePlayable: true, watchPlayable: false),
+                capabilities: .init(phonePlayable: phoneCanPlay, watchPlayable: false),
                 accountStamp: watchStamp, phoneCatalogueStamp: companion.snapshot?.accountStamp)
             } label: {
               label(row)
@@ -117,7 +119,7 @@ struct WatchNativeContinueRow: View {
     NavigationLink {
       WatchSelectionDetailView(
         selection: item.selection, title: item.title, subtitle: subtitle,
-        capabilities: .init(phonePlayable: true, watchPlayable: false),
+        capabilities: .init(phonePlayable: companion.snapshot?.accountStamp != nil, watchPlayable: false),
         accountStamp: accountStamp, phoneCatalogueStamp: companion.snapshot?.accountStamp)
     } label: {
       HStack(spacing: 8) {

@@ -53,6 +53,11 @@ struct MediaActionMenuItem: View {
         title
       }
       .modifier(MediaActionRowOptions(action: action))
+    } else if let shareURL = action.shareURL {
+      ShareLink(item: shareURL) {
+        title
+      }
+      .modifier(MediaActionRowOptions(action: action))
     } else {
       Button(role: action.role == .destructive ? .destructive : nil) {
         onSelectAction(action)

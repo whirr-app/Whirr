@@ -52,24 +52,49 @@ struct RSSFeedRefreshCoordinatorTests {
     #expect(result == .init(attemptedCount: 2, succeededCount: 1, failedCount: 1, hitFeedBudget: true))
   }
 
-  @Test("low power and constrained paths gate the pass before the feed query")
-  func networkConditionsGateBeforeCandidates() async {
+  @Test("low power and constrained paths gate a system-scheduled pass before the feed query")
+  func networkConditionsGateSystemScheduledPassesBeforeCandidates() async {
+    for trigger in [RSSFeedRefreshTrigger.background, .overnight] {
+      for network in [
+        FakeNetworkConditions(isLowPowerMode: true),
+        FakeNetworkConditions(isConstrainedOrCellular: true),
+      ] {
+        let candidates = StubRSSRefreshCandidates(feedIDs: [1])
+        let child = makeRecordingRefresh()
+        let coordinator = RSSFeedRefreshCoordinator(
+          candidates: candidates,
+          refreshing: child,
+          networkConditions: network,
+          nativeSubscriptions: makeNativePreference(enabled: true))
+
+        #expect(await coordinator.run(trigger) == .gated)
+        #expect(await candidates.fetchCount == 0)
+        #expect(await candidates.attempts.isEmpty)
+        #expect(child.refreshedItemIDs.isEmpty)
+      }
+    }
+  }
+
+  /// ADR 0004's 2026-12-15 amendment: the foreground pass is the correctness path, so it runs on
+  /// any connection and in Low Power Mode, as the Audiobookshelf sync beside it does.
+  @Test("a foreground pass runs on cellular, constrained and low power paths")
+  func foregroundRunsWhateverTheNetworkOrPower() async {
     for network in [
       FakeNetworkConditions(isLowPowerMode: true),
       FakeNetworkConditions(isConstrainedOrCellular: true),
+      FakeNetworkConditions(isLowPowerMode: true, isConstrainedOrCellular: true),
     ] {
-      let candidates = StubRSSRefreshCandidates(feedIDs: [1])
       let child = makeRecordingRefresh()
       let coordinator = RSSFeedRefreshCoordinator(
-        candidates: candidates,
+        candidates: StubRSSRefreshCandidates(feedIDs: [1, 2]),
         refreshing: child,
         networkConditions: network,
         nativeSubscriptions: makeNativePreference(enabled: true))
 
-      #expect(await coordinator.run(.foreground) == .gated)
-      #expect(await candidates.fetchCount == 0)
-      #expect(await candidates.attempts.isEmpty)
-      #expect(child.refreshedItemIDs.isEmpty)
+      let result = await coordinator.run(.foreground)
+
+      #expect(child.refreshedItemIDs == ["rss:1", "rss:2"])
+      #expect(result.succeededCount == 2)
     }
   }
 

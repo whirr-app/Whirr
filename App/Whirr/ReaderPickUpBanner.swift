@@ -11,20 +11,39 @@ struct ReaderPickUpBanner: View {
   let gap: Double?
   let onInstall: () -> Void
   let onGoThere: () -> Void
+  let onRetryAudio: () -> Void
   let onDismiss: () -> Void
 
   private var isWorking: Bool {
     switch status {
     case .finding, .installingAsset: true
-    case .notFound, .needsAsset, .noRecogniser, .failed, .offered, .alreadyPast: false
+    case .waitingForAudio(let audio):
+      if case .waiting = ReaderAudioNeed(audio: audio) { true } else { false }
+    case .notFound, .needsAsset, .noRecogniser, .failed, .offered, .alreadyPast, .needsAudio,
+      .audioRequestFailed:
+      false
     }
   }
+
+  /// A wait for the audiobook can be stopped while it works; it never cancels the download.
+  private var isAudioWait: Bool {
+    if case .waitingForAudio = status { return true }
+    return false
+  }
+
+  private var showsDismiss: Bool { isWorking == false || isAudioWait }
 
   /// The banner's action, when its status has one.
   private var action: (title: String, perform: () -> Void)? {
     switch status {
     case .needsAsset: (ReaderCopy.pickUpDownloadModel, onInstall)
     case .offered: (ReaderCopy.pickUpGoThere, onGoThere)
+    case .waitingForAudio(let audio):
+      if case .stalled = ReaderAudioNeed(audio: audio) {
+        (ReaderCopy.audioRetry, onRetryAudio)
+      } else {
+        nil
+      }
     default: nil
     }
   }
@@ -41,7 +60,7 @@ struct ReaderPickUpBanner: View {
           Button(action.title, action: action.perform)
             .font(WhirrTypeToken.subheadline.font.weight(.semibold))
         }
-        if isWorking == false {
+        if showsDismiss {
           Button(action: onDismiss) {
             Image(systemName: "xmark")
               .font(WhirrTypeToken.caption.font.weight(.semibold))
@@ -49,12 +68,12 @@ struct ReaderPickUpBanner: View {
               .frame(minWidth: 44, minHeight: 44)
               .contentShape(Rectangle())
           }
-          .accessibilityLabel(ReaderCopy.pickUpDismiss)
+          .accessibilityLabel(isAudioWait ? ReaderCopy.audioStopWaiting : ReaderCopy.pickUpDismiss)
         }
       }
       .buttonStyle(.plain)
       .padding(.leading, 18)
-      .padding(.trailing, isWorking ? 18 : 4)
+      .padding(.trailing, showsDismiss ? 4 : 18)
       .frame(minHeight: 44)
       .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }

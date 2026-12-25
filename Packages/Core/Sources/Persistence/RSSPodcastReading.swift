@@ -56,6 +56,7 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
   /// screen renders every row from the one array it yields. The list selects no byte column, so a
   /// transfer's progress writes never intersect its tracked region. A downloading row reads as
   /// fraction `0` here and takes its live fraction from `observeEpisodeDownloadProgress`.
+  /// Archive membership is observed too, including rows hidden from ordinary browse.
   public func observeEpisodes(itemId: String) -> AsyncStream<[PodcastEpisodeSummary]> {
     guard let feedId = Self.rssFeedId(from: itemId) else {
       return ObservationBridge.stream(in: database.dbWriter) { _ in [] }
@@ -77,11 +78,74 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
     return try? database.dbWriter.read { db in
       // One extra row tells a list of exactly `limit` episodes from a longer one.
       let rows = try Self.fetchRows(db, feedId: feedId, limit: limit + 1)
+      // Count omitted rows in the same snapshot, even when visible episodes fill the prefix.
+      // A positive position counts as played even within the first playback quantum.
+      let counts = try Row.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*) AS total,
+                 COUNT(CASE WHEN state.finished OR state.position > 0 THEN 1 END) AS played,
+                 COUNT(CASE WHEN download.state = 'completed' THEN 1 END) AS downloaded
+          FROM rssEpisodeArchive a
+          JOIN rssEpisode e ON e.id = a.episodeId
+          LEFT JOIN rssEpisodeState state ON state.episodeId = e.id
+          LEFT JOIN rssDownload download ON download.episodeId = e.id
+          WHERE e.feedId = ? AND a.archivedAt IS NOT NULL
+          """, arguments: [feedId])
+      let archives = counts.flatMap { row -> PodcastArchiveCounts? in
+        let total: Int = row["total"]
+        guard total > 0 else { return nil }
+        return PodcastArchiveCounts(total: total, played: row["played"], downloaded: row["downloaded"])
+      }
       return PodcastEpisodePrefix(
         episodes: rows.prefix(limit).map { Self.makeSummary($0, quantizesPosition: true) },
-        isComplete: rows.count <= limit)
+        isComplete: rows.count <= limit && archives == nil, archiveCounts: archives)
     }
   }
+
+  public func observeShowFacts(itemId: String) -> AsyncStream<PodcastShowFacts?> {
+    guard let feedId = Self.rssFeedId(from: itemId) else {
+      return ObservationBridge.stream(in: database.dbWriter) { _ in nil }
+    }
+    return ObservationBridge.stream(
+      in: database.dbWriter,
+      observation:
+        ValueObservation
+        .tracking { db in try Self.fetchShowFacts(db, feedId: feedId) }
+        .removeDuplicates())
+  }
+
+  public func showFacts(itemId: String) -> PodcastShowFacts? {
+    guard let feedId = Self.rssFeedId(from: itemId) else { return nil }
+    return try? database.dbWriter.read { db in try Self.fetchShowFacts(db, feedId: feedId) }
+  }
+
+  private static func fetchShowFacts(_ db: Database, feedId: Int64) throws -> PodcastShowFacts? {
+    guard
+      let row = try Row.fetchOne(
+        db,
+        sql: """
+          SELECT feed.showType AS showType, feed.websiteURL AS websiteURL,
+                 settings.episodeSortOrder AS episodeSortOrder
+          FROM rssFeed AS feed
+          LEFT JOIN rssFeedSettings AS settings ON settings.feedId = feed.id
+          WHERE feed.id = ?
+          """,
+        arguments: [feedId])
+    else { return nil }
+    return PodcastShowFacts(
+      storedSortOrder: RSSEpisodeSortOrder.parse(row["episodeSortOrder"]),
+      isSerial: (row["showType"] as String?) == "serial",
+      websiteURL: (row["websiteURL"] as String?).flatMap(URL.init(string:)))
+  }
+
+  /// True when the show's stored choice, else its serial default, is oldest first. Reads the
+  /// `feed` and `settings` aliases, so it is only valid in a query that joins both.
+  static let oldestFirstSQL = """
+    COALESCE(settings.episodeSortOrder,
+             CASE WHEN feed.showType = 'serial' THEN 'oldestFirst' ELSE 'newestFirst' END)
+      = 'oldestFirst'
+    """
 
   public func observeEpisodeDownloadProgress(itemId: String) -> AsyncStream<[String: Double]> {
     guard let feedId = Self.rssFeedId(from: itemId) else {
@@ -146,11 +210,14 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
           sql: """
             SELECT
               episode.identityKey AS identityKey,
+              archive.archivedAt AS archivedAt,
               episode.title AS title,
               episode.synopsis AS synopsis,
               episode.synopsisLine AS synopsisLine,
               episode.seasonNumber AS seasonNumber,
               episode.episodeNumber AS episodeNumber,
+              episode.episodeType AS episodeType,
+              episode.linkURL AS linkURL,
               \(duration) AS durationSeconds,
               episode.declaredBytes AS declaredBytes,
               episode.publishedAt AS publishedAt,
@@ -171,6 +238,7 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
               feed.feedURL AS artworkFeedURL,
               episode.artworkURL AS episodeArtworkURL
             FROM rssEpisode AS episode
+            LEFT JOIN rssEpisodeArchive AS archive ON archive.episodeId = episode.id
             JOIN rssFeed AS feed ON feed.id = episode.feedId
             LEFT JOIN rssEpisodeState AS state ON state.episodeId = episode.id
             LEFT JOIN rssDownload AS download ON download.episodeId = episode.id
@@ -237,10 +305,13 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
       sql: """
         SELECT
           episode.identityKey AS identityKey,
+          archive.archivedAt AS archivedAt,
           episode.title AS title,
           episode.synopsisLine AS synopsisLine,
           episode.seasonNumber AS seasonNumber,
           episode.episodeNumber AS episodeNumber,
+          episode.episodeType AS episodeType,
+          episode.linkURL AS linkURL,
           episode.durationSeconds AS durationSeconds,
           episode.declaredBytes AS declaredBytes,
           episode.publishedAt AS publishedAt,
@@ -255,15 +326,20 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
           download.autoRetryNotBefore IS NOT NULL AS retryScheduled,
           feed.refreshGeneration AS refreshGeneration
         FROM rssEpisode AS episode
+        LEFT JOIN rssEpisodeArchive AS archive ON archive.episodeId = episode.id
         JOIN rssFeed AS feed ON feed.id = episode.feedId
         LEFT JOIN rssEpisodeState AS state ON state.episodeId = episode.id
         LEFT JOIN rssDownload AS download ON download.episodeId = episode.id
-        WHERE episode.feedId = ?
-        ORDER BY episode.publishedAt IS NULL ASC, episode.publishedAt DESC, episode.id ASC
+        LEFT JOIN rssFeedSettings AS settings ON settings.feedId = episode.feedId
+        WHERE episode.feedId = ? AND (? OR archive.archivedAt IS NULL)
+        ORDER BY episode.publishedAt IS NULL ASC,
+                 CASE WHEN \(Self.oldestFirstSQL) THEN episode.publishedAt END ASC,
+                 CASE WHEN \(Self.oldestFirstSQL) THEN NULL ELSE episode.publishedAt END DESC,
+                 episode.id ASC
         LIMIT ?
         """,
       // SQLite reads a negative limit as no limit.
-      arguments: [feedId, limit ?? -1])
+      arguments: [feedId, limit == nil, limit ?? -1])
   }
 
   static func makeShowSummary(_ row: Row) -> ItemSummary? {
@@ -308,7 +384,7 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
       episodeDescription: row["synopsis"],
       seasonNumber: (row["seasonNumber"] as Int?).map(String.init),
       episodeNumber: (row["episodeNumber"] as Int?).map(String.init),
-      episodeType: nil,
+      episodeType: row["episodeType"],
       durationSeconds: row["durationSeconds"],
       sizeBytes: (row["declaredBytes"] as Int64?).map(Int.init),
       publishedAt: row["publishedAt"],
@@ -321,7 +397,8 @@ public struct RSSPodcastReading: PodcastReading, NativePodcastShowsReading, Send
       isAvailableOnServer: (row["lastSeenGeneration"] as Int64?)
         == (row["refreshGeneration"] as Int64?),
       isDownloadSizeKnown: ((row["expectedBytes"] as Int64?) ?? 0) > 0,
-      synopsisLine: row["synopsisLine"])
+      synopsisLine: row["synopsisLine"],
+      linkURL: (row["linkURL"] as String?).flatMap(URL.init(string:)), isArchived: (row["archivedAt"] as Date?) != nil)
   }
 
   static func rssFeedId(from itemId: String) -> Int64? {

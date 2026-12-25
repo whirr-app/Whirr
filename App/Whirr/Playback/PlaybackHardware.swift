@@ -13,8 +13,8 @@ import SyncEngine
 ///
 /// Constructed once per process (`shared`) and threaded through every `AppEnvironment` rebuild: a
 /// second `RemoteCommandAdapter` would leave the previous one's targets on `MPRemoteCommandCenter`
-/// and a rebuilt `AVQueuePlayer` would drop in-flight audio. Only `PlaybackSessionCoordinator` is
-/// rebuilt.
+/// and a rebuilt `AVQueuePlayer` would drop in-flight audio. `RuntimePlayback` owns
+/// the shorter-lived session across compatible graphs.
 @MainActor
 final class PlaybackHardware {
   /// The process's one instance. A `static let` runs once, whereas `RootView`'s `@State` would

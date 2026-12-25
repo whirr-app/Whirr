@@ -9,6 +9,20 @@ public enum PostRollTail {
   /// text already recurs.
   public static let keepThreshold = 0.5
 
+  /// A changing offer or disclaimer can outlast the repeated copy. Only extend the last
+  /// detected break, and leave untranscribed or previously undone speech alone.
+  public static func shouldFinish(
+    after end: Double, views: TranscriptViews, store: SignatureStore
+  ) -> Bool {
+    let duration = views.covered.transcript.duration
+    guard end > 0, duration >= end, duration - end <= 10,
+      TranscriptionWindows.covers(views.coverage, from: end, toEndOf: duration)
+    else { return false }
+    return !views.covered.shingles.contains {
+      $0.end > end && store.isTombstoned($0.hash)
+    }
+  }
+
   /// The tail candidate: from the trigger's silence to the end of the file, once `coverage` holds
   /// the whole tail window, and unless a range in `kept` already overlaps it, since the pipeline
   /// then owns the tail. Nil when there is none.

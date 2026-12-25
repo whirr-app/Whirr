@@ -10,6 +10,7 @@ enum HomeAccessibilityID {
 
   static let sectionContinueListening = "home.section.continueListening"
   static let sectionContinueReading = "home.section.continueReading"
+  static let sectionRecentlyFinished = "home.section.recentlyFinished"
   static let sectionContinueSeries = "home.section.continueSeries"
   static let sectionNewEpisodes = "home.section.newEpisodes"
   static let sectionRecentlyAdded = "home.section.recentlyAdded"
@@ -17,13 +18,16 @@ enum HomeAccessibilityID {
   static let sectionSavedForLater = "home.section.savedForLater"
   static let sectionListeningStats = "home.section.listeningStats"
   static let sectionSmartLists = "home.section.smartLists"
+  static let sectionUpNext = "home.section.upNext"
   static let listeningStatsCard = "home.listeningStats.card"
 
   /// Top-to-bottom default order when every section is present, matching
   /// `HomeViewPresentation.sections`' fixed ordering.
   static let sectionOrder: [String] = [
+    sectionUpNext,
     sectionContinueListening,
     sectionContinueReading,
+    sectionRecentlyFinished,
     sectionContinueSeries,
     sectionNewEpisodes,
     sectionRecentlyAdded,
@@ -35,8 +39,10 @@ enum HomeAccessibilityID {
 
   static func sectionIdentifier(for kind: HomeViewPresentation.Section.Kind) -> String {
     switch kind {
+    case .upNext: sectionUpNext
     case .continueListening: sectionContinueListening
     case .continueReading: sectionContinueReading
+    case .recentlyFinished: sectionRecentlyFinished
     case .continueSeries: sectionContinueSeries
     case .newEpisodes: sectionNewEpisodes
     case .recentlyAdded: sectionRecentlyAdded

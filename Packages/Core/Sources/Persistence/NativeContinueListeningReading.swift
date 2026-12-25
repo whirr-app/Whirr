@@ -59,48 +59,11 @@ public struct RSSContinueListeningReading: NativeContinueListeningReading, Senda
     ObservationBridge.stream(
       in: database.dbWriter,
       observation: ValueObservation.tracking { db -> [HomeItem] in
-        // The downloaded file's length where there is one: positions are on its timeline.
-        let duration = RSSDownloadDurationStore.preferredDurationSQL(
-          episode: "episode", download: "download")
         let rows = try Row.fetchAll(
           db,
           sql: """
             WITH candidates AS (
-              SELECT
-                feed.id AS feedID,
-                feed.title AS showTitle,
-                feed.author AS showAuthor,
-                feed.feedURL AS artworkFeedURL,
-                feed.artworkURL AS artworkURL,
-                feed.subscribedAt AS addedAt,
-                episode.identityKey AS episodeID,
-                episode.title AS episodeTitle,
-                \(duration) AS durationSeconds,
-                state.position AS progressCurrentTime,
-                state.finished AS progressIsFinished,
-                state.updatedAt AS progressRecency,
-                download.state AS downloadState,
-                ROW_NUMBER() OVER (
-                  PARTITION BY feed.id
-                  ORDER BY state.updatedAt DESC, state.localSequence DESC, episode.id DESC
-                ) AS episodeRank
-              FROM rssEpisodeState AS state
-              JOIN rssEpisode AS episode ON episode.id = state.episodeId
-              JOIN rssFeed AS feed ON feed.id = episode.feedId
-              LEFT JOIN rssDownload AS download ON download.episodeId = episode.id
-              WHERE state.position > 0
-                AND state.finished = 0
-                AND state.hideFromContinueListening = 0
-                AND (
-                  \(duration) IS NULL
-                  OR \(duration) <= 0
-                  OR \(duration)
-                    - state.position >= \(LatestPodcastEpisodePolicy.minimumRemainingSeconds)
-                )
-                AND (
-                  episode.lastSeenGeneration = feed.refreshGeneration
-                  OR (episode.retained = 1 AND download.state = 'completed')
-                )
+              \(Self.candidatesSQL())
             )
             SELECT * FROM candidates
             WHERE episodeRank = 1
@@ -137,6 +100,54 @@ public struct RSSContinueListeningReading: NativeContinueListeningReading, Senda
             progressRecency: row["progressRecency"])
         }
       }.removeDuplicates())
+  }
+
+  /// Each feed's in-progress episodes ranked by recency, rank 1 being the one Continue Listening
+  /// offers. Home and the show page (`RSSPodcastReading.observeContinueEpisodeID`) both read this,
+  /// so they never name different episodes. `extraPredicateSQL` narrows the candidates before
+  /// ranking; the partition is per feed, so narrowing to feeds leaves each rank unchanged.
+  static func candidatesSQL(extraPredicateSQL: String = "") -> String {
+    // The downloaded file's length where there is one: positions are on its timeline.
+    let duration = RSSDownloadDurationStore.preferredDurationSQL(
+      episode: "episode", download: "download")
+    return """
+      SELECT
+        feed.id AS feedID,
+        feed.title AS showTitle,
+        feed.author AS showAuthor,
+        feed.feedURL AS artworkFeedURL,
+        feed.artworkURL AS artworkURL,
+        feed.subscribedAt AS addedAt,
+        episode.identityKey AS episodeID,
+        episode.title AS episodeTitle,
+        \(duration) AS durationSeconds,
+        state.position AS progressCurrentTime,
+        state.finished AS progressIsFinished,
+        state.updatedAt AS progressRecency,
+        download.state AS downloadState,
+        ROW_NUMBER() OVER (
+          PARTITION BY feed.id
+          ORDER BY state.updatedAt DESC, state.localSequence DESC, episode.id DESC
+        ) AS episodeRank
+      FROM rssEpisodeState AS state
+      JOIN rssEpisode AS episode ON episode.id = state.episodeId
+      JOIN rssFeed AS feed ON feed.id = episode.feedId
+      LEFT JOIN rssDownload AS download ON download.episodeId = episode.id
+      WHERE state.position > 0
+        AND state.finished = 0
+        AND state.hideFromContinueListening = 0
+        AND (
+          \(duration) IS NULL
+          OR \(duration) <= 0
+          OR \(duration)
+            - state.position >= \(LatestPodcastEpisodePolicy.minimumRemainingSeconds)
+        )
+        AND (
+          episode.lastSeenGeneration = feed.refreshGeneration
+          OR (episode.retained = 1 AND download.state = 'completed')
+        )
+        \(extraPredicateSQL)
+      """
   }
 
   /// A feed belongs on the Downloads shelf under the rule `DefaultHomeReading.observeDownloaded`

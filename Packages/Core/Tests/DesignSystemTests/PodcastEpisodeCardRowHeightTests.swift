@@ -14,11 +14,31 @@
   struct PodcastEpisodeCardRowHeightTests {
     private static let width: CGFloat = 370
 
-    @Test("content never changes the card's height")
-    func contentNeverChangesHeight() {
+    @Test(
+      "content never changes the row's height, in either style",
+      arguments: [ArtworkLedRowStyle.card, .plain])
+    func contentNeverChangesHeight(style: ArtworkLedRowStyle) {
       let longTitle =
         "720. Revolution in the Soviet Empire: Revenge of the Nations, and what came after it"
       let longShow = "The Rest Is History: an extremely long podcast name that cannot fit"
+      func row(
+        title: String = "329. How close is a global markets crash?",
+        showTitle: String = "The Rest Is Money",
+        dateText: String? = "Nov 7, 2026",
+        durationText: String = "48 min",
+        isPlaying: Bool = false,
+        isSelecting: Bool = false,
+        progressText: String? = nil,
+        progressFraction: Double? = nil,
+        downloadedLabel: String? = nil,
+        isCheckingForAds: Bool = false
+      ) -> PodcastEpisodeCardRow<Color> {
+        Self.row(
+          title: title, showTitle: showTitle, dateText: dateText, durationText: durationText,
+          isPlaying: isPlaying, isSelecting: isSelecting, progressText: progressText,
+          progressFraction: progressFraction, downloadedLabel: downloadedLabel,
+          isCheckingForAds: isCheckingForAds, style: style)
+      }
       let variants: [(String, PodcastEpisodeCardRow<Color>)] = [
         ("baseline", row()),
         ("one-word title", row(title: "Ok")),
@@ -42,8 +62,13 @@
       let baseline = height(of: variants[0].1)
       #expect(baseline > 0)
       for (name, variant) in variants {
-        #expect(height(of: variant) == baseline, "\(name) changed the card's height")
+        #expect(height(of: variant) == baseline, "\(name) changed the \(style) row's height")
       }
+    }
+
+    @Test("the plain row is shorter than the card: it drops the show line and the card padding")
+    func plainRowIsShorterThanTheCard() {
+      #expect(height(of: Self.row(style: .plain)) < height(of: Self.row(style: .card)))
     }
 
     private func height(of row: PodcastEpisodeCardRow<Color>) -> CGFloat {
@@ -51,7 +76,7 @@
       return host.fittingSize.height
     }
 
-    private func row(
+    private static func row(
       title: String = "329. How close is a global markets crash?",
       showTitle: String = "The Rest Is Money",
       dateText: String? = "Nov 7, 2026",
@@ -61,7 +86,8 @@
       progressText: String? = nil,
       progressFraction: Double? = nil,
       downloadedLabel: String? = nil,
-      isCheckingForAds: Bool = false
+      isCheckingForAds: Bool = false,
+      style: ArtworkLedRowStyle
     ) -> PodcastEpisodeCardRow<Color> {
       PodcastEpisodeCardRow(
         title: title,
@@ -76,6 +102,7 @@
         progressFraction: progressFraction,
         downloadedLabel: downloadedLabel,
         isCheckingForAds: isCheckingForAds,
+        style: style,
         cover: { Color.gray },
         onSelect: {},
         onPlay: {})

@@ -20,7 +20,7 @@ struct WhirrApp: App {
   init() {
     launchMark("app.init")
     #if DEBUG || PERF_INVESTIGATION
-      if !UIHarness.isActive {
+      if !UIHarness.isActive && !PodcastPlaybackProbe.active {
         launchSpan("app.init.watch") { WatchCompanionRuntime.shared.activate() }
       }
     #else
@@ -39,7 +39,7 @@ struct WhirrApp: App {
     // BGTaskScheduler requires registration before launch finishes.
     launchSpan("app.init.adSkipRegister") { AdSkipBackgroundAnalysis.register() }
     #if DEBUG || PERF_INVESTIGATION
-      if !UIHarness.isActive { LookBackTipConfiguration.configure() }
+      if !UIHarness.isActive && !PodcastPlaybackProbe.active { LookBackTipConfiguration.configure() }
     #else
       LookBackTipConfiguration.configure()
     #endif
@@ -50,7 +50,13 @@ struct WhirrApp: App {
     WindowGroup {
       Group {
         #if DEBUG || PERF_INVESTIGATION
-          if UIHarness.isActive {
+          if PodcastPlaybackProbe.active {
+            if ProcessInfo.processInfo.environment["WHIRR_BOUNDARY_LISTENING"] == "1" {
+              BoundaryListeningView()
+            } else {
+              PodcastPlaybackProbeView()
+            }
+          } else if UIHarness.isActive {
             UIHarnessRootView()
           } else {
             RootGate()
@@ -66,7 +72,7 @@ struct WhirrApp: App {
       // coordinator follows the download tables for the life of the process.
       .task {
         #if DEBUG || PERF_INVESTIGATION
-          guard !UIHarness.isActive else { return }
+          guard !UIHarness.isActive, !PodcastPlaybackProbe.active else { return }
         #endif
         #if DEBUG
           // Waits for its own conditions, so it must not hold up the launch work below.
@@ -79,7 +85,7 @@ struct WhirrApp: App {
       // Finishes tip transactions StoreKit delivers outside a purchase, for the life of the process.
       .task {
         #if DEBUG || PERF_INVESTIGATION
-          guard !UIHarness.isActive else { return }
+          guard !UIHarness.isActive, !PodcastPlaybackProbe.active else { return }
         #endif
         await TipJarComposition.runForLaunch()
       }
@@ -100,7 +106,7 @@ struct WhirrApp: App {
       // resume.
       .task {
         #if DEBUG || PERF_INVESTIGATION
-          guard !UIHarness.isActive else { return }
+          guard !UIHarness.isActive, !PodcastPlaybackProbe.active else { return }
         #endif
         let focus = FocusPlaybackSpeedState.shared
         let player = PlaybackHardware.shared.player

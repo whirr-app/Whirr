@@ -124,7 +124,7 @@ private func makeItem(
     let recentlyAdded = HomeMoreItemRowPresentation(item: makeItem(), section: .recentlyAdded)
     #expect(recentlyAdded.progressText == nil)
     #expect(recentlyAdded.progressFraction == nil)
-    #expect(recentlyAdded.metadataText == "Audiobook · 12 hr")
+    #expect(recentlyAdded.metadataText == "Audiobook · 12h")
 
     let downloaded = HomeMoreItemRowPresentation(item: makeItem(), section: .downloaded)
     #expect(downloaded.progressText == nil)

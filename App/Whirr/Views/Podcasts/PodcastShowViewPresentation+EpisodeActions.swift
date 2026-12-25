@@ -23,6 +23,8 @@ enum PodcastEpisodeViewAction: String, Equatable {
   case transcript = "transcript"
   case sendToWatch = "send-to-watch"
   case removeFromWatch = "remove-from-watch"
+  /// Drawn as a `ShareLink`, so it never reaches the tap handler.
+  case shareEpisode = "share-episode"
   /// The failed trailing control's own tap: it presents `PodcastDownloadFailurePresentation`'s
   /// alert rather than retrying, so it has no `AppModel.MediaItemAction`.
   case explainDownloadFailure = "explain-download-failure"

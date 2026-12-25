@@ -23,13 +23,17 @@ public struct RSSEpisodeUpsert: Sendable, Equatable {
   public let episodeNumber: Int?
   /// The item's own artwork; see `RSSEpisodeRecord.artworkURL`.
   public let artworkURL: URL?
+  /// See `RSSEpisodeRecord.episodeType`.
+  public let episodeType: String?
+  /// See `RSSEpisodeRecord.linkURL`.
+  public let linkURL: URL?
 
   public init(
     identityKey: String, alternateIdentityKey: String? = nil, guid: String? = nil,
     title: String? = nil, synopsis: String? = nil, synopsisLine: String? = nil, enclosureURL: URL,
     enclosureType: String? = nil, declaredBytes: Int64? = nil, publishedAt: Date? = nil,
     durationSeconds: Double? = nil, seasonNumber: Int? = nil, episodeNumber: Int? = nil,
-    artworkURL: URL? = nil
+    artworkURL: URL? = nil, episodeType: String? = nil, linkURL: URL? = nil
   ) {
     self.identityKey = identityKey
     self.alternateIdentityKey = alternateIdentityKey
@@ -45,6 +49,8 @@ public struct RSSEpisodeUpsert: Sendable, Equatable {
     self.seasonNumber = seasonNumber
     self.episodeNumber = episodeNumber
     self.artworkURL = artworkURL
+    self.episodeType = episodeType
+    self.linkURL = linkURL
   }
 }
 
@@ -168,7 +174,8 @@ public struct RSSEpisodeStore: Sendable {
           autoDownloadDecidedAt: match.flatMap { rows[$0.offset].autoDownloadDecidedAt },
           // Feed-owned like the other refresh fields: a refresh always overwrites it, including
           // back to nil, so it is never carried over from the matched row.
-          artworkURL: episode.artworkURL?.absoluteString)
+          artworkURL: episode.artworkURL?.absoluteString,
+          episodeType: episode.episodeType, linkURL: episode.linkURL?.absoluteString)
         if let match {
           try Self.reconcileNotificationIdentity(
             db, feedID: feedId, incoming: episode, existing: rows[match.offset],
@@ -308,6 +315,9 @@ public struct RSSEpisodeStore: Sendable {
         sql: """
           SELECT * FROM rssEpisode
           WHERE feedId = ? AND lastSeenGeneration < ? AND retained = 0
+            -- Archive is reversible. Defer the sweep through Undo without permanently
+            -- marking this episode as history. Re-evaluate all other protections later.
+            AND NOT EXISTS (SELECT 1 FROM rssEpisodeArchive WHERE episodeId = rssEpisode.id)
           ORDER BY id
           """,
         arguments: [feedId, feed.refreshGeneration])

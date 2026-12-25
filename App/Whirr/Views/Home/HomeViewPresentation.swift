@@ -132,6 +132,20 @@ nonisolated enum HomeViewPresentation {
     return max(0, viewportWidth - 2 * horizontalInset)
   }
 
+  /// Leave the next thumbnail visible on narrow phones. Larger text uses the whole
+  /// column so a title can wrap without squeezing the author or show into a sliver.
+  static func finishedRowWidth(availableWidth: CGFloat, isAccessibilitySize: Bool) -> CGFloat {
+    let preferred: CGFloat = 252
+    guard availableWidth.isFinite, availableWidth > 0 else { return preferred }
+    if isAccessibilitySize { return min(availableWidth, 440) }
+    let peek = WhirrMetric.thumbnailCoverSize + WhirrSpacing.small
+    return min(availableWidth, max(200, min(preferred, availableWidth - peek)))
+  }
+
+  static func finishedCredit(for entry: SavedShelfItem) -> String {
+    entry.episode?.showTitle ?? entry.itemSummary?.author ?? entry.contextTitle ?? ""
+  }
+
   /// A cleared Continue Listening card shrinks and fades out while its neighbours spring in to
   /// close the gap, as the system does when a row leaves a collection. Reduce Motion keeps the
   /// cross-fade but drops the shrink. Keeping the decision here makes it testable without
@@ -263,19 +277,23 @@ nonisolated enum HomeViewPresentation {
       case items([HomeItem])
       case podcastEpisodes([HomePodcastEpisode])
       case savedEntries([SavedShelfItem])
-      /// A single card, not a strip. `nil` until the account has a snapshot, which hides it.
-      case listeningStats(ListeningStatsSummary?)
+      /// A single card, not a strip, hidden until the account has a snapshot. Only presence is
+      /// carried: the card reads its figures from the model, so new ones do not re-run Home.
+      case listeningStats(isAvailable: Bool)
       /// Rows drawn from the smart lists model, so only how many there are is carried here. None
       /// hides the section: Home never offers a first list, the Podcasts tab does.
       case smartLists(count: Int)
+      /// Rows drawn from the listening queue, so only how many it previews is carried here.
+      case upNext(count: Int)
 
       var isEmpty: Bool {
         switch self {
         case .items(let items): return items.isEmpty
         case .podcastEpisodes(let episodes): return episodes.isEmpty
         case .savedEntries(let entries): return entries.isEmpty
-        case .listeningStats(let summary): return summary == nil
+        case .listeningStats(let isAvailable): return isAvailable == false
         case .smartLists(let count): return count == 0
+        case .upNext(let count): return count == 0
         }
       }
     }
@@ -311,13 +329,21 @@ nonisolated enum HomeViewPresentation {
     newPodcastEpisodes: [HomePodcastEpisode] = [],
     downloaded: [HomeItem],
     savedForLater: [SavedShelfItem] = [],
-    listeningStats: ListeningStatsSummary? = nil,
+    recentlyFinished: [SavedShelfItem] = [],
+    hasListeningStats: Bool = false,
     smartListCount: Int = 0,
+    upNextCount: Int = 0,
     filter: MediaFilter = .all,
     hiddenSections: Set<HomeMoreSection> = [],
     sectionOrder: String = ""
   ) -> [Section] {
-    var sections = [
+    var sections: [Section] = []
+    // The queue mixes books and episodes, so only the unfiltered Home shows it.
+    if filter == .all {
+      sections.append(
+        Section(kind: .upNext, title: HomeCopy.upNextTitle, content: .upNext(count: upNextCount)))
+    }
+    sections += [
       Section(
         kind: .continueListening, title: HomeCopy.continueListeningTitle,
         content: .items(continueListening))
@@ -328,6 +354,10 @@ nonisolated enum HomeViewPresentation {
           kind: .continueReading, title: HomeCopy.continueReadingTitle,
           content: .items(continueReading)))
     }
+    sections.append(
+      Section(
+        kind: .recentlyFinished, title: HomeCopy.sectionTitle(.recentlyFinished),
+        content: .savedEntries(recentlyFinished)))
     if filter != .podcasts {
       sections.append(
         Section(
@@ -357,7 +387,7 @@ nonisolated enum HomeViewPresentation {
       sections.append(
         Section(
           kind: .listeningStats, title: ListeningStatsCopy.title,
-          content: .listeningStats(listeningStats)))
+          content: .listeningStats(isAvailable: hasListeningStats)))
     }
     // Lists hold podcast episodes only.
     if filter == .all || filter == .podcasts {
@@ -386,8 +416,10 @@ nonisolated enum HomeViewPresentation {
     newPodcastEpisodes: [HomePodcastEpisode] = [],
     downloaded: [HomeItem],
     savedForLater: [SavedShelfItem] = [],
-    listeningStats: ListeningStatsSummary? = nil,
+    recentlyFinished: [SavedShelfItem] = [],
+    hasListeningStats: Bool = false,
     smartListCount: Int = 0,
+    upNextCount: Int = 0,
     filter: MediaFilter = .all,
     hiddenSections: Set<HomeMoreSection> = [],
     sectionOrder: String = "",
@@ -403,8 +435,10 @@ nonisolated enum HomeViewPresentation {
       newPodcastEpisodes: newPodcastEpisodes,
       downloaded: downloaded,
       savedForLater: savedForLater,
-      listeningStats: listeningStats,
+      recentlyFinished: recentlyFinished,
+      hasListeningStats: hasListeningStats,
       smartListCount: smartListCount,
+      upNextCount: upNextCount,
       filter: filter,
       hiddenSections: hiddenSections,
       sectionOrder: sectionOrder
@@ -543,19 +577,29 @@ nonisolated enum HomeViewPresentation {
   /// `PlaybackModel.displayedPositionSeconds`); it defaults to the persisted position.
   static func card(
     for item: HomeItem, showsProgress: Bool, usesEbookProgress: Bool = false,
-    progressSeconds: Double? = nil, playbackRate: Double = 1.0, surfaceMixesSources: Bool = false
+    progressSeconds: Double? = nil, playbackRate: Double = 1.0,
+    skipping breaks: AdSkipBreaks? = nil, surfaceMixesSources: Bool = false
   ) -> Card {
     let text = HomeCardText(
       item: item, showsProgress: showsProgress, usesEbookProgress: usesEbookProgress,
       progressSeconds: progressSeconds)
-    let trailingCaption =
-      usesEbookProgress
-      ? HomeRowPresentation.ebookProgressCaption(
+    let position = progressSeconds ?? item.progressSeconds
+    let trailingCaption: String
+    if usesEbookProgress {
+      trailingCaption = HomeRowPresentation.ebookProgressCaption(
         ebookProgress: item.ebookProgress, isFinished: item.isFinished)
-      : HomeRowPresentation.remainingCaption(
-        progressSeconds: progressSeconds ?? item.progressSeconds,
-        durationSeconds: item.durationSeconds,
+    } else if item.category == .podcast, item.episodeID != nil,
+      let seconds = PodcastEpisodeCardPresentation.remaining(
+        progressSeconds: position, durationSeconds: item.durationSeconds,
+        isFinished: item.isFinished, skipping: breaks
+      ).audioSeconds
+    {
+      trailingCaption = PodcastCopy.remaining(seconds: seconds, playbackRate: playbackRate)
+    } else {
+      trailingCaption = HomeRowPresentation.remainingCaption(
+        progressSeconds: position, durationSeconds: item.durationSeconds,
         isFinished: item.isFinished, category: item.category, playbackRate: playbackRate)
+    }
     return Card(
       title: text.title,
       subtitle: text.subtitle ?? "",

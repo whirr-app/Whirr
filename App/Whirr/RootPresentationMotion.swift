@@ -16,6 +16,7 @@ nonisolated enum RootPresentationPhase: Hashable {
     switch presentation {
     case .setup: self = .setup
     case .removalPending: self = .removalPending
+    case .podcastsOnly: self = .shell
     case .shell:
       if isNoAccessibleLibrary {
         self = .noAccessibleLibrary

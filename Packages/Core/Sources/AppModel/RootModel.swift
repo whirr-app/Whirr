@@ -16,6 +16,9 @@ public final class RootModel {
 
   public let navigation: NavigationModel
   public let setupFlow: SetupFlowModel
+  /// Only an unauthenticated setup launch can offer a choice. An authenticated library
+  /// selection also starts in setup with an idle model until the launch task runs.
+  public let allowsWelcome: Bool
   /// The one shared playback coordinator for the whole shell (ARCHITECTURE.md §6): browse, item
   /// detail, and search all drive this instance, and it survives every section change since it is
   /// constructed here rather than inside `resolveLibraryIfAuthenticated()`.
@@ -55,7 +58,9 @@ public final class RootModel {
   public private(set) var canChooseLibraries = false
   /// Whether any accessible, included library is a podcast library; when false the shell hides the
   /// Podcasts tab, which is then provably empty. Starts `true` so the tab never flashes away, and
-  /// hides only on evidence from the first selection snapshot.
+  /// hides only on evidence from the first selection snapshot. Podcasts-only starts `false`: that
+  /// graph has no account, so without a sign-in no snapshot ever arrives to settle it, and Home
+  /// would wait on a server shows projection that never loads.
   public private(set) var hasIncludedPodcastLibrary = true
   /// Device-owned native-feed availability, observed independently of account library selection.
   public private(set) var nativeSubscriptionsEnabled = true
@@ -84,17 +89,25 @@ public final class RootModel {
 
   /// `focusSpeed` is the Focus filter's speed as the App holds it across rebuilds; this graph's
   /// rate coordinator starts under it.
-  public init(dependencies: AppDependencies, focusSpeed: FocusSpeed? = nil) {
+  public init(
+    dependencies: AppDependencies, focusSpeed: FocusSpeed? = nil, continuing: PlaybackModel? = nil
+  ) {
     self.dependencies = dependencies
     // Every input this decision needs is synchronous (account restoration, the selection mode,
-    // the removal journal), so the launch presentation is settled here rather than a scheduling
-    // hop into the shell. A surviving removal wins outright: it gates login and setup alike, and
-    // the async `resumePendingRemovalIfNeeded()` below performs the resume.
-    navigation = NavigationModel(presentation: Self.launchPresentation(dependencies))
+    // the removal journal, the mode flag), so the launch presentation is settled here rather than
+    // a scheduling hop into the shell. A surviving removal wins outright: it gates login and setup
+    // alike, and the async `resumePendingRemovalIfNeeded()` below performs the resume.
+    let (presentation, welcome) = Self.launchPresentation(dependencies)
+    allowsWelcome = welcome
+    navigation = NavigationModel(
+      presentation: presentation,
+      section: presentation == .podcastsOnly ? .podcasts : .home)
+    hasIncludedPodcastLibrary = presentation != .podcastsOnly
     setupFlow = SetupFlowModel(
       accountLifecycle: dependencies.account, libraryDiscovery: dependencies.librarySelectionDiscovery,
       librarySelectionWriting: dependencies.librarySelectionWriting,
-      notificationLifecycle: dependencies.rssNotificationLifecycle)
+      notificationLifecycle: dependencies.rssNotificationLifecycle,
+      returnsToPodcastsAfterLogout: dependencies.isPodcastsOnlyModeEnabled)
     // Built before `PlaybackModel` because `start` resolves a title's speed through it before it
     // can send `.load`. Account-scoped like the rest of this container, and rebuilt with it.
     let playbackRate = PlaybackRateCoordinator(
@@ -106,15 +119,21 @@ public final class RootModel {
     self.playbackRate = playbackRate
     savedStatus = dependencies.savedShelfReading.map { SavedStatusStore(savedShelf: $0) }
     continueListeningVisibility = ContinueListeningVisibilityStore(library: dependencies.library)
-    let playback = PlaybackModel(
-      sync: dependencies.playbackSync, player: dependencies.player, account: dependencies.account,
-      appLifecycle: dependencies.appLifecycle, bookmarkStore: dependencies.playbackBookmarkStoring,
-      nativePodcastSubscriptions: dependencies.nativePodcastSubscriptionsReading,
-      listeningQueue: dependencies.listeningQueueStoring,
-      queueReading: dependencies.listeningQueueReading, rateCoordinator: playbackRate,
-      requestReachabilityProbe: dependencies.requestReachabilityProbe,
-      downloadReading: dependencies.downloadReading, skipRanges: dependencies.skipRanges,
-      timeSaved: dependencies.timeSaved, trim: dependencies.trim, continuation: dependencies.playbackContinuation)
+    let playback: PlaybackModel
+    if let continuing {
+      continuing.rebind(to: dependencies, rateCoordinator: playbackRate)
+      playback = continuing
+    } else {
+      playback = PlaybackModel(
+        sync: dependencies.playbackSync, player: dependencies.player, account: dependencies.account,
+        appLifecycle: dependencies.appLifecycle, bookmarkStore: dependencies.playbackBookmarkStoring,
+        nativePodcastSubscriptions: dependencies.nativePodcastSubscriptionsReading,
+        listeningQueue: dependencies.listeningQueueStoring,
+        queueReading: dependencies.listeningQueueReading, rateCoordinator: playbackRate,
+        requestReachabilityProbe: dependencies.requestReachabilityProbe,
+        downloadReading: dependencies.downloadReading, skipRanges: dependencies.skipRanges,
+        timeSaved: dependencies.timeSaved, trim: dependencies.trim, continuation: dependencies.playbackContinuation)
+    }
     self.playback = playback
     sleepRewind = SleepRewindOfferModel(dependencies: dependencies.sleepRewind, playback: playback)
     smartListRun = dependencies.smartListRun ?? SmartListRunModel()
@@ -141,13 +160,17 @@ public final class RootModel {
     resolveLibraryAtColdLaunch()
   }
 
-  /// The launch presentation, decided from synchronous boundaries only. A pending selection stays
-  /// in setup; a removal that survived to this launch outranks both.
-  private static func launchPresentation(_ dependencies: AppDependencies) -> NavigationModel.Presentation {
-    if dependencies.isRemovalPendingSynchronously() { return .removalPending }
-    guard dependencies.account.isAuthenticated, dependencies.isLibrarySelectionPending() == false
-    else { return .setup }
-    return .shell
+  /// The launch presentation, decided from synchronous boundaries only. A removal that survived to
+  /// this launch outranks everything; an authenticated account decides between the shell and the
+  /// pending-selection setup step; only with no account does the podcasts-only flag apply.
+  private static func launchPresentation(
+    _ dependencies: AppDependencies
+  ) -> (presentation: NavigationModel.Presentation, allowsWelcome: Bool) {
+    if dependencies.isRemovalPendingSynchronously() { return (.removalPending, false) }
+    if dependencies.account.isAuthenticated {
+      return (dependencies.isLibrarySelectionPending() ? .setup : .shell, false)
+    }
+    return dependencies.isPodcastsOnlyModeEnabled ? (.podcastsOnly, false) : (.setup, true)
   }
 
   deinit {
@@ -170,6 +193,7 @@ public final class RootModel {
       savedStatus: savedStatus,
       continueListeningVisibility: continueListeningVisibility,
       settingsReading: dependencies.podcastSettingsReading,
+      settingsWriting: dependencies.podcastSettingsWriting,
       nativePodcastUnfollowing: nativePodcastUnfollowing,
       nativeFeedManaging: dependencies.nativeFeedManaging,
       nativeFeedRecoveryReading: dependencies.nativeFeedRecoveryReading,
@@ -184,14 +208,29 @@ public final class RootModel {
       nativeShowsReading: dependencies.nativePodcastShowsReading,
       serverPodcastAutomationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting,
       initialFilter: initialFilter,
-      activeSmartListName: { [run = smartListRun] in run.activeListName })
+      activeSmartListName: { [run = smartListRun, playback] in
+        ListeningQueueCopy.playNextPlaysAfter(
+          listName: run.activeListName, upNextAfterChapter: playback.upNextAfterChapter)
+      })
+  }
+
+  public private(set) var podcastFeedRefreshFailed = false
+
+  public func refreshPodcastFeeds() async {
+    let result = await dependencies.rssFeedRefreshCoordinator.run(.foreground)
+    guard !Task.isCancelled, nativeSubscriptionsEnabled else { return }
+    // A gated pass says nothing about the previous failure. Keep Retry available.
+    if result.timedOut || result.attemptedCount > 0 {
+      podcastFeedRefreshFailed = result.timedOut || result.failedCount == result.attemptedCount
+    }
   }
 
   /// A Podcasts-tab selection is an explicit foreground correctness trigger. The coordinator
   /// coalesces this with a simultaneous lifecycle trigger and applies its own feed/time budgets.
   public func podcastsTabSelected() {
-    let coordinator = dependencies.rssFeedRefreshCoordinator
-    rssFeedRefreshTriggerTask = Task { _ = await coordinator.run(.foreground) }
+    rssFeedRefreshTriggerTask = Task { [weak self] in
+      await self?.refreshPodcastFeeds()
+    }
   }
 
   /// The universal Up Next model. A factory rather than a stored property, so the observation
@@ -224,7 +263,10 @@ public final class RootModel {
       nativePodcastSubscriptionsReading: dependencies.nativePodcastSubscriptionsReading,
       accountIdentityReading: dependencies.accountIdentityReading,
       librarySyncRequester: CoordinatorLibrarySyncRequester(sync: dependencies.sync),
-      activeSmartListName: { [run = smartListRun] in run.activeListName })
+      activeSmartListName: { [run = smartListRun, playback] in
+        ListeningQueueCopy.playNextPlaysAfter(
+          listName: run.activeListName, upNextAfterChapter: playback.upNextAfterChapter)
+      })
   }
 
   public func makeHomeMoreModel(section: HomeMoreSection, filter: MediaFilter) -> HomeMoreModel {
@@ -323,6 +365,9 @@ public final class RootModel {
     // A removal-pending launch gates the whole shell, including a re-entry that would otherwise
     // resolve the about-to-be-removed library right back into it.
     guard navigation.presentation != .removalPending else { return }
+    // The podcasts-only graph's tab set is fixed. A sign-in from its Settings writes selection
+    // rows before the success hold ends; the rebuilt graph, not this one, enters the shell.
+    guard navigation.presentation != .podcastsOnly else { return }
     guard dependencies.account.isAuthenticated else {
       isNoAccessibleLibrary = false
       return
@@ -408,6 +453,7 @@ public final class RootModel {
         guard Task.isCancelled == false, let self else { return }
         let wasEnabled = self.nativeSubscriptionsEnabled
         if wasEnabled && enabled == false {
+          self.podcastFeedRefreshFailed = false
           self.truncateNativePodcastDestinations()
           self.rssFeedRefreshTriggerTask?.cancel()
           let coordinator = self.dependencies.rssFeedRefreshCoordinator
@@ -427,19 +473,21 @@ public final class RootModel {
 
   private func observeForegroundRSSRefresh() {
     let transitions = dependencies.appLifecycle.transitions
-    let coordinator = dependencies.rssFeedRefreshCoordinator
-    rssFeedRefreshLifecycleTask = Task {
+    rssFeedRefreshLifecycleTask = Task { [weak self] in
       for await transition in transitions {
         guard Task.isCancelled == false else { return }
         guard transition == .foreground else { continue }
-        _ = await coordinator.run(.foreground)
+        await self?.refreshPodcastFeeds()
       }
     }
   }
 
   /// Removing the final source moves Podcasts to Home before the tab disappears, preventing
   /// `TabView` from choosing an arbitrary fallback and clearing content that is no longer valid.
+  /// Podcasts-only draws Podcasts as its only tab, so there is nothing to move away from; the mode
+  /// also holds native subscriptions on, which keeps this from firing at all.
   private func prepareForPodcastTabRemoval(ifShowing showsPodcastsTab: Bool) {
+    guard navigation.presentation != .podcastsOnly else { return }
     guard self.showsPodcastsTab, showsPodcastsTab == false else { return }
     if navigation.section == .podcasts {
       navigation.section = .home

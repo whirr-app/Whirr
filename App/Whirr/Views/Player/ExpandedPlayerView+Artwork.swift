@@ -46,9 +46,11 @@ extension ExpandedPlayerView {
   /// The key the page's cover is drawn under, shared by the artwork task and the canvas so both
   /// name one cover.
   var artworkPaletteKey: ArtworkKey {
-    Self.paletteArtworkKey(
-      itemID: itemID, coverClient: coverClient, source: resolvedArtworkSource,
+    let resolution = artworkResolution
+    let request = Self.paletteArtworkKey(
+      itemID: itemID, coverClient: coverClient, source: resolution.source,
       displayScale: displayScale, revision: liveArtworkRevision)
+    return resolution.paletteKey(for: request, fallback: settledFallback)
   }
 
   /// The palette identity of the cover this page draws: the episode image's own row when it has

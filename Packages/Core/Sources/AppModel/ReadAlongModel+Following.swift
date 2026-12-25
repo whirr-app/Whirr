@@ -6,7 +6,7 @@ import ReaderCore
 /// keep the spoken sentence highlighted and on screen.
 @MainActor
 extension ReadAlongModel {
-  /// Page moves at most this often, and never while one is in flight (§4.4).
+  /// Page moves at most this often, and never while one is in flight.
   static let moveInterval: Duration = .seconds(1)
 
   /// One playhead tick.
@@ -105,7 +105,7 @@ extension ReadAlongModel {
     return min(text.wordCount - 1, max(0, Int(time / duration * Double(text.wordCount))))
   }
 
-  /// The sentences of the elements a match spans, and one either side (§4.3).
+  /// The sentences of the elements a match spans, and one either side.
   private func loadSentences(around match: BookTextMatch) async {
     var ids = text.elementIDs(spanning: match.first...match.landing)
     for word in [match.first - 1, match.landing + 1] {

@@ -227,6 +227,14 @@ public struct AdSkipEpisodeStore: Sendable {
     }
   }
 
+  /// Sets `refreshPending` alone, leaving the row's ranges and every other column as they are.
+  public func setRefreshPending(_ pending: Bool, forEpisodeId episodeId: Int64) async throws {
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: "UPDATE adSkipEpisode SET refreshPending = ? WHERE id = ?", arguments: [pending, episodeId])
+    }
+  }
+
   /// Deletes the rows (their ranges cascade) and returns their transcript and audio print file
   /// names.
   public func deleteEpisodes(_ identities: [AdSkipEpisodeIdentity]) async throws -> [String] {

@@ -1,4 +1,5 @@
 import Foundation
+import Persistence
 import PodcastFeeds
 import TestSupport
 import Testing
@@ -80,7 +81,7 @@ struct AddFeedModelDirectoryDetailTests {
     #expect(description == "About the show")
     #expect(episodes.count == 2)
     #expect(episodes[0].title == "Newest")
-    #expect(episodes[0].metadata == "Sep 3, 2025 · 1 hr 2 min")
+    #expect(episodes[0].metadata == "Sep 3, 2025 · 1h 2m")
     #expect(episodes[0].notes == "Notes & links\n\nMore")
     #expect(episodes[1].title == PodcastCopy.untitledEpisode)
     #expect(episodes[1].metadata == nil)
@@ -95,7 +96,8 @@ struct AddFeedModelDirectoryDetailTests {
     await model.openDirectoryDetail(feedURL: feedURL)
     #expect(
       model.directoryDetail(for: feedURL)?.content
-        == .failed(message: AddFeedSheetPresentation.directoryFollowMessage(for: .unreachable)))
+        == .failed(
+          message: AddFeedSheetPresentation.directoryFollowMessage(for: .unreachable), canRetry: true))
 
     previews.stubResult(.success(preview))
     await model.openDirectoryDetail(feedURL: feedURL)
@@ -104,6 +106,18 @@ struct AddFeedModelDirectoryDetailTests {
       return
     }
     #expect(previews.requestCount == 2)
+  }
+
+  @Test func anOversizedFeedOffersNoRetry() async {
+    let model = await searchedModel(previews: FakeFeedPreviewProviding(result: .failure(.tooLarge)))
+
+    await model.openDirectoryDetail(feedURL: feedURL)
+
+    #expect(
+      model.directoryDetail(for: feedURL)?.content
+        == .failed(
+          message: AddFeedSheetPresentation.directoryFollowMessage(for: .feedTooLarge),
+          canRetry: false))
   }
 
   @Test func reopeningALoadedDetailDoesNotFetchAgain() async {
@@ -215,12 +229,69 @@ struct AddFeedModelDirectoryDetailTests {
     model.reset()
     #expect(model.directoryDetailPhase == .idle)
   }
+  // MARK: Opening the followed show
+
+  @Test func followingFromADetailNamesTheShowToOpen() async {
+    let model = await searchedModel(previews: FakeFeedPreviewProviding(result: .success(preview)))
+    await model.openDirectoryDetail(feedURL: feedURL)
+    #expect(model.followedShowItemID(for: feedURL) == nil)
+
+    await model.followDirectoryResult(feedURL: feedURL)
+
+    #expect(model.followedShowItemID(for: feedURL) == PodcastSourceIdentity.rss(feedId: 1)?.itemId)
+    #expect(model.followedShowItemID(for: otherURL) == nil)
+  }
+
+  @Test func aFollowThatFindsTheFeedAlreadyFollowedNamesTheExistingShow() async {
+    let following = DetailStubFollowing(alreadyFollowingID: 7)
+    let model = await searchedModel(
+      previews: FakeFeedPreviewProviding(result: .success(preview)), following: following)
+    await model.openDirectoryDetail(feedURL: feedURL)
+
+    await model.followDirectoryResult(feedURL: feedURL)
+
+    #expect(model.isDirectoryResultFollowed(feedURL))
+    #expect(model.followedShowItemID(for: feedURL) == PodcastSourceIdentity.rss(feedId: 7)?.itemId)
+  }
+
+  @Test func aShowFollowedBeforeTheSearchNamesItsStoredShow() async {
+    // Stored under another spelling of the same address, as directory and stored URLs often are.
+    let stored = URL(string: "http://FEEDS.example.test/x.xml/")!
+    let following = DetailStubFollowing(existing: [FollowedNativeFeed(feedURL: stored, feedID: 9)])
+    let model = await searchedModel(
+      previews: FakeFeedPreviewProviding(result: .success(preview)), following: following)
+
+    #expect(model.isDirectoryResultFollowed(feedURL))
+    #expect(model.followedShowItemID(for: feedURL) == PodcastSourceIdentity.rss(feedId: 9)?.itemId)
+  }
+
+  @Test func aFollowedFeedWithoutAKnownIDOffersNoShowToOpen() async {
+    let following = DetailStubFollowing(existing: [FollowedNativeFeed(feedURL: feedURL, feedID: nil)])
+    let model = await searchedModel(
+      previews: FakeFeedPreviewProviding(result: .success(preview)), following: following)
+
+    #expect(model.isDirectoryResultFollowed(feedURL))
+    #expect(model.followedShowItemID(for: feedURL) == nil)
+  }
+
+  @Test func resetForgetsTheFollowedShows() async {
+    let model = await searchedModel(previews: FakeFeedPreviewProviding(result: .success(preview)))
+    await model.followDirectoryResult(feedURL: feedURL)
+
+    model.reset()
+
+    #expect(model.followedShowItemID(for: feedURL) == nil)
+  }
 }
 
 private actor DetailStubDirectory: PodcastDirectorySearching {
   let results: [PodcastDirectoryResult]
   init(results: [PodcastDirectoryResult]) { self.results = results }
   func search(term _: String) async throws -> [PodcastDirectoryResult] { results }
+
+  func searchShows(genre _: String) async throws -> [PodcastDirectoryResult] { results }
+
+  func searchEpisodes(term _: String) async throws -> [PodcastDirectoryEpisodeResult] { [] }
 
   func lookUpShow(id _: String, storefront _: String?) async throws -> PodcastDirectoryResult {
     throw PodcastDirectorySearchError.showNotFound
@@ -229,8 +300,17 @@ private actor DetailStubDirectory: PodcastDirectorySearching {
 
 private actor DetailStubFollowing: NativeFeedFollowing {
   private(set) var previews: [FeedPreview] = []
+  private let existing: [FollowedNativeFeed]
+  private let alreadyFollowingID: Int64?
 
-  func followedFeedURLs() async throws -> [URL] { [] }
+  init(existing: [FollowedNativeFeed] = [], alreadyFollowingID: Int64? = nil) {
+    self.existing = existing
+    self.alreadyFollowingID = alreadyFollowingID
+  }
+
+  func followedFeedURLs() async throws -> [URL] { existing.map(\.feedURL) }
+
+  func followedFeeds() async throws -> [FollowedNativeFeed] { existing }
 
   func follow(_ preview: FeedPreview, subscribedAt: Date) async throws -> Int64 {
     try await follow(preview, credential: nil, subscribedAt: subscribedAt)
@@ -240,6 +320,9 @@ private actor DetailStubFollowing: NativeFeedFollowing {
     _ preview: FeedPreview, credential _: PodcastFeedCredential?, subscribedAt _: Date
   ) async throws -> Int64 {
     previews.append(preview)
+    if let alreadyFollowingID {
+      throw FollowFeedError.alreadyFollowing(existingFeedId: alreadyFollowingID)
+    }
     return Int64(previews.count)
   }
 }

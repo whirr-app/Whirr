@@ -65,6 +65,21 @@ public final class PlayerController: PlaybackControlling {
   /// every reader of anything derived from it depend on every mutation. The projected properties
   /// above are the observable surface, published from `perform` at their own rates.
   @ObservationIgnored private var reducer: PlayerReducer
+  // Track only intervals requested by the controls. A position tick should redraw them only
+  // when the next tap changes meaning.
+  @Observable fileprivate final class SkipPreview {
+    var skipsAd = false
+  }
+  @ObservationIgnored private var skipPreviews: [Int: SkipPreview] = [:]
+
+  public func skipsAd(forwardSeconds: Int) -> Bool {
+    if let preview = skipPreviews[forwardSeconds] { return preview.skipsAd }
+    let preview = SkipPreview()
+    preview.skipsAd = reducer.adForSkip(by: Double(forwardSeconds)) != nil
+    skipPreviews[forwardSeconds] = preview
+    return preview.skipsAd
+  }
+
   private var observedState: PlayerState
   private var observedQuickActions: PlayerQuickActionsState
   private var observedQuickActionsSleepTimer: SleepTimerState
@@ -384,6 +399,10 @@ public final class PlayerController: PlaybackControlling {
   private func publishReducerState() {
     let latest = reducer.state
     observedState = latest
+    for (seconds, preview) in skipPreviews {
+      let skipsAd = reducer.adForSkip(by: Double(seconds)) != nil
+      if preview.skipsAd != skipsAd { preview.skipsAd = skipsAd }
+    }
     let latestQuickActions = PlayerQuickActionsState(state: latest)
     if observedQuickActions != latestQuickActions {
       observedQuickActions = latestQuickActions
@@ -400,6 +419,15 @@ public final class PlayerController: PlaybackControlling {
     switch effect {
     case .loadEngine(let track, let localOffset, let rate, let generation, let trim):
       engine.load(track: track, localOffset: localOffset, rate: rate, generation: generation, trim: trim)
+    case .positionAfterIntro(let offset, let generation):
+      engine.positionAfterIntro(at: offset) { [weak self] landed in
+        Task { @MainActor [weak self] in
+          guard let self else { return }
+          let result = self.reducer.introPositioned(
+            generation: generation, landed: landed, now: self.clock.now())
+          self.perform(result)
+        }
+      }
     case .seekEngine(let localOffset):
       engine.seek(toLocalOffset: localOffset)
     case .play:

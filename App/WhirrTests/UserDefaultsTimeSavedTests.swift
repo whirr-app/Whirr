@@ -1,5 +1,6 @@
 import AppModel
 import Foundation
+import Observation
 import Testing
 
 @testable import Whirr
@@ -63,6 +64,39 @@ struct UserDefaultsTimeSavedTests {
 
     #expect(store.totals.speed == 5)
     #expect(defaults.object(forKey: UserDefaultsTimeSaved.localKey(.speed)) == nil)
+  }
+
+  @Test("readers hear of a change only when a total crosses a whole minute")
+  func readersHearOnlyWholeMinuteChanges() throws {
+    let store = UserDefaultsTimeSaved(defaults: try makeDefaults())
+
+    // Playback adds about half a second per progress event, twice a second, at speed above 1×.
+    let subMinute = Self.invalidates(store) {
+      for _ in 0..<100 { store.add(0.5, to: .speed) }
+    }
+    let crossing = Self.invalidates(store) { store.add(10, to: .speed) }
+    let undoCrossing = Self.invalidates(store) { store.add(-15, to: .speed) }
+
+    #expect(subMinute == false)
+    #expect(crossing)
+    #expect(undoCrossing)
+    #expect(store.totals.speed == 45)
+  }
+
+  /// Whether `change` notifies a reader that read `totals`, as a SwiftUI body does.
+  private static func invalidates(_ store: UserDefaultsTimeSaved, _ change: () -> Void) -> Bool {
+    let flag = ChangeFlag()
+    withObservationTracking {
+      _ = store.totals
+    } onChange: {
+      flag.fired = true
+    }
+    change()
+    return flag.fired
+  }
+
+  private nonisolated final class ChangeFlag: @unchecked Sendable {
+    var fired = false
   }
 
   @Test("an undo never takes a total below zero, and nonsense is ignored")

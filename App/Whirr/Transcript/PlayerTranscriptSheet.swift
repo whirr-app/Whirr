@@ -34,13 +34,19 @@ final class PlayerTranscriptController {
 
   private let defaults: UserDefaults
   private let isOnExternalPower: @MainActor () -> Bool
+  /// Keeps a requested transcript going once Whirr is left.
+  let onStartTranscription: @MainActor (AdSkipEpisodeIdentity?) -> Void
 
   init(
     defaults: UserDefaults = .standard,
-    isOnExternalPower: @escaping @MainActor () -> Bool = TranscriptBatteryConfirmation.isOnExternalPower
+    isOnExternalPower: @escaping @MainActor () -> Bool = TranscriptBatteryConfirmation.isOnExternalPower,
+    onStartTranscription: @escaping @MainActor (AdSkipEpisodeIdentity?) -> Void = {
+      ContinuedTranscription.begin(identity: $0)
+    }
   ) {
     self.defaults = defaults
     self.isOnExternalPower = isOnExternalPower
+    self.onStartTranscription = onStartTranscription
   }
 
   /// Raises the sheet, starting a transcript first when there is none; nil while there is no
@@ -110,6 +116,7 @@ final class PlayerTranscriptController {
   func startTranscription(stopAsking: Bool) {
     if stopAsking { defaults.set(true, forKey: TranscriptBatteryConfirmation.skipKey) }
     model?.transcribe()
+    onStartTranscription(identity)
     isPresented = true
   }
 
@@ -221,7 +228,8 @@ private struct PlayerTranscriptSheetModifier: ViewModifier {
         if let model = controller.model {
           EpisodeTranscriptSheet(
             model: model, playback: playback, itemID: itemID, episodeID: episodeID, accent: accent,
-            chapters: chapters
+            chapters: chapters,
+            onStartTranscription: { controller.onStartTranscription(controller.identity) }
           )
           // Scroll-first: read by scrolling for minutes, and under `.automatic` a downward scroll
           // kept collapsing it to `.medium`. Resizing is left to the grabber and the bar.

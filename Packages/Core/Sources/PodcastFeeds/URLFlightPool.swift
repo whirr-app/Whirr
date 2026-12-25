@@ -30,6 +30,10 @@ struct URLFlightPool<Key: Hashable, Value: Sendable> {
   /// Flights still awaiting their last waiter. Test evidence for the cancellation boundary.
   var flightCount: Int { flights.count }
 
+  /// Callers holding any flight. Test evidence that a second caller joined before a held flight
+  /// is released: joining is synchronous on the owning actor, so the count rises at the call.
+  var waiterCount: Int { flights.values.reduce(0) { $0 + $1.waiters.count } }
+
   init(now: @escaping @Sendable () -> Date, randomUnit: @escaping @Sendable () -> Double) {
     self.now = now
     self.randomUnit = randomUnit

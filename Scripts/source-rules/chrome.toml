@@ -41,6 +41,17 @@ allow = ["App/Whirr/**/WideCompactCard.swift"]
 example = 'MediaItemSummaryRow(item: item)'
 
 [[rule]]
+id = "artwork-rows-plain-in-lists"
+why = """\
+Every list of artwork-led rows draws them plain: hairline-separated rows on the page, with the \
+colour left to the artwork. A column of washed cards reads as stripes of near-identical tints and \
+fits half as many rows. `WideCompactCard` defaults to `.plain`; a list that asks for the card \
+undoes that one screen at a time."""
+files = ["App/Whirr/**/*.swift"]
+forbid = 'style:\s*\.card\b'
+example = 'WideCompactCard(episode: episode, provider: provider, style: .card)'
+
+[[rule]]
 id = "wash-read-through-subjects"
 why = """\
 Screens may warm a page of washes or read a page palette, but only through subjects, which carry \
@@ -62,6 +73,7 @@ files = [
   "App/Whirr/**/AuthorSeriesStandaloneBooks.swift",
   "App/Whirr/**/AuthorSeriesGridTile.swift",
   "App/Whirr/**/AuthorSeriesGridMetrics.swift",
+  "App/Whirr/**/AuthorSeriesRowsContent.swift",
 ]
 forbid = 'LinearGradient|RadialGradient|AngularGradient|\.blur\(|\.shadow\(|\.(?:ultraThin|thin|regular|thick|bar)Material|\.animation\(|withAnimation'
 example = 'card.shadow(radius: 4)'
@@ -69,7 +81,8 @@ example = 'card.shadow(radius: 4)'
 [[rule]]
 id = "author-series-grid-is-not-a-list"
 why = """\
-The author-series destination is a ScrollView of lazy grids with `editorialCardSurface`, not a List. \
+The author-series destination is a ScrollView of lazy grids with `editorialCardSurface`, or on a \
+phone of plain rows in a lazy stack, not a List. \
 List-row semantics, a list style or a list background would reintroduce the cell hoisting the grid \
 tiles exist to avoid."""
 files = [
@@ -78,6 +91,7 @@ files = [
   "App/Whirr/**/AuthorSeriesStandaloneBooks.swift",
   "App/Whirr/**/AuthorSeriesGridTile.swift",
   "App/Whirr/**/AuthorSeriesGridMetrics.swift",
+  "App/Whirr/**/AuthorSeriesRowsContent.swift",
 ]
 forbid = '\.editorialCardListRow\(|\.listStyle\(|\.scrollContentBackground\('
 example = 'content.listStyle(.plain)'
@@ -121,9 +135,10 @@ example = 'cover.aspectRatio(2.0 / 3.0, contentMode: .fit)'
 [[rule]]
 id = "author-series-uses-the-home-card-artwork-rung"
 why = """\
-Author-series covers request the shared 140-point home-card rung. The deleted square cover-size \
-contract, or a fall back to the library-thumbnail rung, would decode a second variant of every \
-cover."""
+The author-series grid's covers request the shared 140-point home-card rung. The deleted square \
+cover-size contract, or a fall back to the library-thumbnail rung, would decode a second variant of \
+every cover. A phone's rows (`AuthorSeriesRowsContent`, outside this rule) draw Library's thumbnail \
+rung on purpose, at Library's row size."""
 files = [
   "App/Whirr/**/AuthorSeriesView.swift",
   "App/Whirr/**/AuthorSeriesGridSection.swift",
@@ -142,6 +157,21 @@ destination's home-card rung there would decode a second, larger variant of ever
 files = ["App/Whirr/**/LibraryBrowseEntitiesView.swift"]
 forbid = '\.homeCard'
 example = 'CoverImageView(role: .homeCard)'
+
+[[rule]]
+id = "author-and-search-lists-draw-plain-rows"
+why = """\
+The Library Authors index and Search's lists are plain rows with a hairline between them. A card \
+per author, result or recent query fitted half as many to a screen, and an author or series result \
+spent a whole card on a name and a placeholder glyph."""
+files = [
+  "App/Whirr/**/LibraryBrowseEntitiesView.swift",
+  "App/Whirr/**/SearchResultsList.swift",
+  "App/Whirr/**/SearchResultsList+*.swift",
+  "App/Whirr/**/SearchIdleView.swift",
+]
+forbid = '\.editorialCardListRow\('
+example = 'row.editorialCardListRow(.neutral)'
 
 [[rule]]
 id = "library-authors-index-draws-neutral-cards"
@@ -182,7 +212,7 @@ example = 'list.primaryScrollEdgeEffect(isSelecting: editMode.isEditing)'
 id = "scroll-edge-backdrop-owners-keep-the-soft-edge"
 why = """\
 Item detail's hero runs to the physical edge under a title that fades in by itself, and the podcast \
-show page's accent wash is a page background drawn behind the navigation bar. Both already solve \
+show page's accent wash is a flat page background drawn behind the navigation bar. Both already solve \
 what a hard edge would, so a titled role would only add a second backdrop."""
 files = [
   "App/Whirr/**/ItemDetailScrollContentView.swift",
@@ -200,6 +230,7 @@ lone gear."""
 files = [
   "App/Whirr/**/HomeView.swift",
   "App/Whirr/**/PodcastsView.swift",
+  "App/Whirr/**/PodcastsView+Content.swift",
   "App/Whirr/**/LibraryBrowseIndexView.swift",
   "App/Whirr/**/LibraryBrowseCollectionController.swift",
   "App/Whirr/**/SearchIdleView.swift",
@@ -284,8 +315,7 @@ ok = ['CoverImageView(itemID: id, title: t, displaySize: WhirrMetric.thumbnailCo
 id = "thumbnail-cover-sizes-derive-from-the-token"
 why = """\
 A thumbnail-sized cover constant written as a literal drifts from the one cached thumbnail width \
-the next time either changes. Derive it from `WhirrMetric.thumbnailCoverSize` \
-."""
+the next time either changes. Derive it from `WhirrMetric.thumbnailCoverSize`."""
 files = ["App/Whirr/**/*.swift", "Packages/Core/Sources/DesignSystem/**/*.swift"]
 exclude = ["Packages/Core/Sources/DesignSystem/Tokens/WhirrSpacing.swift"]
 forbid = '(?:coverSize|CoverSize|rowSize|ThumbnailSize)\s*:\s*CGFloat\s*(?:=\s*|\{\s*)(?:44|48|56)\b'

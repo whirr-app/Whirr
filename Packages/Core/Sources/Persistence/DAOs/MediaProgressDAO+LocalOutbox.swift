@@ -29,7 +29,7 @@ extension MediaProgressDAO {
       switch field {
       case .audio(let currentTime, let isFinished):
         record.currentTime = currentTime
-        record.isFinished = isFinished
+        record.setLocalFinish(isFinished, at: now)
         record.hideFromContinueListening = false
       case .ebook(let readingPositionJSON, let ebookProgress):
         try Self.validateEbookPositionJSON(readingPositionJSON)
@@ -133,7 +133,7 @@ extension MediaProgressDAO {
           localSequence: 0,
           origin: .local,
           originKey: originKey)
-      record.isFinished = true
+      record.setLocalFinish(true, at: now)
       record.localSequence += 1
       record.lastActivityAt = now
       record.origin = .local
@@ -172,7 +172,7 @@ extension MediaProgressDAO {
           localSequence: 0,
           origin: .local,
           originKey: originKey)
-      record.isFinished = true
+      record.setLocalFinish(true, at: now)
       record.localSequence += 1
       record.lastActivityAt = now
       record.origin = .local
@@ -238,11 +238,11 @@ extension MediaProgressDAO {
           record.ebookLocation = nil
           record.readingPositionJSON = nil
           record.readingAnchorJSON = nil
-          record.isFinished = false
+          record.setServerFinish(false, at: nil)
         } else {
           // The dedicated finish kind has no payload flag to decode: its wire contract is always
           // exactly `{isFinished:true}`.
-          record.isFinished = true
+          record.setServerFinish(true, at: nil)
         }
         record.serverUpdatedAt = acknowledgedAt
         record.lastActivityAt = Self.laterActivity(record.lastActivityAt, acknowledgedAt)

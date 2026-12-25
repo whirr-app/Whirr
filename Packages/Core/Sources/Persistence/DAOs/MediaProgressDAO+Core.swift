@@ -76,6 +76,7 @@ extension MediaProgressDAO {
     identity: MediaProgressIdentity,
     currentTime: Double?,
     isFinished: Bool,
+    finishedAt: Date? = nil,
     ebookProgress: Double?,
     ebookLocation: String?,
     hideFromContinueListening: Bool,
@@ -120,22 +121,26 @@ extension MediaProgressDAO {
     if appliesEbook {
       // Reading elsewhere only ever suppresses the pick-up offer; an echo of this device's own
       // write carries the same fraction and leaves the stamp.
-      let previousEbookProgress = record.ebookProgress
-      if let ebookProgress {
-        record.ebookProgress = try Self.validatedEbookProgress(ebookProgress)
-      } else {
-        record.ebookProgress = nil
+      let progress = try ebookProgress.map(Self.validatedEbookProgress)
+      let fractionChanged = progress != record.ebookProgress
+      // Audio can advance the shared server timestamp while the ebook stays put. Keep the
+      // device's finer resume position and anchor until the fraction or CFI actually changes.
+      if fractionChanged || ebookLocation != record.ebookLocation {
+        record.readingPositionJSON = nil
+        record.readingAnchorJSON = nil
       }
+      record.ebookProgress = progress
       record.ebookLocation = ebookLocation
-      // The server supplies a fraction and an optional CFI, never our local Locator envelope.
-      record.readingPositionJSON = nil
-      record.readingAnchorJSON = nil
-      if record.ebookProgress != previousEbookProgress {
+      if fractionChanged {
         record.lastReadAt = Self.laterActivity(record.lastReadAt, serverUpdatedAt)
       }
     }
     if appliesFinish {
-      record.isFinished = isFinished
+      record.setServerFinish(isFinished, at: finishedAt)
+    } else if resolution.sharedFinish == .keepLocal, isFinished,
+      case .observed(let id, _) = serverProgressId
+    {
+      try Self.fillMissingFinish(db, record: &record, date: finishedAt, stamp: serverUpdatedAt, serverID: id)
     }
     if appliesVisibility {
       record.hideFromContinueListening = hideFromContinueListening
@@ -196,6 +201,7 @@ extension MediaProgressDAO {
     identity: MediaProgressIdentity,
     currentTime: Double,
     isFinished: Bool,
+    finishedAt: Date? = nil,
     serverUpdatedAt: Date?
   ) throws -> MediaProgressRecord {
     var record =
@@ -212,7 +218,7 @@ extension MediaProgressDAO {
         originKey: ProgressOrigin.serverOriginKey
       )
     record.currentTime = currentTime
-    record.isFinished = isFinished
+    record.setServerFinish(isFinished, at: finishedAt)
     // Visibility is absent here: it is a separately-decided field
     // (`applyServerVisibility`), because letting it ride on the position decision applies the
     // server's stale value whenever a local hide is still queued.
@@ -259,6 +265,7 @@ extension MediaProgressDAO {
     identity: MediaProgressIdentity,
     serverCurrentTime: Double,
     serverIsFinished: Bool,
+    serverFinishedAt: Date? = nil,
     serverUpdatedAt: Date?,
     detectedAt: Date,
     serverEbookProgress: Double? = nil,
@@ -277,6 +284,7 @@ extension MediaProgressDAO {
         detectedAt: detectedAt)
     record.serverCurrentTime = serverCurrentTime
     record.serverIsFinished = serverIsFinished
+    record.serverFinishedAt = serverIsFinished ? serverFinishedAt : nil
     record.serverUpdatedAt = serverUpdatedAt
     record.detectedAt = detectedAt
     record.serverEbookProgress = serverEbookProgress

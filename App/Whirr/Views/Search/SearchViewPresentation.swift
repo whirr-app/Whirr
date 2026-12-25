@@ -107,7 +107,7 @@ struct SearchViewPresentation {
   static func contentPhase(for state: SearchModel.State, hasHeldResults: Bool) -> ContentPhase {
     switch state {
     case .idle: .idle
-    case .queryTooShort: .hint
+    case .queryTooShort, .link: .hint
     case .searching: hasHeldResults ? .results : .searching
     case .results, .closeMatches: .results
     case .empty: .empty
@@ -120,7 +120,7 @@ struct SearchViewPresentation {
   static func keepsHeldResults(in state: SearchModel.State) -> Bool {
     switch state {
     case .searching, .results, .closeMatches: true
-    case .idle, .queryTooShort, .empty, .emptyUnreachable: false
+    case .idle, .queryTooShort, .link, .empty, .emptyUnreachable: false
     }
   }
 
@@ -142,7 +142,7 @@ struct SearchViewPresentation {
     case .closeMatches(let sections, let completeness):
       ResultSet(
         sections: sections, banner: closeMatchesBanner(query: query, completeness: completeness))
-    case .idle, .queryTooShort, .searching, .empty, .emptyUnreachable:
+    case .idle, .queryTooShort, .link, .searching, .empty, .emptyUnreachable:
       nil
     }
   }

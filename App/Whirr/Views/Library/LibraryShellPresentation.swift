@@ -4,6 +4,46 @@ import Foundation
 import Observation
 import Persistence
 
+/// The podcasts-only shell's tab bar, as data: the shell builds it from this table, and the tests
+/// pin its titles, symbols and sections. Home is the `.podcasts` section deliberately; the mode
+/// mints no section for it, and Library is the `.shows` section (`Section.library` stays the
+/// connected Library). Up Next is the queue as a tab, which the connected set keeps as a sheet.
+/// Search is not in the table: it is drawn beside it with the search role,
+/// which the table's `ForEach` cannot carry.
+enum PodcastsOnlyShellPresentation {
+  struct Tab: Equatable, Sendable {
+    let title: String
+    let systemImage: String
+    let section: NavigationModel.Section
+    /// The navigation title the screen inside the tab supplies, or nil where the screen names
+    /// itself.
+    let navigationTitle: String?
+  }
+
+  /// The navigation title the table gives a tab's screen; the views read it here so the table is
+  /// the single source.
+  static func title(for section: NavigationModel.Section) -> String {
+    tabs.first { $0.section == section }?.navigationTitle ?? ""
+  }
+
+  static let tabs: [Tab] = [
+    Tab(
+      title: "Home", systemImage: "house", section: .podcasts,
+      navigationTitle: "Home"),
+    Tab(
+      title: "Library", systemImage: "books.vertical", section: .shows,
+      navigationTitle: "Library"),
+    Tab(
+      title: ListeningQueueSheetPresentation.title,
+      systemImage: ListeningQueueSheetPresentation.upNextSymbol, section: .upNext,
+      navigationTitle: ListeningQueueSheetPresentation.title),
+  ]
+
+  /// The Search tab, drawn outside `tabs` with `role: .search`.
+  static let searchTitle = "Search"
+  static let searchSystemImage = "magnifyingglass"
+}
+
 /// The shell-level editorial work gate: a pure level calculation over the current presentation
 /// bindings. Any active presentation suspends work; release waits for that presentation's
 /// `onDismiss`, after its dismissal animation completes.
@@ -49,13 +89,20 @@ enum LibraryShellPresentation {
   }
 
   /// `CaseIterable` in the order `rootToolbar` declares its items: inboard to outboard, Select,
-  /// funnel, Add Podcast, then the gear. Select is inboard of the filter and the gear keeps the
-  /// outside edge. Every section's `rootToolbarTrailingOrder` must be a subsequence of this (see
-  /// `toolbarOrdersAreExpressibleByTheShell`).
+  /// funnel, Add Podcast, Shows' Arrange menu, the connected Podcasts root's Layout menu, then the
+  /// gear. Select is inboard of the filter and the gear keeps the outside edge. Every section's `rootToolbarTrailingOrder` must be a
+  /// subsequence of this (see `toolbarOrdersAreExpressibleByTheShell`).
   enum RootToolbarTrailingItem: Equatable, Hashable, CaseIterable {
     case select
     case filter
     case addFeed
+    /// The podcasts-only Shows tab's Arrange menu (layout, sort and Edit Order), which gives way
+    /// to Done while reordering. Driven by `NativePodcastShowsModel`; the pushed all-shows page
+    /// still declares its own.
+    case arrange
+    /// The connected Podcasts root's Layout menu: the layout its Your Shows preview and the
+    /// pushed Your Shows page share, and the Episode Badges switch.
+    case layout
     case settings
   }
 
@@ -64,19 +111,32 @@ enum LibraryShellPresentation {
   ///
   /// The funnel is always inboard of the gear: Settings is the one control every section shares,
   /// so it holds the outside edge and the per-section control sits beside it.
+  ///
+  /// The mode's Library tab (`.shows`) carries an order only in the podcasts-only set. The connected
+  /// set redirects it to a screen it already draws, so it never asks the shell for its toolbar.
   static func rootToolbarTrailingOrder(
     in section: NavigationModel.Section,
+    tabSet: NavigationModel.TabSet,
     nativeSubscriptionsEnabled: Bool,
     isSelecting: Bool
   ) -> [RootToolbarTrailingItem] {
     guard !isSelecting, showsSettingsShortcut(in: section) else { return [] }
     switch section {
     case .library: return [.select, .filter, .settings]
-    case .search: return [.filter, .settings]
+    // The mode's Search has no filters; the connected one's funnel drives `SearchModel`.
+    case .search: return tabSet == .podcastsOnly ? [.settings] : [.filter, .settings]
     // Add Podcast is a per-section control, so it is placed here rather than from inside
     // `PodcastsView`. Inboard of the gear, as above.
-    case .podcasts: return nativeSubscriptionsEnabled ? [.addFeed, .settings] : [.settings]
-    case .home, .settings: return [.settings]
+    // The mode's Home is this section too; its layout lives on its Library tab.
+    case .podcasts:
+      let layout: [RootToolbarTrailingItem] = tabSet == .connected ? [.layout] : []
+      return (nativeSubscriptionsEnabled ? [.addFeed] : []) + layout + [.settings]
+    case .shows:
+      return tabSet == .podcastsOnly ? [.addFeed, .arrange, .settings] : []
+    // Neither set draws Downloads as a tab: both redirect it, so it is never the current section.
+    case .downloads: return []
+    // The queue's ⋯ is the screen's own item, inboard of this gear.
+    case .home, .upNext, .settings: return [.settings]
     }
   }
 
@@ -84,10 +144,10 @@ enum LibraryShellPresentation {
   /// title. The collapse relays out the whole navigation bar each time a fling crosses the top of
   /// the page; on device that layout preceded every Podcasts scroll hitch, and a shorter page
   /// crosses the top more often. Library matches so the three shelf roots sit at one level.
-  /// Search shows no title at all (`hidesRootTitle`).
+  /// Search shows no title at all (`hidesRootTitle`), in the mode as in the connected set. The mode's Library tab is a shelf root too.
   static func usesInlineLargeTitle(in section: NavigationModel.Section) -> Bool {
     switch section {
-    case .home, .library, .podcasts: true
+    case .home, .library, .podcasts, .shows, .downloads, .upNext: true
     case .search, .settings: false
     }
   }

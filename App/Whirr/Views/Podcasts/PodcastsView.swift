@@ -9,6 +9,9 @@ import SyncEngine
 /// the collection. This root keeps that distinction visible instead of presenting shows as
 /// "recently added" titles.
 struct PodcastsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   @Bindable var listeningModel: HomeModel
   @Bindable var latestModel: HomeMoreModel
   /// The same `PodcastShowsModel` instance the pushed
@@ -38,6 +41,18 @@ struct PodcastsView: View {
   /// continue-listening card and the latest-episode row both resolve here.
   let onSelectEpisode: (String, String) -> Void
   /// Opens the same podcast-filtered detail lists as the matching headings on Home.
+  let finishedReader: (any RecentlyFinishedReading)?
+  let onOpenFinished: () -> Void
+  @State var finished = FinishedResults()
+  /// Recent-release counts on show covers. Nil reader or preference draws no badges.
+  let episodeBadgeReader: (any PodcastShowActivityReading)?
+  let episodeBadgePreference: PodcastEpisodeBadgePreference?
+  @State var episodeBadgeCounts = PodcastEpisodeBadgeCounts()
+  /// The connected Your Shows layout, shared with the pushed page. Nil draws `.standard`.
+  let layout: PodcastShowGridDensityStore?
+  /// Followed shows' full counts for List rows; read only while a row states them.
+  let libraryActivityReader: (any NativePodcastShowsReading)?
+  @State var libraryActivity: [String: NativePodcastShowsSnapshot.Activity]?
   let onOpenContinueListening: () -> Void
   let onOpenLatestEpisodes: () -> Void
   /// The one Your Shows heading forwards to the shell. The shell chooses the initial source from
@@ -50,27 +65,63 @@ struct PodcastsView: View {
   let onSearch: (String) -> Void
   /// The one-time introduction sheet's seen marker; the harness passes an already-seen value.
   let introduction: any PodcastIntroductionMarking
+  /// The podcasts-only onboarding sheet's shell inputs. Nil in the connected app, where it never
+  /// presents; the mode is this value's presence, never a preference read in a view.
+  let bringYourShows: BringYourShowsContent?
+  /// The onboarding sheet's own seen marker, device-local like the introduction's.
+  let bringYourShowsMarker: any BringYourShowsMarking
+  /// The podcasts-only Home hides the All / Your Shows / Downloaded chips: its tabs
+  /// already separate those, and the filter stays `.all`. The connected Podcasts tab keeps them.
+  let hidesFilterPicker: Bool
+  /// "Podcasts" on the connected tab, "Home" in the mode.
+  let navigationTitle: String
+  /// The mode's Listening Stats card. Drawn after the root's own sections, so the connected
+  /// app's stored section order never gains a case. Nil on the connected tab.
+  let listeningStats: PodcastsListeningStats?
+  /// The podcasts-only Home: it alone draws Saved for Later, and reads its own
+  /// section preferences. `PodcastsView` has no tab set, so this is the mode's signal for
+  /// sections (`bringYourShows` is the mode's signal for onboarding).
+  let isPodcastsOnly: Bool
+  let feedRefreshFailed: Bool
+  /// Refreshes followed feeds and answers whether the pass failed outright.
+  let refreshFeeds: @MainActor () async -> Bool
+  @State var retryingFeeds = false
+  /// Set by a pull or Retry whose feed pass failed; cleared by the next that succeeds, or when a
+  /// later automatic pass succeeds.
+  @State var pulledFeedRefreshFailed = false
+  /// Up Next's inputs, on both the connected Podcasts tab and the mode's Home. The whole queue,
+  /// books included: it is the listener's one queue, and the sheet it opens is the player's.
+  let upNext: PodcastsUpNext?
+  /// Saved for Later's heading route; the shell owns navigation.
+  let onOpenSavedForLater: () -> Void
+  /// The mode's caught-up state selects the Library tab; the shell owns tab selection.
+  let onOpenLibrary: () -> Void
 
   @Environment(\.displayScale) var displayScale
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.dynamicTypeSize) var dynamicTypeSize
+  @ScaledMetric(relativeTo: .body) var episodeTextWidth = PodcastsViewPresentation.episodeTextWidth
   @Environment(\.horizontalSizeClass) var horizontalSizeClass
   /// Nil where smart lists are not composed; the section then never draws.
   @Environment(\.smartLists) var smartLists
   @State var smartListEditorRequest: SmartListEditorRequest?
+  /// The mode's all-hidden state opens its section settings here, over Home.
+  @State var isEditingHomeSections = false
   @State var filter: PodcastsViewPresentation.Filter = .all
   @State private var deferredRSSDownloads = DeferredModel<RSSDownloadsModel>()
   @State var homeWashProvider: HomeWashProvider
-  @State private var artworkPrefetchController = HomeArtworkPrefetchController()
-  @State private var availableWidth: CGFloat = 0
+  @State var artworkPrefetchController = HomeArtworkPrefetchController()
+  @State var availableWidth: CGFloat = 0
+  /// Decides and hosts Bring Your Shows; it owns no sheet state of its own.
+  @State var bringYourShowsHost: BringYourShowsHostModel
   /// Measured because the filter row moves with Dynamic Type and the placeholder fills the rest.
-  @State private var filterRowHeight: CGFloat = 0
+  @State var filterRowHeight: CGFloat = 0
   /// Not `@AppStorage`: this is a tab root, and that invalidates on any `UserDefaults` write.
   /// See `HomeSectionPreferencesStore`.
   let sectionPreferences = HomeSectionPreferencesStore.shared
   /// Which All-layout sections show and in what order; the continuation-card preference above
   /// stays on Home's store.
-  let rootSectionPreferences = PodcastsSectionPreferencesStore.shared
+  let rootSectionPreferences: PodcastsSectionPreferencesStore
 
   static let cardSize: CGFloat = HomeView.cardCoverSize
 
@@ -110,6 +161,12 @@ struct PodcastsView: View {
     onSelectShow: @escaping (ItemSummary) -> Void,
     onSelectDownloadedShow: @escaping (ItemSummary) -> Void,
     onSelectEpisode: @escaping (String, String) -> Void,
+    finishedReader: (any RecentlyFinishedReading)? = nil,
+    onOpenFinished: @escaping () -> Void = {},
+    episodeBadgeReader: (any PodcastShowActivityReading)? = nil,
+    episodeBadgePreference: PodcastEpisodeBadgePreference? = nil,
+    layout: PodcastShowGridDensityStore? = nil,
+    libraryActivityReader: (any NativePodcastShowsReading)? = nil,
     onOpenContinueListening: @escaping () -> Void,
     onOpenLatestEpisodes: @escaping () -> Void,
     onOpenShows: @escaping () -> Void,
@@ -118,7 +175,19 @@ struct PodcastsView: View {
     onOpenSmartLists: @escaping () -> Void = {},
     onSearch: @escaping (String) -> Void,
     introduction: any PodcastIntroductionMarking = PodcastIntroductionPreference(
-      defaults: UserDefaults.standard)
+      defaults: UserDefaults.standard),
+    bringYourShows: BringYourShowsContent? = nil,
+    bringYourShowsMarker: any BringYourShowsMarking = BringYourShowsPreference(
+      defaults: UserDefaults.standard),
+    hidesFilterPicker: Bool = false,
+    navigationTitle: String = "Podcasts",
+    listeningStats: PodcastsListeningStats? = nil,
+    isPodcastsOnly: Bool = false,
+    feedRefreshFailed: Bool = false,
+    refreshFeeds: @escaping @MainActor () async -> Bool = { false },
+    upNext: PodcastsUpNext? = nil,
+    onOpenSavedForLater: @escaping () -> Void = {},
+    onOpenLibrary: @escaping () -> Void = {}
   ) {
     _listeningModel = Bindable(listeningModel)
     _latestModel = Bindable(latestModel)
@@ -138,6 +207,12 @@ struct PodcastsView: View {
     self.onSelectShow = onSelectShow
     self.onSelectDownloadedShow = onSelectDownloadedShow
     self.onSelectEpisode = onSelectEpisode
+    self.finishedReader = finishedReader
+    self.onOpenFinished = onOpenFinished
+    self.episodeBadgeReader = episodeBadgeReader
+    self.episodeBadgePreference = episodeBadgePreference
+    self.layout = layout
+    self.libraryActivityReader = libraryActivityReader
     self.onOpenContinueListening = onOpenContinueListening
     self.onOpenLatestEpisodes = onOpenLatestEpisodes
     self.onOpenShows = onOpenShows
@@ -146,6 +221,24 @@ struct PodcastsView: View {
     self.onOpenSmartLists = onOpenSmartLists
     self.onSearch = onSearch
     self.introduction = introduction
+    self.bringYourShows = bringYourShows
+    self.bringYourShowsMarker = bringYourShowsMarker
+    self.hidesFilterPicker = hidesFilterPicker
+    self.navigationTitle = navigationTitle
+    self.listeningStats = listeningStats
+    self.isPodcastsOnly = isPodcastsOnly
+    self.feedRefreshFailed = feedRefreshFailed
+    self.refreshFeeds = refreshFeeds
+    self.upNext = upNext
+    self.onOpenSavedForLater = onOpenSavedForLater
+    self.onOpenLibrary = onOpenLibrary
+    rootSectionPreferences = PodcastsSectionPreferencesStore.shared(
+      for: isPodcastsOnly ? .podcastsOnly : .connected)
+    _bringYourShowsHost = State(
+      initialValue: BringYourShowsHostModel(
+        isPodcastsOnly: bringYourShows != nil,
+        marker: bringYourShowsMarker,
+        introduction: introduction))
     _homeWashProvider = State(
       initialValue: HomeWashProvider(
         service: paletteService,
@@ -153,23 +246,87 @@ struct PodcastsView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PodcastsView")
+    #endif
     CleanRoomPerformanceSignposts.withInterval("PodcastsView.body") {
       content
         .itemActionErrorAlert(actions)
+        .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
         .smartListEditorSheet(request: $smartListEditorRequest)
-        .navigationTitle("Podcasts")
+        .sheet(isPresented: $isEditingHomeSections) {
+          NavigationStack {
+            PodcastsSettingsView(scope: rootSectionScope)
+              .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                  Button(PodcastsViewPresentation.doneEditingSectionsTitle) {
+                    isEditingHomeSections = false
+                  }
+                }
+              }
+          }
+          .adaptiveSheetPresentation(role: .large)
+        }
+        .navigationTitle(navigationTitle)
+        .modifier(FinishedObservation(results: finished, reader: finishedReader, request: finishedRequest))
+        .modifier(
+          PodcastEpisodeBadgeObservation(
+            counts: episodeBadgeCounts, reader: episodeBadgeReader, preference: episodeBadgePreference,
+            isVisible: PodcastsViewPresentation.showsEpisodeBadges(filter: filter))
+        )
+        .modifier(
+          PodcastLibraryActivityObservation(
+            counts: $libraryActivity, reader: libraryActivityReader,
+            isActive: PodcastsViewPresentation.showRowsReadLibraryActivity(
+              density: showsDensity, filter: filter))
+        )
         // Add Podcast is declared by the shell (`LibraryShellPresentation.rootToolbarTrailingOrder`),
         // not here: two `.toolbar` declarations at two levels leave neither one deciding their
         // relative order. `onAddFeed` is still used by the empty state below.
-        .refreshable { await listeningModel.refresh() }
+        .refreshable { await refreshPodcasts() }
+        // Following from Home can dismiss a sheet without a tab or foreground transition.
+        .onChange(of: followedShowCount) { previous, current in
+          guard isPodcastsOnly, let previous, let current, current > previous,
+            latestModel.podcastEpisodes.isEmpty
+          else { return }
+          Task { await refreshPodcasts() }
+        }
+        .task(id: showsListeningStats) { await followListeningStats() }
         .onDisappear {
           homeWashProvider.retireAllScrollSources()
           artworkPrefetchController.cancelAll()
         }
         .podcastIntroduction(
           marking: introduction, nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-          hasServerAccount: hasIncludedPodcastLibrary)
+          hasServerAccount: hasIncludedPodcastLibrary,
+          isSuppressed: bringYourShows != nil
+        )
+        .bringYourShows(
+          host: bringYourShowsHost, content: bringYourShows,
+          followedShowCount: followedShowCount)
     }
+  }
+
+  /// The pull and the feed-failure Retry. Server and feeds run side by side, so the spinner lasts
+  /// as long as the slower of the two.
+  func refreshPodcasts() async {
+    let sources = PodcastsViewPresentation.pullToRefreshSources(
+      isPodcastsOnly: isPodcastsOnly, nativeSubscriptionsEnabled: nativeSubscriptionsEnabled)
+    async let server: Void = Self.refreshServer(listeningModel, if: sources.server)
+    if sources.feeds { await refreshFollowedFeeds() }
+    await server
+  }
+
+  private static func refreshServer(_ model: HomeModel, if wanted: Bool) async {
+    guard wanted else { return }
+    await model.refresh()
+  }
+
+  private func refreshFollowedFeeds() async {
+    guard !retryingFeeds else { return }
+    retryingFeeds = true
+    defer { retryingFeeds = false }
+    pulledFeedRefreshFailed = await refreshFeeds()
   }
 
   private var rssDownloadsModel: RSSDownloadsModel {
@@ -178,131 +335,8 @@ struct PodcastsView: View {
     }
   }
 
-  private var content: some View {
-    // Merged once, uncapped, so the footer can count what the preview leaves out; the preview is
-    // a prefix of that same order, exactly as a capped merge would return it.
-    let allShows = PodcastsViewPresentation.showsSectionShows(
-      nativeShows: nativeShows,
-      nativeMode: nativeShowsModel.sortMode,
-      serverShows: visibleServerShows,
-      serverMode: showsModel.sortMode,
-      nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-      hasIncludedPodcastLibrary: hasIncludedPodcastLibrary)
-    let showsPreview = Array(
-      allShows.prefix(
-        PodcastsViewPresentation.showsSectionLimit(
-          filter: filter, columnWidth: pageColumnWidth, horizontalSizeClass: horizontalSizeClass,
-          isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)))
-    let showsSectionIsReachable = showsPreview.isEmpty == false
-    // A list is content: a tab whose only content is a smart list must not draw the empty state
-    // over it.
-    let hasContent =
-      listeningModel.continueListening.isEmpty == false
-      || latestModel.podcastEpisodes.isEmpty == false
-      || showsSectionIsReachable
-      || smartListCount > 0
-    let hasFilterContent: Bool
-    switch filter {
-    case .all: hasFilterContent = hasContent
-    case .yourShows: hasFilterContent = showsSectionIsReachable
-    case .downloaded: hasFilterContent = downloadedShows.isEmpty == false
-    }
-
-    let placeholder = PodcastsViewPresentation.placeholder(
-      for: filter,
-      continueListening: listeningModel.state,
-      latestEpisodes: latestModel.state,
-      shows: showsModel.state,
-      nativeShows: nativeShowsModel.state,
-      rssDownloadsHaveLoaded: rssDownloadsHaveLoaded,
-      nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-      hasIncludedPodcastLibrary: hasIncludedPodcastLibrary,
-      hasContent: hasFilterContent)
-    let washSubjects = PodcastsViewPresentation.latestEpisodeWashSubjects(
-      for: filter, episodes: latestModel.podcastEpisodes)
-
-    // A stack, not a `List`, for the reason Home gives (`HomeView.content`): on iOS 27 a card menu
-    // inside a list cell does not present, and a cell holding several cards resolves them as
-    // one. Here every card owns its own menu and no row needs hosting.
-    return ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        filterPicker
-          .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-          } action: {
-            filterRowHeight = $0
-          }
-          .padding(.top, HomePodcastsBrowseLayout.filterRowTopSpacing)
-
-        // In the stack, under the filter row: the placeholder overlay clears only that row, so
-        // the card is never offered while a placeholder is due.
-        if let notificationModel {
-          PodcastNotificationOfferCard(
-            model: notificationModel, marking: notificationOffer,
-            nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
-            hasFollowedShows: nativeShows.isEmpty == false,
-            filterShowsOffer: PodcastsViewPresentation.showsNotificationOffer(for: filter),
-            hasPlaceholder: placeholder != nil,
-            horizontalInset: pageColumnInset)
-        }
-
-        filterContent(
-          shows: showsPreview, totalShowCount: allShows.count,
-          showsSectionIsReachable: showsSectionIsReachable
-        )
-        .transition(.opacity)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      // Scoped to the content, never the container (see `filterChangeMotion`).
-      .animation(
-        PodcastsViewPresentation.filterChangeMotion(reduceMotion: reduceMotion), value: filter
-      )
-      .swipeActionsContainerWhereSupported()
-    }
-    .scrollContentBackground(.hidden)
-    .scrollIndicators(.hidden, axes: .vertical)
-    .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
-    .onGeometryChange(for: CGFloat.self) { geometry in
-      geometry.size.width
-    } action: { _, width in
-      availableWidth = width
-    }
-    .primaryScrollEdgeEffect()
-    .onScrollPhaseChange { _, phase in
-      homeWashProvider.setScrollInteractionActive(
-        phase, source: homeWashProvider.scrollSource(for: .podcastsOuter))
-    }
-    // An overlay, not list content: the placeholder must never add height to the scroll host.
-    .overlay {
-      if let placeholder {
-        placeholderView(placeholder, filter: filter)
-          .padding(.top, filterRowHeight)
-          .allowsHitTesting(placeholder.allowsHitTesting)
-      }
-    }
-    // Owned by the page so it starts on appear, not when a lazy row is built. Keyed on the
-    // show/item-ID set so episode-only or player/model ticks don't rerun it; filters without the
-    // episode list give an empty set, which the guard makes a no-op.
-    .task(id: Set(washSubjects)) {
-      // One batched records-only preload, published as a single mutation before the user can
-      // scroll: warm items across all three sections are colored from the first frame. Only
-      // record misses take the lazy (idle-deferred) resolution path below.
-      await homeWashProvider.preloadCachedWashes(
-        washSubjects
-          + listeningModel.continueListening.map(\.washSubject)
-          + showsPreview.map(\.washSubject))
-      guard washSubjects.isEmpty == false else { return }
-      homeWashProvider.request(
-        washSubjects,
-        intent: .bulk,
-        displaySize: PodcastsViewPresentation.episodeThumbnailSize,
-        displayScale: displayScale,
-        artworkRole: .libraryThumbnail)
-    }
-  }
-
   @ViewBuilder
-  private func filterContent(
+  func filterContent(
     shows: [ItemSummary], totalShowCount: Int, showsSectionIsReachable: Bool
   ) -> some View {
     switch filter {
@@ -334,24 +368,7 @@ struct PodcastsView: View {
     HomeShelfView(
       section: section,
       selectedFilter: .podcasts,
-      context: HomeShelfCardContext(
-        coverClient: coverClient,
-        playback: playback,
-        actions: actions,
-        washProvider: homeWashProvider,
-        opensContinueCardImmediately: sectionPreferences.opensContinueCardImmediately,
-        itemCardPlacement: .podcastsTabContinueListeningCard,
-        callbacks: HomeShelfCardActions(
-          onSelectItem: onSelectShow,
-          onPresentReader: { _, _, _ in
-            assertionFailure("A podcast continuation cannot open the reader")
-          },
-          onResumeListening: { itemID, episodeID in
-            Task { await playback.start(itemID: itemID, episodeID: episodeID) }
-          },
-          onSelectDownloadedPodcast: onSelectDownloadedShow,
-          onSelectEpisode: onSelectEpisode,
-          onSearch: onSearch)),
+      context: shelfCardContext,
       artworkPrefetchController: artworkPrefetchController,
       displayScale: displayScale,
       reduceMotion: reduceMotion,
@@ -363,21 +380,18 @@ struct PodcastsView: View {
   private func allContent(
     shows: [ItemSummary], totalShowCount: Int, showsSectionIsReachable: Bool
   ) -> some View {
-    let drawn = PodcastsViewPresentation.drawnRootSections(
-      visible: PodcastsViewPresentation.visibleRootSections(
-        hiddenSections: rootSectionPreferences.hiddenSections,
-        sectionOrder: rootSectionPreferences.sectionOrder),
-      hasContinueListening: listeningModel.continueListening.isEmpty == false,
-      hasLatestEpisodes: latestModel.podcastEpisodes.isEmpty == false,
-      hasSmartLists: smartListsSectionIsDrawn(showsSectionIsReachable: showsSectionIsReachable),
-      showsSectionIsReachable: showsSectionIsReachable)
+    let drawn = drawnRootSections(showsSectionIsReachable: showsSectionIsReachable)
 
     ForEach(Array(drawn.enumerated()), id: \.element) { index, section in
       switch section {
+      case .recentlyFinished:
+        recentlyFinishedSection(isFirst: index == 0)
+      case .upNext:
+        upNextSection(isFirst: index == 0)
+      case .savedForLater:
+        savedForLaterSection(isFirst: index == 0)
       case .continueListening:
-        if let shelf = PodcastsViewPresentation.continueListeningSection(
-          listeningModel.continueListening)
-        {
+        if let shelf = PodcastsViewPresentation.continueListeningSection(continueListeningItems) {
           continueListeningShelf(shelf)
             .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: index == 0))
         }
@@ -387,7 +401,7 @@ struct PodcastsView: View {
           accessibilityHint: HomeCopy.detailHint(section: .newEpisodes, filter: .podcasts),
           onSelect: onOpenLatestEpisodes
         )
-        .padding(.horizontal, pageColumnInset)
+        .padding(.horizontal, latestEpisodeInset)
         .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: index == 0))
         .padding(.bottom, HomePodcastsBrowseLayout.headerToContentSpacing)
 
@@ -403,7 +417,21 @@ struct PodcastsView: View {
     }
   }
 
-  private var filterPicker: some View {
+  /// The sections that will draw: visible, in scope, and with something to show.
+  func drawnRootSections(showsSectionIsReachable: Bool) -> [PodcastsRootSection] {
+    PodcastsViewPresentation.drawnRootSections(
+      visible: visibleRootSections,
+      hasContinueListening: continueListeningItems.isEmpty == false,
+      hasLatestEpisodes: latestModel.podcastEpisodes.isEmpty == false,
+      hasSmartLists: smartListsSectionIsDrawn(showsSectionIsReachable: showsSectionIsReachable),
+      hasUpNext: upNextRows.isEmpty == false,
+      hasSavedForLater: listeningModel.savedForLater.isEmpty == false,
+      hasRecentlyFinished: finishedEntries.isEmpty == false,
+      showsSectionIsReachable: showsSectionIsReachable,
+      scope: rootSectionScope)
+  }
+
+  var filterPicker: some View {
     MediaFilterPicker(
       title: PodcastsViewPresentation.Filter.title,
       labels: PodcastsViewPresentation.Filter.allCases.map(\.label),
@@ -423,7 +451,7 @@ struct PodcastsView: View {
   }
 
   @ViewBuilder
-  private func placeholderView(
+  func placeholderView(
     _ placeholder: PodcastsViewPresentation.Placeholder,
     filter: PodcastsViewPresentation.Filter
   ) -> some View {
@@ -431,13 +459,20 @@ struct PodcastsView: View {
     case .loading:
       LoadingStateView(message: "Loading podcasts…")
     case .empty:
-      let content = PodcastsViewPresentation.emptyState(
-        for: filter,
-        nativeSubscriptionsEnabled: nativeSubscriptionsEnabled)
+      let content = emptyStateContent(for: filter)
+      // Add Podcast's idle state leads with the genre chips, so the second action is that sheet.
       EmptyStateView(
         title: content.title, message: content.message, systemImage: content.systemImage,
         actionLabel: content.actionLabel,
-        action: content.actionLabel == nil ? nil : onAddFeed)
+        action: content.actionLabel == nil ? nil : emptyStateAction,
+        secondaryActionLabel: content.secondaryActionLabel,
+        secondaryAction: content.secondaryActionLabel == nil ? nil : onAddFeed)
+    case .caughtUp:
+      modeEmptyState(PodcastsViewPresentation.caughtUpEmptyState, action: onOpenLibrary)
+    case .allSectionsHidden:
+      modeEmptyState(PodcastsViewPresentation.allSectionsHiddenEmptyState) {
+        isEditingHomeSections = true
+      }
     case .error(let action):
       EmptyStateView(
         title: "Couldn't Load Podcasts", message: PodcastShowsCopy.error,
@@ -445,9 +480,44 @@ struct PodcastsView: View {
       ) {
         switch action {
         case .retry:
-          Task { await listeningModel.refresh() }
+          Task { await refreshPodcasts() }
         }
       }
+    }
+  }
+
+  private func modeEmptyState(
+    _ content: PodcastsViewPresentation.EmptyStateContent, action: @escaping () -> Void
+  ) -> some View {
+    EmptyStateView(
+      title: content.title, message: content.message, systemImage: content.systemImage,
+      actionLabel: content.actionLabel, action: action)
+  }
+
+  func emptyStateContent(
+    for filter: PodcastsViewPresentation.Filter
+  ) -> PodcastsViewPresentation.EmptyStateContent {
+    PodcastsViewPresentation.emptyState(
+      for: filter, nativeSubscriptionsEnabled: nativeSubscriptionsEnabled,
+      isPodcastsOnly: isPodcastsOnly)
+  }
+
+  /// Home's empty state reopens Bring Your Shows in the mode and keeps Add Podcast in the
+  /// connected app. The decision is presentation's; this property only picks the closure.
+  private var emptyStateAction: () -> Void {
+    switch BringYourShowsPresentation.homeEmptyStateAction(isPodcastsOnly: bringYourShows != nil) {
+    case .addPodcast: return onAddFeed
+    case .bringYourShows: return { bringYourShowsHost.openFromHome() }
+    }
+  }
+
+  /// Nil while the followed-shows projection loads: an unread collection must not read as empty
+  /// and trigger onboarding for a listener who follows shows.
+  var followedShowCount: Int? {
+    switch nativeShowsModel.state {
+    case .loading: nil
+    case .empty: 0
+    case .loaded(let snapshot): snapshot.shows.count
     }
   }
 
@@ -455,9 +525,9 @@ struct PodcastsView: View {
     PodcastsViewPresentation.shows(in: showsModel.state)
   }
 
-  private var nativeShows: [ItemSummary] { nativeShowsModel.shows }
+  var nativeShows: [ItemSummary] { nativeShowsModel.shows }
 
-  private var visibleServerShows: [ItemSummary] {
+  var visibleServerShows: [ItemSummary] {
     guard
       PodcastsViewPresentation.showsServerSection(
         hasIncludedPodcastLibrary: hasIncludedPodcastLibrary, serverShows: shows)
@@ -465,7 +535,7 @@ struct PodcastsView: View {
     return shows
   }
 
-  private var downloadedShows: [ItemSummary] {
+  var downloadedShows: [ItemSummary] {
     PodcastsViewPresentation.downloadedShows(
       serverShows: shows,
       nativeShows: nativeShows,
@@ -475,7 +545,7 @@ struct PodcastsView: View {
 
   /// The RSS observer is dormant until Downloads is selected, and remains dormant altogether when
   /// native subscriptions are disabled. `||` and the guard short-circuit resolution.
-  private var rssDownloadsHaveLoaded: Bool {
+  var rssDownloadsHaveLoaded: Bool {
     filter != .downloaded || nativeSubscriptionsEnabled == false || rssDownloadsModel.hasLoaded
   }
 

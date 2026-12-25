@@ -1,10 +1,11 @@
 import AppModel
 import CoreGraphics
+import DesignSystem
 import Persistence
 import SwiftUI
 
 /// Interaction policy for download rows. Keeping this separate from the view makes the choice of
-/// native disclosure and swipe-only deletion explicit and testable.
+/// show-and-episode-rows layout and swipe-only deletion explicit and testable.
 enum DownloadsViewPresentation {
   /// Stable, source-qualified identities for native List selection.  Raw episode IDs are only
   /// unique inside a show, and RSS feed IDs are numeric, so keeping the source and parent in the
@@ -118,8 +119,30 @@ enum DownloadsViewPresentation {
     return nil
   }
 
+  /// A show is a header row, and its episodes, while it is open, are rows of their own beneath
+  /// it. Not a `DisclosureGroup`, whose system chevron points right; and not episodes drawn inside
+  /// the header's row, where a row's single swipe could not give each its own Remove.
   enum PodcastExpansion: Equatable {
-    case systemDisclosure
+    case episodeRowsBelowHeader
+  }
+
+  /// The header's trailing glyph: down to open, up to close, the way a list of sections reads.
+  static func expansionChevronSymbol(isExpanded: Bool) -> String {
+    isExpanded ? "chevron.up" : "chevron.down"
+  }
+
+  /// The motion of a show opening or closing: the `List`'s own row insertion.
+  static func expansionMotion(reduceMotion: Bool) -> Animation? {
+    StateMotion.modeChange(reduceMotion: reduceMotion)
+  }
+
+  /// What VoiceOver reads as a show header's state, as a disclosure's own would be.
+  static func expansionValue(isExpanded: Bool) -> String {
+    isExpanded ? "Expanded" : "Collapsed"
+  }
+
+  static func expansionHint(isExpanded: Bool) -> String {
+    isExpanded ? "Collapses downloaded episodes." : "Expands downloaded episodes."
   }
 
   /// What an expanded show's folder renders.
@@ -133,8 +156,8 @@ enum DownloadsViewPresentation {
   /// A `PodcastShowModel` starts at `.loading` with no episodes and is filled by an observation
   /// yield, so "has no episodes" and "has not answered yet" are the same value on the first frame.
   /// The episode count alone would report an empty folder, and that one-line placeholder would set
-  /// the disclosure animation's target height, which the real rows then abandon by arriving
-  /// outside the animation. `state` separates the two.
+  /// the height the opening animates to, which the real rows then abandon by arriving outside
+  /// the animation. `state` separates the two.
   static func episodeFolderContent(
     state: PodcastShowModel.State,
     hasEpisodes: Bool
@@ -172,7 +195,7 @@ enum DownloadsViewPresentation {
   }
 
   enum PodcastDeleteActionPlacement: Equatable {
-    case disclosureLabel
+    case headerRow
   }
 
   enum DeleteActionTint: Equatable {
@@ -217,10 +240,14 @@ enum DownloadsViewPresentation {
     case resolvedByItsButtons
   }
 
-  static let podcastExpansion: PodcastExpansion = .systemDisclosure
-  static let episodeContentLeadingInset: CGFloat = 0
+  static let podcastExpansion: PodcastExpansion = .episodeRowsBelowHeader
+  /// Where a show's episode rows start: its header's copy column, past the artwork, so the
+  /// episodes read as the show's and their hairlines line up with the header's.
+  static var episodeRowLeadingInset: CGFloat {
+    WhirrSpacing.medium + ArtworkLedRowMetrics.plainSeparatorLeadingInset
+  }
   static let podcastDeleteActionVisibility: PodcastDeleteActionVisibility = .always
-  static let podcastDeleteActionPlacement: PodcastDeleteActionPlacement = .disclosureLabel
+  static let podcastDeleteActionPlacement: PodcastDeleteActionPlacement = .headerRow
   static let episodeDeleteConfirmationHost: EpisodeDeleteConfirmationHost = .downloadsScreen
   static let swipeDeleteButtonRole: SwipeDeleteButtonRole = .none
   static let confirmationDismissal: ConfirmationDismissal = .resolvedByItsButtons
@@ -228,8 +255,8 @@ enum DownloadsViewPresentation {
 
   /// Always `true`, and a function of `isExpanded` so the pin is visible: expanding a show inserts
   /// its episode rows, and the parent row's swipe structure must not change in that same batch
-  /// update. The action lives on the disclosure label so it stays installed without being
-  /// inherited by the disclosed episode rows.
+  /// update. The action lives on the header row alone, so the episode rows beneath it carry only
+  /// their own.
   static func installsPodcastDeleteSwipeAction(isExpanded: Bool) -> Bool {
     podcastDeleteActionVisibility == .always || isExpanded == false
   }
@@ -253,26 +280,63 @@ enum DownloadsViewPresentation {
     return title.isEmpty ? PodcastCopy.untitledEpisode : title
   }
 
-  /// The episode row's second line, led by "Ep 247" when the title carried a number. The published
-  /// date uses the pinned POSIX/GMT convention every absolute episode date surface shares, so one
-  /// instant renders one day here too.
+  /// A show header's metadata line: "3 episodes · 51.5 MB". With no finished episode counted yet
+  /// the kind stands in, as a book's row reads "Audiobook · size".
+  static func showMetadata(episodeCount: Int, sizeText: String?) -> String {
+    let lead =
+      episodeCount > 0
+      ? (episodeCount == 1 ? "1 episode" : "\(episodeCount) episodes")
+      : HomeRowPresentation.badgeLabel(for: .podcast)
+    return [lead, sizeText].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  /// The episode row's second line.
   static func episodeDetail(_ episode: PodcastEpisodeSummary) -> String {
+    episodeDetail(
+      publishedAt: episode.publishedAt, durationSeconds: episode.durationSeconds,
+      episodeNumber: numberedTitle(episode).number)
+  }
+
+  /// `episodeDetail(_:)` as VoiceOver reads it, the length in words.
+  static func spokenEpisodeDetail(_ episode: PodcastEpisodeSummary) -> String {
+    episodeDetail(
+      publishedAt: episode.publishedAt, durationSeconds: episode.durationSeconds,
+      episodeNumber: numberedTitle(episode).number, spoken: true)
+  }
+
+  /// A downloaded episode's second line, for either source: "Jun 15, 2024 · 1h · Ep 247", leaving
+  /// out what is not known. `spoken` reads the length as words and the number as "Episode 247". The size is the row's trailing figure, not part of this line. The date
+  /// uses the pinned POSIX/GMT convention every absolute episode date surface shares, so one
+  /// instant renders one day here too.
+  static func episodeDetail(
+    publishedAt: Date?, durationSeconds: Double?, episodeNumber number: Int?, spoken: Bool = false
+  ) -> String {
     var parts: [String] = []
-    if let publishedAt = episode.publishedAt {
+    if let publishedAt {
       parts.append(PodcastCopy.podcastPublishedDate(publishedAt))
     }
-    if let sizeBytes = episode.sizeBytes {
+    if let durationSeconds, durationSeconds.isFinite, durationSeconds > 0 {
       parts.append(
-        ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file))
+        spoken
+          ? PodcastCopy.spokenDuration(seconds: durationSeconds)
+          : PodcastCopy.duration(seconds: durationSeconds))
     }
-    if parts.isEmpty, let duration = episode.durationSeconds {
-      parts.append(PodcastCopy.duration(seconds: duration))
+    let detail = parts.joined(separator: spoken ? ", " : " · ")
+    guard let number else { return detail }
+    if spoken {
+      return detail.isEmpty
+        ? PodcastCopy.spokenEpisodeNumber(number)
+        : PodcastCopy.spokenTrailingNumbered(detail, episodeNumber: number)
     }
-    let detail = parts.joined(separator: " · ")
-    guard let number = numberedTitle(episode).number else { return detail }
     return detail.isEmpty
       ? PodcastCopy.episodeNumber(number)
       : PodcastCopy.trailingNumbered(detail, episodeNumber: number)
+  }
+
+  /// An episode's trailing size, or `nil` when there is nothing to report.
+  static func episodeSize(bytes: Int64?) -> String? {
+    guard let bytes, bytes > 0 else { return nil }
+    return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
   }
 
   private static func numberedTitle(_ episode: PodcastEpisodeSummary) -> NumberedEpisodeTitle {

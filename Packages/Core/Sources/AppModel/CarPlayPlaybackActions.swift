@@ -47,7 +47,9 @@ public final class CarPlayPlaybackActions {
   private let currentGeneration: @MainActor () -> Int
   private let playback: PlaybackModel
   private let player: any PlaybackControlling
-  private let account: any AccountLifecycle
+  /// Whether the composition that built this facade can play at all. The account is not
+  /// consulted: podcasts-only plays with no account row.
+  private let canPlayPlayback: Bool
   private let selections: CompanionPlaybackActions
   private let voice: VoicePlaybackActions
   private let smartLists: SmartListServices?
@@ -59,7 +61,7 @@ public final class CarPlayPlaybackActions {
     currentGeneration: @escaping @MainActor () -> Int,
     playback: PlaybackModel,
     player: any PlaybackControlling,
-    account: any AccountLifecycle,
+    canPlayPlayback: Bool,
     bookmarkStore: any PlaybackBookmarkStoring,
     smartLists: SmartListServices? = nil,
     listStarter: (any SmartListPlaybackStarting)? = nil
@@ -70,10 +72,12 @@ public final class CarPlayPlaybackActions {
     self.currentGeneration = currentGeneration
     self.playback = playback
     self.player = player
-    self.account = account
-    selections = CompanionPlaybackActions(playback: playback, player: player, account: account)
+    self.canPlayPlayback = canPlayPlayback
+    selections = CompanionPlaybackActions(
+      playback: playback, player: player, canPlayPlayback: canPlayPlayback)
     voice = VoicePlaybackActions(
-      playback: playback, player: player, account: account, bookmarkStore: bookmarkStore)
+      playback: playback, player: player, canPlayPlayback: canPlayPlayback,
+      bookmarkStore: bookmarkStore)
   }
 
   /// Starts exactly the row's identity: an audiobook with no episode, a podcast with its episode,
@@ -207,7 +211,7 @@ public final class CarPlayPlaybackActions {
 
   private func admission(row: Int) -> CarPlayPlaybackRejection? {
     guard row == generation, leaseHolds else { return .staleGeneration }
-    guard account.isAuthenticated, playback.isQuiescedForLogout == false else {
+    guard canPlayPlayback, playback.isQuiescedForLogout == false else {
       return .accountUnavailable
     }
     return nil

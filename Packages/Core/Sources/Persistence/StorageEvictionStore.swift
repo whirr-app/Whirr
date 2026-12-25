@@ -5,11 +5,13 @@ import GRDB
 /// protection predicates; never touches files, adapter tasks or scheduling.
 public struct StorageEvictionStore: Sendable {
   private let database: AppDatabase
-  private let accountId: Int64
+  /// `nil` means no Audiobookshelf account: the union skips that half, so eviction selects and
+  /// claims device-owned RSS rows only.
+  private let accountId: Int64?
   private let activeRSSExclusionProvider: @Sendable () -> Set<Int64>
 
   public init(
-    database: AppDatabase, accountId: Int64, activeRSSEpisodeIDs: Set<Int64> = [],
+    database: AppDatabase, accountId: Int64?, activeRSSEpisodeIDs: Set<Int64> = [],
     activeRSSExclusionProvider: @escaping @Sendable () -> Set<Int64> = { [] }
   ) {
     self.database = database
@@ -58,8 +60,8 @@ public struct StorageEvictionStore: Sendable {
           row.errorCode = nil
           try row.update(db)
           result.append(snapshot)
-        } else {
-          let rows = try Self.downloadRows(db, accountId: self.accountId, identity: candidate.identity)
+        } else if let accountId = self.accountId {
+          let rows = try Self.downloadRows(db, accountId: accountId, identity: candidate.identity)
           for var row in rows {
             guard let id = row.id, DownloadStore.legalTransitions[row.state]?.contains(.deleting) == true else {
               continue
@@ -97,11 +99,10 @@ public struct StorageEvictionStore: Sendable {
   }
 
   private static func fetchUnionCandidates(
-    _ db: Database, accountId: Int64, activeRSSExclusionIDs: Set<Int64>
+    _ db: Database, accountId: Int64?, activeRSSExclusionIDs: Set<Int64>
   ) throws -> [StorageEvictionCandidate] {
-    let abs = try fetchCandidates(db, accountId: accountId)
-    let rss = try fetchRSSCandidates(
-      db, accountId: accountId, activeRSSExclusionIDs: activeRSSExclusionIDs)
+    let abs = try accountId.map { try fetchCandidates(db, accountId: $0) } ?? []
+    let rss = try fetchRSSCandidates(db, activeRSSExclusionIDs: activeRSSExclusionIDs)
     return (abs + rss).sorted { lhs, rhs in
       let l = [
         lhs.isTombstoned ? 0 : 1, lhs.isFinished ? 0 : 1,
@@ -128,7 +129,7 @@ public struct StorageEvictionStore: Sendable {
   }
 
   private static func fetchRSSCandidates(
-    _ db: Database, accountId: Int64, activeRSSExclusionIDs: Set<Int64>
+    _ db: Database, activeRSSExclusionIDs: Set<Int64>
   ) throws -> [StorageEvictionCandidate] {
     let nativeKeepLatest = try NativePodcastSettingsRecord.fetchOne(db, key: 1)?.keepLatestCount ?? 3
     let rows = try Row.fetchAll(

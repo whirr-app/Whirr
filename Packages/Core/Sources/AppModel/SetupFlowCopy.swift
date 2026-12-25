@@ -275,6 +275,15 @@ public enum SetupFlowCopy {
   /// SSO-only servers still accept API tokens: ABS takes API keys whichever sign-in methods are on.
   public static let useAPITokenTitle = "Use an API token instead"
 
+  public static let welcomeTitle = "Welcome to Whirr"
+  public static let serverTitle = "Audiobookshelf"
+  public static let serverDetail = "Connect your server for audiobooks, ebooks and podcasts."
+  public static let podcastsOnlyButton = "Podcasts"
+  public static let podcastsDetail = "Find and follow shows without a server or account."
+  public static let welcomeFooter =
+    "You can use both. If you start with podcasts, you can connect your server later in Settings."
+  public static let podcastsEntryFailed = "Couldn’t open Podcasts. Please try again."
+
   private static func retryWindow(_ retryAfter: TimeInterval) -> String {
     guard retryAfter.isFinite else { return "a short while" }
     let seconds = max(1, Int(retryAfter.rounded(.up)))

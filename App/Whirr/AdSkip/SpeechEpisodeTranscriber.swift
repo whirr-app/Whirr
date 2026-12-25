@@ -5,6 +5,10 @@ import Foundation
 import Speech
 import Synchronization
 
+#if DEBUG
+  import os
+#endif
+
 /// The recogniser configuration the rules and model were tuned on (ad-harness `AdHarnessSpeech`).
 nonisolated enum AdSkipSpeech {
   /// Pinned whatever the show's English variant or the phone's locale.
@@ -22,10 +26,14 @@ nonisolated enum AdSkipSpeech {
   }
 
   static func transcriber(for locale: Locale) -> SpeechTranscriber {
-    SpeechTranscriber(
+    var reportingOptions: Set<SpeechTranscriber.ReportingOption> = []
+    #if DEBUG
+      reportingOptions = TranscriptBenchmark.reportingOptions
+    #endif
+    return SpeechTranscriber(
       locale: locale,
       transcriptionOptions: [],
-      reportingOptions: [],
+      reportingOptions: reportingOptions,
       attributeOptions: [.audioTimeRange])
   }
 
@@ -59,6 +67,14 @@ nonisolated struct SpeechEpisodeTranscriber: EpisodeTranscribing {
     case noAudioFormat
   }
 
+  /// Stamps the header for a stream read: Look Back's transcriber only. Ad skip and podcast
+  /// transcripts build this with none, so they can never read a stream.
+  let streamCredentials: (any StreamCredentialProviding)?
+
+  init(streamCredentials: (any StreamCredentialProviding)? = nil) {
+    self.streamCredentials = streamCredentials
+  }
+
   /// Bump when this adapter's output can change. With the OS build it forms the transcriber
   /// revision: a change retries failed episodes and leaves stored transcripts alone.
   static let adapterVersion = 2
@@ -90,9 +106,16 @@ nonisolated struct SpeechEpisodeTranscriber: EpisodeTranscribing {
   private static func timedRuns(
     ofFileAt url: URL, slice: TimeSpan, ready: AdSkipSpeech.Ready
   ) async throws -> [TimedRun] {
+    var feed = try await SpeechAudioFeed.open(url: url, target: ready.target, slice: slice)
+    return try await timedRuns(of: &feed, ready: ready)
+  }
+
+  /// The timed runs a fresh analyser hears from `feed`.
+  static func timedRuns(of feed: inout SpeechAudioFeed, ready: AdSkipSpeech.Ready) async throws
+    -> [TimedRun]
+  {
     // A fresh module per window, as before: only the session holds one analyser for a whole file.
     let transcriber = AdSkipSpeech.transcriber(for: ready.locale)
-    var feed = try await SpeechAudioFeed.open(url: url, target: ready.target, slice: slice)
     let runs = Mutex<[TimedRun]>([])
     try await SpeechAnalysisRun.perform(feed: &feed, transcriber: transcriber) { result in
       runs.withLock { $0.append(contentsOf: Self.timedRuns(in: result.text)) }
@@ -135,9 +158,19 @@ nonisolated enum SpeechAnalysisRun {
     beforeFeed: (_ fedThroughSeconds: Double) async throws -> Step = { _ in .feed },
     onResult: @escaping @Sendable (SpeechTranscriber.Result) async -> Void
   ) async throws {
-    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    var options: SpeechAnalyzer.Options?
+    #if DEBUG
+      options = TranscriptBenchmark.analyzerOptions()
+    #endif
+    let analyzer = SpeechAnalyzer(modules: [transcriber], options: options)
     let collector = Task {
       for try await result in transcriber.results where result.isFinal {
+        #if DEBUG
+          TranscriptBenchmark.record { counters, elapsed in
+            counters.finals += 1
+            if counters.firstFinalSeconds == nil { counters.firstFinalSeconds = elapsed }
+          }
+        #endif
         await onResult(result)
       }
     }
@@ -158,7 +191,21 @@ nonisolated enum SpeechAnalysisRun {
           case .wait(let duration):
             try await Task.sleep(for: duration)
           case .feed:
+            #if DEBUG
+              let readStarted = ContinuousClock.now
+            #endif
             guard let next = try feed.next() else { break feeding }
+            #if DEBUG
+              TranscriptBenchmark.record { counters, elapsed in
+                counters.readSeconds += TranscriptBenchmark.seconds(ContinuousClock.now - readStarted)
+                counters.reads += 1
+                counters.inputs += next.count
+                counters.frames += next.reduce(0) { $0 + Int64($1.buffer.frameLength) }
+                if counters.firstInputSeconds == nil, next.isEmpty == false {
+                  counters.firstInputSeconds = elapsed
+                }
+              }
+            #endif
             for input in next {
               continuation.yield(input)
               fed = true
@@ -167,7 +214,18 @@ nonisolated enum SpeechAnalysisRun {
         }
         continuation.finish()
         if fed {
+          #if DEBUG
+            TranscriptBenchmark.record { counters, elapsed in counters.feedEndSeconds = elapsed }
+            let drain = TranscriptBenchmark.signposter.beginInterval("drain")
+            let drainStarted = ContinuousClock.now
+          #endif
           try await analyzer.finalizeAndFinishThroughEndOfInput()
+          #if DEBUG
+            TranscriptBenchmark.signposter.endInterval("drain", drain)
+            TranscriptBenchmark.record { counters, _ in
+              counters.drainSeconds = TranscriptBenchmark.seconds(ContinuousClock.now - drainStarted)
+            }
+          #endif
         } else {
           await analyzer.cancelAndFinishNow()
         }

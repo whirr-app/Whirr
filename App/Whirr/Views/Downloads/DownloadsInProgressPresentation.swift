@@ -88,14 +88,17 @@ enum DownloadsInProgressPresentation {
   }
 
   /// The wrapping line under the card's detail: speed and time left while moving
-  /// (`3.1 MB/s · 2 min left`), how far a stopped download got (`120 MB of 480 MB`), dropping what
+  /// (`3.1 MB/s · 2m left`), how far a stopped download got (`120 MB of 480 MB`), dropping what
   /// is not known yet, or `nil` when nothing is. A failed row's line is `failureReason(for:)`.
-  static func progressLine(for row: DownloadActivityRow) -> String? {
+  static func progressLine(for row: DownloadActivityRow, spoken: Bool = false) -> String? {
     switch row.entry.status {
     case .downloading:
-      let parts = [row.bytesPerSecond.map { rate($0) }, row.secondsRemaining.map { timeLeft($0) }]
-        .compactMap(\.self)
-      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+      let parts = [
+        row.bytesPerSecond.map { rate($0) },
+        row.secondsRemaining.map { timeLeft($0, spoken: spoken) },
+      ]
+      .compactMap(\.self)
+      return parts.isEmpty ? nil : parts.joined(separator: spoken ? ", " : " · ")
     case .failed:
       return nil
     default:
@@ -105,7 +108,7 @@ enum DownloadsInProgressPresentation {
   }
 
   /// The wrapping line under the bar: why the app downloaded it, then the pace
-  /// (`Saved · 3.1 MB/s · 2 min left`). The reason shares this line, where a capsule of its own
+  /// (`Saved · 3.1 MB/s · 2m left`). The reason shares this line, where a capsule of its own
   /// made a tagged card a line taller than the rest. `nil` when there is neither.
   struct ReasonLine: Equatable {
     let reason: String?
@@ -128,7 +131,8 @@ enum DownloadsInProgressPresentation {
 
   static func accessibilityLabel(for row: DownloadActivityRow) -> String {
     [
-      row.entry.title, detail(for: row), progressLine(for: row), failureReason(for: row),
+      row.entry.title, detail(for: row), progressLine(for: row, spoken: true),
+      failureReason(for: row),
       tag(for: row.entry.source).map { "From \($0)" },
     ]
     .compactMap(\.self).joined(separator: ", ")
@@ -153,15 +157,14 @@ enum DownloadsInProgressPresentation {
     "\(bytes(Int64(bytesPerSecond.rounded())))/s"
   }
 
-  /// Whole minutes, rounded up, so the line never promises sooner than it can deliver.
-  static func timeLeft(_ seconds: TimeInterval) -> String {
+  /// Whole minutes, rounded up, so the line never promises sooner than it can deliver: "2m left",
+  /// or "2 min left" in words for VoiceOver.
+  static func timeLeft(_ seconds: TimeInterval, spoken: Bool = false) -> String {
     switch seconds {
     case ..<60: return "under a minute left"
-    case ..<3_600: return "\(Int((seconds / 60).rounded(.up))) min left"
     case ..<86_400:
-      let minutes = Int((seconds / 60).rounded(.up))
-      let (hours, rest) = minutes.quotientAndRemainder(dividingBy: 60)
-      return rest == 0 ? "\(hours) hr left" : "\(hours) hr \(rest) min left"
+      let rounded = (seconds / 60).rounded(.up) * 60
+      return "\(spoken ? DurationText.long(rounded) : DurationText.short(rounded)) left"
     default: return "over a day left"
     }
   }

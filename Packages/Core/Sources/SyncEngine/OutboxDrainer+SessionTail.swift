@@ -3,7 +3,7 @@ import Foundation
 import Persistence
 
 extension OutboxDrainer {
-  // MARK: - Stale online-session tail (PSW.11)
+  // MARK: - Stale online-session tail
 
   /// How long after its last activity a queued write stops being live, on the device
   /// clock at both ends. Longer than a normal drain delay online, far shorter than an offline gap.

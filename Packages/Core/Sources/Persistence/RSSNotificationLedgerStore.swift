@@ -30,7 +30,10 @@ public struct RSSNotificationLedgerStore: Sendable {
                  episode.enclosureURL AS enclosureURL,
                  episode.enclosureType AS enclosureType,
                  episode.publishedAt AS publishedAt,
-                 settings.notificationOverride AS notificationOverride
+                 settings.notificationOverride AS notificationOverride,
+                 EXISTS (
+                   SELECT 1 FROM rssEpisodeArchive WHERE episodeId = episode.id AND archivedAt IS NOT NULL
+                 ) AS isArchived
           FROM rssEpisodeNotificationLedger AS ledger
           JOIN rssNotificationFeedBaseline AS baseline ON baseline.feedId = ledger.feedId
           JOIN rssFeed AS feed ON feed.id = ledger.feedId
@@ -50,6 +53,11 @@ public struct RSSNotificationLedgerStore: Sendable {
         let identityKey: String = row["identityKey"]
         // An episode swept after discovery stays pending rather than being mistaken for malformed.
         guard let enclosureURLString = row["enclosureURL"] as String? else { continue }
+        // Archive suppresses for good, so a later Restore cannot release a late alert.
+        guard (row["isArchived"] as Bool) == false else {
+          try Self.suppress(db, feedID: feedID, identityKey: identityKey, as: .suppressedIneligible)
+          continue
+        }
         let override = RSSNotificationOverride.parse(row["notificationOverride"])
         guard override.resolves(globalEnabled: globalEnabled) else {
           try Self.suppress(
@@ -100,6 +108,11 @@ public struct RSSNotificationLedgerStore: Sendable {
               UPDATE rssEpisodeNotificationLedger
               SET disposition = ?, scheduledRequestID = ?
               WHERE feedId = ? AND identityKey = ? AND disposition = ?
+                AND NOT EXISTS (
+                  SELECT 1 FROM rssEpisode e JOIN rssEpisodeArchive a ON a.episodeId = e.id
+                  WHERE e.feedId = rssEpisodeNotificationLedger.feedId
+                    AND e.identityKey = rssEpisodeNotificationLedger.identityKey AND a.archivedAt IS NOT NULL
+                )
               """,
             arguments: [
               RSSNotificationDisposition.scheduled.rawValue, requestID, candidate.feedID,

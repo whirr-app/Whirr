@@ -49,6 +49,15 @@ struct AdSkipAnalysisConditionsTests {
     #expect(reason(lowPower: true, onlyWhileCharging: false) == .lowPowerMode)
   }
 
+  @Test func listenerTranscriptConditions() {
+    #expect(TranscriptComposition.pauseReason(lowPower: false, thermal: .nominal) == nil)
+    #expect(TranscriptComposition.pauseReason(lowPower: false, thermal: .fair) == nil)
+    #expect(TranscriptComposition.pauseReason(lowPower: false, thermal: .serious) == .thermal)
+    #expect(TranscriptComposition.pauseReason(lowPower: false, thermal: .critical) == .thermal)
+    #expect(TranscriptComposition.pauseReason(lowPower: true, thermal: .fair) == .lowPowerMode)
+    #expect(TranscriptComposition.pauseReason(lowPower: true, thermal: .serious) == .lowPowerMode)
+  }
+
   @Test("waiting for power is reported before the other reasons")
   func chargingReportedFirst() {
     #expect(reason(lowPower: true, thermal: .serious, onExternalPower: false) == .notCharging)

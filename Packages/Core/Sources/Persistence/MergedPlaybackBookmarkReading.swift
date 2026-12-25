@@ -44,6 +44,16 @@ public struct MergedPlaybackBookmarkReading: Sendable {
     }
   }
 
+  /// Deletes both markers in one write. Cleared one at a time, the merge would briefly pick the
+  /// older surface and publish a title nobody asked for. A write on a reading type, because this is
+  /// the one place that already holds the database both tables share.
+  public func clearBoth() async throws {
+    try await database.writeAsync { db in
+      try DefaultPlaybackBookmarkStoring.deleteBookmark(in: db)
+      try RSSPlaybackBookmarkStore.deleteBookmark(in: db)
+    }
+  }
+
   private static func merge(
     abs: (bookmark: PlaybackBookmark, updatedAt: Date)?,
     rss: (bookmark: PlaybackBookmark, updatedAt: Date)?

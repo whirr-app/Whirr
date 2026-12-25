@@ -19,7 +19,7 @@ extension PlayerReducer {
   /// How far before the segment's start a listener's move may land and still be inside it. A
   /// restart of the chapter lands a rounding short of its start, and a skip back from its first
   /// seconds should not cost the stop.
-  static let segmentStartSlack: Double = 1.0
+  public static let segmentStartSlack: Double = 1.0
   /// How far short of the segment's end a playing position still counts as reaching it. The
   /// engine's boundary report is the end rounded to `CMTime`'s timescale, usually just below it;
   /// waiting for the next tick would play up to 2 s of the following chapter in the background.

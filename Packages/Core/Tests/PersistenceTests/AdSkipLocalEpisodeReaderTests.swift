@@ -85,7 +85,7 @@ import Testing
       feedId: feedID,
       episodes: [
         RSSEpisodeUpsert(
-          identityKey: suffix, enclosureURL: URL(string: "https://example.com/\(suffix).mp3")!,
+          identityKey: suffix, title: "Native episode", enclosureURL: URL(string: "https://example.com/\(suffix).mp3")!,
           enclosureType: "audio/mpeg", declaredBytes: 10)
       ])
     let episode = try #require(await episodes.fetchEpisode(feedId: feedID, identityKey: suffix))
@@ -139,7 +139,7 @@ import Testing
         AdSkipLocalEpisode(
           identity: absIdentity(account, "it1", "ep1"),
           fileURL: root.appendingPathComponent("\(account)/it1/ep1-0.mp3"),
-          languageTag: "en-GB", showTitle: "Show", linkedIdentities: [])
+          languageTag: "en-GB", showTitle: "Show", linkedIdentities: [], episodeTitle: "Episode")
       ])
   }
 
@@ -226,7 +226,8 @@ import Testing
             itemID: try #require(PodcastSourceIdentity.rss(feedId: seed.feedID)?.itemId),
             episodeID: "show"),
           fileURL: root.appendingPathComponent(try #require(relativePath)),
-          languageTag: "de", showTitle: "show", linkedIdentities: [], feedFingerprint: fingerprint)
+          languageTag: "de", showTitle: "show", linkedIdentities: [], feedFingerprint: fingerprint,
+          episodeTitle: "Native episode")
       ])
   }
 

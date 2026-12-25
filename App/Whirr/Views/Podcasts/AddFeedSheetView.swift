@@ -19,79 +19,20 @@ struct AddFeedSheetView: View {
   @FocusState private var addressIsFocused: Bool
   @State private var isImporterPresented = false
   @State private var isImportPreviewPresented = false
-  @State private var presentedDetail: DirectoryPodcastDisplay?
-  @Namespace private var detailZoom
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  /// The window's, not the sheet's: see `EnvironmentValues.windowHorizontalSizeClass`.
-  @Environment(\.windowHorizontalSizeClass) private var windowHorizontalSizeClass
-
-  private var usesDetailZoom: Bool {
-    DirectoryPodcastDetailTransitionPolicy.usesZoom(reduceMotion: reduceMotion)
-  }
+  @Binding var pendingLink: String?
+  /// Closes the sheet to open a show followed from a directory page, by its item ID.
+  let onOpenShow: (String) -> Void
 
   var body: some View {
     NavigationStack {
-      Form {
-        if model.isIdle {
-          Section {
-            ContentUnavailableView {
-              Label(
-                AddFeedSheetPresentation.idleTitle,
-                systemImage: "antenna.radiowaves.left.and.right")
-            } description: {
-              Text(AddFeedSheetPresentation.idleMessage)
-            }
-          }
-          .listRowBackground(Color.clear)
-        }
-
-        if model.offersOPMLImport {
-          Section {
-            Button {
-              isImporterPresented = true
-            } label: {
-              Label(PodcastSubscriptionOPMLPresentation.importLabel, systemImage: "square.and.arrow.down")
-            }
-          } footer: {
-            Text("Import subscriptions from another podcast app using an OPML file.")
-          }
-        }
-
-        if model.isLoadingPreview {
-          Section { statusRow(AddFeedSheetPresentation.previewingLabel) }
-        } else if let preview = model.previewDisplay {
-          Section {
-            previewRows(preview)
-          } footer: {
-            if model.didExtractCredentials {
-              Text(AddFeedSheetPresentation.extractedCredentialNotice)
-            }
-          }
-        } else if let failure = model.failure {
-          Section {
-            Text(AddFeedSheetPresentation.message(for: failure))
-              .foregroundStyle(.red)
-          }
-        }
-
-        if model.isSearchingDirectory {
-          Section { statusRow(AddFeedSheetPresentation.directorySearchingLabel) }
-        } else if case .results([]) = model.directoryPhase {
-          Section {
-            ContentUnavailableView(
-              AddFeedSheetPresentation.directoryEmptyTitle, systemImage: "magnifyingglass")
-          }
-        } else if model.directoryResults.isEmpty == false {
-          Section {
-            ForEach(model.directoryResults) { result in
-              directoryRow(result)
-            }
-          }
-        } else if let failure = model.directoryFailure {
-          Section {
-            Text(AddFeedSheetPresentation.directorySearchMessage(for: failure))
-              .foregroundStyle(.red)
-          }
+      PodcastDirectoryHost(
+        model: model, artworkClient: artworkClient, paletteService: paletteService,
+        openShow: onOpenShow
+      ) { directory in
+        Form {
+          idleSection
+          previewSection
+          directory
         }
       }
       .formStyle(.grouped)
@@ -101,12 +42,6 @@ struct AddFeedSheetView: View {
       // default keyboard stays; `.webSearch` would replace Search with Go.
       .safeAreaInset(edge: .top, spacing: 0) { addressField }
       .onSubmit { submitAddress() }
-      // The clear button empties the text without submitting.
-      .onChange(of: address) { _, newValue in
-        if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          model.clearQuery()
-        }
-      }
       // The commit is pinned outside the scroll, matching the import preview: a directory search
       // below the preview can otherwise push it past the bottom of the sheet.
       .safeAreaInset(edge: .bottom, spacing: 0) { commitBar }
@@ -119,8 +54,16 @@ struct AddFeedSheetView: View {
         }
       }
     }
-    .task { await model.loadFollowedFeeds() }
-    .onAppear { addressIsFocused = true }
+    .task {
+      if let link = pendingLink {
+        pendingLink = nil
+        address = link
+        model.startSubmission(link)
+      } else {
+        await model.loadFollowedFeeds()
+      }
+    }
+    .onAppear { addressIsFocused = pendingLink == nil && address.isEmpty }
     .onChange(of: model.isFollowed) { _, followed in
       if followed { dismiss() }
     }
@@ -135,56 +78,75 @@ struct AddFeedSheetView: View {
         isImportPreviewPresented = true
       }
     }
-    .fullScreenCover(item: detailBinding(for: .fullScreen), onDismiss: closeDetail) {
-      detailPage(for: $0)
-    }
-    .sheet(item: detailBinding(for: .pageSheet), onDismiss: closeDetail) {
-      detailPage(for: $0)
-        .adaptiveSheetPresentation(role: .page)
-    }
     .sheet(isPresented: $isImportPreviewPresented) {
       OPMLImportPreviewView(model: opmlModel)
         .adaptiveSheetPresentation(role: .large)
     }
   }
 
-  /// One presented result drives whichever container suits the window, so a size-class change
-  /// can't leave two presentations competing for it.
-  private func detailBinding(
-    for container: DirectoryPodcastDetailTransitionPolicy.Container
-  ) -> Binding<DirectoryPodcastDisplay?> {
-    Binding(
-      get: {
-        DirectoryPodcastDetailTransitionPolicy.container(for: windowHorizontalSizeClass)
-          == container ? presentedDetail : nil
-      },
-      set: { presentedDetail = $0 }
-    )
-  }
-
-  private func detailPage(for result: DirectoryPodcastDisplay) -> some View {
-    DirectoryPodcastDetailView(
-      model: model, feedURL: result.feedURL, artworkClient: artworkClient,
-      paletteService: paletteService
-    )
-    .directoryDetailZoomDestination(id: result.feedURL, in: detailZoom, isEnabled: usesDetailZoom)
-  }
-
-  /// Runs when either container dismisses. A size-class change also dismisses one container while
-  /// the other takes over the same result, so only a real dismissal (the result cleared) may
-  /// cancel the load; otherwise the new container would be left waiting on a cancelled preview.
-  private func closeDetail() {
-    guard presentedDetail == nil else { return }
-    model.closeDirectoryDetail()
-  }
-
-  /// An empty Search press returns to the idle state rather than reporting a bad link.
-  private func submitAddress() {
-    guard address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
-      model.clearQuery()
-      return
+  @ViewBuilder
+  private var idleSection: some View {
+    if model.isIdle {
+      switch PodcastSearchInput(address) {
+      case .empty:
+        PodcastDiscoveryIdle(model: model) { addressIsFocused = false }
+        opmlSection
+      case .term:
+        Section {
+          Button("Search Podcast Directory", action: submitAddress)
+        } footer: {
+          Text(AddFeedSheetPresentation.directoryDisclosure)
+        }
+      case .link:
+        Button("Preview podcast", action: submitAddress)
+      case .invalidLink:
+        Text("Paste a complete podcast link on its own.")
+      }
     }
-    Task { await model.submit(address) }
+  }
+
+  @ViewBuilder
+  private var opmlSection: some View {
+    if model.offersOPMLImport {
+      Section {
+        Button {
+          isImporterPresented = true
+        } label: {
+          Label(PodcastSubscriptionOPMLPresentation.importLabel, systemImage: "square.and.arrow.down")
+        }
+      } footer: {
+        Text("Import subscriptions from another podcast app using an OPML file.")
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var previewSection: some View {
+    if model.isLoadingPreview {
+      Section { statusRow(AddFeedSheetPresentation.previewingLabel) }
+    } else if let preview = model.previewDisplay {
+      Section {
+        previewRows(preview)
+      } footer: {
+        if model.didExtractCredentials {
+          Text(AddFeedSheetPresentation.extractedCredentialNotice)
+        }
+      }
+    } else if let failure = model.failure {
+      Section {
+        Text(AddFeedSheetPresentation.message(for: failure))
+          .foregroundStyle(.red)
+        Button("Edit link") { addressIsFocused = true }
+        if case .link = PodcastSearchInput(address) {
+          Button("Retry", action: submitAddress)
+        }
+      }
+    }
+  }
+
+  private func submitAddress() {
+    addressIsFocused = false
+    model.startSubmission(address)
   }
 
   private func statusRow(_ label: String) -> some View {
@@ -218,14 +180,25 @@ struct AddFeedSheetView: View {
   private var addressField: some View {
     HStack(spacing: WhirrSpacing.small) {
       Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-      TextField(AddFeedSheetPresentation.addressFieldPrompt, text: $address)
-        .focused($addressIsFocused)
-        .submitLabel(.search)
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+      TextField(
+        AddFeedSheetPresentation.addressFieldPrompt,
+        text: Binding(
+          get: { address },
+          set: { value in
+            guard !model.isCommitting, value != address else { return }
+            address = value
+            model.clearQuery()
+          })
+      )
+      .focused($addressIsFocused)
+      .submitLabel(.search)
+      .autocorrectionDisabled()
+      .textInputAutocapitalization(.never)
       if address.isEmpty == false {
         Button {
+          guard !model.isCommitting else { return }
           address = ""
+          model.clearQuery()
         } label: {
           Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
         }
@@ -271,102 +244,6 @@ struct AddFeedSheetView: View {
       .padding(.horizontal, WhirrSpacing.medium)
       .padding(.vertical, WhirrSpacing.small)
       .background(.bar)
-    }
-  }
-
-  private func directoryRow(_ result: DirectoryPodcastDisplay) -> some View {
-    VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-      HStack(spacing: WhirrSpacing.small) {
-        // Plain style keeps this and the follow control as two independent hit areas in the row.
-        Button {
-          presentedDetail = result
-        } label: {
-          HStack(spacing: WhirrSpacing.small) {
-            directoryArtwork(result)
-            VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-              Text(result.title).font(.headline)
-              if let author = result.author {
-                Text(author).font(.subheadline)
-                  .foregroundStyle(WhirrColorToken.textSecondary.color)
-              }
-              if let metadata = result.metadataText {
-                Text(metadata)
-                  .font(.caption)
-                  .foregroundStyle(WhirrColorToken.textSecondary.color)
-              }
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-          }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(AddFeedSheetPresentation.detailRowAccessibilityHint)
-        .directoryDetailZoomSource(id: result.feedURL, in: detailZoom, isEnabled: usesDetailZoom)
-        directoryFollowControl(result)
-      }
-      if let error = model.directoryFollowErrors[result.feedURL] {
-        Label(
-          AddFeedSheetPresentation.directoryFollowMessage(for: error),
-          systemImage: "exclamationmark.triangle.fill"
-        )
-        .font(.caption)
-        .foregroundStyle(.red)
-      }
-    }
-  }
-
-  /// Follow, in-flight and followed share one fixed square, so the row's text never reflows as a
-  /// follow progresses.
-  @ViewBuilder
-  private func directoryFollowControl(_ result: DirectoryPodcastDisplay) -> some View {
-    let side = WhirrMetric.minimumTouchTarget
-    if model.isDirectoryResultFollowed(result.feedURL) {
-      Image(systemName: "checkmark.circle.fill")
-        .font(.title2)
-        .foregroundStyle(WhirrColorToken.accent.color)
-        .frame(width: side, height: side)
-        .accessibilityLabel(
-          AddFeedSheetPresentation.followingAccessibilityLabel(title: result.title))
-    } else if model.directoryFollowingURL == result.feedURL {
-      ProgressView()
-        .frame(width: side, height: side)
-        .accessibilityLabel(AddFeedSheetPresentation.followingLabel)
-    } else {
-      Button {
-        Task { await model.followDirectoryResult(feedURL: result.feedURL) }
-      } label: {
-        Image(systemName: "plus.circle")
-          .font(.title2)
-          .frame(width: side, height: side)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.borderless)
-      .disabled(model.directoryFollowingURL != nil)
-      .accessibilityLabel(AddFeedSheetPresentation.followAccessibilityLabel(title: result.title))
-    }
-  }
-
-  @ViewBuilder
-  private func directoryArtwork(_ result: DirectoryPodcastDisplay) -> some View {
-    if let artworkURL = result.artworkURL,
-      let source = RSSArtworkSource(
-        feedIdentity: "directory:\(result.feedURL.absoluteString)", artworkURL: artworkURL)
-    {
-      CoverImageView(
-        itemID: result.feedURL.absoluteString,
-        title: result.title,
-        displaySize: WhirrMetric.thumbnailCoverSize,
-        client: artworkClient,
-        source: .rss(source),
-        revision: .unversioned
-      )
-      .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
-    } else {
-      RoundedRectangle(cornerRadius: WhirrSpacing.xSmall, style: .continuous)
-        .fill(WhirrColorToken.groupedSurface.color)
-        .overlay { Image(systemName: "antenna.radiowaves.left.and.right") }
-        .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
     }
   }
 }

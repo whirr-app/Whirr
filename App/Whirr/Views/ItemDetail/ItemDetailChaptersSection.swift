@@ -8,8 +8,13 @@ import SyncEngine
 /// The item-detail chapters sheet's chapter list: the player's `ChapterSelectorList`, fed from the
 /// item's extras rather than a loaded player item. Its own `View` because it resolves the playhead
 /// for the current-chapter highlight, which changes on nearly every playback tick, so the read must
-/// live in a small subview rather than the whole page's body (see `ExpandedPlayerView`).
+/// live in a small subview rather than the whole page's body (see `ExpandedPlayerView`). Even here
+/// the playhead is read only in a `PlayheadDerivedValueReader`, so the list rebuilds once a
+/// chapter rather than twice a second.
 struct ItemDetailChaptersSection: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let itemID: String
   let extrasModel: ItemDetailExtrasModel?
   let playback: PlaybackModel
@@ -26,7 +31,20 @@ struct ItemDetailChaptersSection: View {
   var onQueueChapters: (([ListeningQueueChapter]) -> Void)?
   let onSelectChapter: (PlaybackChapter) -> Void
 
+  @State private var currentChapterIndex: Int?
+
+  private func readPosition() -> Double {
+    playback.displayedPositionSeconds(itemID: itemID, episodeID: nil, persisted: persistedPositionSeconds)
+  }
+
+  private func readListPosition() -> Double {
+    playback.listPositionSeconds(itemID: itemID, episodeID: nil, persisted: persistedPositionSeconds)
+  }
+
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ItemDetailChaptersSection")
+    #endif
     switch extrasModel?.state {
     case nil, .some(.unavailable):
       EmptyStateView(
@@ -43,11 +61,8 @@ struct ItemDetailChaptersSection: View {
         chapters: extras.chapters.map {
           PlaybackChapter(title: $0.title, start: $0.start, end: $0.end)
         },
-        // The position the player prints, loaded or not: a cold launch shows the restored book
-        // without loading it, and its chapters are still where the listener left them.
-        currentTime: playback.displayedPositionSeconds(
-          itemID: itemID, episodeID: nil, persisted: persistedPositionSeconds),
-        isFinished: isFinished,
+        currentChapterIndex: currentChapterIndex,
+        isFinished: isFinished, readListPosition: readListPosition,
         onQueueAction: onQueueChapter.map { onQueueChapter in
           { row, action in
             guard
@@ -68,6 +83,15 @@ struct ItemDetailChaptersSection: View {
         },
         onSelect: onSelectChapter
       )
+      .background {
+        PlayheadDerivedValueReader(value: $currentChapterIndex) {
+          // The position the player prints, loaded or not: a cold launch shows the restored book
+          // without loading it, and its chapters are still where the listener left them.
+          ChapterSelectorPresentation.currentIndex(
+            in: extras.chapters.map { PlaybackChapter(title: $0.title, start: $0.start, end: $0.end) },
+            at: readPosition())
+        }
+      }
     }
   }
 }

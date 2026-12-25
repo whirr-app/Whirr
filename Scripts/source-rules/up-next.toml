@@ -20,3 +20,14 @@ only the failure alert escalates."""
 files = ["App/Whirr/**/ListeningQueueSheet.swift", "App/Whirr/**/ListeningQueueSheet+*.swift"]
 forbid = '\.success'
 example = '.sensoryFeedback(.success, trigger: editTick)'
+
+[[rule]]
+id = "up-next-queue-owns-its-colour"
+why = """\
+The queue takes its tint and wash from its anchor cover (`ListeningQueueSheetPresentation \
+.washAnchor`). A presenter's tint is how a Home-raised queue painted the app accent and a \
+player-raised one painted `Color.primary`, so `queueDetents` takes no accent to pass in."""
+files = ["App/Whirr/**/*.swift"]
+forbid = 'queueDetents\(\s*accent:'
+example = '.queueDetents(accent: .accentColor, selection: $queueDetent)'
+ok = ['.queueDetents(selection: $queueDetent)']

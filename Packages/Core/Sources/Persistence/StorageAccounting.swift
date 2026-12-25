@@ -42,6 +42,9 @@ public struct DownloadedItemTotals: Sendable, Equatable, Identifiable {
   /// finished media must not size it with these, or a book whose eBook is done and audio is
   /// halfway reads as an eBook of the audio's size.
   public let unfinishedBytes: Int64
+  /// The podcast episodes whose download has completed, leaving out soft-deleted ones: what a
+  /// show's downloaded-episode list shows. `0` for audiobooks.
+  public let completedEpisodeCount: Int
 
   /// The bytes of the item's completed downloads alone.
   public var completedBytes: Int64 { totalBytes - unfinishedBytes }
@@ -49,17 +52,18 @@ public struct DownloadedItemTotals: Sendable, Equatable, Identifiable {
   /// Source-compatible initializer for ABS callers.
   public init(
     itemId: String, title: String, totalBytes: Int64, tombstonedEpisodeBytes: Int64 = 0,
-    unfinishedBytes: Int64 = 0
+    unfinishedBytes: Int64 = 0, completedEpisodeCount: Int = 0
   ) {
     self.init(
       itemId: itemId, title: title, totalBytes: totalBytes,
       tombstonedEpisodeBytes: tombstonedEpisodeBytes, unfinishedBytes: unfinishedBytes,
-      author: nil, source: .abs)
+      completedEpisodeCount: completedEpisodeCount, author: nil, source: .abs)
   }
 
   public init(
     itemId: String, title: String, totalBytes: Int64, tombstonedEpisodeBytes: Int64 = 0,
-    unfinishedBytes: Int64 = 0, author: String?, source: DownloadedItemSource
+    unfinishedBytes: Int64 = 0, completedEpisodeCount: Int = 0, author: String?,
+    source: DownloadedItemSource
   ) {
     self.itemId = itemId
     self.title = title
@@ -68,6 +72,7 @@ public struct DownloadedItemTotals: Sendable, Equatable, Identifiable {
     self.totalBytes = totalBytes
     self.tombstonedEpisodeBytes = tombstonedEpisodeBytes
     self.unfinishedBytes = unfinishedBytes
+    self.completedEpisodeCount = completedEpisodeCount
   }
 }
 
@@ -237,10 +242,15 @@ public struct StorageAccounting: Sendable {
         guard let rowId = item.id, let rows = byItemRowId[rowId] else { return nil }
         let tombstonedRows = rows.filter { $0.id.map(tombstonedIds.contains) ?? false }
         let unfinishedRows = rows.filter { $0.state != .completed }
+        let completedEpisodeIDs = Set(
+          rows.lazy
+            .filter { $0.state == .completed && ($0.id.map(tombstonedIds.contains) ?? false) == false }
+            .compactMap(\.podcastEpisodeId))
         return DownloadedItemTotals(
           itemId: item.serverItemId, title: item.title, totalBytes: totals(rows: rows).totalBytes,
           tombstonedEpisodeBytes: totals(rows: tombstonedRows).totalBytes,
-          unfinishedBytes: totals(rows: unfinishedRows).totalBytes)
+          unfinishedBytes: totals(rows: unfinishedRows).totalBytes,
+          completedEpisodeCount: completedEpisodeIDs.count)
       }
 
     let rss = try Row.fetchAll(
@@ -252,7 +262,11 @@ public struct StorageAccounting: Sendable {
                               AND episode.lastSeenGeneration < feed.refreshGeneration
                         THEN download.actualBytes ELSE 0 END) AS tombstonedBytes,
                SUM(CASE WHEN download.state NOT IN (?, ?) THEN download.actualBytes ELSE 0 END)
-                 AS unfinishedBytes
+                 AS unfinishedBytes,
+               COUNT(DISTINCT CASE WHEN download.state = ?
+                                    AND NOT (episode.retained = 1
+                                             AND episode.lastSeenGeneration < feed.refreshGeneration)
+                                   THEN episode.id END) AS completedEpisodeCount
         FROM rssDownload AS download
         JOIN rssEpisode AS episode ON episode.id = download.episodeId
         JOIN rssFeed AS feed ON feed.id = episode.feedId
@@ -262,6 +276,7 @@ public struct StorageAccounting: Sendable {
       arguments: [
         DownloadState.deleting.rawValue, DownloadState.deleting.rawValue,
         DownloadState.deleting.rawValue, DownloadState.completed.rawValue,
+        DownloadState.completed.rawValue,
       ])
     result.append(
       contentsOf: rss.map { row in
@@ -270,6 +285,7 @@ public struct StorageAccounting: Sendable {
           totalBytes: row["totalBytes"] as Int64? ?? 0,
           tombstonedEpisodeBytes: row["tombstonedBytes"] as Int64? ?? 0,
           unfinishedBytes: row["unfinishedBytes"] as Int64? ?? 0,
+          completedEpisodeCount: row["completedEpisodeCount"] as Int? ?? 0,
           author: row["author"], source: .rss)
       })
     // ABS rows come first; RSS follows as its own source section.

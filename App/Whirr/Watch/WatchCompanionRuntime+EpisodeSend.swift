@@ -79,21 +79,12 @@ extension WatchCompanionRuntime {
     }
   }
 
-  /// The confirmed phone account boundary. Every row goes, and the bumped
-  /// generation makes the next empty offer tell the Watch to drop the previous account's copies.
-  func clearEpisodeSendForAccountChange() async {
-    // The rows the saved report describes are gone, and a re-request starts again at revision 1, so
-    // neither the record nor the model's projection may outlive the account.
-    downloadStatusRecord.clear()
-    episodeCopies.applyDownloadStatuses([:])
-    // The account's Audiobookshelf rows cascade with it, and the schema forgets the inventory's
-    // account in the same transaction; only the saved report is left to drop.
+  /// The confirmed phone account boundary. The Audiobookshelf rows cascade with the account, and
+  /// the schema forgets the inventory's account in the same transaction; only the saved report is
+  /// left to drop. RSS episodes on the Watch are the phone's own, like the follows they come from,
+  /// so their set, its generation and its saved download report all stay (ADR 0022).
+  func clearAudiobookshelfSendForAccountChange() {
     absInventoryRecord.clear()
-    if let publisher = episodeSendPublisher {
-      await publisher.clearForAccountChange()
-    } else if let database = DatabaseHardware.sharedIfAvailable() {
-      try? await RSSWatchCopyStore(database: database).clearForAccountChange()
-    }
   }
 
   /// The phone's On Apple Watch screen calls this after a request or removal, so

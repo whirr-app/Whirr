@@ -574,6 +574,23 @@ import Testing
     #expect(snapshot.items.map(\.serverItemId) == ["book-1"])
   }
 
+  /// Author and series rows state "1 of 6 books" under a filter, so the snapshot also carries the
+  /// shelf the filter narrowed, read in the same transaction as the filtered rows.
+  @Test("a filtered snapshot carries the unfiltered shelf; an unfiltered one does not")
+  func filteredSnapshotCarriesShelfItems() async throws {
+    let fixture = try await FilterFixture()
+    let finishedRowId = try await fixture.book("book-1")
+    _ = try await fixture.book("book-2")
+    _ = try await fixture.progress(itemId: finishedRowId, isFinished: true)
+
+    let filtered = try await fixture.snapshot(filters: BrowseFilters(playback: .unfinished))
+    #expect(filtered.items.map(\.serverItemId) == ["book-2"])
+    #expect(filtered.shelfItems?.map(\.serverItemId) == ["book-1", "book-2"])
+
+    let unfiltered = try await fixture.snapshot(filters: .unfiltered)
+    #expect(unfiltered.shelfItems == nil)
+  }
+
   @Test("byte-count and tick writes leave the snapshot equal, so removeDuplicates suppresses them")
   func nonMembershipStatusWritesLeaveTheSnapshotEqual() async throws {
     // The deterministic half of the deduplication requirement. `removeDuplicates` suppresses

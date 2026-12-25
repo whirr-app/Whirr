@@ -1,7 +1,6 @@
 import GRDB
 
-/// v113: when a queued progress write was reached, and when a session last saw activity
-/// (progress-stale-write plan, PSW.1).
+/// v113: when a queued progress write was reached, and when a session last saw activity.
 ///
 /// - `outboxOperation.reachedAt`: the device time the payload's position was reached. Staleness
 ///   (`now − reachedAt`) and the time-aware merge read it. `NULL` for rows queued before this

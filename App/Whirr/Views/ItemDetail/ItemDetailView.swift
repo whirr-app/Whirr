@@ -23,6 +23,9 @@ import SyncEngine
 /// services, the harness its own fakes. The chapters and history sections show "unavailable" from
 /// model state, never a missing dependency.
 struct ItemDetailView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   // All four models subscribe (two start network fetches) inside their own `init`. Building them
   // in `View.init` would dispatch that work on every re-evaluation of the `navigationDestination`
   // closure, with only the discarded model's `deinit` racing to cancel it. See `DeferredModel`.
@@ -326,6 +329,9 @@ struct ItemDetailView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("ItemDetailView")
+    #endif
     detailSheets(pageAlerts)
       // Leaving stops a listen offer's run and releases the recogniser.
       .onDisappear { models.listenOffer?.cancel() }
@@ -469,15 +475,17 @@ struct ItemDetailView: View {
         if case .loaded(let item) = model.state {
           ItemDetailHistorySheet(
             historyModel: historyModel,
-            onSelectEntry: { entry in
+            book: historyBook(for: item),
+            onSelectPosition: { position in
               Task {
-                await playback.startOrSeek(
-                  itemID: item.serverItemId, toGlobalOffset: entry.startPosition)
+                await playback.startOrSeek(itemID: item.serverItemId, toGlobalOffset: position)
               }
               isHistorySheetPresented = false
             },
             onClose: { isHistorySheetPresented = false }
           )
+          // The sheets attach outside `pageChrome`, so the page accent must be handed in here.
+          .environment(\.coverAccent, accent)
           .adaptiveSheetPresentation(role: .form)
           .task {
             historyModel.updateCategory(item.category)
@@ -485,6 +493,18 @@ struct ItemDetailView: View {
           }
         }
       }
+  }
+
+  /// The listening-history sheet's book. A podcast's sessions mix episodes and carry no episode
+  /// id, so its rows get no chapters or bar. Chapters go through the player's
+  /// `PlaybackChapterMap` conversion, which sorts and validates the server's order.
+  private func historyBook(for item: ItemSummary) -> ItemDetailHistoryBook {
+    guard item.category != .podcast else { return .none }
+    let extras: ItemDetailExtras? =
+      if case .loaded(let extras) = extrasModel.state { extras } else { nil }
+    return ItemDetailHistoryBook(
+      chapterMap: ExpandedPlayerPresentation.playbackChapterMap(from: extras),
+      durationSeconds: item.durationSeconds)
   }
 
   /// The trailing toolbar: the fades-in title, Saved for Later, the download bubble, and the
@@ -514,10 +534,14 @@ struct ItemDetailView: View {
       }
     }
     // Never render the model's `.notDownloaded` placeholder: for a completed download it
-    // flashes a download arrow before the trash control arrives. The warm seed makes this true
-    // at construction on an ordinary push, so it only withholds the bubble on a cold launch
-    // straight into detail.
-    if case .loaded = model.state, downloadModel.hasResolvedInitialStatus,
+    // flashes a download arrow before the trash control arrives. The warm seed makes the status
+    // true at construction on an ordinary push. A mixed-format item also waits for its format
+    // status, whose placeholder would draw the bin for a partial pair.
+    if case .loaded = model.state,
+      ItemDetailDownloadBubblePresentation.isReadyToShow(
+        hasResolvedStatus: downloadModel.hasResolvedInitialStatus,
+        hasResolvedFormatStatus: downloadModel.hasResolvedFormatStatus,
+        category: downloadCategory, hasReadableEbook: downloadHasReadableEbook),
       capability.supportsDownload
     {
       ToolbarItem(placement: .topBarTrailing) {

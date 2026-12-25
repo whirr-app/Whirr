@@ -111,6 +111,22 @@ import Testing
     }
   }
 
+  @Test func interruptedCandidatesAcrossBuffersKeepExactEdges() {
+    // The first two gaps miss the minimum by one frame. Only the third channel
+    // interrupts them, including a non-finite sample at a buffer boundary.
+    var last = quiet(151)
+    last[29] = -0.5
+    last[59] = .nan
+    last[90] = 0.5
+    last[120] = .infinity
+    let channels = [quiet(151), quiet(151), last]
+    let expected = [Silence(start: 0.6, end: 0.9), Silence(start: 1.21, end: 1.51)]
+    for size in 1...151 {
+      let chunks = Array(repeating: size, count: 151 / size)
+      #expect(scan(channels, chunks: chunks) == expected)
+    }
+  }
+
   @Test func silenceAtStartStartsAtZero() {
     #expect(scan([quiet(50) + loud(10)]) == [Silence(start: 0, end: 0.5)])
   }

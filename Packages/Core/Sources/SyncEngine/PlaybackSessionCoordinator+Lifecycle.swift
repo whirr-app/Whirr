@@ -62,6 +62,18 @@ extension PlaybackSessionCoordinator {
     }
   }
 
+  /// The database is already owned by a different account. Disarm scheduling without
+  /// issuing a close against whatever session is current in that database.
+  public func retireForAccountChange() async {
+    isQuiescedForLogout = true
+    networkSubscriberTask?.cancel()
+    networkSubscriberTask = nil
+    activePlaybackItem = nil
+    displacedPlaybackItem = nil
+    cachedOnlineTickTarget = nil
+    await resetCadenceForSessionChange()
+  }
+
   // MARK: - Session-gone recovery
 
   /// The recovery half of `OutboxDrainer`'s session-gone-404 classification, called once

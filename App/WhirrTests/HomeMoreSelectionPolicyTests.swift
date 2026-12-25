@@ -7,9 +7,9 @@ import Testing
 
 @Suite("Home More selection")
 struct HomeMoreSelectionPolicyTests {
-  @Test func onlyContinueShelvesOfferSelection() {
+  @Test func continueAndLatestOfferSelection() {
     for section in HomeMoreSection.allCases {
-      let expected = section == .continueListening || section == .continueReading
+      let expected = section == .continueListening || section == .continueReading || section == .newEpisodes
       #expect(HomeMoreSelectionPolicy.offersSelection(section: section) == expected)
     }
   }

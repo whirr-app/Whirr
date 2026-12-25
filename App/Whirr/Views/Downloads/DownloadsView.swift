@@ -12,6 +12,9 @@ import SyncEngine
 /// destructive item/account actions and their confirmation flow. Podcast rows expand in place so a
 /// show can be removed as a whole or one downloaded episode at a time.
 struct DownloadsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   static let coverSize: CGFloat = HomeMoreView.coverSize
 
   @State var deferredHome = DeferredModel<HomeMoreModel>()
@@ -27,6 +30,8 @@ struct DownloadsView: View {
   /// deletion leaves the list with motion (`DownloadsViewPresentation.rowRemovalMotion`). Sizes
   /// and every other per-row value are read live from the models.
   @State var downloadedItemIDs: Set<String> = []
+  /// Taken from the model only when the feeds' membership changes; `RSSDownloadsView` reads their
+  /// live values, which change at every 2% of a transfer, so the page does not.
   @State var rssFeeds: [RSSDownloadedFeed] = []
   @State var selectionEditMode: EditMode = .inactive
   @State var selectedDownloadIDs: Set<DownloadsViewPresentation.SelectionID> = []
@@ -122,6 +127,9 @@ struct DownloadsView: View {
   }
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("DownloadsView")
+    #endif
     content
       .disabled(isPerformingSelectionAction)
       .toolbar { selectionToolbar }

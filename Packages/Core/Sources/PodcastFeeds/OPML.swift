@@ -27,9 +27,10 @@ public enum OPMLSerializationError: Error, Sendable, Equatable {
 }
 
 public enum OPML {
-  /// Matches the bounded feed-document transport. A local import must not become an unbounded XML
-  /// allocation merely because it arrived through the file picker rather than HTTP.
-  public static let maximumDocumentBytes = FeedFetchClient.maximumFeedBytes
+  /// A local import must not become an unbounded XML allocation merely because it arrived through
+  /// the file picker rather than HTTP. Subscription lists are kilobytes, so this stays below the
+  /// feed cap, which is sized for long back catalogues.
+  public static let maximumDocumentBytes = 10 * 1024 * 1024
 
   public static func parse(_ data: Data, limits: FeedParseLimits = .standard) throws -> OPMLDocument {
     try Task.checkCancellation()

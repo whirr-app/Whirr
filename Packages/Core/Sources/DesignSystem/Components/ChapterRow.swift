@@ -4,7 +4,12 @@ import SwiftUI
 /// formatted timing and the accessibility copy because the detail screen and player sheet retain
 /// different VoiceOver phrasing.
 public struct ChapterRow: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   public let title: String
+  private let partLabel: String?
+  private let readProgress: () -> (fraction: Double, remaining: String)?
   public let timingText: String
   public let accessibilityLabel: String
   public let accessibilityValue: String
@@ -25,7 +30,7 @@ public struct ChapterRow: View {
   /// Current chapters use a stronger title weight so the current state is not conveyed by color
   /// or glyph alone.
   public var titleWeight: Font.Weight {
-    isCurrent ? .semibold : .regular
+    isCurrent || partLabel != nil ? .semibold : .regular
   }
 
   /// The current indicator follows the caller's live tint; a completed indicator is secondary.
@@ -45,6 +50,8 @@ public struct ChapterRow: View {
 
   public init(
     title: String,
+    partLabel: String? = nil,
+    readProgress: @escaping () -> (fraction: Double, remaining: String)? = { nil },
     timingText: String,
     isCurrent: Bool,
     isCompleted: Bool = false,
@@ -55,6 +62,8 @@ public struct ChapterRow: View {
     onSelect: @escaping () -> Void
   ) {
     self.title = title
+    self.partLabel = partLabel
+    self.readProgress = readProgress
     self.timingText = timingText
     self.accessibilityLabel = accessibilityLabel
     self.accessibilityValue = accessibilityValue
@@ -87,45 +96,68 @@ public struct ChapterRow: View {
   }
 
   public var body: some View {
-    accessibleButton
+    #if DEBUG
+      let _ = renderProbe?.count("ChapterRow")
+    #endif
+    let progress = isCurrent ? readProgress() : nil
+    return accessibleButton(progress)
       .buttonStyle(.plain)
       .accessibilityLabel(accessibilityLabel)
-      .accessibilityValue(accessibilityValue)
+      .accessibilityValue(accessibilityValue + (progress.map { ", \($0.remaining)" } ?? ""))
       .accessibilityAddTraits(
         isCurrent ? AccessibilityTraits.isButton.union(.isSelected) : .isButton)
   }
 
   @ViewBuilder
-  private var accessibleButton: some View {
+  private func accessibleButton(_ progress: (fraction: Double, remaining: String)?) -> some View {
     if let accessibilityIdentifier {
-      baseButton.accessibilityIdentifier(accessibilityIdentifier)
+      baseButton(progress).accessibilityIdentifier(accessibilityIdentifier)
     } else {
-      baseButton
+      baseButton(progress)
     }
   }
 
-  private var baseButton: some View {
+  private func baseButton(_ progress: (fraction: Double, remaining: String)?) -> some View {
     Button(action: onSelect) {
       HStack(spacing: WhirrSpacing.medium) {
         VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+          if let partLabel, partLabel != title {
+            Text(partLabel)
+              .font(WhirrTypeToken.caption.font.weight(.semibold))
+              .foregroundStyle(WhirrColorToken.textSecondary.color)
+          }
           Text(title)
             .font(WhirrTypeToken.body.font.weight(titleWeight))
             .foregroundStyle(titleColorToken.color)
             .lineLimit(2)
 
           if timingText.isEmpty == false {
-            Text(timingText)
-              .font(WhirrTypeToken.caption.font)
-              .foregroundStyle(WhirrColorToken.textSecondary.color)
+            HStack {
+              Text(timingText)
+              if let progress {
+                Spacer(minLength: WhirrSpacing.xxSmall)
+                Text(progress.remaining)
+              }
+            }
+            .font(WhirrTypeToken.caption.font)
+            .foregroundStyle(WhirrColorToken.textSecondary.color)
+          }
+          if let progress {
+            ProgressView(value: progress.fraction)
+              .tint(WhirrColorToken.textPrimary.color)
+              .padding(.top, WhirrSpacing.xxSmall)
           }
         }
 
-        Spacer(minLength: WhirrSpacing.small)
+        if progress == nil {
+          Spacer(minLength: WhirrSpacing.small)
+        }
 
         if let trailingIndicatorSystemImage {
           trailingIndicator(trailingIndicatorSystemImage)
         }
       }
+      .padding(.top, partLabel == nil ? 0 : WhirrSpacing.xSmall)
       .frame(minHeight: minimumHitTargetHeight)
       .contentShape(Rectangle())
     }

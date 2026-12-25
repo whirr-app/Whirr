@@ -274,6 +274,27 @@ import Testing
     #expect(try await fixture.rssStore.fetchAsync(downloadId: rss.downloadID)?.state == .deleting)
   }
 
+  @Test("a store with no account selects and claims RSS rows only")
+  func aStoreWithNoAccountSelectsAndClaimsRSSRowsOnly() async throws {
+    let database = try AppDatabase.inMemory()
+    let fixture = try await Fixture(database: database)
+    let absItemID = try await fixture.insertItem(serverItemID: "abs")
+    let absDownloadID = try fixture.insertCompletedDownload(itemID: absItemID, bytes: 100)
+    let rss = try await fixture.insertRSSDownload(key: "rss", bytes: 200)
+    let store = StorageEvictionStore(database: database, accountId: nil)
+
+    let candidates = try await store.fetchCandidates()
+    #expect(candidates.map(\.source) == [.rss])
+    #expect(candidates.map(\.podcastEpisodeId) == [rss.episodeID])
+
+    let claimed = try await store.claimUnion(targetBytes: 250)
+    #expect(claimed.map(\.source) == [.rss])
+    #expect(claimed.map(\.downloadId) == [rss.downloadID])
+    #expect(claimed.map(\.bytes) == [200])
+    #expect(try fixture.downloadStore.fetch(downloadId: absDownloadID)?.state == .completed)
+    #expect(try await fixture.rssStore.fetchAsync(downloadId: rss.downloadID)?.state == .deleting)
+  }
+
   @Test("RSS queue and active playback exclusions protect otherwise eligible episodes")
   func unionExcludesQueuedAndActiveRSSDownloads() async throws {
     let database = try AppDatabase.inMemory()

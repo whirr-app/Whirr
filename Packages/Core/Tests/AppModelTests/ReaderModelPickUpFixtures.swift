@@ -1,5 +1,6 @@
 import AdSkip
 import Foundation
+import Persistence
 import ReaderCore
 import Synchronization
 import TestSupport
@@ -20,7 +21,7 @@ struct PickUpScenario {
       itemID: "book-1",
       tracks: [
         LookBackTrack(
-          fileURL: fileURL, startOffset: 0,
+          audio: .file(fileURL), startOffset: 0,
           duration: Double(book.words.count) * Self.secondsPerWord)
       ],
       chapters: [])
@@ -43,7 +44,14 @@ struct PickUpScenario {
 /// The book's audio, scripted.
 @MainActor
 final class FakePickUpAudio: ReaderPickUpAudio {
-  var isDownloaded = true
+  /// The audio format's own status; `push(_:)` changes it for a waiting reader.
+  private(set) var audioStatus: ItemDownloadStatus = .completed
+  var isDownloaded: Bool {
+    get { audioStatus == .completed }
+    set { audioStatus = newValue ? .completed : .notDownloaded }
+  }
+  private var audioContinuations: [AsyncStream<ItemDownloadStatus>.Continuation] = []
+  private(set) var localAudioWaits = 0
   var source: LookBackSource?
   var offerInputs: ReaderPickUpOfferInputs?
   /// What Go There's request answers; nil means the audio could not be loaded.
@@ -88,6 +96,24 @@ final class FakePickUpAudio: ReaderPickUpAudio {
   var rate = 1.0
 
   func playbackRate(itemID: String) -> Double { rate }
+
+  func observeAudioDownloadStatus(itemID: String) -> AsyncStream<ItemDownloadStatus> {
+    let (stream, continuation) = AsyncStream<ItemDownloadStatus>.makeStream()
+    continuation.yield(audioStatus)
+    audioContinuations.append(continuation)
+    return stream
+  }
+
+  func awaitLocalAudio(itemID: String) async { localAudioWaits += 1 }
+
+  /// Moves the audio format to `status`, as the download system would.
+  func push(_ status: ItemDownloadStatus) {
+    audioStatus = status
+    for continuation in audioContinuations { continuation.yield(status) }
+  }
+
+  /// How many readers are watching the audio's status.
+  var audioObservers: Int { audioContinuations.count }
 }
 
 struct FixedPickUpOfferPreference: PickUpOfferPreference {
@@ -134,6 +160,9 @@ struct PickUpReader {
     offersPickUp: Bool = true,
     readAlong: FakeReadAlongPlayback? = nil,
     followsAudio: Bool = false,
+    readsFromAudio: Bool = false,
+    category: ItemMediaCategory = .audiobook,
+    downloadIntents: FakeDownloadIntents = FakeDownloadIntents(),
     configure: (FakePickUpAudio) -> Void = { _ in }
   ) async {
     let gate = TranscriberGate()
@@ -159,8 +188,8 @@ struct PickUpReader {
         playback: $0)
     }
     model = ReaderModel(
-      itemID: "book-1", category: .ebook, stateReading: stateReading,
-      preferencesStore: TestReaderPreferencesStore(), downloadIntents: FakeDownloadIntents(),
+      itemID: "book-1", category: category, stateReading: stateReading,
+      preferencesStore: TestReaderPreferencesStore(), downloadIntents: downloadIntents,
       renderer: renderer, appLifecycle: lifecycle,
       pickUp: ReaderPickUpDependencies(
         lookBack: lookBack, audio: audio,
@@ -174,7 +203,8 @@ struct PickUpReader {
     self.lifecycle = lifecycle
     let opening = Task { [model] in
       await model.open(
-        mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio, followsAudio: followsAudio)
+        mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio, followsAudio: followsAudio,
+        readsFromAudio: readsFromAudio)
     }
     await stateReading.waitUntilSubscribed()
     stateReading.push(.downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/book.epub")))

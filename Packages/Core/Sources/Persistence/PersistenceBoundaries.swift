@@ -22,6 +22,11 @@ public protocol PlaybackBookmarkStoring: Sendable {
   /// Points the bookmark at the full show/episode identity. Item-level callers use
   /// `setBookmark(itemID:)`; the default forwards to it.
   func setBookmark(itemID: String, episodeID: String?) async throws
+
+  /// Forgets what was last played, so nothing is retained once playback stops: the mini player's
+  /// Close. Clearing when nothing is bookmarked is not an error. No default, so a conformer cannot
+  /// silently keep the marker.
+  func clearBookmark() async throws
 }
 
 extension PlaybackBookmarkStoring {
@@ -39,6 +44,7 @@ public struct NoOpPlaybackBookmarkStoring: PlaybackBookmarkStoring, Sendable {
   }
   public func fetchBookmark() async -> PlaybackBookmark? { nil }
   public func setBookmark(itemID: String) async throws {}
+  public func clearBookmark() async throws {}
 }
 
 /// Bounded, account-scoped, privacy-safe local diagnostics (ARCHITECTURE.md §3).

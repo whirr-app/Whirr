@@ -22,19 +22,14 @@ extension View {
   }
 
   /// Compact width keeps the queue's own detents and initial-medium selection. Regular width uses a
-  /// fitted form with no resizable detent or drag indicator.
-  func queueDetents(
-    accent: Color,
-    selection: Binding<PresentationDetent>
-  ) -> some View {
-    modifier(
-      PlayerQueueSheetPresentationModifier(
-        accent: accent, selection: selection))
+  /// fitted form with no resizable detent or drag indicator. No accent: the queue owns its colour
+  /// (`ListeningQueueSheet+Wash.swift`), so no presenter can paint it.
+  func queueDetents(selection: Binding<PresentationDetent>) -> some View {
+    modifier(PlayerQueueSheetPresentationModifier(selection: selection))
   }
 }
 
 private struct PlayerQueueSheetPresentationModifier: ViewModifier {
-  let accent: Color
   let selection: Binding<PresentationDetent>
 
   /// The window's, not the sheet's (see `EnvironmentValues.windowHorizontalSizeClass`).
@@ -52,14 +47,10 @@ private struct PlayerQueueSheetPresentationModifier: ViewModifier {
           Set(ListeningQueuePresentation.detents(for: .sheet)), selection: selection
         )
         .presentationDragIndicator(.visible)
-        .tint(accent)
-        .environment(\.coverAccent, accent)
     case .formSheet:
       content
         .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .presentationDragIndicator(.hidden)
-        .tint(accent)
-        .environment(\.coverAccent, accent)
     }
   }
 }

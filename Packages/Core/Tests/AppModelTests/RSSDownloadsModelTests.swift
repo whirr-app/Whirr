@@ -152,6 +152,47 @@ import Testing
 
     #expect(model.actionErrorMessage == nil)
   }
+
+  /// A transfer replaces `feeds` at every 2% step. The Downloads page places the RSS rows from the
+  /// membership alone, so it must hear of a new or departing feed and nothing else.
+  @Test func aTransferStepLeavesTheFeedMembershipAlone() async {
+    let reading = FakeRSSDownloadsReading()
+    let model = RSSDownloadsModel(reading: reading, downloadIntents: FakeDownloadIntents())
+    reading.push([Self.feed(7, downloadedBytes: 10)])
+    await waitUntil { model.feeds.first?.totalBytes == 10 }
+    #expect(model.feedIDs == [7])
+    #expect(model.selectableFeedIDs == [7])
+    let membership = MembershipChangeCounter()
+    withObservationTracking {
+      _ = model.feedIDs
+      _ = model.selectableFeedIDs
+    } onChange: {
+      membership.count += 1
+    }
+
+    reading.push([Self.feed(7, downloadedBytes: 20)])
+    await waitUntil { model.feeds.first?.totalBytes == 20 }
+    #expect(membership.count == 0, "a transfer step reached the page")
+
+    reading.push([Self.feed(7, downloadedBytes: 20), Self.feed(8, downloadedBytes: 5)])
+    await waitUntil { model.feeds.count == 2 }
+    #expect(model.feedIDs == [7, 8])
+    #expect(membership.count == 1)
+  }
+
+  private static func feed(_ id: Int64, downloadedBytes: Int64) -> RSSDownloadedFeed {
+    RSSDownloadedFeed(
+      id: id, title: "Feed \(id)", author: nil, sourceURL: URL(string: "https://example.test/\(id)")!,
+      episodes: [
+        RSSDownloadedEpisode(
+          id: "ep-\(id)", title: "Episode", state: .downloading, actualBytes: downloadedBytes,
+          expectedBytes: 100, holdReason: nil)
+      ])
+  }
+}
+
+private final class MembershipChangeCounter: @unchecked Sendable {
+  var count = 0
 }
 
 private enum RSSDownloadsTestError: Error {
@@ -193,6 +234,7 @@ actor SelectionPurgeTestIntents: DownloadIntents {
   func pauseEbookDownload(itemID: String) async throws {}
   func resumeEbookDownload(itemID: String) async throws {}
   func purgeEbookDownload(itemID: String, source: DownloadPurgeSource) async throws {}
+  func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {}
   func pauseItemDownload(itemID: String) async throws {}
   func resumeItemDownload(itemID: String) async throws {}
   func purgeAllDownloads(source: DownloadPurgeSource) async throws {}

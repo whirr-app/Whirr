@@ -86,7 +86,7 @@ struct ExpandedPlayerView: View {
   /// same compositions that have no `episodeCard`.
   var onSearch: (String) -> Void = { _ in }
   /// Whether a book's files are all on this device, for the sleep rewind banner's Look Back
-  /// button. Answers for a restored book before it loads. False (no button) where no shell supplies it.
+  /// prefetch. Answers for a restored book before it loads. False where no shell supplies it.
   var isDownloaded: (String) -> Bool = { _ in false }
   /// Raises the reader with Read from here's request. Nil, and no entry, where no shell supplies
   /// it.
@@ -117,6 +117,7 @@ struct ExpandedPlayerView: View {
   /// Rebuilt with the item it answers for, like `historyModel`. `nil` for a podcast episode.
   @State private var supplementsModel: ItemSupplementsModel?
   @State private var isShowingSupplements = false
+  @State private var isShowingAdSkipSetup = false
   @State var bookmarks = PlayerBookmarkController()
   @State private var transcript = PlayerTranscriptController()
   @State private var lookBack = PlayerLookBackController()
@@ -125,6 +126,7 @@ struct ExpandedPlayerView: View {
   /// region. Zero until the first layout pass reports it.
   @State private var upperContentHeight: CGFloat = 0
   @State var seekFeedback = SeekFeedbackState()
+  @State var settledFallback: DrawnArtwork.Fallback?
   @State var canvasLatch = Self.makeCanvasLatch()
 
   /// Adopts a palette that arrives after the page opens: on a cold launch the store can be empty
@@ -211,7 +213,7 @@ struct ExpandedPlayerView: View {
       .sleepRewindOffer(
         itemID: itemID, isBook: episodeID == nil, navigation: navigation,
         chapters: transcriptChapters, sleptThrough: sleptThrough, playback: playback,
-        isDownloaded: isDownloaded
+        isDownloaded: isDownloaded, isMetered: { LookBackComposition.isMetered() }
       )
       .tracksEpisodeArtwork(episodeArtwork, itemID: itemID, episodeID: displayedEpisodeID)
   }
@@ -242,7 +244,7 @@ struct ExpandedPlayerView: View {
       // but never saves one over the resolved row.
       .task(
         id: ArtworkTaskID(
-          itemID: itemID, source: resolvedArtworkSource, revision: liveArtworkRevision,
+          itemID: itemID, source: artworkPaletteKey.source, revision: liveArtworkRevision,
           isProvisional: isItemLoaded == false)
       ) {
         let key = artworkPaletteKey
@@ -252,6 +254,9 @@ struct ExpandedPlayerView: View {
           bytes: .paletteSource(
             displayed: key, coverClient: coverClient))
         await paletteService.waitForPalette(identity)
+      }
+      .onPreferenceChange(CoverImageView.FallbackPreference.self) { [fallback = $settledFallback] in
+        fallback.wrappedValue = $0
       }
       .onChange(of: displayedIdentity) { _, _ in
         seekFeedback.cancelSkipEpisode()
@@ -298,6 +303,8 @@ struct ExpandedPlayerView: View {
       .sheet(isPresented: $isShowingHistory) {
         PlayerHistorySheet(
           historyModel: historyModel,
+          // No duration: the chapter map's last end stands in for the book's length.
+          makeBook: { ItemDetailHistoryBook(chapterMap: displayedChapterMap(), durationSeconds: nil) },
           itemID: itemID,
           playback: playback,
           isPresented: $isShowingHistory
@@ -325,6 +332,7 @@ struct ExpandedPlayerView: View {
         sleptThrough, itemID: itemID, playback: playback,
         accent: TranscriptAccent(ambientCanvas.primaryAction)
       )
+      .adSkipSetupSheet(isPresented: $isShowingAdSkipSetup, accent: Self.neutralControlTint)
   }
 
   /// The queue and View Details sheets, and the flag that decides whether the inline queue or
@@ -384,8 +392,7 @@ struct ExpandedPlayerView: View {
       connectivityModel: connectivityModel,
       player: player,
       coverClient: coverClient,
-      // The resolved source, as the palette key above uses: the two must name one cover, or the
-      // palette waits on a fetch the page never starts.
+      // Keep retrying the episode even while the canvas uses the show's palette.
       artworkSource: resolvedArtworkSource,
       artworkFallbackSource: artworkResolution.fallbackSource,
       artworkRevision: liveArtworkRevision,
@@ -464,9 +471,15 @@ struct ExpandedPlayerView: View {
   /// The displayed episode's chapters for the transcript's headings: the loaded session's once it
   /// is this episode, else the metadata's.
   private func transcriptChapters() -> [PlayerCore.PlaybackChapter] {
+    displayedChapterMap()?.chapters ?? []
+  }
+
+  /// The loaded session's chapter map once it is the displayed title, else the metadata's. Shared
+  /// by the transcript's headings and the listening-history sheet.
+  private func displayedChapterMap() -> PlaybackChapterMap? {
     let isLoaded = playback.loadedItemID == itemID && playback.loadedEpisodeID == displayedEpisodeID
     let loaded = isLoaded ? player.state.item?.chapters : nil
-    return (loaded ?? metadataChapterMap)?.chapters ?? []
+    return loaded ?? metadataChapterMap
   }
 
   /// Metadata chapter markers are useful before playback prepares, but the loaded session remains

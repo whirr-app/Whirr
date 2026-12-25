@@ -42,6 +42,20 @@ public struct RoutingPodcastReading: PodcastReading, Sendable {
     abs.observeServerCopyItemIDs(podcastFeedFingerprint: podcastFeedFingerprint)
   }
 
+  public func observeShowFacts(itemId: String) -> AsyncStream<PodcastShowFacts?> {
+    guard let reading = reading(for: itemId) else { return Self.emptyStream() }
+    return reading.observeShowFacts(itemId: itemId)
+  }
+
+  public func showFacts(itemId: String) -> PodcastShowFacts? {
+    reading(for: itemId)?.showFacts(itemId: itemId)
+  }
+
+  public func observeContinueEpisodeID(itemId: String) -> AsyncStream<String?> {
+    guard let reading = reading(for: itemId) else { return Self.emptyStream() }
+    return reading.observeContinueEpisodeID(itemId: itemId)
+  }
+
   private func reading(for itemId: String) -> (any PodcastReading)? {
     guard let identity = PodcastSourceIdentity(itemId: itemId) else { return nil }
     return switch identity.source {

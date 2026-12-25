@@ -162,8 +162,14 @@ extension LibraryShellView {
       .sheet(
         isPresented: $isAddFeedPresented,
         onDismiss: {
-          let followedFeedItemID = addFeedModel.followedFeedItemID
+          let followedFeedItemID = addFeedModel.followedFeedItemID ?? addFeedShowToOpen
+          addFeedShowToOpen = nil
+          pendingPodcastLink = nil
           addFeedModel.reset()
+          if let local = self.content.podcastSearchModel {
+            if !local.query.isEmpty { local.updateQuery(local.query) }
+            Task { await searchDiscovery.loadFollowedFeeds() }
+          }
           if let followedFeedItemID {
             navigation.navigate(
               to: NavigationModel.Destination(
@@ -175,7 +181,12 @@ extension LibraryShellView {
         content: {
           AddFeedSheetView(
             model: addFeedModel, opmlModel: subscriptionOPMLModel,
-            artworkClient: dependencies.coverClient, paletteService: dependencies.paletteService
+            artworkClient: dependencies.coverClient, paletteService: dependencies.paletteService,
+            pendingLink: $pendingPodcastLink,
+            onOpenShow: { itemID in
+              addFeedShowToOpen = itemID
+              isAddFeedPresented = false
+            }
           )
           .adaptiveSheetPresentation(role: .large)
         })
@@ -234,6 +245,8 @@ extension LibraryShellView {
               resolutionCenterDestination: {
                 ResolutionCenterView(access: dependencies.resolutionCenterAccess)
               },
+              mode: SettingsMode(presentation: root.navigation.presentation),
+              setupFlow: root.setupFlow,
               onLoggedOut: onLoggedOut
             )
             .toolbar {

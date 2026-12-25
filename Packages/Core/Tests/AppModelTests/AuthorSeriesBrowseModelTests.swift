@@ -178,6 +178,28 @@ import Testing
     #expect(model.groups.map(\.name) == ["Audiobook Only"])
   }
 
+  /// The row opens the whole shelf, so under a filter it states both counts rather than only the
+  /// match ("1 book" for an author whose page lists six).
+  @MainActor
+  @Test("a filtered row counts the entity's whole shelf as well as its matches")
+  func filteredRowCountsWholeShelf() async {
+    let author = AuthorSeriesEntity(
+      kind: .author, entityID: "author-1", name: "Haruki Murakami", libraryID: "lib-1")
+    let reading = FakeAuthorSeriesBrowseReading(
+      pages: [AuthorSeriesBrowsePage(entities: [author], hasMore: false)])
+    let model = AuthorSeriesBrowseModel(
+      kind: .author, reading: reading, filters: BrowseFilters(playback: .unfinished))
+    await settle(model)
+
+    let shelf = (1...6).map {
+      Self.item(id: "\($0)", title: "Book \($0)", author: "Haruki Murakami")
+    }
+    model.updateItems([shelf[0]], shelf: shelf)
+
+    #expect(model.groups.first?.bookCount == 1)
+    #expect(model.groups.first?.shelfBookCount == 6)
+  }
+
   @MainActor
   @Test("a filter that matches nothing becomes filtered-empty, not an empty library")
   func filterMatchingNothingIsFilteredEmpty() async {

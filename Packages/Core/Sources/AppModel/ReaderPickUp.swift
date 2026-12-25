@@ -21,6 +21,14 @@ public enum ReaderPickUpStatus: Sendable, Equatable {
   case offered
   /// Go There found the audio's place behind the page, so the reader stayed.
   case alreadyPast
+  /// The action needs the audiobook, which is not on the phone: the reader asks before
+  /// downloading it.
+  case needsAudio
+  /// Waiting for the audiobook's download, which the action then runs on. Carries the audio
+  /// format's own status, so a hold or failure names its reason.
+  case waitingForAudio(ItemDownloadStatus)
+  /// The audiobook download could not be requested.
+  case audioRequestFailed
 }
 
 public enum ReaderPickUpDirection: Sendable, Equatable {
@@ -52,13 +60,20 @@ public protocol ReaderPickUpAudio: AnyObject {
   func play(itemID: String, from time: Double)
   /// What the pick-up offer decides on, read as the book opens. Nil without a progress row.
   func offerInputs(itemID: String) async -> ReaderPickUpOfferInputs?
-  /// Read from here's request for the offer: loads the book paused, replacing what was loaded
-  ///, then pauses and takes the playhead. Nil when it cannot be loaded with local files.
+  /// Read from here's request for the offer: loads the book paused, replacing what was loaded,
+  /// then pauses and takes the playhead. Nil when it cannot be loaded with local files.
   func readFromHereRequest(itemID: String) async -> ReaderPickUpRequest?
   /// The loaded book's playhead, without pausing; nil when `itemID` is not the loaded book.
   func loadedPlayhead(itemID: String) async -> Double?
   /// The speed the book plays at, whether or not it is loaded, for naming a gap.
   func playbackRate(itemID: String) -> Double
+  /// The audio format's own download status, current first then each change, for the reader's
+  /// wait on a missing audiobook.
+  func observeAudioDownloadStatus(itemID: String) -> AsyncStream<ItemDownloadStatus>
+  /// Returns once a book whose audio has just finished downloading can be loaded with its files:
+  /// a streamed session of it swaps to the local files only after the download completes
+  /// (`PlaybackModel+Promotion`). Returns at once when it is not streaming.
+  func awaitLocalAudio(itemID: String) async
 }
 
 /// Whether the pick-up offer is switched on.
@@ -141,6 +156,34 @@ public final class PlaybackPickUpAudio: ReaderPickUpAudio {
   public func playbackRate(itemID: String) -> Double {
     playback.effectiveRate(for: itemID)
   }
+
+  public func observeAudioDownloadStatus(itemID: String) -> AsyncStream<ItemDownloadStatus> {
+    let downloads = self.downloads
+    let formats = downloads.observeItemFormatDownloadStatus(itemId: itemID)
+    return AsyncStream { continuation in
+      let task = Task {
+        continuation.yield(await downloads.currentItemFormatDownloadStatusAsync(itemId: itemID).audio)
+        for await status in formats { continuation.yield(status.audio) }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  /// Polls rather than observes: promotion's swap is one short step after the download's last
+  /// write, and the cap keeps a player that never promotes from holding the reader's wait.
+  public func awaitLocalAudio(itemID: String) async {
+    for _ in 0..<Self.promotionPolls {
+      guard playback.isLoaded(itemID: itemID, episodeID: nil), playback.isStreamingSource,
+        playback.loadedLookBack?.itemID != itemID
+      else { return }
+      try? await Task.sleep(for: .milliseconds(250))
+      if Task.isCancelled { return }
+    }
+  }
+
+  /// Ten seconds at 250 ms.
+  private static let promotionPolls = 40
 }
 
 extension PlaybackModel {

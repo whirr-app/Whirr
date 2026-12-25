@@ -5,9 +5,9 @@ import WatchPlayback
 import WatchProtocol
 
 /// The Watch's native-RSS episodes: offer admission, the Watch's own downloads, inventory and
-/// native progress. `WatchLibraryModel` owns one for the life of the app; the account's stores
-/// live in `WatchSessionContext`, so a signed-out Watch holds none and reports `acceptsCopies:
-/// false` until the next sign-in re-offers the set.
+/// native progress. `WatchLibraryModel` owns one for the life of the app, and with it the received
+/// copies, their journal and the storage ledger, which belong to the Watch install rather than an
+/// Audiobookshelf account (ADR 0022), so a Watch with no account takes and plays copies too.
 ///
 /// Everything the phone sends is `transferUserInfo`, which WatchConnectivity queues and delivers
 /// across relaunches. The audio does not cross that boundary: the Watch downloads the offer's
@@ -54,6 +54,10 @@ final class WatchEpisodeSync {
   let send: @MainActor ([String: Any]) -> Void
 
   var accountState: AccountState = .unknown
+  /// The one 2 GB ceiling the Audiobookshelf and received-episode stores both claim against.
+  let storageBudget = WatchStorageBudget(totalBytes: WatchEpisodeSync.defaultBudgetBytes)
+  var deviceStores: DeviceStores?
+  var deviceStoresOpening: Task<Void, Never>?
   private var installStore: WatchEpisodeInstallStore?
   var ingressTask: Task<Void, Never>?
   var ingressGeneration = 0
@@ -96,8 +100,8 @@ final class WatchEpisodeSync {
     self.send = send
   }
 
-  /// The Watch's own RSS downloads. One driver for the app's life; the store it writes into comes
-  /// from the current session, so a sign-out cancels its tasks rather than retargeting them.
+  /// The Watch's own RSS downloads. One driver for the app's life, writing into the device store;
+  /// only the network policy follows the signed-in account.
   private(set) lazy var rssDownloads = WatchRSSDownloadDriver(
     rootURL: applicationSupport.appendingPathComponent("RSSDownloads", isDirectory: true),
     networkPolicy: { [weak self] in
@@ -115,8 +119,8 @@ final class WatchEpisodeSync {
     })
 
   var context: WatchSessionContext? { model?.session.context }
-  var receivedEpisodeStore: WatchReceivedEpisodeStore? { context?.receivedEpisodes }
-  var nativeJournal: WatchNativeProgressJournal? { context?.nativeJournal }
+  var receivedEpisodeStore: WatchReceivedEpisodeStore? { deviceStores?.store }
+  var nativeJournal: WatchNativeProgressJournal? { deviceStores?.journal }
   var inboxDirectory: URL {
     WatchReceivedEpisodeInbox.directory(applicationSupport: applicationSupport)
   }
@@ -125,29 +129,22 @@ final class WatchEpisodeSync {
 
   // MARK: Account readiness
 
-  /// The session published a context, so the account can take copies again.
+  /// The session published a context. Its download store has recorded the Audiobookshelf bytes,
+  /// so the device stores can open, and the Audiobookshelf half of the inventory can go.
   func accountReady() {
     accountState = .signedIn
-    WatchRSSDiagnostics.log(
-      "episodes_account_ready", ["store": receivedEpisodeStore == nil ? "no" : "yes"])
-    // The feature sits out this session when its storage cannot open; ABS still runs.
-    if receivedEpisodeStore == nil { Self.note("received_episodes_unavailable") }
+    WatchRSSDiagnostics.log("episodes_account_ready")
     scheduleIngress()
     scheduleInventory()
-    rssDownloads.scheduleReconcile()
   }
 
-  /// Launch's restore concluded with no usable account. Copies cannot play, and the phone parks the
-  /// set as "Waiting for your Watch" until an inventory after sign-in says otherwise.
+  /// Launch's restore concluded with no usable account. Received copies are the Watch's own, so
+  /// they open and play all the same; only the Audiobookshelf half of the inventory stays out.
   func accountSignedOut() {
     accountState = .signedOut
     WatchRSSDiagnostics.log("episodes_account_signed_out")
+    scheduleIngress()
     scheduleInventory()
-    // A signed-out Watch must not keep downloading an earlier account's offers.
-    Task { [weak self] in
-      guard let self else { return }
-      await self.rssDownloads.stop()
-    }
   }
 
   // MARK: Suspension
@@ -226,33 +223,18 @@ final class WatchEpisodeSync {
     await refreshReadyCopies()
   }
 
-  /// Sign-out clears the copies this account fenced, after one last progress report so a finished
-  /// Watch listen still reaches the phone (ADR 0019 decision 5). The phone re-sends after
-  /// sign-in.
+  /// Sign-out keeps received copies, their downloads and the pending offer: they are the Watch's
+  /// own (ADR 0022). A last progress report goes first, and the next inventory drops the
+  /// Audiobookshelf half.
   func signOut() async {
     WatchRSSDiagnostics.log("episodes_sign_out")
-    inventoryTask?.cancel()
-    inventoryTask = nil
-    inventoryPending = false
-    ingressTask?.cancel()
-    ingressTask = nil
     await reportNativeProgress(excludingOpenRows: [])
-    // The queued tasks belong to the account that admitted them.
-    await rssDownloads.stop()
-    if let store = receivedEpisodeStore { try? await store.removeAll() }
-    if let journal = nativeJournal { try? await journal.removeAll() }
-    readyCopies = []
-    receivedEpisodes = []
-    nativeListens = [:]
-    model?.publishEpisodes()
-    WatchReceivedEpisodeInbox.removeAll(directory: inboxDirectory)
-    removeOffer()
     accountState = .signedOut
-    await sendInventory()
+    scheduleInventory()
   }
 
   /// The install identity received copies are fenced by. `nil` when the app-wide store cannot be
-  /// opened, which leaves the feature out of this session rather than failing it.
+  /// opened, which leaves the feature out for now rather than failing the app.
   func currentInstallID() async -> String? {
     guard let store = resolvedInstallStore() else { return nil }
     return try? await store.installID()

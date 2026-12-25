@@ -1,30 +1,30 @@
 import AdSkip
 import Foundation
 
-/// One downloaded file of a book, placed on the book's clock.
+/// One track of a book, downloaded or streamed, placed on the book's clock.
 public struct LookBackTrack: Sendable, Equatable {
-  public let fileURL: URL
+  public let audio: TranscriptionAudio
   /// Where the file begins on the book's clock, in seconds.
   public let startOffset: Double
   /// The declared length the player's timeline uses, not the decoded one.
   public let duration: Double
 
-  public init(fileURL: URL, startOffset: Double, duration: Double) {
-    self.fileURL = fileURL
+  public init(audio: TranscriptionAudio, startOffset: Double, duration: Double) {
+    self.audio = audio
     self.startOffset = startOffset
     self.duration = duration
   }
 }
 
-/// One stretch of one file to transcribe: `localWindow` is on the file's clock, and its words go
+/// One stretch of one track to transcribe: `localWindow` is on the track's clock, and its words go
 /// onto the book's clock by adding `startOffset`.
 public struct LookBackSegment: Sendable, Equatable {
-  public let fileURL: URL
+  public let audio: TranscriptionAudio
   public let localWindow: TimeSpan
   public let startOffset: Double
 
-  public init(fileURL: URL, localWindow: TimeSpan, startOffset: Double) {
-    self.fileURL = fileURL
+  public init(audio: TranscriptionAudio, localWindow: TimeSpan, startOffset: Double) {
+    self.audio = audio
     self.localWindow = localWindow
     self.startOffset = startOffset
   }
@@ -55,7 +55,7 @@ public enum LookBackPlan {
         let end = min(window.end, track.startOffset + track.duration)
         guard end > start else { return nil }
         return LookBackSegment(
-          fileURL: track.fileURL,
+          audio: track.audio,
           localWindow: TimeSpan(start: start - track.startOffset, end: end - track.startOffset),
           startOffset: track.startOffset)
       }

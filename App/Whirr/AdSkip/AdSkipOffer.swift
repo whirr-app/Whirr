@@ -48,26 +48,6 @@ enum AdSkipOfferPresentation {
     case .notInstalled, .failed: .confirmDownload
     }
   }
-
-  @MainActor
-  static func accept(on model: AdSkipSettingsModel, confirm: () -> Void) {
-    switch acceptance(for: model.asset) {
-    case .enable: model.setToggle(true)
-    case .confirmDownload: confirm()
-    case nil: break
-    }
-  }
-
-  /// The asset is read again here, not when the prompt went up: `confirmDownload` from a running
-  /// download cancels it and starts over.
-  @MainActor
-  static func confirmDownload(on model: AdSkipSettingsModel, allowingCellular: Bool) {
-    switch acceptance(for: model.asset) {
-    case .confirmDownload: model.confirmDownload(allowingCellular: allowingCellular)
-    case .enable: model.setToggle(true)
-    case nil: break
-    }
-  }
 }
 
 /// What the offer remembers. Device-local; neither key is in `ICloudSettingsSync.syncedKeys`.
@@ -119,44 +99,44 @@ extension EnvironmentValues {
   @Entry var adSkipOfferDependencies: AdSkipOfferDependencies? = nil
 }
 
-/// The offer's place in `AdSkipReceiptOverlay`, built only while the loaded episode's status is
+/// The offer's place in `AdSkipStatusOverlay`, built only while the loaded episode's status is
 /// `.notEnabled`. It refreshes the settings model itself: nothing else does outside Settings, and
-/// a listener who has never opened Settings is who the offer is for.
+/// a listener who has never opened Settings is who the offer is for. Turn On asks the expanded
+/// player for the setup sheet (`presentAdSkipSetup`): this slot is removed as soon as the setting
+/// turns on, so it cannot host the sheet. Without that host there is no offer.
 struct AdSkipOfferSlot: View {
   let playback: PlaybackModel
 
   @Environment(\.adSkipOfferDependencies) private var injected
+  @Environment(\.presentAdSkipSetup) private var presentSetup
+  /// Answered here, or handed to the setup sheet, whose every answer ends the offer.
   @State private var isAnswered = false
-  @State private var isConfirmingDownload = false
 
   private var load: String { "\(playback.loadedItemID ?? "")/\(playback.loadedEpisodeID ?? "")" }
 
   var body: some View {
     let dependencies = injected ?? .live
-    let isPresented = AdSkipOfferPresentation.shouldPresent(
-      .init(
-        status: playback.adAnalysisStatus, asset: dependencies.settings.asset,
-        hasChosenSetting: dependencies.store.hasChosenSetting,
-        isAnswered: isAnswered || dependencies.store.isAnswered,
-        showings: dependencies.store.showings,
-        isCountedLoad: dependencies.store.isCounted(load: load)))
+    let isPresented =
+      AdSkipOfferPresentation.shouldPresent(
+        .init(
+          status: playback.adAnalysisStatus, asset: dependencies.settings.asset,
+          hasChosenSetting: dependencies.store.hasChosenSetting,
+          isAnswered: isAnswered || dependencies.store.isAnswered,
+          showings: dependencies.store.showings,
+          isCountedLoad: dependencies.store.isCounted(load: load)))
+      && presentSetup != nil
     ZStack {
       if isPresented {
         AdSkipOfferCapsule(
           onAccept: {
-            AdSkipOfferPresentation.accept(on: dependencies.settings) {
-              isConfirmingDownload = true
-            }
+            isAnswered = true
+            presentSetup?()
           },
           onDismiss: {
             dependencies.store.markAnswered()
             isAnswered = true
           })
       }
-    }
-    .adSkipDownloadConfirmation(isPresented: $isConfirmingDownload) { allowingCellular in
-      AdSkipOfferPresentation.confirmDownload(
-        on: dependencies.settings, allowingCellular: allowingCellular)
     }
     .task(id: load) { await dependencies.settings.refresh() }
     .onChange(of: isPresented, initial: true) { _, presented in

@@ -17,6 +17,15 @@ struct PlayNextConfirmationTests {
     #expect(ListeningQueueCopy.playNextConfirmation(afterList: "") == ListeningQueueCopy.playingNext)
   }
 
+  @Test("Play Next names the playing chapter when Up Next starts at its end")
+  func afterChapter() {
+    let anchor = ListeningQueueCopy.playNextPlaysAfter(listName: nil, upNextAfterChapter: true)
+    #expect(ListeningQueueCopy.playNextConfirmation(afterList: anchor) == "Plays after this chapter")
+    #expect(ListeningQueueCopy.playNextPlaysAfter(listName: nil, upNextAfterChapter: false) == nil)
+    #expect(
+      ListeningQueueCopy.playNextPlaysAfter(listName: "Commute", upNextAfterChapter: true) == "Commute")
+  }
+
   @Test("both forms are recognised as a Play Next confirmation, and nothing else is")
   func recognition() {
     #expect(ListeningQueueCopy.isPlayNextConfirmation(ListeningQueueCopy.playingNext))

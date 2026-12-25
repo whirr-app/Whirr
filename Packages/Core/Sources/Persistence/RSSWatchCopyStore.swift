@@ -161,18 +161,6 @@ public struct RSSWatchCopyStore: Sendable {
     }
   }
 
-  /// The phone account boundary (the App calls it): no rows. The generation moves on rather than
-  /// back to 0, because the Watch ignores any offer at or below the last generation it applied; the
-  /// next (empty) offer is what tells it to drop the previous account's copies. The Watch's
-  /// identity, sequence and budget describe the Watch, not the phone account, so they stay.
-  public func clearForAccountChange() async throws {
-    try await database.writeAsync { db in
-      let hadRows = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM rssWatchCopy)") ?? false
-      try db.execute(sql: "DELETE FROM rssWatchCopy")
-      if hadRows { try Self.bumpGeneration(in: db) }
-    }
-  }
-
   // MARK: - Unfollow
 
   /// Called inside an unfollow's transaction. The copies themselves cascade with their episodes,

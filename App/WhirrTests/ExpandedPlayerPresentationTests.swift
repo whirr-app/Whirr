@@ -376,20 +376,6 @@ import Testing
     #expect(metadata.author == "Ep 247 · The Rest Is Politics: US")
   }
 
-  /// The bar scrolls its title but truncates the line beneath, so the number rides with the title
-  /// there and the show line is left the room to be read.
-  @Test func miniPlayerLeadsItsTitleWithTheNumberAndLeavesTheShowLineAlone() {
-    let numbered = ExpandedPlayerPresentation.DisplayedMetadata(
-      title: "Why It Will Backfire", byline: "The Rest Is Politics: US", episodeNumber: 247)
-    let plain = ExpandedPlayerPresentation.DisplayedMetadata(
-      title: "11. The Eleventh Hour", byline: "An Author")
-
-    #expect(numbered.barTitle == "Ep 247 · Why It Will Backfire")
-    #expect(numbered.byline == "The Rest Is Politics: US")
-    #expect(plain.barTitle == "11. The Eleventh Hour")
-    #expect(plain.author == "An Author")
-  }
-
   @Test func unnumberedEpisodeAndBookmarkWithoutAnEpisodeTitleAreLeftAlone() {
     let plain = Self.bookmark(
       id: "show", episodeID: "episode-a", episodeTitle: "10 Things", showTitle: "The Show")
@@ -434,7 +420,6 @@ import Testing
     #expect(fromSeed == fromLoad)
     #expect(fromSeed.title == "Why It Will Backfire")
     #expect(fromSeed.author == "Ep 247 · The Show")
-    #expect(fromSeed.barTitle == "Ep 247 · Why It Will Backfire")
   }
 
   @Test func audiobookTitleWithANumberPrefixIsNotStripped() {
@@ -450,10 +435,7 @@ import Testing
           title: "11. The Eleventh Hour", byline: "An Author"))
   }
 
-  /// The bar leads its scrolling title with the number and keeps the line beneath for the show
-  /// alone, with or without a regular-width chapter title ahead of it. `MiniPlayerContainerView`
-  /// composes the two calls this way.
-  @Test func miniPlayerNumbersItsTitleAndLeavesTheShowSubtitleBare() {
+  @Test func miniPlayerOmitsEpisodeNumberFromTitleAndSubtitle() {
     let metadata = ExpandedPlayerPresentation.metadata(
       itemID: "show", episodeID: "episode-a", displayedItem: Self.numberedEpisode,
       liveTitle: nil, liveAuthor: nil)
@@ -465,7 +447,7 @@ import Testing
       author: metadata.byline, phase: .playing, isStreamingSource: false,
       reachability: .reachable, chapterTitle: "Chapter 12")
 
-    #expect(metadata.barTitle == "Ep 247 · Why It Will Backfire")
+    #expect(metadata.title == "Why It Will Backfire")
     #expect(compact.subtitle == "The Rest Is Politics: US")
     #expect(regular.subtitle == "Chapter 12 · The Rest Is Politics: US")
   }
@@ -504,7 +486,6 @@ import Testing
     #expect(
       metadata
         == ExpandedPlayerPresentation.DisplayedMetadata(title: "5. Five Things", byline: "The Show"))
-    #expect(metadata.barTitle == "5. Five Things")
   }
 
   @Test func episodeBylineFallsBackFromShowTitleToLiveTitleToBookmarkAuthor() {
@@ -524,14 +505,12 @@ import Testing
       ).byline == "Bookmark Author")
   }
 
-  /// With no show line to lead, the page shows no number while the bar keeps it. Accepted: it is
-  /// rare, and the title still reads.
-  @Test func episodeNumberWithoutABylineLeadsOnlyTheBarTitle() {
+  @Test func episodeNumberWithoutABylineLeavesTheTitleAlone() {
     let metadata = ExpandedPlayerPresentation.DisplayedMetadata(
       title: "Why It Will Backfire", byline: nil, episodeNumber: 247)
 
     #expect(metadata.author == nil)
-    #expect(metadata.barTitle == "Ep 247 · Why It Will Backfire")
+    #expect(metadata.title == "Why It Will Backfire")
   }
 
   // MARK: - Session identity and transport

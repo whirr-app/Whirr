@@ -7,15 +7,32 @@ import Testing
 /// the product contract's "Queue availability in item menus" section.
 @Suite("Listening queue action policy")
 struct ListeningQueueActionPolicyTests {
-  @Test("no Now Playing identity offers no queue actions at all")
-  func noNowPlayingIdentityOffersNoQueueActions() {
-    let availability = ListeningQueueActionPolicy.availability(
+  /// Up Next is reachable without the player (the Home and Podcasts sections, the podcasts-only
+  /// tab, CarPlay), so a queue can be built before anything plays.
+  @Test("no Now Playing identity still offers both ends of the queue")
+  func noNowPlayingIdentityStillOffersBothQueueActions() {
+    let book = ListeningQueueActionPolicy.availability(
       itemID: "book-1", episodeID: nil, category: .audiobook, nowPlaying: nil)
+    let episode = ListeningQueueActionPolicy.availability(
+      itemID: "show-1", episodeID: "ep-1", category: .podcast, nowPlaying: nil)
 
-    #expect(availability == .none)
-    #expect(availability.offersPlayNext == false)
-    #expect(availability.offersAddToUpNext == false)
-    #expect(availability.isEmpty)
+    #expect(book == .both)
+    #expect(episode == .both)
+  }
+
+  @Test("with nothing playing, a row that cannot be queued or is already queued offers neither")
+  func idleStillWithholdsUnqueueableAndQueuedRows() {
+    let ebook = ListeningQueueActionPolicy.availability(
+      itemID: "book-1", episodeID: nil, category: .ebook, nowPlaying: nil)
+    let show = ListeningQueueActionPolicy.availability(
+      itemID: "show-1", episodeID: nil, category: .podcast, nowPlaying: nil)
+    let queued = ListeningQueueActionPolicy.availability(
+      itemID: "book-1", episodeID: nil, category: .audiobook, nowPlaying: nil,
+      isAlreadyQueued: true)
+
+    #expect(ebook == .none)
+    #expect(show == .none)
+    #expect(queued == .none)
   }
 
   @Test("a different Now Playing identity offers both ends of the queue")

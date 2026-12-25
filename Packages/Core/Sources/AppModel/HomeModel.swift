@@ -50,6 +50,7 @@ public final class HomeModel {
   private let nativeSubscriptions: any NativePodcastSubscriptionsReading
   /// Optional because `NoOpSavedShelfReading` finishes without emitting; `nil` means there is no
   /// saved source to observe or count in the readiness barrier, so the section stays empty.
+  public let finishedReader: (any RecentlyFinishedReading)?
   private let savedShelf: (any SavedShelfReading)?
   private let limit: Int
   /// Handed to the projection rather than read here: the episode window is relative to now, so
@@ -86,6 +87,7 @@ public final class HomeModel {
     filter: MediaFilter = .all,
     limit: Int = 20,
     savedShelf: (any SavedShelfReading)? = nil,
+    finishedReader: (any RecentlyFinishedReading)? = nil,
     nativeContinueListening: any NativeContinueListeningReading =
       NoOpNativeContinueListeningReading(),
     nativeSubscriptions: any NativePodcastSubscriptionsReading =
@@ -97,6 +99,7 @@ public final class HomeModel {
     self.nativeContinueListening = nativeContinueListening
     self.nativeSubscriptions = nativeSubscriptions
     self.savedShelf = savedShelf
+    self.finishedReader = finishedReader
     self.limit = limit
     self.now = now
     self.filter = filter

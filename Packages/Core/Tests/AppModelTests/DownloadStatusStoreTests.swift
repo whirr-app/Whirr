@@ -28,7 +28,7 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence(["item-1": .completed])
-    await waitUntil { store.presence(for: "item-1") == .completed }
+    await waitUntil("item-1 presence to read completed") { store.presence(for: "item-1") == .completed }
 
     #expect(store.presence(for: "item-2") == .none)
     #expect(store.isDownloaded("item-2") == false)
@@ -40,7 +40,7 @@ import Testing
     reading.pushPresence([
       "done": .completed, "partial": .partial, "going": .deleting,
     ])
-    await waitUntil { store.presence(for: "done") == .completed }
+    await waitUntil("presence for done to read completed") { store.presence(for: "done") == .completed }
 
     #expect(store.isDownloaded("done"))
     #expect(store.isDownloaded("partial") == false)
@@ -51,12 +51,12 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence(["item-1": .completed, "item-2": .partial])
-    await waitUntil { store.presence(for: "item-2") == .partial }
+    await waitUntil("item-2 presence to read partial") { store.presence(for: "item-2") == .partial }
 
     // A removal drops the key entirely rather than emitting `.none` for it, so the store must
     // adopt the new map wholesale instead of merging into the old one.
     reading.pushPresence(["item-1": .completed])
-    await waitUntil { store.presence(for: "item-2") == ItemDownloadPresence.none }
+    await waitUntil("item-2 presence to clear") { store.presence(for: "item-2") == ItemDownloadPresence.none }
 
     #expect(store.presence(for: "item-1") == .completed)
   }
@@ -68,7 +68,9 @@ import Testing
       EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .completed,
       EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-2"): .deleting,
     ])
-    await waitUntil { store.presence(for: "show-1", episodeID: "ep-1") == .completed }
+    await waitUntil("show-1 ep-1 presence to read completed") {
+      store.presence(for: "show-1", episodeID: "ep-1") == .completed
+    }
 
     #expect(store.downloadAction(for: "show-1", episodeID: "ep-1") == .remove)
     #expect(store.downloadAction(for: "show-1", episodeID: "ep-2") == .unavailable)
@@ -86,7 +88,7 @@ import Testing
       EpisodeDownloadKey(itemID: "show-2", episodeID: "ep-3"): .completed,
     ])
 
-    await waitUntil {
+    await waitUntil("downloaded podcast items to be show-1 and show-2") {
       store.downloadedPodcastItemIDs == Set(["show-1", "show-2"])
     }
 
@@ -102,7 +104,7 @@ import Testing
       firstEpisode: .partial,
       secondEpisode: .completed,
     ])
-    await waitUntil {
+    await waitUntil("downloaded podcast items to be show-1 and show-2") {
       store.downloadedPodcastItemIDs == Set(["show-1", "show-2"])
     }
 
@@ -118,7 +120,9 @@ import Testing
       firstEpisode: .completed,
       secondEpisode: .deleting,
     ])
-    await waitUntil { store.presence(for: "show-1", episodeID: "ep-1") == .completed }
+    await waitUntil("show-1 ep-1 presence to read completed") {
+      store.presence(for: "show-1", episodeID: "ep-1") == .completed
+    }
 
     #expect(membershipChanges.didChange == false)
     #expect(store.downloadedPodcastItemIDs == publishedMembership)
@@ -144,7 +148,7 @@ import Testing
     #expect(store.provisionalStatus(for: "item-1") == nil)
 
     reading.pushPresence(["item-1": .completed])
-    await waitUntil { store.hasResolvedPresence }
+    await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence }
 
     #expect(store.provisionalStatus(for: "item-1") == .completed)
   }
@@ -154,7 +158,7 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence(["done": .completed, "partial": .partial, "going": .deleting])
-    await waitUntil { store.hasResolvedPresence }
+    await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence }
 
     #expect(store.provisionalStatus(for: "done") == .completed)
     #expect(store.provisionalStatus(for: "going") == .deleting)
@@ -170,7 +174,7 @@ import Testing
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence([:])
 
-    #expect(await waitUntil { store.hasResolvedPresence })
+    #expect(await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence })
     #expect(store.provisionalStatus(for: "item-1") == .notDownloaded)
   }
 
@@ -179,12 +183,12 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence([:])
-    await waitUntil { store.hasResolvedPresence }
+    await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence }
     // An episode's queued download reads as absent until its own projection has emitted.
     #expect(store.hasResolvedEpisodePresence == false)
 
     reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .partial])
-    #expect(await waitUntil { store.hasResolvedEpisodePresence })
+    #expect(await waitUntil("first episode presence snapshot to resolve") { store.hasResolvedEpisodePresence })
     #expect(store.presence(for: "show-1", episodeID: "ep-1") == .partial)
   }
 
@@ -192,7 +196,7 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence(["done": .completed, "partial": .partial, "going": .deleting])
-    await waitUntil { store.presence(for: "done") == .completed }
+    await waitUntil("presence for done to read completed") { store.presence(for: "done") == .completed }
 
     #expect(store.downloadAction(for: "absent") == .download)
     #expect(store.downloadAction(for: "done") == .remove)
@@ -208,11 +212,11 @@ import Testing
     #expect(store.hasCompletedDownload == nil)
 
     reading.pushPresence(["item-1": .completed])
-    await waitUntil { store.hasResolvedPresence }
+    await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence }
     #expect(store.hasCompletedDownload == nil, "the episode projection has not answered yet")
 
     reading.pushEpisodePresence([:])
-    #expect(await waitUntil { store.hasCompletedDownload == true })
+    #expect(await waitUntil("a completed download to be reported") { store.hasCompletedDownload == true })
   }
 
   @Test func hasCompletedDownloadCountsEpisodeOnlyShows() async {
@@ -222,7 +226,7 @@ import Testing
     reading.pushPresence([:])
     reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .completed])
 
-    #expect(await waitUntil { store.hasCompletedDownload == true })
+    #expect(await waitUntil("a completed download to be reported") { store.hasCompletedDownload == true })
   }
 
   @Test func queuedDownloadIsNotCompleted() async {
@@ -232,7 +236,7 @@ import Testing
     reading.pushPresence(["item-1": .partial, "item-2": .deleting])
     reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .partial])
 
-    #expect(await waitUntil { store.hasCompletedDownload == false })
+    #expect(await waitUntil("completed downloads to clear") { store.hasCompletedDownload == false })
   }
 
   @Test("audio presence reads the audio-only projection, not the combined one")
@@ -241,7 +245,7 @@ import Testing
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushPresence(["mixed": .partial, "ebook": .completed])
     reading.pushAudioPresence(["mixed": .completed])
-    await waitUntil { store.audioPresence(for: "mixed") == .completed }
+    await waitUntil("audio presence for mixed to read completed") { store.audioPresence(for: "mixed") == .completed }
 
     #expect(store.presence(for: "mixed") == .partial)
     #expect(store.audioPresence(for: "ebook") == ItemDownloadPresence.none)
@@ -253,7 +257,9 @@ import Testing
     let reading = FakeDownloadReading()
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .completed])
-    await waitUntil { store.audioPresence(for: "show-1", episodeID: "ep-1") == .completed }
+    await waitUntil("show-1 ep-1 audio presence to read completed") {
+      store.audioPresence(for: "show-1", episodeID: "ep-1") == .completed
+    }
 
     #expect(store.audioPresence(for: "show-1", episodeID: "ep-2") == ItemDownloadPresence.none)
   }
@@ -264,11 +270,11 @@ import Testing
     let store = DownloadStatusStore(downloadReading: reading)
     reading.pushAudioPresence([:])
     reading.pushPresence([:])
-    await waitUntil { store.hasResolvedPresence }
+    await waitUntil("first presence snapshot to resolve") { store.hasResolvedPresence }
     #expect(store.hasResolvedAudioPresence == false)
 
     reading.pushEpisodePresence([:])
-    #expect(await waitUntil { store.hasResolvedAudioPresence })
+    #expect(await waitUntil("first audio presence snapshot to resolve") { store.hasResolvedAudioPresence })
   }
 
   @Test func storeDeinitializesWhileItsObservationStreamsRemainAlive() async {
@@ -280,11 +286,54 @@ import Testing
       store = DownloadStatusStore(downloadReading: reading)
       observer = store
       reading.pushPresence(["item-1": .completed])
-      #expect(await waitUntil { store?.hasResolvedPresence == true })
+      #expect(await waitUntil("first presence snapshot to resolve") { store?.hasResolvedPresence == true })
       store = nil
     }
 
-    #expect(await waitUntil { observer == nil })
+    #expect(await waitUntil("the store to deallocate") { observer == nil })
+  }
+
+  /// Every card on screen reads its own presence. One episode's edge must reach its card alone,
+  /// not every card that read any presence; the projection itself is replaced whole each time.
+  @Test func anEdgeInvalidatesOnlyTheReadersOfItsIdentity() async {
+    let reading = FakeDownloadReading()
+    let store = DownloadStatusStore(downloadReading: reading)
+    let moving = EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")
+    let steady = EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-2")
+    reading.pushPresence(["book-1": .completed])
+    reading.pushAudioPresence(["book-1": .completed])
+    reading.pushEpisodePresence([steady: .completed])
+    await waitUntil("audio and book presence snapshots to resolve") {
+      store.hasResolvedAudioPresence && store.hasResolvedPresence
+    }
+
+    let steadyReaders = ObservationChangeFlag()
+    withObservationTracking {
+      _ = store.presence(for: "show-1", episodeID: "ep-2")
+      _ = store.audioPresence(for: "show-1", episodeID: "ep-2")
+      _ = store.presence(for: "book-1")
+      _ = store.audioPresence(for: "book-1")
+      _ = store.isDownloaded("book-1")
+    } onChange: {
+      steadyReaders.mark()
+    }
+    let movingReader = ObservationChangeFlag()
+    withObservationTracking {
+      _ = store.presence(for: "show-1", episodeID: "ep-1")
+    } onChange: {
+      movingReader.mark()
+    }
+
+    reading.pushEpisodePresence([steady: .completed, moving: .partial])
+    reading.pushPresence(["book-1": .completed, "book-2": .partial])
+    reading.pushAudioPresence(["book-1": .completed, "book-2": .partial])
+    await waitUntil("moving card's presence edges to arrive") {
+      store.presence(for: "show-1", episodeID: "ep-1") == .partial
+        && store.presence(for: "book-2") == .partial && store.audioPresence(for: "book-2") == .partial
+    }
+
+    #expect(movingReader.didChange)
+    #expect(steadyReaders.didChange == false, "a card redrew for another identity's edge")
   }
 }
 

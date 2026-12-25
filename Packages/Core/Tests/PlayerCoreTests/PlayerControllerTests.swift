@@ -39,6 +39,36 @@ import Testing
     return flag
   }
 
+  @Test func skipPreviewChangesOnlyWhenTheTapChangesMeaning() async {
+    let engine = FakeAudioEngine()
+    let clock = ManualClock(now: 0)
+    let controller = PlayerController(engine: engine, clock: clock)
+    var events = controller.progressEvents.makeAsyncIterator()
+    let item = Self.singleTrackItem()
+    controller.send(.load(item: item, initialGlobalPosition: 0, rate: 1))
+    _ = await events.next()
+    engine.emit(.ready(generation: 1))
+    _ = await events.next()
+    controller.send(.play)
+    _ = await events.next()
+    let ad = PlayerSkipRange(start: 31, end: 80, endsItem: false)
+    controller.send(.setSkipRanges(itemID: item.id, episodeID: nil, ranges: [ad]))
+    let flag = Self.trackFirstChange { controller.skipsAd(forwardSeconds: 30) }
+    clock.advance(by: 0.5)
+    engine.emit(.positionUpdated(generation: 1, localOffset: 0.5))
+    _ = await events.next()
+    #expect(!flag.didChange)
+    clock.advance(by: 0.5)
+    engine.emit(.positionUpdated(generation: 1, localOffset: 1))
+    _ = await events.next()
+    #expect(flag.didChange)
+    #expect(controller.skipsAd(forwardSeconds: 30))
+    #expect(!controller.skipsAd(forwardSeconds: 15))
+    controller.send(.skip(by: 30))
+    #expect(controller.state.globalPosition == 80)
+    #expect(!controller.skipsAd(forwardSeconds: 30))
+  }
+
   @Test func loadRestoreVolumeEffectReachesTheAudioEngine() {
     let engine = FakeAudioEngine()
     let controller = PlayerController(engine: engine, clock: ManualClock(now: 0))

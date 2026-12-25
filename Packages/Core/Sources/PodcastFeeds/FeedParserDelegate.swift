@@ -23,6 +23,8 @@ final class FeedParserDelegate: NSObject, XMLParserDelegate {
     var seasonNumber: Int?
     var episodeNumber: Int?
     var artworkURL: URL?
+    var episodeType: String?
+    var linkURL: URL?
     var seenGuid = false
     var seenTitle = false
     var seenEnclosure = false
@@ -33,6 +35,8 @@ final class FeedParserDelegate: NSObject, XMLParserDelegate {
     var seenSeasonNumber = false
     var seenEpisodeNumber = false
     var seenArtwork = false
+    var seenEpisodeType = false
+    var seenLink = false
   }
 
   let limits: FeedParseLimits
@@ -46,12 +50,16 @@ final class FeedParserDelegate: NSObject, XMLParserDelegate {
   var synopsis: String?
   var imageURL: URL?
   var language: String?
+  var showType: String?
+  var websiteURL: URL?
   var channelTitleSeen = false
   var authorSeen = false
   var artworkSeen = false
   var synopsisSeen = false
   var imageURLSeen = false
   var languageSeen = false
+  var showTypeSeen = false
+  var websiteSeen = false
   var hasChannel = false
   var rootKind: FeedParser.RootKind?
   var failure: FeedParseError?
@@ -106,7 +114,8 @@ final class FeedParserDelegate: NSObject, XMLParserDelegate {
         guid: item.guid, title: item.title, enclosure: item.enclosure, pubDate: item.pubDate,
         durationText: item.durationText, synopsis: item.synopsis, content: item.content,
         seasonNumber: item.seasonNumber,
-        episodeNumber: item.episodeNumber, artworkURL: item.artworkURL))
+        episodeNumber: item.episodeNumber, artworkURL: item.artworkURL,
+        episodeType: item.episodeType, linkURL: item.linkURL))
     currentItem = nil
   }
 
@@ -303,7 +312,8 @@ final class FeedParserDelegate: NSObject, XMLParserDelegate {
   }
 
   static let droppableTextFields: Set<TextField> = [
-    .itemSynopsis, .atomItemSynopsis, .itemContent, .language,
+    .itemSynopsis, .atomItemSynopsis, .itemContent, .language, .showType, .websiteLink, .episodeType,
+    .itemLink,
   ]
   static let iTunesNamespace = "http://www.itunes.com/dtds/podcast-1.0.dtd"
   static let atomNamespace = "http://www.w3.org/2005/Atom"

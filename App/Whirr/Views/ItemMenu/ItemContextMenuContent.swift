@@ -13,8 +13,11 @@ import SyncEngine
 struct ItemContextMenuContent: View {
   @Environment(\.episodeTranscriptOpener) var transcriptOpener
   @Environment(\.watchCopies) var watchCopies
-  /// Play's listen offer for a book row (format offers plan FR.6); nil where no shell hosts it.
+  /// Play's listen offer for a book row; nil where no shell hosts it.
   @Environment(\.listenOfferStarts) var listenOfferStarts
+  /// False in the podcasts-only shell, which has no Search tab: the creator and narrator "search"
+  /// rows are hidden rather than drawn as no-ops.
+  @Environment(\.globalSearchActionsAvailable) var searchActionsAvailable
 
   let itemID: String
   let author: String?
@@ -64,7 +67,7 @@ struct ItemContextMenuContent: View {
 
   @ViewBuilder
   var body: some View {
-    MediaActionMenuItems(sections: menuSections) { row in
+    ArchivableMenuItems(itemID: itemID, episodeID: episodeID, sections: menuSections) { row in
       if let selection = ItemMenuSelection(id: row.id) { select(selection) }
     }
   }

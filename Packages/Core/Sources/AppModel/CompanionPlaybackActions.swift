@@ -43,27 +43,29 @@ public protocol CompanionPlaybackActionHandling: AnyObject {
   func setRate(_ rate: Double) -> CompanionPlaybackActionResult
 }
 
-/// Headless companion control over the existing account-scoped playback graph.
+/// Headless companion control over the existing phone playback graph.
 ///
 /// Preparation is serialized by `PlaybackModel.start`, which owns the dual-origin
-/// `RoutingPlaybackSyncing` path. This adds only the account, cancellation and stale-result checks
-/// a process-lifetime transport handler needs; it creates no source router and leaves the engine
-/// alone.
+/// `RoutingPlaybackSyncing` path. This adds only the graph-can-play, cancellation and stale-result
+/// checks a process-lifetime transport handler needs; it creates no source router and leaves the
+/// engine alone.
 @MainActor
 public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   private let playback: PlaybackModel
   private let player: any PlaybackControlling
-  private let account: any AccountLifecycle
+  /// Whether the composition that built this handler can play at all. The account is not
+  /// consulted: podcasts-only plays with no account row.
+  private let canPlayPlayback: Bool
   private var requestGeneration = 0
 
   public init(
     playback: PlaybackModel,
     player: any PlaybackControlling,
-    account: any AccountLifecycle
+    canPlayPlayback: Bool
   ) {
     self.playback = playback
     self.player = player
-    self.account = account
+    self.canPlayPlayback = canPlayPlayback
   }
 
   /// Starts the exact source/episode target through `PlaybackModel`'s existing ABS/RSS route.
@@ -112,7 +114,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   private func checkedStart(
     _ selection: CompanionSelection, perform: () async -> Void
   ) async -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard Self.isValid(selection) else { return .rejected(.invalidSelection) }
     guard Task.isCancelled == false else { return .rejected(.cancelled) }
 
@@ -121,7 +123,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
     await perform()
 
     guard Task.isCancelled == false else { return .rejected(.cancelled) }
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard generation == requestGeneration else { return .rejected(.staleRequest) }
     guard playback.startFailure == nil,
       playback.isLoaded(itemID: selection.itemID, episodeID: selection.episodeID)
@@ -138,7 +140,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   /// Sends an explicit pause rather than a toggle, so repeating a delayed command cannot resume
   /// audio. A loaded identity is the only state this facade needs to control.
   public func pause() -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard hasLoadedPlayback else { return .rejected(.noActivePlayback) }
     player.send(.pause)
     return .accepted
@@ -146,15 +148,15 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
 
   /// Sends an explicit play rather than a toggle, so repeating resume is idempotent.
   public func resume() -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard hasLoadedPlayback else { return .rejected(.noActivePlayback) }
-    if !playback.resumeThroughFreshLocalSessionIfLatched() { player.send(.play) }
+    if !playback.resumeThroughFreshSessionIfNeeded() { player.send(.play) }
     return .accepted
   }
 
   /// Applies a finite, non-negative absolute position to the currently loaded item.
   public func seek(toGlobalOffset offset: Double) -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard offset.isFinite, offset >= 0 else { return .rejected(.invalidPosition) }
     guard let itemID = playback.loadedItemID, hasLoadedPlayback else {
       return .rejected(.noActivePlayback)
@@ -166,7 +168,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
 
   /// Resolves relative movement against the live phone player, never a cached Watch position.
   public func skip(by seconds: Double) -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard seconds.isFinite, seconds != 0, abs(seconds) <= 300 else {
       return .rejected(.invalidPosition)
     }
@@ -185,7 +187,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   /// session adjustment while a Focus governs the title, otherwise the durable per-title override;
   /// otherwise this boundary still applies the same normalized value directly to PlayerCore.
   public func setRate(_ rate: Double) -> CompanionPlaybackActionResult {
-    guard accountOwnsPlayback else { return .rejected(.accountUnavailable) }
+    guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard let normalized = PlaybackRateResolution.normalizedRate(rate) else {
       return .rejected(.invalidRate)
     }
@@ -200,8 +202,8 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
     return .accepted
   }
 
-  private var accountOwnsPlayback: Bool {
-    account.isAuthenticated && playback.isQuiescedForLogout == false
+  private var playbackIsAdmitted: Bool {
+    canPlayPlayback && playback.isQuiescedForLogout == false
   }
 
   private var hasLoadedPlayback: Bool {

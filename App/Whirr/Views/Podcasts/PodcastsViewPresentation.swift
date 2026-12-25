@@ -42,6 +42,39 @@ nonisolated enum PodcastsViewPresentation {
     HomeViewPresentation.continueListeningDismissalMotion(reduceMotion: reduceMotion).animation
   }
 
+  /// What one pull-to-refresh on the root asks for. The page shows followed RSS shows beside the
+  /// server's, so a pull must fetch their feeds too: otherwise only leaving and re-entering the
+  /// app refreshes them. The podcasts-only mode has no server.
+  struct RefreshSources: Equatable {
+    var server: Bool
+    var feeds: Bool
+  }
+
+  static func pullToRefreshSources(
+    isPodcastsOnly: Bool, nativeSubscriptionsEnabled: Bool
+  ) -> RefreshSources {
+    RefreshSources(
+      server: isPodcastsOnly == false, feeds: isPodcastsOnly || nativeSubscriptionsEnabled)
+  }
+
+  /// How a failed feed refresh shows. The podcasts-only page has nothing else to show, so a failure
+  /// with no episodes takes the page. The connected page has the server's shows and episodes, so a
+  /// failure is a one-line notice, and only after a pull: the automatic pass on opening the app
+  /// fails too on a network that blocks feed hosts, and must not leave a notice at every open.
+  enum FeedFailure: Equatable {
+    case page
+    case inline
+  }
+
+  static func feedFailure(
+    isPodcastsOnly: Bool, rootRefreshFailed: Bool, pulledRefreshFailed: Bool,
+    hasFollowedShows: Bool, hasEpisodes: Bool
+  ) -> FeedFailure? {
+    guard hasFollowedShows else { return nil }
+    if isPodcastsOnly { return rootRefreshFailed && hasEpisodes == false ? .page : nil }
+    return pulledRefreshFailed ? .inline : nil
+  }
+
   /// Continue Listening on Podcasts is Home's shelf with the podcast filter applied, so it is
   /// built as the same section Home renders. An empty list has no section at all.
   static func continueListeningSection(_ items: [HomeItem]) -> HomeViewPresentation.Section? {
@@ -53,12 +86,15 @@ nonisolated enum PodcastsViewPresentation {
   // MARK: - All layout sections (hide and reorder)
 
   /// The All layout's sections in the reader's order with the hidden ones removed. A stale or
-  /// junk preference can only reorder, never drop, a section (`PodcastsRootSectionOrder`).
+  /// junk preference can only reorder, never drop, a section (`PodcastsRootSectionOrder`). Nil is
+  /// "never stored" and takes the scope's defaults (`PodcastsRootSectionPreferences`).
   static func visibleRootSections(
-    hiddenSections: String, sectionOrder: String
+    hiddenSections: String?, sectionOrder: String?,
+    scope: PodcastsRootSectionScope = .connected
   ) -> [PodcastsRootSection] {
-    let hidden = PodcastsRootSectionVisibility.hidden(in: hiddenSections)
-    return PodcastsRootSectionOrder.ordered(in: sectionOrder).filter { hidden.contains($0) == false }
+    PodcastsRootSectionPreferences.resolve(
+      storedOrder: sectionOrder, storedHidden: hiddenSections, scope: scope
+    ).visibleSections
   }
 
   /// Settings label for a section, matching the heading it draws on the page.
@@ -68,7 +104,16 @@ nonisolated enum PodcastsViewPresentation {
     case .latestEpisodes: HomeCopy.latestEpisodesTitle
     case .smartLists: SmartListsPresentation.sectionTitle
     case .yourShows: showsSectionTitle
+    case .upNext: upNextTitle
+    case .recentlyFinished: HomeCopy.sectionTitle(.recentlyFinished)
+    case .savedForLater: HomeCopy.savedForLaterTitle
     }
+  }
+
+  /// Where the root's Saved for Later heading goes. Connected mode saves books too, so its full
+  /// list is filtered to podcasts like the shelf; podcasts-only mode has nothing else to filter.
+  static func savedForLaterRoute(isPodcastsOnly: Bool) -> NavigationModel.Route {
+    .homeMore(section: .savedForLater, filter: isPodcastsOnly ? .all : .podcasts)
   }
 
   /// A section draws only when it is visible and has something to show; an empty section has no
@@ -79,19 +124,31 @@ nonisolated enum PodcastsViewPresentation {
     hasContinueListening: Bool,
     hasLatestEpisodes: Bool,
     hasSmartLists: Bool,
-    showsSectionIsReachable: Bool
+    hasUpNext: Bool = false,
+    hasSavedForLater: Bool = false,
+    hasRecentlyFinished: Bool = false,
+    showsSectionIsReachable: Bool,
+    scope: PodcastsRootSectionScope = .connected
   ) -> [PodcastsRootSection] {
+    // The scope check is a second guard, not the first: `visible` is already scoped, but the
+    // podcasts-only app must never draw Up Next, whatever a caller passes in.
     visible.filter { section in
-      switch section {
+      guard scope.contains(section) else { return false }
+      return switch section {
       case .continueListening: hasContinueListening
       case .latestEpisodes: hasLatestEpisodes
       case .smartLists: hasSmartLists
       case .yourShows: showsSectionIsReachable
+      case .upNext: hasUpNext
+      case .savedForLater: hasSavedForLater
+      case .recentlyFinished: hasRecentlyFinished
       }
     }
   }
 
   static let sectionsEntryTitle = "Podcasts Sections"
+  /// Closes the section settings sheet the mode's all-hidden state opens.
+  static let doneEditingSectionsTitle = "Done"
   static let sectionsSettingsTitle = "Podcast Sections"
   static let sectionsEntryAccessibilityID = "podcasts.customizeSectionsLink"
   static let sectionRowAccessibilityIDPrefix = "podcasts.sectionRow."
@@ -100,6 +157,16 @@ nonisolated enum PodcastsViewPresentation {
   /// Home and Library use for a downloaded podcast; every other filter opens the full show.
   static func showTileEpisodeFilter(for filter: Filter) -> PodcastEpisodeFilter {
     filter == .downloaded ? .downloaded : .all
+  }
+
+  /// Downloads opens a show's downloaded episodes only, so a show-wide count of new releases there
+  /// would promise episodes the destination does not list.
+  static func showsEpisodeBadges(filter: Filter) -> Bool {
+    filter != .downloaded
+  }
+
+  static func showTileEpisodeBadgeCount(_ count: Int?, filter: Filter) -> Int? {
+    showsEpisodeBadges(filter: filter) ? count : nil
   }
 
   /// The Downloads filter is one source-neutral grid. Native shows keep the followed-show order

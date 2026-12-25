@@ -20,6 +20,18 @@ import Testing
   }
 
   @Test(
+    "short is long's truncating clock in letters, for rows and captions",
+    arguments: [
+      (0.0, "0m"), (1.0, "1m"), (59.0, "1m"), (90.0, "1m"), (3_599.0, "59m"), (3_600.0, "1h"),
+      (3_660.0, "1h 1m"), (4_620.0, "1h 17m"), (7_200.0, "2h"), (Double.nan, "0m"),
+      (.infinity, "0m"), (-5.0, "0m"),
+    ]
+  )
+  func shortFormatting(seconds: Double, expected: String) {
+    #expect(DurationText.short(seconds) == expected)
+  }
+
+  @Test(
     "compact speech rounds to the nearest minute",
     arguments: [
       (0.0, "0m"), (30.0, "<1m"), (59.9, "<1m"), (60.0, "1m"), (90.0, "2m"),

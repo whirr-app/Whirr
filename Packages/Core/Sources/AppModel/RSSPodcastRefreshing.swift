@@ -144,7 +144,8 @@ public actor RSSPodcastRefreshing: PodcastRefreshing {
     case .notModified:
       try await feedStore.applyChannelMetadata(
         feedId: feedID, title: feed.title, author: feed.author, synopsis: feed.synopsis,
-        language: feed.language, artworkURL: feed.artworkURL.flatMap(URL.init(string:)), refreshedAt: now())
+        language: feed.language, artworkURL: feed.artworkURL.flatMap(URL.init(string:)),
+        showType: feed.showType, websiteURL: feed.websiteURL.flatMap(URL.init(string:)), refreshedAt: now())
       return .complete
 
     case .fetched(let response):
@@ -171,7 +172,8 @@ public actor RSSPodcastRefreshing: PodcastRefreshing {
           seasonNumber: item.seasonNumber,
           episodeNumber: item.episodeNumber,
           artworkURL: FeedValueParsing.episodeArtworkURL(
-            item.artworkURL, channel: parsed.artworkURL, feedID: feedID))
+            item.artworkURL, channel: parsed.artworkURL, feedID: feedID),
+          episodeType: item.episodeType, linkURL: item.linkURL)
       }
 
       _ = try await episodeStore.applyRefresh(
@@ -181,7 +183,8 @@ public actor RSSPodcastRefreshing: PodcastRefreshing {
       _ = try await episodeStore.sweepDroppedEpisodes(feedId: feedID)
       try await feedStore.applyChannelMetadata(
         feedId: feedID, title: parsed.title, author: parsed.author, synopsis: parsed.synopsis,
-        language: parsed.language, artworkURL: parsed.artworkURL, refreshedAt: now())
+        language: parsed.language, artworkURL: parsed.artworkURL, showType: parsed.showType,
+        websiteURL: parsed.websiteURL, refreshedAt: now())
       // Held cloud state can only match episodes that exist, so it resolves after they commit.
       await cloudRefreshObserver?.feedRefreshCommitted(feedId: feedID)
 

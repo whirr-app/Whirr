@@ -1,6 +1,8 @@
 import AppModel
+import DesignSystem
 import Foundation
 import PlayerCore
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -288,6 +290,12 @@ struct AdSkipSettingsModelTests {
     #expect(
       copy(10, 2, 14, .analysing)
         == .init(title: "10 of 14 episodes analysed", detail: "Analysing…\n2 couldn’t be analysed"))
+    #expect(
+      AdSkipProgressCopy.status(
+        for: AdSkipProgress(analysed: 5, unanalysable: 1, retrying: 2, total: 8, activity: .idle))
+        == .init(
+          title: "5 of 8 episodes analysed",
+          detail: "2 will be tried again later\n1 couldn’t be analysed"))
   }
 
   @Test("Transcribe Overnight's line counts downloads, waits for charging and says when done")
@@ -301,13 +309,10 @@ struct AdSkipSettingsModelTests {
     #expect(line(TranscribedDownloads(transcribed: 7, total: 7), false) == "All downloads transcribed")
   }
 
-  @Test("the Reduce Ads copy names Transcribe Overnight and uses no dot separators")
-  func overnightCopy() {
-    #expect(AdSkipSettingsCopy.goodToKnowRows.map(\.title).last == "Full transcripts overnight")
-    #expect(AdSkipSettingsCopy.howItWorksRows.map(\.title).last == "Transcribes whole episodes")
-    #expect(AdSkipSettingsCopy.hostReadDetail.contains("Transcribe Overnight"))
+  @Test("the Reduce Ads rows use no dot separators")
+  func rowsUseNoDotSeparators() {
     let rows =
-      AdSkipSettingsCopy.goodToKnowRows + AdSkipSettingsCopy.howItWorksRows
+      AdSkipSettingsCopy.limitRows + AdSkipSettingsCopy.howItWorksRows
       + AdSkipSettingsCopy.whenItGetsItWrongRows
     for row in rows {
       #expect(row.title.contains("·") == false)
@@ -437,6 +442,74 @@ struct AdSkipReceiptTests {
     #expect(AdSkipReceiptPresentation.text(for: receipt(10, 75)) == "Skipped 1:05 of ads")
   }
 
+  @Test("the full ad receipt fits between the iPhone SE clocks at default type size")
+  func fullReceiptFitsSmallPhone() {
+    let pill = AdSkipReceiptCapsule(receipt: receipt(49, 183), onUndo: {}, onDismiss: {})
+      .dynamicTypeSize(.large)
+    let ideal = UIHostingController(rootView: pill)
+      .sizeThatFits(in: CGSize(width: 500, height: 100))
+    // 375 pt screen, 24 pt margins, 42 pt clock and 8 pt clearance on each side.
+    #expect(ideal.width <= 227)
+  }
+
+  @Test("the inline Undo target fits narrow clock gaps and stays at least 44 points tall")
+  func inlineUndoSize() {
+    for width: CGFloat in [AdSkipReceiptCapsule.undoOnlyWidth, 120, 210] {
+      for size in [DynamicTypeSize.large, .accessibility5] {
+        let pill = AdSkipReceiptCapsule(receipt: receipt(49, 183), onUndo: {}, onDismiss: {})
+          .dynamicTypeSize(size)
+        let measured = UIHostingController(rootView: pill)
+          .sizeThatFits(in: CGSize(width: width, height: 100))
+        #expect(measured.width <= width)
+        #expect(measured.width >= 44)
+        #expect(measured.height == 44)
+      }
+    }
+  }
+
+  @Test("under VoiceOver the expanded player's receipt lasts longer but still times out")
+  func voiceOverLifetime() {
+    typealias Presentation = AdSkipReceiptPresentation
+    #expect(Presentation.lifetime(extendsForVoiceOver: true, voiceOverEnabled: true) == .seconds(30))
+    #expect(
+      Presentation.lifetime(extendsForVoiceOver: true, voiceOverEnabled: false)
+        == Presentation.visibleDuration)
+    #expect(
+      Presentation.lifetime(extendsForVoiceOver: false, voiceOverEnabled: true)
+        == Presentation.visibleDuration)
+
+    let shown = receipt(700, 730, sequence: 950)
+    Presentation.note(shown)
+    let left = Presentation.remaining(for: shown, within: Presentation.voiceOverVisibleDuration)
+    #expect(left.map { $0 > Presentation.visibleDuration } == true)
+  }
+
+  @Test("the centre line gives way only to a pill that actually draws")
+  func centreLineHidesOnlyForADrawnPill() {
+    typealias Layout = PlaybackTimelineReadoutLayout
+    for slot: CGFloat in [0, 30, 43, 44, 120] {
+      let draws = Layout.drawsReceipt(hasReceipt: true, isScrubbing: false, slotWidth: slot)
+      #expect(draws == (slot >= 44))
+      #expect(Layout.hidesCentreLine(hasReceipt: true, isScrubbing: false, slotWidth: slot) == draws)
+      #expect(Layout.hidesCentreLine(hasReceipt: true, isScrubbing: true, slotWidth: slot) == false)
+      #expect(Layout.hidesCentreLine(hasReceipt: false, isScrubbing: false, slotWidth: slot) == false)
+    }
+  }
+
+  @Test("the clocks give up room only while a receipt needs it, and then always enough")
+  func clockLimitOnlyForAReceipt() throws {
+    typealias Layout = PlaybackTimelineReadoutLayout
+    #expect(Layout.clockLimit(rowWidth: 0, reservesReceipt: true) == nil)
+    for row: CGFloat in [200, 327, 354] {
+      #expect(Layout.clockLimit(rowWidth: row, reservesReceipt: false) == nil)
+      let limit = try #require(Layout.clockLimit(rowWidth: row, reservesReceipt: true))
+      // The readout's slot with both clocks at their limit.
+      let slot = row - 2 * (limit + WhirrSpacing.xSmall)
+      #expect(slot >= AdSkipReceiptCapsule.undoOnlyWidth - 0.001)
+      #expect(Layout.drawsReceipt(hasReceipt: true, isScrubbing: false, slotWidth: slot))
+    }
+  }
+
   @Test("Undo is offered unless the skip ended the episode")
   func undoUnlessEnding() {
     #expect(receipt(100, 132).canUndo)
@@ -468,20 +541,11 @@ struct AdSkipReceiptTests {
     #expect(AdSkipReceiptPresentation.shown(after: nil, showing: nil) == nil)
   }
 
-  /// The privacy claim is the first thing the section says, and every expectation row follows it.
-  @Test func theGoodToKnowSectionLeadsWithThePrivacyClaim() {
-    #expect(
-      AdSkipSettingsCopy.goodToKnowRows.map(\.title) == [
-        AdSkipSettingsCopy.onDeviceTitle,
-        AdSkipSettingsCopy.downloadedOnlyTitle,
-        AdSkipSettingsCopy.autoDownloadsTitle,
-        AdSkipSettingsCopy.batteryTitle,
-        AdSkipSettingsCopy.overnightTitle,
-      ])
-    #expect(
-      AdSkipSettingsCopy.goodToKnowRows.first?.detail
-        == "Whirr compares downloaded episodes here, looking for audio that repeats. "
-        + "No audio or transcript leaves it.")
+  /// The page adds a detail to each of the limits the setup sheet states.
+  @Test func everyLimitRowCarriesADetail() {
+    for row in AdSkipSettingsCopy.limitRows {
+      #expect(row.detail?.isEmpty == false)
+    }
   }
 
   /// A host-read miss is answered by the rows beneath it: transcribing, then marking oneself.

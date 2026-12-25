@@ -92,15 +92,27 @@ public final class ReaderModel {
   /// How far the audio is past the page, named on `.offered`; nil when too small to name.
   /// Kept apart from the status so `.offered` stays payload-free.
   public internal(set) var pickUpOfferGap: Double?
-  /// Whether the menu offers Listen from here: the book's audio is on the phone.
+  /// Whether the menu offers Listen from here: the book has an audiobook, on the phone or not.
+  /// A missing one is asked for when the action runs.
   public internal(set) var canListenFromHere = false
   /// Set once Listen from here has started the audio, so the reader can close.
   public internal(set) var didStartListening = false
   let pickUpDependencies: ReaderPickUpDependencies?
   @ObservationIgnored var pickUpTask: Task<Void, Never>?
   @ObservationIgnored var pickUpHighlightTask: Task<Void, Never>?
-  /// The action an asset install interrupted, rerun when the install finishes.
+  /// The action an asset install or the audiobook's download interrupted, rerun when it
+  /// finishes. One slot, so a newer request replaces the older.
   @ObservationIgnored var pendingPickUp: ReaderPickUpAction?
+  /// Watches the audio format's download for `pendingPickUp`. See `ReaderModel+AudioRecovery.swift`.
+  @ObservationIgnored var audioWaitTask: Task<Void, Never>?
+  /// Set once this wait asked for the audiobook, so its row not yet appearing is not asked again.
+  @ObservationIgnored var didRequestAudio = false
+  /// The audio arrived while the app was in the background; the action runs on return.
+  @ObservationIgnored var audioReadyInBackground = false
+  @ObservationIgnored var isInBackground = false
+  /// Whether this open runs Read from here once reading, for a player that could not hand over a
+  /// request: its audio was streamed or not yet on the phone.
+  @ObservationIgnored var readsFromAudioOnOpen = false
   /// The publication's text, read once per open for pick-up and dropped on close (rule 20).
   @ObservationIgnored var pickUpBookText: BookText?
   /// Whether this open may offer to read on from the audio: only the plain Read path, never a
@@ -162,12 +174,12 @@ public final class ReaderModel {
   public let itemID: String
   private let restoreBudget: Duration
   private let openingIndicatorThreshold: Duration
-  private let category: ItemMediaCategory
+  let category: ItemMediaCategory
   private let stateReading: any ReaderStateReading
   private let progress: any ReaderProgressAccessing
   private let extrasAccess: any ItemDetailExtrasAccess
   let preferencesStore: any ReaderPreferencesStoring
-  private let downloadIntents: any DownloadIntents
+  let downloadIntents: any DownloadIntents
   let renderer: any EPUBRendering
   private let tracker: ReadingSessionTracker
   private let restoreBox: ReaderRestoreBox
@@ -229,6 +241,7 @@ public final class ReaderModel {
       for await transition in appLifecycle.transitions {
         guard let self, Task.isCancelled == false else { return }
         self.readAlong?.setForeground(transition == .foreground)
+        self.audioWaitDidChangeLifecycle(isBackground: transition == .background)
         if transition == .background {
           await self.background()
         }
@@ -313,17 +326,21 @@ public final class ReaderModel {
   /// arriving elsewhere is a real move, and seeding the tracker with the destination would
   /// suppress the write that records it. `mayOfferPickUp` allows the pick-up offer; `goesToAudio`
   /// takes it without asking, as item detail already asked. `followsAudio` starts Read Along from
-  /// the playhead once reading.
+  /// the playhead once reading. `readsFromAudio` runs Read from here once
+  /// reading, waiting for the audiobook first when it is not on the phone.
   public func open(
     initialTarget: ReaderRestoreTarget? = nil, mayOfferPickUp: Bool = false,
-    goesToAudio: Bool = false, followsAudio: Bool = false
+    goesToAudio: Bool = false, followsAudio: Bool = false, readsFromAudio: Bool = false
   ) async {
     guard state == .idle else { return }
     goesToAudioOnOpen = goesToAudio && initialTarget == nil
     followsAudioOnOpen = followsAudio && initialTarget == nil && goesToAudioOnOpen == false
+    readsFromAudioOnOpen =
+      readsFromAudio && initialTarget == nil && goesToAudioOnOpen == false
+      && followsAudioOnOpen == false
     self.mayOfferPickUp =
       mayOfferPickUp && initialTarget == nil && goesToAudioOnOpen == false
-      && followsAudioOnOpen == false
+      && followsAudioOnOpen == false && readsFromAudioOnOpen == false
     ReaderTrace.emit("open", ["item": itemID])
     guard await startRenderer() else { return }
 
@@ -513,8 +530,9 @@ public final class ReaderModel {
     } else if opensWithPickUpOffer, pickUp == nil {
       pickUp = .offered
     }
-    await refreshListenFromHere()
+    refreshListenFromHere()
     if followsAudioOnOpen { startReadAlong(fromPage: false) }
+    if readsFromAudioOnOpen { startWhenAudioReady(.readFromPlayhead) }
   }
 
   /// Discards the failed row before asking for the file again, then re-enters `open()`.

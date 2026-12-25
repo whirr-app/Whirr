@@ -359,6 +359,10 @@ public protocol DownloadIntents: Sendable {
   func resumeEbookDownload(itemID: String) async throws
   func purgeEbookDownload(itemID: String, source: DownloadPurgeSource) async throws
 
+  /// Purges only an audiobook's audio rows, leaving its ebook and supplements. Item detail uses it
+  /// to cancel or remove the audio half of a pair whose ebook is already on the phone.
+  func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws
+
   /// Pauses every currently-`.downloading` file of `itemID`. A no-op if none are downloading.
   func pauseItemDownload(itemID: String) async throws
 
@@ -413,6 +417,7 @@ public struct NoOpDownloadIntents: DownloadIntents, Sendable {
   public func pauseEbookDownload(itemID: String) async throws {}
   public func resumeEbookDownload(itemID: String) async throws {}
   public func purgeEbookDownload(itemID: String, source: DownloadPurgeSource) async throws {}
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {}
   public func pauseItemDownload(itemID: String) async throws {}
   public func resumeItemDownload(itemID: String) async throws {}
   public func purgeItemDownload(itemID: String, source: DownloadPurgeSource) async throws {}

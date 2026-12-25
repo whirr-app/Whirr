@@ -52,6 +52,17 @@
     }()
   }
 
+  /// A playback clock the test moves. `HarnessAudioEngine.step()` advances it with each tick, so the
+  /// reducer credits listened and speed-saved time and counts the sleep timer down exactly as it
+  /// would over the same span of real time.
+  final class HarnessPlaybackClock: PlaybackClock {
+    private let seconds = OSAllocatedUnfairLock(initialState: 1_000.0)
+
+    func now() -> Double { seconds.withLock { $0 } }
+
+    func advance(by interval: Double) { seconds.withLock { $0 += interval } }
+  }
+
   /// Simulated audio hardware matching `AVQueuePlayerAudioEngine`'s events, so on-device transport
   /// bugs reproduce in the simulator: seek completion emits `.ready` (never a position), ticks flow
   /// only while "playing" and report the pre-seek clock during a seek, and with
@@ -76,13 +87,32 @@
     private var isSeeking = false
 
     /// Simulated stream latency: how long play/seek "buffer" before the engine reports ready.
-    private let latency: Double =
-      ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_LATENCY"].flatMap(Double.init) ?? 0
+    /// Manual mode has none, so a step never lands inside a buffering stall.
+    private let latency: Double
 
-    init() {
+    /// Set in manual mode: no tick task runs, and each `step()` is one tick.
+    private let manualClock: HarnessPlaybackClock?
+    /// Manual mode's stand-in for a live `tickTask`.
+    private var isManuallyTicking = false
+
+    /// `manualClock` selects manual mode: ticks happen only on `step()`, which advances that clock
+    /// by one tick's span first.
+    init(manualClock: HarnessPlaybackClock? = nil) {
       var continuation: AsyncStream<AudioEngineEvent>.Continuation!
       events = AsyncStream { continuation = $0 }
       self.continuation = continuation
+      self.manualClock = manualClock
+      latency =
+        manualClock != nil
+        ? 0 : ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_LATENCY"].flatMap(Double.init) ?? 0
+    }
+
+    /// One tick in manual mode: one second of clock and of engine time. Does nothing unless the
+    /// engine is ticking, as a real periodic observer is silent while paused.
+    func step() {
+      guard let manualClock, isManuallyTicking else { return }
+      manualClock.advance(by: 1)
+      if tick() == false { isManuallyTicking = false }
     }
 
     /// `WHIRR_UI_HARNESS_ENGINE=fail` makes every load fail the way a stream URL the server rejects
@@ -188,36 +218,48 @@
       // position, visible as a ~1s jump when a track finishes and the next one loads at offset 0
       // (a real 0.5s time observer reports the new track's clock continuously from its start).
       continuation.yield(.positionUpdated(generation: generation, localOffset: localOffset))
+      guard manualClock == nil else {
+        isManuallyTicking = true
+        return
+      }
       tickTask = Task { [weak self] in
         while Task.isCancelled == false {
           try? await Task.sleep(for: .seconds(1))
           guard let self, Task.isCancelled == false else { return }
-          // A seek in flight freezes the clock at the pre-seek position (the stale-tick fidelity).
-          guard isSeeking == false else {
-            harnessNote(.playbackPeriodicPosition)
-            continuation.yield(.positionUpdated(generation: generation, localOffset: localOffset))
-            continue
-          }
-          let advanced = localOffset + rate
-          if advanced >= trackDuration {
-            // Reached this track's end: a real `AVPlayerItem` fires `onDidPlayToEnd`, then
-            // `.trackFinished`, and the reducer auto-advances to the next track (or ends the item);
-            // the follow-on `load` restarts ticking on the new track. Stop here so a finished track
-            // doesn't keep ticking past its own end.
-            localOffset = trackDuration
-            continuation.yield(.trackFinished(generation: generation))
-            return
-          }
-          localOffset = advanced
-          harnessNote(.playbackPeriodicPosition)
-          continuation.yield(.positionUpdated(generation: generation, localOffset: localOffset))
+          if tick() == false { return }
         }
       }
+    }
+
+    /// One periodic tick, shared by the tick task and `step()`. Returns false once the track has
+    /// finished, after which nothing ticks until the next load.
+    private func tick() -> Bool {
+      // A seek in flight freezes the clock at the pre-seek position (the stale-tick fidelity).
+      guard isSeeking == false else {
+        harnessNote(.playbackPeriodicPosition)
+        continuation.yield(.positionUpdated(generation: generation, localOffset: localOffset))
+        return true
+      }
+      let advanced = localOffset + rate
+      if advanced >= trackDuration {
+        // Reached this track's end: a real `AVPlayerItem` fires `onDidPlayToEnd`, then
+        // `.trackFinished`, and the reducer auto-advances to the next track (or ends the item);
+        // the follow-on `load` restarts ticking on the new track. Stop here so a finished track
+        // doesn't keep ticking past its own end.
+        localOffset = trackDuration
+        continuation.yield(.trackFinished(generation: generation))
+        return false
+      }
+      localOffset = advanced
+      harnessNote(.playbackPeriodicPosition)
+      continuation.yield(.positionUpdated(generation: generation, localOffset: localOffset))
+      return true
     }
 
     private func stopTicking() {
       tickTask?.cancel()
       tickTask = nil
+      isManuallyTicking = false
     }
   }
 
@@ -282,6 +324,7 @@
     func stopSession() async throws {}
     /// The harness serves local fixture URLs that carry no credential, so nothing to renew.
     func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? { nil }
+    func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? { nil }
     func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {}
     func willStartPlayback(itemID: String) {}
     func notifyImmediateSyncTrigger(_ trigger: PlaybackImmediateSyncTrigger) async {}

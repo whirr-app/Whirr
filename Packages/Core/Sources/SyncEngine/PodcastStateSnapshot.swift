@@ -106,10 +106,21 @@ public struct FeedSettingsSnapshot: Codable, Sendable, Equatable {
   public let trimSilencesOverride: String?
   /// Nil under the same rule as `trimSilencesOverride`.
   public let voiceBoostOverride: String?
+  /// `newestFirst`, `oldestFirst`, or `defaultSortOrder` for a show with no choice. Nil only on a
+  /// value written by a build that predates the episode sort, under the same rule as
+  /// `trimSilencesOverride`: an applier keeps the local order for nil, so the explicit default
+  /// is what lets a reset travel.
+  public let episodeSortOrder: String?
+  /// Absent on older writers. An explicit pair of zeroes clears both preferences.
+  public let introSeconds: Int?
+  public let outroSeconds: Int?
+  public static let defaultSortOrder = "default"
+  public static let knownSortOrders: Set<String> = [defaultSortOrder, "newestFirst", "oldestFirst"]
   public let stamp: PodcastCloudMutationStamp
   public init(
     autoDownload: String, keepLatest: Int?, deleteAfterPlayed: Bool?, rateStep: Int?, includeInLatest: Bool,
     notificationOverride: String, trimSilencesOverride: String? = nil, voiceBoostOverride: String? = nil,
+    episodeSortOrder: String? = nil, introSeconds: Int? = nil, outroSeconds: Int? = nil,
     stamp: PodcastCloudMutationStamp
   ) {
     self.autoDownload = autoDownload
@@ -120,6 +131,9 @@ public struct FeedSettingsSnapshot: Codable, Sendable, Equatable {
     self.notificationOverride = notificationOverride
     self.trimSilencesOverride = trimSilencesOverride
     self.voiceBoostOverride = voiceBoostOverride
+    self.episodeSortOrder = episodeSortOrder
+    self.introSeconds = introSeconds
+    self.outroSeconds = outroSeconds
     self.stamp = stamp
   }
 }
@@ -156,6 +170,7 @@ public struct EpisodeSnapshot: Codable, Sendable, Equatable {
   public let publishedAt: Date?
   public let duration: Double?
   public let state: EpisodeStateSnapshot?
+  public let archivedAt: Date?
   public let saved: PodcastCloudSavedRegister?
   public let resolution: Resolution
   public enum Resolution: String, Codable, Sendable { case resolved, pending }
@@ -163,7 +178,7 @@ public struct EpisodeSnapshot: Codable, Sendable, Equatable {
     subscriptionUUID: UUID, generationUUID: UUID, representativeDigest: String, identityKey: String,
     alternateIdentityKey: String? = nil, guid: String? = nil, enclosureURL: String? = nil, title: String,
     publishedAt: Date? = nil, duration: Double? = nil, state: EpisodeStateSnapshot? = nil,
-    saved: PodcastCloudSavedRegister? = nil, resolution: Resolution
+    saved: PodcastCloudSavedRegister? = nil, archivedAt: Date? = nil, resolution: Resolution
   ) {
     self.subscriptionUUID = subscriptionUUID
     self.generationUUID = generationUUID
@@ -177,6 +192,7 @@ public struct EpisodeSnapshot: Codable, Sendable, Equatable {
     self.duration = duration
     self.state = state
     self.saved = saved
+    self.archivedAt = archivedAt
     self.resolution = resolution
   }
 }

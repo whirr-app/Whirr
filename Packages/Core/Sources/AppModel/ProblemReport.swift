@@ -13,6 +13,7 @@ public struct ProblemReportEnvironment: Sendable, Equatable {
   public var deviceModel: String
   public var localeIdentifier: String
   public var isLowPowerModeEnabled: Bool
+  public var thermalState: ProcessInfo.ThermalState?
   public var freeDiskBytes: Int64?
   /// The signed-in server's reported version; `nil` when signed out. A version string only.
   public var serverVersion: String?
@@ -25,6 +26,7 @@ public struct ProblemReportEnvironment: Sendable, Equatable {
     deviceModel: String,
     localeIdentifier: String,
     isLowPowerModeEnabled: Bool,
+    thermalState: ProcessInfo.ThermalState? = nil,
     freeDiskBytes: Int64?,
     serverVersion: String?
   ) {
@@ -35,6 +37,7 @@ public struct ProblemReportEnvironment: Sendable, Equatable {
     self.deviceModel = deviceModel
     self.localeIdentifier = localeIdentifier
     self.isLowPowerModeEnabled = isLowPowerModeEnabled
+    self.thermalState = thermalState
     self.freeDiskBytes = freeDiskBytes
     self.serverVersion = serverVersion
   }
@@ -220,6 +223,17 @@ public enum ProblemReportComposer {
       "Locale: \(environment.localeIdentifier)",
       "Low Power Mode: \(environment.isLowPowerModeEnabled ? "on" : "off")",
     ]
+    if let state = environment.thermalState {
+      let description =
+        switch state {
+        case .nominal: "nominal"
+        case .fair: "fair"
+        case .serious: "serious"
+        case .critical: "critical"
+        @unknown default: "unknown"
+        }
+      lines.append("Thermal state: \(description)")
+    }
     if let freeDiskBytes = environment.freeDiskBytes {
       let gigabytes = Int((Double(freeDiskBytes) / 1_000_000_000).rounded())
       lines.append("Free space: about \(gigabytes) GB")

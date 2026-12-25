@@ -220,7 +220,8 @@ enum LibraryBrowsePresentation {
   /// The line under an entity's name.
   ///
   /// Both modes lead with the count. A series puts its author ahead of it, and an author adds how
-  /// many series their books span. Empty segments are dropped rather than filled with a
+  /// many series their books span. Under a filter that hides some of the shelf the count says so
+  /// ("1 of 6 books"), because the row opens the whole shelf. Empty segments are dropped rather than filled with a
   /// placeholder, so a sparse library gets a short subtitle instead of "Unknown".
   static func entitySubtitle(for group: LibraryEntityGroup) -> String? {
     var segments: [String] = []
@@ -228,7 +229,11 @@ enum LibraryBrowsePresentation {
       segments.append(author)
     }
     if let count = group.bookCount {
-      segments.append(bookCountText(count))
+      if let shelf = group.shelfBookCount, shelf > count {
+        segments.append("\(count) of \(bookCountText(shelf))")
+      } else {
+        segments.append(bookCountText(count))
+      }
     }
     if group.kind == .author {
       let seriesCount = group.seriesNames.count

@@ -2,7 +2,6 @@ import SwiftUI
 
 /// One property's keyframes across a marquee cycle, in the shape Core Animation plays them: key
 /// times as fractions of the cycle, a value at each, and the curve of each segment between them.
-/// Two equal key times make an unanimated jump.
 public struct MarqueeKeyframeTrack: Sendable, Equatable {
   public enum Segment: Sendable, Equatable {
     /// Constant pace; a hold when both ends share a value.
@@ -40,14 +39,10 @@ public struct MarqueeKeyframeTrack: Sendable, Equatable {
 /// The marquee's repeating cycle as Core Animation keyframes, so the render server plays it and a
 /// busy main thread (a tab switch building its screen) cannot stall it.
 ///
-/// The cycle is the one `MarqueeText` has always shown: dwell at the start with the prefix clear,
-/// travel left by the loop distance on `travelCurve` while the leading fade comes in over a beat,
-/// then jump back unseen to where the copy sits and clear the fade over a beat. The keyframes start
-/// one beat into the dwell so the clearing beat ends the cycle rather than starting it, and the
-/// animation is delayed by that beat with its first value held, so the first dwell is as long as
-/// every other and shows no fade.
+/// The line dwells, then travels left until the following copy sits exactly where it began.
+/// The leading fade clears while the gap between copies crosses it, before the cycle repeats.
 public struct MarqueeLoopTimeline: Sendable, Equatable {
-  /// How long the leading fade takes to come in or clear.
+  /// How long the leading fade takes to come in.
   public static let edgeFadeBeat: Double = 0.3
 
   public let cycleDuration: Double
@@ -55,9 +50,6 @@ public struct MarqueeLoopTimeline: Sendable, Equatable {
   public let offset: MarqueeKeyframeTrack
   /// The opacity of an opaque cover over the leading fade: 1 hides the fade, 0 shows it.
   public let leadingEdgeCover: MarqueeKeyframeTrack
-
-  /// How long after the loop is added before its keyframes start; the first value holds until then.
-  public var startDelay: Double { Self.edgeFadeBeat }
 
   public func offset(atElapsed elapsed: Double) -> Double {
     offset.value(atFraction: fraction(atElapsed: elapsed))
@@ -68,9 +60,8 @@ public struct MarqueeLoopTimeline: Sendable, Equatable {
   }
 
   private func fraction(atElapsed elapsed: Double) -> Double {
-    let animationTime = elapsed - startDelay
-    guard animationTime > 0, cycleDuration > 0 else { return 0 }
-    return animationTime.truncatingRemainder(dividingBy: cycleDuration) / cycleDuration
+    guard elapsed > 0, cycleDuration > 0 else { return 0 }
+    return elapsed.truncatingRemainder(dividingBy: cycleDuration) / cycleDuration
   }
 }
 
@@ -86,21 +77,28 @@ extension MarqueeTextGeometry {
     let beat = MarqueeLoopTimeline.edgeFadeBeat
     let travel = travelDuration(distance: distance, pointsPerSecond: pointsPerSecond)
     let cycle = dwellSeconds + travel
-    let setsOff = (dwellSeconds - beat) / cycle
-    let fadeIn = dwellSeconds / cycle
-    let arrives = (cycle - beat) / cycle
+    let setsOff = dwellSeconds / cycle
+
+    // Convert the two ends of the empty window to times on the slowing travel curve.
+    func timeWithRemainingDistance(_ remaining: CGFloat) -> Double {
+      let progress = travelCurve.inverse.value(at: max(0, 1 - Double(remaining / distance)))
+      return (dwellSeconds + travel * progress) / cycle
+    }
+    let tailLeaves = timeWithRemainingDistance(loopGap)
+    let prefixEnters = timeWithRemainingDistance(defaultEdgeFadeWidth)
+    let fadeIn = min((dwellSeconds + beat) / cycle, tailLeaves)
 
     return MarqueeLoopTimeline(
       cycleDuration: cycle,
       offset: MarqueeKeyframeTrack(
-        keyTimes: [0, setsOff, arrives, arrives, 1],
-        values: [0, 0, -Double(distance), 0, 0],
-        segments: [.linear, .travel, .linear, .linear]
+        keyTimes: [0, setsOff, 1],
+        values: [0, 0, -Double(distance)],
+        segments: [.linear, .travel]
       ),
       leadingEdgeCover: MarqueeKeyframeTrack(
-        keyTimes: [0, setsOff, fadeIn, arrives, 1],
-        values: [1, 1, 0, 0, 1],
-        segments: [.linear, .fade, .linear, .fade]
+        keyTimes: [0, setsOff, fadeIn, tailLeaves, prefixEnters, 1],
+        values: [1, 1, 0, 0, 1, 1],
+        segments: [.linear, .fade, .linear, .fade, .linear]
       )
     )
   }

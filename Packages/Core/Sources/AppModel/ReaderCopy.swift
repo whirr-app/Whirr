@@ -184,8 +184,8 @@ public enum ReaderCopy {
     return "Page \(page) of \(pageCount)"
   }
 
-  /// The reading position shown above the rail. The compact form drops "Page" so the chapter
-  /// estimate still fits beside it on a phone-width rail.
+  /// The reading position shown above the rail. The compact form drops "Page" to leave
+  /// room for the destination chapter while scrubbing.
   public static func readoutPosition(
     percentText: String, page: Int?, pageCount: Int?, isCompact: Bool
   ) -> String {

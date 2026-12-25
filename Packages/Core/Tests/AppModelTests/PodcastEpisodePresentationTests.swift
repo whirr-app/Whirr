@@ -25,8 +25,8 @@ import Testing
     // 1_704_067_200 is 2024-01-01T00:00:00Z; the gregorian/en_US_POSIX/GMT pins make this string
     // the only correct answer on any host.
     #expect(presentation.dateText == "Jan 1, 2024")
-    #expect(presentation.durationText == "1 hr 1 min")
-    #expect(presentation.progressText == "30 min played")
+    #expect(presentation.durationText == "1h 1m")
+    #expect(presentation.progressText == "30m played")
     #expect(
       presentation.accessibilityLabel
         == "Fixture episode, A subtitle, Jan 1, 2024, 1 hr 1 min, 30 min played")
@@ -128,7 +128,7 @@ import Testing
     let presentation = HomePodcastEpisodePresentation(
       episode: homeEpisode(progress: 0, isFinished: false))
 
-    #expect(presentation.timeText == "1 hr")
+    #expect(presentation.timeText == "1h")
   }
 
   @Test("a started episode's time line is what is left, not what was played")
@@ -136,7 +136,7 @@ import Testing
     let presentation = HomePodcastEpisodePresentation(
       episode: homeEpisode(progress: 1_380, isFinished: false))
 
-    #expect(presentation.timeText == "37 min left")
+    #expect(presentation.timeText == "37m left")
   }
 
   @Test("the remainder is listening time at the show's speed, as the episode sheet says it")
@@ -145,7 +145,7 @@ import Testing
       episode: homeEpisode(progress: 1_380, isFinished: false), playbackRate: 1.5)
 
     #expect(presentation.timeText == PodcastCopy.remaining(seconds: 2_220, playbackRate: 1.5))
-    #expect(presentation.timeText == "24 min left at 1.5×")
+    #expect(presentation.timeText == "24m left at 1.5×")
   }
 
   @Test("a finished episode's time line says played")
@@ -161,21 +161,22 @@ import Testing
     let presentation = HomePodcastEpisodePresentation(
       episode: homeEpisode(progress: 1_380, isFinished: false, duration: nil))
 
-    #expect(presentation.timeText == "23 min played")
+    #expect(presentation.timeText == "23m played")
   }
 
-  @Test("a numbered cross-show title is stripped and its number trails the date and duration")
+  @Test("a numbered cross-show title is stripped; only the date caption keeps the number")
   func numberedCrossShowTitleMovesToTheDateLine() {
     let presentation = HomePodcastEpisodePresentation(
       episode: homeEpisode(title: "247. Why It Will Backfire", progress: 0, isFinished: false))
 
     #expect(presentation.title == "Why It Will Backfire")
     #expect(presentation.dateText == "Jan 1, 2024")
-    #expect(presentation.episodeNumberText == "Ep 247")
     #expect(presentation.numberedDateText == "Jan 1, 2024 · Ep 247")
+    // A row in a list of many shows reads the show, not the number.
     #expect(
       presentation.accessibilityLabel.hasPrefix(
-        "Why It Will Backfire, Fixture show, Jan 1, 2024, \(presentation.durationText), Episode 247"))
+        "Why It Will Backfire, Fixture show, Jan 1, 2024, 1 hr"))
+    #expect(presentation.accessibilityLabel.contains("Episode 247") == false)
   }
 
   @Test("an un-numbered cross-show title keeps its date line and show line")
@@ -185,7 +186,6 @@ import Testing
 
     #expect(presentation.title == "10 Things")
     #expect(presentation.dateText == "Jan 1, 2024")
-    #expect(presentation.episodeNumberText == nil)
     #expect(presentation.numberedDateText == "Jan 1, 2024")
   }
 

@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 
 /// Resolves `PlaybackModel.listPositionSeconds` in its own body and hands it to `content`.
@@ -10,6 +11,9 @@ import SwiftUI
 /// A `nil` `persisted` reads nothing, so a card with no listening progress has no dependency on
 /// the playhead.
 struct DisplayedPositionReader<Content: View>: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let playback: PlaybackModel
   let itemID: String
   let episodeID: String?
@@ -17,6 +21,9 @@ struct DisplayedPositionReader<Content: View>: View {
   @ViewBuilder let content: (Double?) -> Content
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("DisplayedPositionReader")
+    #endif
     content(
       persisted.map {
         playback.listPositionSeconds(itemID: itemID, episodeID: episodeID, persisted: $0)

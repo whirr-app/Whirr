@@ -28,6 +28,7 @@ extension AdSkipCoordinator {
     let storedByIdentity = Self.byIdentity(stored)
     var analysed = 0
     var unanalysable = 0
+    var retrying = 0
     var remaining = 0
     for episode in localEpisodes.values where Self.isAnalysable(episode) {
       let row = storedByIdentity[episode.identity]
@@ -38,6 +39,8 @@ extension AdSkipCoordinator {
         || needsDecode(episode, stored: row)
       {
         remaining += 1
+      } else if let row, isAwaitingRetry(row) {
+        retrying += 1
       } else {
         unanalysable += 1
       }
@@ -47,7 +50,7 @@ extension AdSkipCoordinator {
       ? .idle : (isAllowed && isDeferred == false ? .analysing : .paused)
     progressChanges.publish(
       AdSkipProgress(
-        analysed: analysed, unanalysable: unanalysable,
-        total: analysed + unanalysable + remaining, activity: activity))
+        analysed: analysed, unanalysable: unanalysable, retrying: retrying,
+        total: analysed + unanalysable + retrying + remaining, activity: activity))
   }
 }

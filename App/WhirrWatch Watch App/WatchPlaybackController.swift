@@ -18,13 +18,16 @@ final class WatchPlaybackController {
   typealias Attempt = WatchPlaybackMachine.Attempt
 
   unowned let model: WatchLibraryModel
-  private var context: WatchSessionContext? { model.session.context }
+  var context: WatchSessionContext? { model.session.context }
   /// The machine's title: shown as loaded from the moment a start is asked for.
   private(set) var currentSelection: WatchSelection? = nil { didSet { model.publishPlayback() } }
   /// A start or playback is under way, audible or not, as the machine has it: a start that is
   /// still loading has not reached the engine yet.
   private(set) var wantsPlayback = false
-  let audio = WatchAudioEngine()
+  let audio: WatchAudioEngine
+  /// Drives the engine with no account signed in, for received copies (ADR 0022). Sign-in and
+  /// logout stop playback before the context changes, so it and the account's never overlap.
+  @ObservationIgnored private let deviceCoordinator: WatchPlaybackSessionCoordinator
   @ObservationIgnored var machine = WatchPlaybackMachine()
   @ObservationIgnored private var lane: Task<Void, Never>?
   @ObservationIgnored private var jobs: [Int: Task<Void, Never>] = [:]
@@ -73,6 +76,10 @@ final class WatchPlaybackController {
   var authenticatedStamp: WatchAccountStamp? {
     context?.authenticatedStamp ?? (try? account?.authenticatedStamp())
   }
+  /// Whose playback this is, for the bookmark and the playing report: the account when one is
+  /// signed in, else the Watch install, whose received copies play without one (ADR 0022).
+  /// Handoff keeps `authenticatedStamp`, because the phone's handoff is account-bound.
+  var ownerStamp: WatchAccountStamp? { authenticatedStamp ?? model.episodes.deviceStamp }
   private var message: String? {
     get { model.message }
     set { model.setMessage(newValue) }
@@ -80,7 +87,7 @@ final class WatchPlaybackController {
   var companion: WatchCompanionStore { model.companion }
   var sessionEpoch: Int { model.session.epoch }
   var loggingOut: Bool { model.session.loggingOut }
-  var coordinator: WatchPlaybackSessionCoordinator? { context?.coordinator }
+  var coordinator: WatchPlaybackSessionCoordinator { context?.coordinator ?? deviceCoordinator }
   var downloadStore: WatchDownloadStore? { context?.downloadStore }
   var progressStore: WatchOfflineProgressStore? { context?.progressStore }
   var reconciliationTask: Task<Void, Never>? { model.session.lifecycle.reconciliation }
@@ -90,9 +97,6 @@ final class WatchPlaybackController {
   }
   var serverProgress: [MediaProgress] { model.catalogue.serverProgress }
   var downloads: [WatchDownloadManifest] { model.downloadsController.downloads }
-  /// The signed-in account's service graph: a received copy's store, journal and coordinator are
-  /// not the ABS controllers' (ADR 0019).
-  var sessionContext: WatchSessionContext? { context }
   /// Received copies and their progress, owned by the episode sync rather than the ABS stores.
   var episodeSync: WatchEpisodeSync { model.episodes }
 
@@ -100,7 +104,11 @@ final class WatchPlaybackController {
   private var readiness: WatchPlaybackReadiness {
     if loggingOut { return .busy(.signingOut) }
     if let holder = model.busyHolder { return .busy(holder) }
-    if context == nil { return model.session.initialized ? .signedOut : .launching }
+    // A restore that failed outright still settles the account as signed out, and received
+    // copies need no account (ADR 0022).
+    if context == nil {
+      return model.session.initialized || episodeSync.accountState == .signedOut ? .signedOut : .launching
+    }
     return .ready
   }
 
@@ -117,6 +125,9 @@ final class WatchPlaybackController {
 
   init(model: WatchLibraryModel) {
     self.model = model
+    let audio = WatchAudioEngine()
+    self.audio = audio
+    deviceCoordinator = WatchPlaybackSessionCoordinator(audio: audio)
     observePlaybackPreferences()
     audio.onRemotePlay = { [weak self] in Task { await self?.remotePlay() } }
     audio.onRemotePause = { [weak self] in self?.send(.pause(.listener)) }
@@ -149,7 +160,11 @@ final class WatchPlaybackController {
   func resume() async {
     // A play during launch waits for the restore rather than seeing no bookmark.
     interruptionPolicy.listenerActed()
-    if context == nil { await model.session.initialize() }
+    if context == nil {
+      await model.session.initialize()
+      // With no account the bookmark is the device's, restored when its stores open.
+      await episodeSync.ensureDeviceStores()
+    }
     // A native bookmark resumes only while its copy is ready: a copy still being sent, or dropped
     // since, leaves the machine saying to send the episode from the iPhone.
     var bookmarkHasLocalCopy = false
@@ -180,7 +195,7 @@ final class WatchPlaybackController {
     send(.skip(by: delta, position: audio.position, duration: audio.duration))
   }
 
-  func setRate(_ rate: Double) async { try? await coordinator?.setRate(rate) }
+  func setRate(_ rate: Double) async { try? await coordinator.setRate(rate) }
 
   func stopPlayback(finished: Bool = false) async {
     interruptionPolicy.listenerActed()
@@ -369,7 +384,7 @@ final class WatchPlaybackController {
 
   /// Unloads the audio, superseding any preparation the coordinator still has in flight.
   private func unload() async {
-    if let coordinator { await coordinator.cancel() } else { audio.stop() }
+    await coordinator.cancel()
     loadedSelection = nil
     streaming = false
     nativeSessionID = nil

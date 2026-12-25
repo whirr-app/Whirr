@@ -28,7 +28,7 @@ final class PlayerLookBackController {
     LookBackTip().invalidate(reason: .actionPerformed)
     guard await playback.loadForLookBack(itemID: itemID) else { return }
     let playhead = playback.pauseForLookBack()
-    let source = playback.loadedLookBack
+    let source = playback.lookBackSource(for: itemID)
     if model?.canBeReused(for: source, playhead: playhead) != true {
       model = LookBackModel(
         source: source, playhead: playhead, dependencies: makeDependencies(),

@@ -35,6 +35,7 @@ public struct MediaProgressRecord: Codable, Equatable, Sendable, FetchableRecord
   /// position writes never modify this field.
   public var ebookLocation: String?
   public var isFinished: Bool
+  public var finishedAt: Date?
   /// Server-owned shelf visibility. A local audio position mutation clears it because listening
   /// again makes the item resumable; it never changes the independent completion state.
   public var hideFromContinueListening: Bool
@@ -111,5 +112,20 @@ public struct MediaProgressRecord: Codable, Equatable, Sendable, FetchableRecord
 
   public mutating func didInsert(_ inserted: InsertionSuccess) {
     id = inserted.rowID
+  }
+}
+
+extension MediaProgressRecord {
+  /// A repeat tick or manual mark cannot turn an undated legacy finish into today's finish.
+  mutating func setLocalFinish(_ done: Bool, at date: Date) {
+    if !done || !isFinished { finishedAt = done ? date : nil }
+    isFinished = done
+  }
+
+  /// Only call this when the server wins the shared finish. An undated echo keeps a known date.
+  mutating func setServerFinish(_ done: Bool, at date: Date?) {
+    let valid = date.flatMap { $0.timeIntervalSince1970.isFinite && $0 <= Date() ? $0 : nil }
+    finishedAt = done ? (valid ?? (isFinished ? finishedAt : nil)) : nil
+    isFinished = done
   }
 }

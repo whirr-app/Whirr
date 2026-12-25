@@ -641,10 +641,11 @@ struct ListeningQueuePlaybackModelTests {
   }
 
   /// The menu half of the presence rule: once the retained title is finished and presence clears,
-  /// every item menu withdraws Play Next / Add to Up Next and falls back to Play.
+  /// item menus still offer Play Next / Add to Up Next, since Up Next is reachable without the
+  /// player.
   @MainActor
-  @Test("clearing presence after a finish withdraws the queue menus")
-  func aFinishWithdrawsTheQueueMenus() async throws {
+  @Test("clearing presence after a finish keeps the queue menus")
+  func aFinishKeepsTheQueueMenus() async throws {
     let player = FakePlaybackControlling()
     let sync = FakePlaybackSyncing()
     let bookmarks = FakePlaybackBookmarkStoring()
@@ -654,20 +655,26 @@ struct ListeningQueuePlaybackModelTests {
     let book2 = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
 
     bookmarks.push(Self.bookmark(itemID: "book-1", positionSeconds: 42))
-    await waitUntil { model.displayedItem != nil }
+    try #require(await waitUntil("the retained bookmark is displayed") { model.nowPlayingIdentity != nil })
     #expect(
       ListeningQueueActionPolicy.availability(
         itemID: book2.itemID, episodeID: nil, category: .audiobook,
         nowPlaying: model.nowPlayingIdentity) == .both)
 
     bookmarks.push(Self.bookmark(itemID: "book-1", positionSeconds: 100, isFinished: true))
-    await waitUntil { model.nowPlayingIdentity == nil }
+    let cleared = await awaitCondition(
+      "the finished bookmark clears presence",
+      observing: {
+        "identity \(String(describing: model.nowPlayingIdentity)), "
+          + "finished \(String(describing: model.displayedItem?.isFinished))"
+      },
+      until: { model.nowPlayingIdentity == nil && model.displayedItem?.isFinished == true })
+    try #require(cleared.isObserved)
 
-    #expect(model.displayedItem?.isFinished == true)
     #expect(
       ListeningQueueActionPolicy.availability(
         itemID: book2.itemID, episodeID: nil, category: .audiobook,
-        nowPlaying: model.nowPlayingIdentity) == .none)
+        nowPlaying: model.nowPlayingIdentity) == .both)
   }
 
   /// The mini-player retains the last successful item, so a policy keyed to

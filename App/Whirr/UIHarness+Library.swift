@@ -131,9 +131,10 @@
                 finishedStatus: session.finishedStatus,
                 playback: session.playback,
                 actions: session.actions,
-                onSelectItem: { _ in },
+                onSelectItem: { _, _, _ in },
                 onPresentReader: { _, _, _ in },
-                onSearch: { _ in })
+                onSearch: { _ in },
+                onOpenSeries: { _ in })
             }
           }
         }

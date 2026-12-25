@@ -64,6 +64,15 @@ public struct UpNextDecliningDownloadIntents: DownloadIntentsDecorator, Sendable
     try await wrapped.purgeItemDownload(itemID: itemID, source: source)
   }
 
+  /// Cancelling the audio half of a pair by hand declines like an item removal, since Up Next
+  /// downloads audio.
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {
+    if source.isHandRemoval {
+      try? await declining.declineDownloads(itemID: itemID, episodeID: nil, at: now())
+    }
+    try await wrapped.purgeItemAudioDownload(itemID: itemID, source: source)
+  }
+
   public func purgeAllDownloads(source: DownloadPurgeSource) async throws {
     if source.isHandRemoval {
       try? await declining.declineDownloads(itemID: nil, episodeID: nil, at: now())

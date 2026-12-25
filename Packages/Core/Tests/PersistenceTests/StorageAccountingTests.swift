@@ -256,6 +256,7 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
       database.read { db in try StorageAccounting.downloadedItems(db) }.first)
     #expect(finished.unfinishedBytes == 0)
     #expect(finished.completedBytes == 1267)
+    #expect(finished.completedEpisodeCount == 0, "a book's files are not episodes")
   }
 
   @Test("an RSS feed row separates the bytes of episodes that have not finished")
@@ -297,6 +298,7 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
     #expect(row.totalBytes == 650)
     #expect(row.unfinishedBytes == 250)
     #expect(row.completedBytes == 400)
+    #expect(row.completedEpisodeCount == 1, "an episode still downloading is not counted")
   }
 
   @Test("a show's storage row separates the bytes stranded behind a soft-deleted episode")
@@ -320,6 +322,7 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
     let beforeTombstone = try database.read { db in try StorageAccounting.downloadedItems(db) }
     let beforeShow = try #require(beforeTombstone.first(where: { $0.itemId == "show-1" }))
     #expect(beforeShow.tombstonedEpisodeBytes == 0)
+    #expect(beforeShow.completedEpisodeCount == 2)
 
     try await database.writeAsync { db in
       try db.execute(
@@ -332,6 +335,37 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
     #expect(
       show.tombstonedEpisodeBytes == 600,
       "the stranded share is separately visible so it can be offered for reclamation")
+    #expect(
+      show.completedEpisodeCount == 1,
+      "a soft-deleted episode is hidden from the show's list, so it is not counted")
+  }
+
+  @Test("a show's storage row counts only its completed episode downloads")
+  func downloadedItemsCountCompletedEpisodes() async throws {
+    let (database, downloadStore) = try makeStore()
+    let (accountId, _) = try await insertAccountAndItem(database, serverItemId: "item-1")
+    let showId = try await insertPodcastItem(database, accountId: accountId, serverItemId: "show-1")
+    var episodeIds: [Int64] = []
+    for serverEpisodeId in ["ep-1", "ep-2", "ep-3"] {
+      episodeIds.append(
+        try await insertEpisode(
+          database, accountId: accountId, itemId: showId, serverEpisodeId: serverEpisodeId))
+    }
+    for episodeId in episodeIds.prefix(2) {
+      let downloadId = try enqueue(
+        downloadStore, accountId: accountId, itemId: showId, podcastEpisodeId: episodeId,
+        expectedBytes: 100)
+      _ = try downloadStore.transition(downloadId: downloadId, to: .downloading)
+      _ = try downloadStore.complete(downloadId: downloadId, finalSizeBytes: 100)
+    }
+    let inFlight = try enqueue(
+      downloadStore, accountId: accountId, itemId: showId, podcastEpisodeId: episodeIds[2],
+      expectedBytes: 100)
+    _ = try downloadStore.transition(downloadId: inFlight, to: .downloading)
+
+    let rows = try database.read { db in try StorageAccounting.downloadedItems(db) }
+    let show = try #require(rows.first(where: { $0.itemId == "show-1" }))
+    #expect(show.completedEpisodeCount == 2)
   }
 
   @Test("an RSS feed row reports bytes stranded by a retained episode")
@@ -370,6 +404,7 @@ private func currentThreadIsMain() -> Bool { Thread.isMainThread }
     #expect(row.author == "Host")
     #expect(row.totalBytes == 600)
     #expect(row.tombstonedEpisodeBytes == 600)
+    #expect(row.completedEpisodeCount == 0, "a retained episode is no longer in the feed's list")
   }
 
   @Test("the storage union sums ABS and RSS while isolating same-number rows")

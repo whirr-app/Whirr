@@ -148,10 +148,11 @@ final class RemoteCommandAdapter {
   private func forward(_ intent: PlayerIntent) -> MPRemoteCommandHandlerStatus {
     guard hasLoadedItem else { return .commandFailed }
     let startsPlayback = intent == .play || intent == .toggle
-    if startsPlayback, playbackAvailability?.resumeThroughFreshLocalSessionIfLatched() == true {
-      // The latch exists only for local playback, which reachability never gates, so it is
-      // consulted ahead of the unavailability branch. A bare intent here would resume audio
-      // with no session recording it (the sleep timer just closed the local one).
+    if startsPlayback, playbackAvailability?.resumeThroughFreshSessionIfNeeded() == true {
+      // Consulted ahead of the unavailability branch: the local latch is never gated by
+      // reachability, and a dead stream (stalled, or paused before it recovered) is restarted
+      // through the same fresh preparation that branch would run. A bare intent here would
+      // resume audio no session records, or restart the dead item.
       return .success
     }
     if startsPlayback, remotePlaybackUnavailable {

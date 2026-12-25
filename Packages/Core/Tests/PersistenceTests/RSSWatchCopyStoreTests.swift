@@ -611,30 +611,6 @@ import Testing
       "a declined row leaves the offer; a delivered row stays a member")
   }
 
-  /// The Watch ignores an offer at or below the generation it last applied, so the generation the
-  /// next (empty) offer carries must be above it.
-  @Test func clearForAccountChangeEmptiesRowsAndMovesTheGenerationOn() async throws {
-    let fixture = try await Fixture()
-    let episodeId = fixture.episodeID(0)
-    try fixture.completeDownload(episode: fixture.episodes[0])
-    _ = try await fixture.store.request(episodeId: episodeId, now: Fixture.date(10))
-    _ = try await fixture.store.applyInventory(
-      fixture.inventory(sequence: 3, acknowledged: 1, entries: []), now: Fixture.date(20))
-    let before = try await fixture.store.setState()
-
-    try await fixture.store.clearForAccountChange()
-
-    #expect(try await fixture.store.copies().isEmpty)
-    let after = try await fixture.store.setState()
-    #expect(after.generation == before.generation + 1)
-    #expect(after.generation > after.acknowledgedGeneration)
-    #expect(after.watchInstallID == before.watchInstallID)
-    #expect(after.inventorySequence == before.inventorySequence)
-
-    try await fixture.store.clearForAccountChange()
-    #expect(try await fixture.store.setState().generation == after.generation, "nothing to drop")
-  }
-
   // MARK: - Unfollow
 
   @Test func unfollowingACascadeDeletesTheCopiesAndBumpsTheGeneration() async throws {

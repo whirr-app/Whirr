@@ -11,14 +11,19 @@ import SwiftUI
 /// `.equatable()` at the call site; a tick never reaches the menu. `QuickActionsControls` draws
 /// the same boundary around the player's menus.
 struct PodcastEpisodeCardActionMenu: View, Equatable {
+  let itemID: String
+  let episodeID: String
   let sections: [[PodcastEpisodeCardViewPresentation.ActionRow]]
   let perform: (AppModel.MediaItemAction) -> Void
 
-  static func == (lhs: Self, rhs: Self) -> Bool { lhs.sections == rhs.sections }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.itemID == rhs.itemID && lhs.episodeID == rhs.episodeID && lhs.sections == rhs.sections
+  }
 
   var body: some View {
     Menu {
-      PodcastEpisodeCardActionMenuItems(sections: sections, perform: perform)
+      PodcastEpisodeCardActionMenuItems(
+        itemID: itemID, episodeID: episodeID, sections: sections, perform: perform)
     } label: {
       Image(systemName: "ellipsis")
         .episodeCardControlChrome()
@@ -33,14 +38,20 @@ struct PodcastEpisodeCardActionMenu: View, Equatable {
 /// cannot diverge. Equatable because a long-pressed context menu is also presented over the
 /// ticking card.
 struct PodcastEpisodeCardActionMenuItems: View, Equatable {
+  let itemID: String
+  let episodeID: String
   let sections: [[PodcastEpisodeCardViewPresentation.ActionRow]]
   let perform: (AppModel.MediaItemAction) -> Void
 
-  static func == (lhs: Self, rhs: Self) -> Bool { lhs.sections == rhs.sections }
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.itemID == rhs.itemID && lhs.episodeID == rhs.episodeID && lhs.sections == rhs.sections
+  }
 
   var body: some View {
-    MediaActionMenuItems(sections: PodcastEpisodeCardViewPresentation.menuRows(sections)) {
-      display in
+    ArchivableMenuItems(
+      itemID: itemID, episodeID: episodeID,
+      sections: PodcastEpisodeCardViewPresentation.menuRows(sections)
+    ) { display in
       if let row = sections.joined().first(where: { $0.id == display.id }) {
         perform(row.action)
       }

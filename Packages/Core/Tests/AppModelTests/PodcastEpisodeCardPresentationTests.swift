@@ -55,7 +55,7 @@ import Testing
   @Test("remaining joins the metadata line, and only while the bar is drawn")
   func metadataLineCarriesRemainingWhenPartPlayed() {
     let partPlayed = Self.presentation(progressSeconds: 1_080, durationSeconds: 1_800)
-    #expect(partPlayed.metadataLine == "\(partPlayed.metadataText) · 12 min left")
+    #expect(partPlayed.metadataLine == "\(partPlayed.metadataText) · 12m left")
 
     let unstarted = Self.presentation(progressSeconds: 0, durationSeconds: 1_800)
     #expect(unstarted.metadataLine == unstarted.metadataText)
@@ -73,8 +73,8 @@ import Testing
       progressSeconds: 1_080, durationSeconds: 1_800, playbackRate: 1.0)
     let faster = normal.adjusted(forPlaybackRate: 1.5)
 
-    #expect(normal.metadataLine.hasSuffix("· 12 min left"))
-    #expect(faster.metadataLine.hasSuffix("· 8 min left at 1.5×"))
+    #expect(normal.metadataLine.hasSuffix("· 12m left"))
+    #expect(faster.metadataLine.hasSuffix("· 8m left at 1.5×"))
     #expect(normal.remainingProgressFraction == faster.remainingProgressFraction)
     #expect(normal.playButtonLabel == faster.playButtonLabel)
   }
@@ -89,12 +89,12 @@ import Testing
     let normal = Self.presentation(progressSeconds: 306, durationSeconds: 3_600)
     let slower = normal.adjusted(forPlaybackRate: 0.9)
 
-    #expect(normal.metadataLine.hasSuffix("· 54 min left"))
-    #expect(slower.metadataLine.hasSuffix("· 1 hr 1 min left at 0.9×"))
-    #expect(normal.atPosition(306, skipping: breaks).metadataLine.hasSuffix("· 48 min left"))
+    #expect(normal.metadataLine.hasSuffix("· 54m left"))
+    #expect(slower.metadataLine.hasSuffix("· 1h 1m left at 0.9×"))
+    #expect(normal.atPosition(306, skipping: breaks).metadataLine.hasSuffix("· 48m left"))
     #expect(
       slower.atPosition(306, skipping: breaks).metadataLine
-        == slower.metadataText + " · 54 min left at 0.9×")
+        == slower.metadataText + " · 54m left at 0.9×")
   }
 
   @Test("the progress bar measures media, so ad data does not move it")
@@ -113,9 +113,9 @@ import Testing
     let behind = AdSkipBreaks(breaks: [.init(start: 100, end: 200, endsItem: false)])
     let around = AdSkipBreaks(breaks: [.init(start: 300, end: 400, endsItem: false)])
 
-    #expect(card.atPosition(306, skipping: behind).metadataLine.hasSuffix("· 54 min left"))
+    #expect(card.atPosition(306, skipping: behind).metadataLine.hasSuffix("· 54m left"))
     // A resume inside a break plays it, so the whole break stays.
-    #expect(card.atPosition(306, skipping: around).metadataLine.hasSuffix("· 54 min left"))
+    #expect(card.atPosition(306, skipping: around).metadataLine.hasSuffix("· 54m left"))
   }
 
   @Test("a remainder never goes below zero when a break runs past the end")
@@ -123,7 +123,7 @@ import Testing
     let card = Self.presentation(progressSeconds: 306, durationSeconds: 3_600)
     let toTheEnd = AdSkipBreaks(breaks: [.init(start: 306, end: 3_600, endsItem: true)])
 
-    #expect(card.atPosition(306, skipping: toTheEnd).metadataLine.hasSuffix("· 0 min left"))
+    #expect(card.atPosition(306, skipping: toTheEnd).metadataLine.hasSuffix("· 0m left"))
   }
 
   @Test("the metadata line's spoken form names the rate in words")
@@ -185,7 +185,7 @@ import Testing
 
     #expect(listeningSeconds == 480)
     #expect(
-      PodcastCopy.remaining(seconds: 720, playbackRate: 1.5) == "8 min left at 1.5×")
+      PodcastCopy.remaining(seconds: 720, playbackRate: 1.5) == "8m left at 1.5×")
   }
 
   @Test func progressBarAppearsOnlyWhenPartPlayed() {
@@ -251,6 +251,20 @@ import Testing
     let dividersOnly = Self.presentation(subtitle: nil, episodeDescription: "__________")
     #expect(dividersOnly.notes == nil)
     #expect(dividersOnly.supplementaryNotes == nil)
+  }
+
+  @Test func notesCarryTheFeedsLinks() {
+    let presentation = Self.presentation(
+      subtitle: nil,
+      episodeDescription:
+        "<p>With <a href=\"https://guest.example\">our guest</a>.</p>"
+        + "<p>Sponsored by <a href=\"https://acme.example/show\">Acme</a>.</p>")
+    #expect(presentation.notes == "With our guest.")
+    #expect(presentation.supplementaryNotes == "Sponsored by Acme.")
+    #expect(presentation.notesText?.runs.compactMap(\.link) == [URL(string: "https://guest.example")!])
+    #expect(
+      presentation.supplementaryNotesText?.runs.compactMap(\.link)
+        == [URL(string: "https://acme.example/show")!])
   }
 
   @Test func cardActionsMatchCanonicalListForEveryDownloadState() {
@@ -424,32 +438,32 @@ import Testing
   func numberedTitleMovesToMetadata() {
     let card = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: nil)
     #expect(card.title == "Why It Will Backfire")
-    #expect(card.metadataText == "Jan 1, 2024 · 30 min · Ep 247")
-    #expect(card.metadataAccessibilityLabel == "Jan 1, 2024 · 30 min, Episode 247")
+    #expect(card.metadataText == "Jan 1, 2024 · 30m · Ep 247")
+    #expect(card.metadataAccessibilityLabel == "Jan 1, 2024, 30 min, Episode 247")
   }
 
   @Test("an un-numbered title and its metadata are left alone")
   func unnumberedTitleIsUnchanged() {
     let card = Self.numberedPresentation(title: "10 Things I Learned", stored: nil)
     #expect(card.title == "10 Things I Learned")
-    #expect(card.metadataText == "Jan 1, 2024 · 30 min")
+    #expect(card.metadataText == "Jan 1, 2024 · 30m")
   }
 
   @Test("a stored number that conflicts with the prefix leaves the title whole")
   func conflictingStoredNumberKeepsTheTitle() {
     let conflicting = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: "12")
     #expect(conflicting.title == "247. Why It Will Backfire")
-    #expect(conflicting.metadataText == "Jan 1, 2024 · 30 min")
+    #expect(conflicting.metadataText == "Jan 1, 2024 · 30m")
 
     let matching = Self.numberedPresentation(title: "247. Why It Will Backfire", stored: "247")
     #expect(matching.title == "Why It Will Backfire")
-    #expect(matching.metadataText == "Jan 1, 2024 · 30 min · Ep 247")
+    #expect(matching.metadataText == "Jan 1, 2024 · 30m · Ep 247")
   }
 
   @Test("remaining sits with the duration, before the trailing number")
   func remainingFollowsNumberedMetadata() {
     let card = Self.numberedPresentation(title: "247. Why", stored: nil, progress: 1_080)
-    #expect(card.metadataLine == "Jan 1, 2024 · 30 min · 12 min left · Ep 247")
+    #expect(card.metadataLine == "Jan 1, 2024 · 30m · 12m left · Ep 247")
     #expect(card.metadataAccessibilityLabel.hasSuffix(", Episode 247"))
   }
 

@@ -76,7 +76,15 @@ struct OPMLTests {
     }
   }
 
-  @Test("rejects a local document above the feed transport byte cap")
+  @Test("keeps its own 10 MiB cap, independent of the feed cap")
+  func documentCapIsIndependentOfFeeds() {
+    // A subscription list is a few kilobytes per hundred shows; the feed cap grew for long
+    // back catalogues, which says nothing about how large an import file should be.
+    #expect(OPML.maximumDocumentBytes == 10 * 1024 * 1024)
+    #expect(OPML.maximumDocumentBytes < FeedFetchClient.maximumFeedBytes)
+  }
+
+  @Test("rejects a local document above its byte cap")
   func documentByteLimit() {
     #expect(throws: FeedParseError.limitExceeded(.documentBytes)) {
       try OPML.parse(Data(repeating: 0x20, count: OPML.maximumDocumentBytes + 1))

@@ -9,6 +9,8 @@ extension FeedParserDelegate {
     case synopsis
     case imageURL
     case language
+    case showType
+    case websiteLink
     case guid
     case itemTitle
     case pubDate
@@ -17,6 +19,8 @@ extension FeedParserDelegate {
     case itemContent
     case seasonNumber
     case episodeNumber
+    case episodeType
+    case itemLink
     case atomFeedTitle
     case atomAuthor
     case atomLogo
@@ -100,6 +104,13 @@ extension FeedParserDelegate {
       if namespaceURI.isEmpty, localName == "language", languageSeen == false {
         return .language
       }
+      if namespaceURI == Self.iTunesNamespace, localName == "type", showTypeSeen == false {
+        return .showType
+      }
+      // RSS `<link>` has no namespace; `atom:link` (rel="self") carries one and never matches.
+      if namespaceURI.isEmpty, localName == "link", websiteSeen == false {
+        return .websiteLink
+      }
     }
     if matches(parent, namespaceURI: "", localName: "image"), frames.count >= 2,
       matches(frames[frames.count - 2], namespaceURI: "", localName: "channel"),
@@ -134,9 +145,20 @@ extension FeedParserDelegate {
       if namespaceURI == Self.iTunesNamespace, localName == "episode", currentItem?.seenEpisodeNumber == false {
         return .episodeNumber
       }
+      if namespaceURI == Self.iTunesNamespace, localName == "episodeType",
+        currentItem?.seenEpisodeType == false
+      {
+        return .episodeType
+      }
+      if namespaceURI.isEmpty, localName == "link", currentItem?.seenLink == false {
+        return .itemLink
+      }
     }
     return nil
   }
+
+  static let allowedShowTypes: Set<String> = ["episodic", "serial"]
+  static let allowedEpisodeTypes: Set<String> = ["full", "trailer", "bonus"]
 
   func recordText(_ value: String?, overflowed: Bool, for field: TextField?) {
     switch field {
@@ -160,6 +182,20 @@ extension FeedParserDelegate {
         : value.flatMap {
           $0.utf8.count <= ParsedFeed.maximumLanguageBytes ? $0 : nil
         }
+    case .showType:
+      showTypeSeen = true
+      showType =
+        overflowed ? nil : value.flatMap { Self.allowedShowTypes.contains($0.lowercased()) ? $0.lowercased() : nil }
+    case .websiteLink:
+      websiteSeen = true
+      websiteURL = overflowed ? nil : validHTTPURL(value)
+    case .episodeType:
+      currentItem?.seenEpisodeType = true
+      currentItem?.episodeType =
+        overflowed ? nil : value.flatMap { Self.allowedEpisodeTypes.contains($0.lowercased()) ? $0.lowercased() : nil }
+    case .itemLink:
+      currentItem?.seenLink = true
+      currentItem?.linkURL = overflowed ? nil : validHTTPURL(value)
     case .guid:
       currentItem?.seenGuid = true
       currentItem?.guid = value

@@ -6,8 +6,8 @@ import Testing
 
 @Suite("Item detail sheet presentation")
 struct ItemDetailViewPresentationTests {
-  /// The Duration row and the "min left" beside the bar describe the same seconds: 230 s read as
-  /// "3m" beside "4 min left" before any listening. Both round to the nearest minute.
+  /// The Duration row and the "m left" beside the bar describe the same seconds: 230 s read as
+  /// "3m" beside "4m left" before any listening. Both round to the nearest minute.
   @Test("the duration rounds to the nearest minute, as the remainder does")
   func durationRoundsLikeTheRemainder() {
     #expect(ItemDetailViewPresentation.formattedDuration(230) == "4m")

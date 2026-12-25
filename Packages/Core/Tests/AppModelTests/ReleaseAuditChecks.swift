@@ -232,6 +232,8 @@ enum ReleaseAudit {
     if taskIdentifiers
       != Set([
         "com.remoteconcern.whirr.podcast-refresh", "com.remoteconcern.whirr.adskip-analysis",
+        // Continued processing: a wildcard, each submit adding its own suffix.
+        "com.remoteconcern.whirr.transcript.*",
       ])
     {
       findings.append(Finding(rule: .backgroundMode, path: "App/Whirr/Info.plist"))

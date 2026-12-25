@@ -9,7 +9,7 @@ import SyncEngine
 /// session, and if that batch created the show the model turns its automatic downloads on.
 
 extension NativeEpisodeServerSaveCopy {
-  public static let showSaveAction = "Save Show to Server\u{2026}"
+  public static let showSaveAction = "Save to Server\u{2026}"
   public static let showSaveHint =
     "Chooses episodes to copy to Audiobookshelf and turns on automatic downloads for a new show."
   /// Replaces the sole-destination footer, and is the picker's footer, for a show save.

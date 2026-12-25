@@ -189,7 +189,7 @@ extension EpisodeTranscriptCoordinatorTests {
     _ = try await fixture.session.call(0)
     try await fixture.session.emit(.started(duration: 100), call: 0)
     await fixture.coordinator.request(two.identity)
-    await eventually { fixture.session.wasCancelled(0) }
+    await eventually("the first transcription to be cancelled") { fixture.session.wasCancelled(0) }
     #expect(try await fixture.session.call(1).url == two.fileURL)
     await fixture.session.end(1)
     #expect(try await fixture.session.call(2).url == one.fileURL)
@@ -220,10 +220,10 @@ extension EpisodeTranscriptCoordinatorTests {
     let fixture = try fixture()
     defer { fixture.cleanUp() }
     let one = episode("1", in: fixture)
-    await fixture.coordinator.setAllowed(true)
+    await fixture.coordinator.setPauseReason(nil)
 
     let run = overnight(fixture, [one])
-    await eventually { await fixture.coordinator.isTranscribingOvernight }
+    await eventually("the overnight pass to start transcribing") { await fixture.coordinator.isTranscribingOvernight }
     await settle(fixture)
     #expect(fixture.session.callCount == 0)
 

@@ -14,6 +14,7 @@ struct HomeShelfView: View {
   /// The leading and trailing inset of the header and the card strip. Both browse roots pass
   /// `HomePodcastsBrowseLayout.pageInset`, so a shelf lines up with the rest of its page.
   var horizontalInset: CGFloat = WhirrSpacing.medium
+  var finishedReference: Date? = nil
   let onOpenSection: (NavigationModel.Route) -> Void
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -43,7 +44,11 @@ struct HomeShelfView: View {
       .padding(.horizontal, horizontalInset)
 
       ScrollView(.horizontal, showsIndicators: false) {
-        cardStrip(layout: layout)
+        if section.kind == .recentlyFinished, case .savedEntries(let entries) = section.content {
+          finishedStrip(entries, layout: layout)
+        } else {
+          cardStrip(layout: layout)
+        }
       }
       .onScrollPhaseChange { _, phase in
         context.washProvider.setScrollInteractionActive(phase, source: source)
@@ -58,6 +63,29 @@ struct HomeShelfView: View {
       shelfViewportWidth = $0
     }
     .accessibilityIdentifier(HomeAccessibilityID.sectionIdentifier(for: section.kind))
+  }
+
+  /// Plain rows load library thumbnails directly, avoiding the tall cards' prefetch
+  /// and palette requests. The existing shelf menu owns long presses while swipes scroll.
+  private func finishedStrip(_ entries: [SavedShelfItem], layout: HomeViewPresentation.ShelfLayout) -> some View {
+    let width = HomeViewPresentation.finishedRowWidth(
+      availableWidth: HomeViewPresentation.shelfContentWidth(
+        viewportWidth: shelfViewportWidth, horizontalInset: horizontalInset),
+      isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    let mixesSources = shelfMixesPodcastSources
+    let now = finishedReference ?? Date()
+    return LazyHStack(spacing: WhirrSpacing.small) {
+      ForEach(entries) { entry in
+        HomeSavedShelfCard(
+          entry: entry,
+          finishedCaption: FinishedDates.caption(entry.activityDate, now: now),
+          occurrence: "home/\(section.kind.rawValue)/\(entry.id)",
+          surfaceMixesSources: mixesSources, context: context, layout: layout
+        )
+        .frame(width: width)
+      }
+    }
+    .padding(.horizontal, horizontalInset)
   }
 
   @ViewBuilder
@@ -78,16 +106,7 @@ struct HomeShelfView: View {
             index: index, orderedIDs: orderedIDs, sourcesByID: sourcesByID,
             revisionsByID: revisionsByID
           ) {
-            HomeItemShelfCard(
-              item: item,
-              occurrence: "home/\(section.kind.rawValue)/\(item.serverItemId)",
-              section: section.kind,
-              showsProgress: section.kind.showsProgress,
-              usesDismissalMotion: section.kind == .continueListening,
-              reduceMotion: reduceMotion,
-              surfaceMixesSources: mixesSources,
-              context: context,
-              layout: layout)
+            itemCard(item, layout: layout, mixesSources: mixesSources)
           }
         }
       case .podcastEpisodes(let episodes):
@@ -116,12 +135,31 @@ struct HomeShelfView: View {
               layout: layout)
           }
         }
-      case .listeningStats, .smartLists:
-        // Drawn by `HomeListeningStatsSection` and `SmartListsSectionView`, never as a strip.
+      case .listeningStats, .smartLists, .upNext:
+        // Drawn by `HomeListeningStatsSection`, `SmartListsSectionView` and
+        // `PodcastsUpNextSectionView`, never as a strip.
         EmptyView()
       }
     }
     .padding(.horizontal, horizontalInset)
+  }
+
+  func itemCard(
+    _ item: HomeItem, layout: HomeViewPresentation.ShelfLayout, mixesSources: Bool
+  ) -> some View {
+    HomeItemShelfCard(
+      item: item,
+      occurrence: "home/\(section.kind.rawValue)/\(item.serverItemId)",
+      section: section.kind,
+      showsProgress: section.kind.showsProgress,
+      usesDismissalMotion: section.kind == .continueListening,
+      reduceMotion: reduceMotion,
+      surfaceMixesSources: mixesSources,
+      context: context,
+      layout: layout
+    )
+    // The shelf keeps one slot per show. The menu and ad breaks belong to its episode.
+    .id(ContinueListeningCardSelection.target(for: item))
   }
 
   private var shelfMixesPodcastSources: Bool {
@@ -131,7 +169,7 @@ struct HomeShelfView: View {
       HomeViewPresentation.shelfMixesPodcastSources(episodes: episodes)
     case .savedEntries(let entries):
       HomeViewPresentation.shelfMixesPodcastSources(savedEntries: entries)
-    case .listeningStats, .smartLists: false
+    case .listeningStats, .smartLists, .upNext: false
     }
   }
 
@@ -145,7 +183,7 @@ struct HomeShelfView: View {
     case .podcastEpisodes: true
     case .savedEntries(let entries):
       HomeViewPresentation.shelfReservesProgressLine(savedEntries: entries)
-    case .listeningStats, .smartLists: false
+    case .listeningStats, .smartLists, .upNext: false
     }
   }
 

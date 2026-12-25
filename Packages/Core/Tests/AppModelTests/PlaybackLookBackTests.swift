@@ -1,3 +1,4 @@
+import AdSkip
 import Foundation
 import Persistence
 import PlayerCore
@@ -59,8 +60,8 @@ struct PlaybackLookBackTests {
     #expect(lookBack?.itemID == "book")
     #expect(
       lookBack?.tracks == [
-        LookBackTrack(fileURL: URL(fileURLWithPath: "/downloads/book/0.mp3"), startOffset: 0, duration: 600),
-        LookBackTrack(fileURL: URL(fileURLWithPath: "/downloads/book/1.mp3"), startOffset: 600, duration: 600),
+        LookBackTrack(audio: .file(URL(fileURLWithPath: "/downloads/book/0.mp3")), startOffset: 0, duration: 600),
+        LookBackTrack(audio: .file(URL(fileURLWithPath: "/downloads/book/1.mp3")), startOffset: 600, duration: 600),
       ])
     #expect(lookBack?.chapters == [.init(start: 0, title: "Opening"), .init(start: 500, title: "")])
   }
@@ -316,6 +317,87 @@ struct PlaybackLookBackTests {
     #expect(harness.model.loadedLookBack != nil)
     await start(harness, prepared(itemID: "other", source: .streaming))
     #expect(harness.model.loadedLookBack == nil)
+  }
+
+  // MARK: - A streamed book's source
+
+  /// The stream is Look Back's alone: `loadedLookBack` keeps meaning "local audio exists", so
+  /// Read from here and read-along still wait for a download.
+  @Test func aStreamedBookRecordsItsStreamForLookBackOnly() async throws {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .streaming))
+
+    #expect(harness.model.loadedLookBack == nil)
+    let streamed = try #require(harness.model.loadedStreamedLookBack)
+    #expect(
+      streamed.tracks.map(\.audio) == [
+        .stream(URL(string: "https://example.test/book/0.mp3")!, mimeType: "audio/mpeg", duration: 600),
+        .stream(URL(string: "https://example.test/book/1.mp3")!, mimeType: "audio/mpeg", duration: 600),
+      ])
+    #expect(streamed.tracks.map(\.startOffset) == [0, 600])
+    #expect(streamed.chapters.map(\.title) == ["Opening", ""])
+    #expect(harness.model.lookBackSource(for: "book") == streamed)
+    #expect(harness.model.lookBackSource(for: "other") == nil)
+  }
+
+  @Test func aDownloadedBookIsLookBacksSourceOverItsStream() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .local))
+    #expect(harness.model.loadedStreamedLookBack == nil)
+    #expect(harness.model.lookBackSource(for: "book") == harness.model.loadedLookBack)
+  }
+
+  @Test func aStreamedEpisodeHasNoStreamedSource() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "show", episodeID: "episode", source: .streaming))
+    #expect(harness.model.loadedStreamedLookBack == nil)
+    #expect(harness.model.lookBackSource(for: "show") == nil)
+  }
+
+  @Test func aStreamWithANonHTTPTrackHasNoStreamedSource() async {
+    let harness = makeHarness()
+    let streamed = prepared(itemID: "book", source: .streaming)
+    let tracks = streamed.tracks.enumerated().map { index, track in
+      PlaybackFixture.track(
+        index: index, startOffset: track.startOffset, duration: track.duration,
+        url: index == 1 ? URL(string: "ftp://example.test/book/1.mp3")! : track.url,
+        mimeType: track.mimeType, title: nil)
+    }
+    await start(
+      harness,
+      PlaybackFixture.prepared(
+        itemID: "book", episodeID: nil, startPosition: 0, duration: 1_200, tracks: tracks, chapters: [],
+        source: .streaming))
+    #expect(harness.model.loadedStreamedLookBack == nil)
+  }
+
+  @Test func promotionReplacesTheStreamWithTheDownload() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .streaming))
+    #expect(harness.model.loadedStreamedLookBack != nil)
+    harness.player.isPlaybackIntended = true
+    harness.player.state.globalPosition = 10
+    harness.player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: harness.player.intents.count + 1, itemId: "book", episodeID: nil,
+        phase: .playing, currentTime: 10, listenedDelta: 0))
+    await waitUntil { harness.model.phase == .playing }
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(prepared(itemID: "book", source: .local))
+
+    harness.downloadReading.pushStatus(.completed, itemId: "book")
+    await waitUntil { harness.model.isStreamingSource == false }
+    #expect(harness.model.loadedStreamedLookBack == nil)
+    #expect(
+      harness.model.lookBackSource(for: "book")?.tracks.first?.audio
+        == .file(URL(fileURLWithPath: "/downloads/book/0.mp3")))
+  }
+
+  @Test func loadingSomethingElseClearsTheStream() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .streaming))
+    await start(harness, prepared(itemID: "other", source: .local))
+    #expect(harness.model.loadedStreamedLookBack == nil)
+    #expect(harness.model.lookBackSource(for: "book") == nil)
   }
 
   @Test func pauseSendsNothingWhenAlreadyPaused() async {

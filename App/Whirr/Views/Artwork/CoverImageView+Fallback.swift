@@ -5,6 +5,15 @@ import UIKit
 /// The show's cover drawn for an episode's own: as a stand-in while the episode's loads, and in
 /// its place when it cannot be had.
 extension CoverImageView {
+  /// Only player covers publish this, and only while actually drawing the settled fallback.
+  nonisolated struct FallbackPreference: PreferenceKey {
+    static let defaultValue: DrawnArtwork.Fallback? = nil
+
+    static func reduce(value: inout DrawnArtwork.Fallback?, nextValue: () -> DrawnArtwork.Fallback?) {
+      value = value ?? nextValue()
+    }
+  }
+
   /// The fallback's cover while the primary loads: from the prepared cache on the first frame,
   /// else from what `loadStandInIfNeeded` fetched for this key.
   func standIn(for key: ArtworkKey) -> UIImage? {

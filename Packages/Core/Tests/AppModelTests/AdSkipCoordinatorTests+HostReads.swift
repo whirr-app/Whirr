@@ -60,13 +60,38 @@ extension AdSkipCoordinatorTests {
     return transcript(words)
   }
 
-  /// A read from 200.0 s whose address is in the step from 220 s: served to 224.9 s, the end of
+  /// A read from 250.0 s whose address is in the step from 270 s: served to 274.9 s, the end of
   /// that step's last word, clear of both breaks.
-  static func clearRead(_ tag: String) -> Transcript { listened(tag, named: 200, address: 220) }
+  static func clearRead(_ tag: String) -> Transcript { listened(tag, named: 250, address: 270) }
 
   static func hostReads(_ ranges: [AdSkipRange]) -> [AdSkipRange] { ranges.filter(\.fromHostRead) }
   static func shipped(_ ranges: [AdSkipRange]) -> [AdSkipRange] {
     ranges.filter { $0.fromHostRead == false }
+  }
+
+  @Test func aLateHostReadJoinsThePreviousAdInPlaybackAndTheTranscript() async throws {
+    let harness = try Harness()
+    let a = harness.episode("a", transcript: Self.twoBreaks("a"))
+    await harness.run([a, harness.episode("b", transcript: Self.twoBreaks("b"))])
+    let before = try await harness.ranges("a")
+    await harness.coordinator.setAllowed(false)
+    await harness.coordinator.waitUntilIdle()
+    harness.listener.set(a.identity, Self.listened("a", named: 200, address: 220))
+    await harness.coordinator.noteCompleteTranscriptChange(a.identity)
+    await harness.coordinator.waitUntilIdle()
+
+    // The previous ad ends at 179.9. The player alone cannot join this 20.1 s gap.
+    let skips = await harness.coordinator.skipRanges(for: Self.request(a))
+    #expect(AdSkipBreaks(skipRanges: skips).count == 1)
+    let transcript = await harness.coordinator.transcriptAdRanges(for: a.identity)
+    #expect(transcript.count == 1)
+    #expect(transcript.first?.start == 100 && transcript.last?.end == 224.9)
+    #expect(Self.shipped(try await harness.ranges("a")) == before)
+
+    harness.listener.set(a.identity, nil)
+    await harness.coordinator.noteCompleteTranscriptChange(a.identity)
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.ranges("a") == before)
   }
 
   @Test func aCompleteListenerTranscriptAddsItsHostRead() async throws {
@@ -79,14 +104,14 @@ extension AdSkipCoordinatorTests {
     let ranges = try await harness.ranges("a")
     let read = try #require(Self.hostReads(ranges).first)
     #expect(Self.hostReads(ranges).count == 1)
-    #expect(abs(read.startTime - 200) < 1e-9 && abs(read.endTime - 224.9) < 1e-9)
+    #expect(abs(read.startTime - 250) < 1e-9 && abs(read.endTime - 274.9) < 1e-9)
     #expect(read.fromStore == false && read.creativeId == nil && read.fromTail == false)
     #expect(read.rulesRevision == AdSkipRules.revision)
     #expect(Self.shipped(ranges).isEmpty == false)
     #expect(Self.hostReads(try await harness.ranges("b")).isEmpty)
     // Served with the rest.
     let served = await harness.coordinator.skipRanges(for: Self.request(a))
-    #expect(served.contains { abs($0.start - 200) < 1e-9 && abs($0.end - 224.9) < 1e-9 })
+    #expect(served.contains { abs($0.start - 250) < 1e-9 && abs($0.end - 274.9) < 1e-9 })
   }
 
   @Test func noCompleteTranscriptAndNoReaderAddNothing() async throws {
@@ -165,7 +190,7 @@ extension AdSkipCoordinatorTests {
     let before = Self.shipped(try await harness.ranges("a"))
     let others = try await harness.ranges("b")
     let skipped = try #require(
-      await harness.coordinator.skipRanges(for: Self.request(a)).first { abs($0.start - 200) < 1e-9 })
+      await harness.coordinator.skipRanges(for: Self.request(a)).first { abs($0.start - 250) < 1e-9 })
 
     await harness.coordinator.undoSkip(skipped, for: Self.request(a))
     await harness.coordinator.waitUntilIdle()

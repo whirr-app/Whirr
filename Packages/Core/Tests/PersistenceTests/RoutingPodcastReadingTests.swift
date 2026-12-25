@@ -44,12 +44,16 @@ import Testing
     #expect(reading.episodePrefix(itemId: "li_abc", limit: 5)?.episodes.map(\.id) == ["abs"])
     #expect(reading.episodePrefix(itemId: "rss:7", limit: 5)?.episodes.map(\.id) == ["rss"])
 
+    #expect(await AsyncStreamTestSupport.first(reading.observeContinueEpisodeID(itemId: "li_abc")) == "abs")
+    #expect(await AsyncStreamTestSupport.first(reading.observeContinueEpisodeID(itemId: "rss:7")) == "rss")
+
     for itemID in ["", "rss:007"] {
       #expect(try await reading.recentEpisodeDescriptions(itemId: itemID, limit: 3) == [])
       #expect(await AsyncStreamTestSupport.first(reading.observeEpisodes(itemId: itemID)) == nil)
       #expect(await AsyncStreamTestSupport.first(reading.observeShowDiagnostics(itemId: itemID)) == nil)
       #expect(try await reading.episode(itemID: itemID, episodeID: "ignored") == nil)
       #expect(reading.episodePrefix(itemId: itemID, limit: 5) == nil)
+      #expect(await AsyncStreamTestSupport.first(reading.observeContinueEpisodeID(itemId: itemID)) == nil)
     }
     #expect(abs.observedEpisodeItemIDs == ["li_abc"])
     #expect(rss.observedEpisodeItemIDs == ["rss:7"])
@@ -70,6 +74,7 @@ import Testing
     reading.stubEpisodePrefix(
       PodcastEpisodePrefix(episodes: [summary(id: label, label: label)], isComplete: true))
     reading.stubRecentDescriptions([label])
+    reading.pushContinueEpisodeID(label)
     for episodeID in ["episode/1", "episode/2"] {
       reading.stubEpisode(
         PodcastEpisodeContext(

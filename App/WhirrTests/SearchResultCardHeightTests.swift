@@ -5,8 +5,9 @@ import UIKit
 
 @testable import Whirr
 
-/// Search result cards with iOS fonts. At standard text sizes every card is one height, whatever its
-/// title, series or contributor line holds, because the text box is reserved up front. At
+/// Search's item results with iOS fonts. At standard text sizes every one is one height, whatever its
+/// title, series or contributor line holds, because the text box is reserved up front. Authors and
+/// series draw Library's one-line entity row instead, which `ItemListRowThumbnailHeightTests` covers. At
 /// accessibility sizes a card grows to fit its text instead of cutting it off.
 @MainActor
 @Suite("Search result card height")
@@ -28,9 +29,7 @@ struct SearchResultCardHeightTests {
         title: Self.threeLineTitle, series: "Hundred-Year-Old Man #1",
         contributor: "Jonas Jonasson"),
       size: size)
-    let entity = height(of: card(title: "James Islington", series: nil, contributor: "Author"), size: size)
     #expect(short == long, "\(short) vs \(long) at \(size)")
-    #expect(short == entity, "\(short) vs \(entity) at \(size)")
   }
 
   @Test("a downloaded card's badge does not change its height")

@@ -20,10 +20,8 @@ enum ExpandedPlayerPresentation {
   /// disagree about credit brightness.
   static let authorProminence: MetadataProminence = .playerByline
 
-  /// An episode's number is kept apart from its title and show so each surface can place it. The
-  /// page has no date line, so the number leads its show line. The mini player scrolls its title
-  /// but truncates the line beneath, where a leading number would leave little of the show, so
-  /// there it leads the title.
+  /// The mini player uses the plain title and byline. The expanded player adds the episode
+  /// number to the byline.
   nonisolated struct DisplayedMetadata: Equatable {
     let title: String
     /// The show or author, without the episode number.
@@ -34,11 +32,6 @@ enum ExpandedPlayerPresentation {
     /// The page's byline: "Ep 247 · The Rest Is Politics: US".
     var author: String? {
       byline.map { PodcastCopy.numbered($0, episodeNumber: episodeNumber) }
-    }
-
-    /// The mini player's title: "Ep 247 · Why It Will Backfire".
-    var barTitle: String {
-      PodcastCopy.numbered(title, episodeNumber: episodeNumber)
     }
   }
 

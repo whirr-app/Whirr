@@ -378,7 +378,7 @@ extension PlaybackModelTests {
     await model.start(itemID: "item-1")
 
     #expect(
-      model.resumeThroughFreshLocalSessionIfLatched() == false,
+      model.resumeThroughFreshSessionIfNeeded() == false,
       "no expiry has happened - the remote command should send its bare intent")
 
     player.pushProgress(
@@ -389,7 +389,7 @@ extension PlaybackModelTests {
       calls.contains(.sleepTimerExpiry(itemID: "item-1", episodeID: nil))
     }
 
-    #expect(model.resumeThroughFreshLocalSessionIfLatched() == true)
+    #expect(model.resumeThroughFreshSessionIfNeeded() == true)
     await sync.waitForCalls { calls in
       Self.startSessionCount(calls) == 2
     }

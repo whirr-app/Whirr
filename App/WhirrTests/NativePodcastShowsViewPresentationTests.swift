@@ -16,12 +16,6 @@ struct NativePodcastShowsViewPresentationTests {
         == ["Alphabetical", "Most Recent", "Custom"])
   }
 
-  @Test func resetOrderIsOfferedOnlyForCustomMode() {
-    #expect(NativePodcastShowsViewPresentation.resetIsOffered(mode: .alphabetical) == false)
-    #expect(NativePodcastShowsViewPresentation.resetIsOffered(mode: .mostRecent) == false)
-    #expect(NativePodcastShowsViewPresentation.resetIsOffered(mode: .custom))
-  }
-
   @Test func placeholdersCoverLoadingEmptyAndLoadedStates() {
     #expect(
       NativePodcastShowsViewPresentation.placeholder(for: .loading)
@@ -42,11 +36,6 @@ struct NativePodcastShowsViewPresentationTests {
       [
         NativePodcastShowsViewPresentation.navigationTitle,
         NativePodcastShowsViewPresentation.sortMenuLabel,
-        NativePodcastShowsViewPresentation.resetMenuActionLabel,
-        NativePodcastShowsViewPresentation.resetConfirmationTitle,
-        NativePodcastShowsViewPresentation.resetConfirmationMessage,
-        NativePodcastShowsViewPresentation.resetConfirmationConfirmLabel,
-        NativePodcastShowsViewPresentation.resetConfirmationCancelLabel,
         NativePodcastShowsViewPresentation.loadingMessage,
         NativePodcastShowsViewPresentation.emptyTitle,
         NativePodcastShowsViewPresentation.emptyMessage,

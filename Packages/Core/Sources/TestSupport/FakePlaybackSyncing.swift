@@ -116,6 +116,8 @@ public final class FakePlaybackSyncing: PlaybackSyncing, @unchecked Sendable {
     label: "FakePlaybackSyncing.stopSession", ignoresCancellation: true)
   public let recoverOpenSessionsGate = TestGate<Void>(label: "FakePlaybackSyncing.recoverOpenSessions")
   public let recordProgressTickGate = TestGate<Void>(label: "FakePlaybackSyncing.recordProgressTick")
+  public let streamAuthorizationGate = TestGate<Void>(
+    label: "FakePlaybackSyncing.streamAuthorization", ignoresCancellation: true)
 
   public func stubStartSession(_ result: Result<PreparedPlayback, Error>) {
     startSessionResultBox.value = result
@@ -229,6 +231,12 @@ public final class FakePlaybackSyncing: PlaybackSyncing, @unchecked Sendable {
   /// design).
   public func renewStreamAuthorization() async throws -> PlaybackStreamAuthorization? {
     renewedAuthorizationBox.value
+  }
+
+  /// The same stub as `renewStreamAuthorization()`, for either kind of stamp.
+  public func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization? {
+    await streamAuthorizationGate.pass()
+    return renewedAuthorizationBox.value
   }
 
   public func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {

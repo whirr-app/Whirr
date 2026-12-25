@@ -393,6 +393,37 @@ import Testing
 
     #expect(model.readAffordance == .downloading(progress: 0.37))
     #expect(model.readAffordanceCopy == ReaderDetailCopy.downloading(progress: 0.37))
+    #expect(model.actionLayout(isAccessibilitySize: false) == .horizontal([.chapters]))
+  }
+
+  @MainActor
+  @Test("a bundled EPUB keeps both progress capsules throughout its transfer")
+  func bundledDownloadKeepsBothActions() async {
+    let reader = FakeReaderStateReading(state: .availableNotDownloaded, progress: 0.42)
+    let summary = Self.summary(category: .audiobook)
+    let model = ItemDetailModel(
+      itemId: summary.serverItemId, seed: summary, library: FakeLibraryReading(),
+      nativePodcastShowsReading: NoOpNativePodcastShowsReading(), readerReading: reader)
+
+    #expect(await waitUntil { model.readAffordance == .read && model.readingProgressFraction == 0.42 })
+    let horizontal = model.actionLayout(isAccessibilitySize: false)
+    let stacked = model.actionLayout(isAccessibilitySize: true)
+    #expect(horizontal.offersPlayAndRead && stacked.offersPlayAndRead)
+
+    reader.push(.downloading(progress: 0))
+    #expect(await waitUntil { model.readAffordance == .downloading(progress: 0) })
+    #expect(model.actionLayout(isAccessibilitySize: false) == horizontal)
+    #expect(model.actionLayout(isAccessibilitySize: true) == stacked)
+    #expect(model.readingProgressFraction == 0.42)
+
+    reader.push(.downloadHeld(reason: .paused, progress: 0.3))
+    #expect(await waitUntil { model.readAffordance == .downloading(progress: 0.3) })
+    #expect(model.actionLayout(isAccessibilitySize: false) == horizontal)
+
+    reader.push(.downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/book.epub")))
+    #expect(await waitUntil { model.readAffordance == .continueReading(percent: 42) })
+    #expect(model.actionLayout(isAccessibilitySize: false) == horizontal)
+    #expect(model.actionLayout(isAccessibilitySize: true) == stacked)
   }
 
   /// The Read pill's fill: the stored percent, whether or not the EPUB is on this phone, since a
@@ -490,6 +521,10 @@ private final class FakeReaderStateReading: ReaderStateReading, @unchecked Senda
   init(state: ReaderState, progress: Double? = nil) {
     stateStream = TestStream(initial: state)
     progressStream = TestStream(initial: progress)
+  }
+
+  func push(_ state: ReaderState) {
+    stateStream.push(state)
   }
 
   func observeReaderState(itemId: String) -> AsyncStream<ReaderState> {

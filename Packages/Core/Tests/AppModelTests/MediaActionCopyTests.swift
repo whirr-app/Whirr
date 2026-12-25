@@ -39,6 +39,13 @@ import Testing
     #expect(MediaActionCopy.addBookmark.systemImage != MediaActionCopy.saveForLater.systemImage)
   }
 
+  /// The player's artwork menu already leads with `info.circle`; a ring on its neighbours too
+  /// makes the rows read as one shape.
+  @Test func playerArtworkMenuGlyphsAreNotRinged() {
+    #expect(MediaActionCopy.addBookmark.systemImage == "flag")
+    #expect(MediaActionCopy.listeningHistory.systemImage == "calendar")
+  }
+
   @Test func serverSaveTitlesAreShortAndShared() {
     #expect(NativeEpisodeServerSaveCopy.saveAction == MediaActionCopy.saveToServer.title)
     #expect(NativeEpisodeServerSaveCopy.removeAction == MediaActionCopy.removeFromServer.title)

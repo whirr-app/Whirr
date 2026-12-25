@@ -14,6 +14,13 @@ struct SearchViewStateTransitionTests {
     #expect(SearchViewPresentation.contentPhase(for: .queryTooShort, hasHeldResults: true) == .hint)
   }
 
+  @Test("a link in the field is a hint that drops any held results")
+  func linkIsAHintAndDropsHeldResults() {
+    #expect(SearchViewPresentation.contentPhase(for: .link, hasHeldResults: true) == .hint)
+    #expect(SearchViewPresentation.keepsHeldResults(in: .link) == false)
+    #expect(SearchViewPresentation.resultSet(for: .link, query: "https://example.com/rss") == nil)
+  }
+
   @Test("searching with no earlier results shows the searching state")
   func searchingWithoutHeldResults() {
     #expect(SearchViewPresentation.contentPhase(for: .searching, hasHeldResults: false) == .searching)
@@ -99,7 +106,7 @@ extension SearchViewStateTransitionTests {
   @Test("no state outside a search keeps the list, held set or not")
   func statusStatesShowNoList() {
     let held = SearchViewPresentation.ResultSet(sections: [], banner: nil)
-    for state: SearchModel.State in [.idle, .queryTooShort, .empty, .emptyUnreachable] {
+    for state: SearchModel.State in [.idle, .queryTooShort, .link, .empty, .emptyUnreachable] {
       #expect(SearchViewPresentation.shownResults(for: state, query: "dune", held: held) == nil)
     }
     #expect(SearchViewPresentation.shownResults(for: .searching, query: "dune", held: nil) == nil)

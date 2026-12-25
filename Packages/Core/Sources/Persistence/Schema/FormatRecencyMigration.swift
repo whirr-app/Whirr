@@ -4,7 +4,7 @@ import GRDB
 ///
 /// - `mediaProgress.lastListenedAt` is when the row's audio was last listened to: a playback tick
 ///   here that listened, or an applied server audio change at the row's server time,
-///   never a pause, a seek here or a reset.
+/// never a pause, a seek here or a reset.
 /// - `mediaProgress.lastReadAt` is when the reading fraction last moved: this device's reader, or
 ///   an applied server ebook change.
 ///

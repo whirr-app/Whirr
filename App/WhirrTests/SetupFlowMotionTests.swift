@@ -49,10 +49,15 @@ struct SetupFlowMotionTests {
     #expect(SetupFlowMotion.stepAnimation(reduceMotion: true) == .easeInOut(duration: 0.15))
   }
 
-  @Test("the success checkmark bounces only when motion is allowed")
-  func successBounceRespectsReduceMotion() {
-    #expect(SetupFlowMotion.bouncesSuccessSymbol(reduceMotion: false))
-    #expect(SetupFlowMotion.bouncesSuccessSymbol(reduceMotion: true) == false)
+  @Test("the success checkmark draws itself only when motion is allowed")
+  func successMarkRespectsReduceMotion() {
+    #expect(SetupFlowMotion.animatesSuccessMark(reduceMotion: false))
+    #expect(SetupFlowMotion.animatesSuccessMark(reduceMotion: true) == false)
+  }
+
+  @Test("success holds long enough for the checkmark to finish drawing")
+  func successHoldOutlastsTheDraw() {
+    #expect(SetupFlowMotion.successHold >= .milliseconds(1_000))
   }
 
 }

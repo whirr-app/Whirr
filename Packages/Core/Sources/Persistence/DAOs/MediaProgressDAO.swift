@@ -125,15 +125,18 @@ public struct MediaProgressDAO: Sendable {
     public let identity: MediaProgressIdentity
     public let currentTime: Double
     public let isFinished: Bool
+    public let finishedAt: Date?
     public let serverUpdatedAt: Date?
 
     public init(
       identity: MediaProgressIdentity, currentTime: Double, isFinished: Bool,
+      finishedAt: Date? = nil,
       serverUpdatedAt: Date?
     ) {
       self.identity = identity
       self.currentTime = currentTime
       self.isFinished = isFinished
+      self.finishedAt = finishedAt
       self.serverUpdatedAt = serverUpdatedAt
     }
   }
@@ -143,16 +146,19 @@ public struct MediaProgressDAO: Sendable {
     public let identity: MediaProgressIdentity
     public let serverCurrentTime: Double
     public let serverIsFinished: Bool
+    public let finishedAt: Date?
     public let serverUpdatedAt: Date?
     public let detectedAt: Date
 
     public init(
       identity: MediaProgressIdentity, serverCurrentTime: Double, serverIsFinished: Bool,
+      finishedAt: Date? = nil,
       serverUpdatedAt: Date?, detectedAt: Date
     ) {
       self.identity = identity
       self.serverCurrentTime = serverCurrentTime
       self.serverIsFinished = serverIsFinished
+      self.finishedAt = finishedAt
       self.serverUpdatedAt = serverUpdatedAt
       self.detectedAt = detectedAt
     }
@@ -171,6 +177,7 @@ public struct MediaProgressDAO: Sendable {
     public let ebookProgress: Double?
     public let ebookLocation: String?
     public let hideFromContinueListening: Bool
+    public let finishedAt: Date?
     public let serverUpdatedAt: Date?
     /// The id of the server row observed for this identity, or `nil` when the complete snapshot
     /// held none. Recorded whatever the field decisions are: it names the row this device last
@@ -185,6 +192,7 @@ public struct MediaProgressDAO: Sendable {
       ebookProgress: Double?,
       ebookLocation: String?,
       hideFromContinueListening: Bool,
+      finishedAt: Date? = nil,
       serverUpdatedAt: Date?,
       serverProgressId: String?,
       resolution: MediaProgressCompositeResolution
@@ -195,6 +203,7 @@ public struct MediaProgressDAO: Sendable {
       self.ebookProgress = ebookProgress
       self.ebookLocation = ebookLocation
       self.hideFromContinueListening = hideFromContinueListening
+      self.finishedAt = finishedAt
       self.serverUpdatedAt = serverUpdatedAt
       self.serverProgressId = serverProgressId
       self.resolution = resolution
@@ -209,6 +218,7 @@ public struct MediaProgressDAO: Sendable {
     public let identity: MediaProgressIdentity
     public let serverCurrentTime: Double?
     public let serverIsFinished: Bool
+    public let finishedAt: Date?
     public let serverUpdatedAt: Date?
     public let detectedAt: Date
     public let serverEbookProgress: Double?
@@ -218,6 +228,7 @@ public struct MediaProgressDAO: Sendable {
       identity: MediaProgressIdentity,
       serverCurrentTime: Double?,
       serverIsFinished: Bool,
+      finishedAt: Date? = nil,
       serverUpdatedAt: Date?,
       detectedAt: Date,
       serverEbookProgress: Double? = nil,
@@ -226,6 +237,7 @@ public struct MediaProgressDAO: Sendable {
       self.identity = identity
       self.serverCurrentTime = serverCurrentTime
       self.serverIsFinished = serverIsFinished
+      self.finishedAt = finishedAt
       self.serverUpdatedAt = serverUpdatedAt
       self.detectedAt = detectedAt
       self.serverEbookProgress = serverEbookProgress

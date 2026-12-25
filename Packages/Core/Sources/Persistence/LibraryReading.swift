@@ -191,10 +191,17 @@ public struct ItemPlaybackProgress: Sendable, Equatable {
 public struct LibraryBrowseSnapshot: Sendable, Equatable {
   public let items: [ItemSummary]
   public let unfilteredItemCount: Int
+  /// The whole library the filter narrowed, present only while a filter is active (unfiltered,
+  /// `items` already is the shelf). Author and series rows count against it, since their
+  /// destinations open the complete shelf.
+  public let shelfItems: [ItemSummary]?
 
-  public init(items: [ItemSummary], unfilteredItemCount: Int) {
+  public init(
+    items: [ItemSummary], unfilteredItemCount: Int, shelfItems: [ItemSummary]? = nil
+  ) {
     self.items = items
     self.unfilteredItemCount = unfilteredItemCount
+    self.shelfItems = shelfItems
   }
 
   /// True when the library holds rows the filter is hiding: an over-narrow filter, not an empty

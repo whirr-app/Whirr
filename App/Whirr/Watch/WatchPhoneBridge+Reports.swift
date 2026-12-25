@@ -9,8 +9,9 @@ import WatchProtocol
 /// command endpoints stay in the primary declaration.
 extension WatchPhoneBridge {
   /// The Watch publishes its playing report in its application context, which carries no reply.
-  /// A report for another account, or one that arrives before an account is bound, is dropped; the
-  /// Watch republishes on its next transition and the reader treats an old one as expired.
+  /// A report for another account is dropped; the Watch republishes on its next transition and the
+  /// reader treats an old one as expired. A Watch with no account stamps its received-episode
+  /// playback for its install, and that report goes to the native start gate alone.
   func receivePlayingReport(_ data: Data) {
     ensureBootstrapped()
     guard didBootstrap else { return }
@@ -25,11 +26,14 @@ extension WatchPhoneBridge {
   }
 
   func acceptPlayingReport(_ data: Data) {
-    guard data.count <= WatchPlayingReport.maxWireBytes, let stamp = authenticatedStamp(),
-      let report = try? WatchWireCodec.decode(WatchPlayingReport.self, from: data),
-      report.accountStamp == stamp
+    guard data.count <= WatchPlayingReport.maxWireBytes,
+      let report = try? WatchWireCodec.decode(WatchPlayingReport.self, from: data)
     else { return }
-    storePlayingReport(report)
+    if let stamp = authenticatedStamp(), report.accountStamp == stamp {
+      storePlayingReport(report)
+    } else if report.accountStamp.isDevice, report.selection == nil {
+      storeDevicePlayingReport(report)
+    }
   }
 
   /// The Watch publishes its status in the same application context, with no reply of its own. A
@@ -48,11 +52,14 @@ extension WatchPhoneBridge {
     acceptStatusReport(data)
   }
 
+  /// The capabilities are kept from any report, before the account check: they describe the Watch
+  /// app, which serves received copies with or without an account (ADR 0022).
   func acceptStatusReport(_ data: Data) {
-    guard data.count <= WatchStatusReport.maxWireBytes, let stamp = authenticatedStamp(),
-      let report = try? WatchWireCodec.decode(WatchStatusReport.self, from: data),
-      report.accountStamp == stamp
+    guard data.count <= WatchStatusReport.maxWireBytes,
+      let report = try? WatchWireCodec.decode(WatchStatusReport.self, from: data)
     else { return }
+    storeCapabilities(report)
+    guard let stamp = authenticatedStamp(), report.accountStamp == stamp else { return }
     storeStatusReport(report)
   }
 

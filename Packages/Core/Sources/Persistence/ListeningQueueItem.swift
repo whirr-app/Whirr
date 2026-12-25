@@ -23,6 +23,14 @@ public struct ListeningQueueItem: Sendable, Equatable, Identifiable {
   public let serverUpdatedAt: Date?
   /// The chapter an audiobook row is limited to; `nil` for the whole book and for episodes.
   public let chapter: ListeningQueueChapter?
+  /// The whole title's known length: the book, or the episode. `nil` when no source declares one.
+  /// A chapter row still carries its book's length; the chapter's own is its bounds.
+  public let durationSeconds: Double?
+  /// The title's stored listening position, or `nil` with no progress row. For a chapter row this
+  /// is the book's position, which may lie outside the chapter.
+  public let progressSeconds: Double?
+  /// The title is marked finished, whatever its stored position says.
+  public let isFinished: Bool
 
   public init(
     id: Int64,
@@ -36,7 +44,10 @@ public struct ListeningQueueItem: Sendable, Equatable, Identifiable {
     artworkFeedURL: URL? = nil,
     serverUpdatedAt: Date? = nil,
     chapter: ListeningQueueChapter? = nil,
-    episodeArtworkURL: URL? = nil
+    episodeArtworkURL: URL? = nil,
+    durationSeconds: Double? = nil,
+    progressSeconds: Double? = nil,
+    isFinished: Bool = false
   ) {
     self.id = id
     self.position = position
@@ -50,6 +61,9 @@ public struct ListeningQueueItem: Sendable, Equatable, Identifiable {
     self.serverUpdatedAt = serverUpdatedAt
     self.chapter = chapter
     self.episodeArtworkURL = episodeArtworkURL
+    self.durationSeconds = durationSeconds
+    self.progressSeconds = progressSeconds
+    self.isFinished = isFinished
   }
 
   /// The row's chapter with the row that holds it; `nil` for a whole-book or episode row.

@@ -160,6 +160,25 @@ import WidgetProtocol
     #expect(navigation.playerPresentation == .collapsed)
   }
 
+  /// The mode has no Home section: its Home tab is `.podcasts`. The Stats route still opens, on
+  /// that tab's stack.
+  @MainActor @Test(arguments: MediaFilter.allCases)
+  func statsOpensOnPodcastsInPodcastsOnly(filter: MediaFilter) {
+    let navigation = NavigationModel(presentation: .podcastsOnly)
+    navigation.expandPlayer()
+
+    WidgetTapRouter.apply(
+      .listeningStats, to: navigation,
+      context: WidgetTapContext(hasNowPlaying: true, homeFilter: filter, showsPodcastsTab: true))
+
+    #expect(navigation.section == .podcasts)
+    #expect(
+      navigation[pathFor: .podcasts] == [HomeViewPresentation.detailRoute(for: .listeningStats, selectedFilter: filter)]
+    )
+    #expect(navigation[pathFor: .home].isEmpty)
+    #expect(navigation.playerPresentation == .collapsed)
+  }
+
   @MainActor @Test func latestEpisodesOpensOnThePodcastsTab() {
     let navigation = NavigationModel(presentation: .shell, section: .home)
 

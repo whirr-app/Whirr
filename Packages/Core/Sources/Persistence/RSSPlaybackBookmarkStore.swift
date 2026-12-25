@@ -45,6 +45,16 @@ public struct RSSPlaybackBookmarkStore: Sendable {
     }
   }
 
+  /// Forgets the device marker. There is no delete trigger on this table, so the clear stays on
+  /// this device: iCloud keeps the last published bookmark, and only a newer one moves it.
+  public func clearBookmark() async throws {
+    try await database.writeAsync { db in try Self.deleteBookmark(in: db) }
+  }
+
+  static func deleteBookmark(in db: Database) throws {
+    try db.execute(sql: "DELETE FROM rssPlaybackBookmark WHERE id = 0")
+  }
+
   /// The bookmarked episode's row id, or `nil` when nothing is bookmarked.
   public func fetchBookmarkedEpisodeId() async throws -> Int64? {
     try await database.readAsync { db in

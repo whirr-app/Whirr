@@ -4,6 +4,7 @@ import GRDB
 public enum RSSDownloadStoreError: Error, Equatable, Sendable {
   case downloadNotFound(Int64)
   case episodeNotFound(Int64)
+  case archivedEpisode
   case illegalTransition(from: DownloadState, to: DownloadState)
   case completionRequiresVerifiedFinalSize
   case completionRequiresRelativePath
@@ -313,6 +314,9 @@ public struct RSSDownloadStore: Sendable {
           episodeId: episodeId, decidedAt: decidedStamp, in: db)
       }
       return existing
+    }
+    if origin == .automatic, try EpisodeArchiveStore.contains(episodeId, in: db) {
+      throw RSSDownloadStoreError.archivedEpisode
     }
     var record = RSSDownloadRecord(
       episodeId: episodeId, relativePath: relativePath, expectedBytes: expectedBytes,

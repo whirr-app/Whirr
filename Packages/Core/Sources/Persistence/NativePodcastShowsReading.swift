@@ -7,6 +7,12 @@ public enum NativePodcastShowSortMode: String, Sendable, Equatable, CaseIterable
 /// One effective, already-ordered view of the device-owned shows plus the mode that produced it.
 /// The emitted sequence is the durable truth: nothing above Persistence re-sorts it.
 public struct NativePodcastShowsSnapshot: Sendable, Equatable {
+  public enum Activity: Sendable, Equatable {
+    case known(unplayed: Int, inProgress: Int)
+    /// No local backlog, but a newer refresh attempt makes completion uncertain.
+    case unconfirmed
+  }
+
   public let mode: NativePodcastShowSortMode
   public let shows: [ItemSummary]
 
@@ -17,7 +23,9 @@ public struct NativePodcastShowsSnapshot: Sendable, Equatable {
 }
 
 /// Device-local reading boundary for the native podcast subscription grid.
-public protocol NativePodcastShowsReading: Sendable {
+public protocol NativePodcastShowsReading: PodcastShowActivityReading, Sendable {
+  /// Only the Library needs progress. Keep playback writes out of the shared show observation.
+  func observeLibraryActivity() -> AsyncStream<[String: NativePodcastShowsSnapshot.Activity]>
   func observeShows() -> AsyncStream<NativePodcastShowsSnapshot>
   /// One followed feed as the same `ItemSummary` projection used by `observeShows()`. A missing
   /// or unsubscribed feed emits nil, so callers can distinguish a cold route from a loaded show.
@@ -36,5 +44,11 @@ public struct NoOpNativePodcastShowsReading: NativePodcastShowsReading, Sendable
       continuation.yield(nil)
       continuation.finish()
     }
+  }
+}
+
+extension NativePodcastShowsReading {
+  public func observeLibraryActivity() -> AsyncStream<[String: NativePodcastShowsSnapshot.Activity]> {
+    AsyncStream { $0.finish() }
   }
 }

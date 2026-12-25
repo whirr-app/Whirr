@@ -137,6 +137,10 @@ private actor LookupStubDirectory: PodcastDirectorySearching {
     return []
   }
 
+  func searchShows(genre _: String) async throws -> [PodcastDirectoryResult] { [] }
+
+  func searchEpisodes(term _: String) async throws -> [PodcastDirectoryEpisodeResult] { [] }
+
   func lookUpShow(id: String, storefront: String?) async throws -> PodcastDirectoryResult {
     lookups.append(Lookup(id: id, storefront: storefront))
     if let gate { await gate.pass() }

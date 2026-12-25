@@ -53,6 +53,12 @@ public struct PinnedListDecliningDownloadIntents: DownloadIntentsDecorator, Send
     await declineIfByHand(PinnedListMember(serverItemID: itemID, serverEpisodeID: nil), source: source)
   }
 
+  /// A pin downloads audio, so cancelling the audio half by hand declines as an item removal does.
+  public func purgeItemAudioDownload(itemID: String, source: DownloadPurgeSource) async throws {
+    try await wrapped.purgeItemAudioDownload(itemID: itemID, source: source)
+    await declineIfByHand(PinnedListMember(serverItemID: itemID, serverEpisodeID: nil), source: source)
+  }
+
   public func purgeEpisodeDownload(
     itemID: String, episodeID: String, source: DownloadPurgeSource
   ) async throws {

@@ -15,7 +15,15 @@ struct SetupFlowView: View {
 
   @Bindable var model: SetupFlowModel
 
+  let onLoggedOut: () -> Void
+  var isResumingLibraries = false
+
+  /// Setup's entry into the device-local mode. Nil hides the control, as in Settings › Add address
+  /// and the setup sheet Settings presents. Returns false when setup stays on screen.
+  var onUsePodcastsOnly: (() async -> Bool)? = nil
+
   @State private var draft = SetupDraft()
+  @State private var choseServer = false
   @State private var isConfirmingSignOut = false
   @State private var isShowingSignOutFailure = false
   @FocusState private var focusedField: SetupFlowField?
@@ -26,16 +34,38 @@ struct SetupFlowView: View {
     ZStack {
       ambientBackground
 
-      VStack(spacing: 0) {
-        brandHeader
-          .frame(maxWidth: 480)
-          .frame(maxWidth: .infinity)
-          .padding(.top, SetupFlowLayout.contentTopPadding)
-          .padding(.horizontal, WhirrSpacing.large)
+      switch entry.surface(step: step, choseServer: choseServer) {
+      case .welcome:
+        if let onUsePodcastsOnly {
+          SetupWelcomeView(
+            connect: { choseServer = true }, openPodcasts: onUsePodcastsOnly)
+        }
+      case .resuming:
+        progressView(label: "Finding your libraries")
+      case .form(let back):
+        VStack(spacing: 0) {
+          SetupBrandHeader(title: "Whirr")
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+            .padding(.top, SetupFlowLayout.contentTopPadding)
+            .padding(.horizontal, WhirrSpacing.large)
+            .overlay(alignment: .topLeading) {
+              if back { backButton }
+            }
+          setupForm
+        }
+      }
 
-        setupForm
+      // Covers the form rather than sitting in its row, so the success state is the whole screen.
+      if step == .success {
+        SetupSuccessView(
+          animates: SetupFlowMotion.animatesSuccessMark(reduceMotion: reduceMotion),
+          title: stateTitle
+        )
+        .transition(.opacity)
       }
     }
+    .animation(SetupFlowMotion.stepAnimation(reduceMotion: reduceMotion), value: step == .success)
     .tint(Self.tint)
     // Setup's discovery failure is only reachable once an account exists, so signing out here
     // destroys what Settings' logout destroys and asks in the same words.
@@ -46,7 +76,7 @@ struct SetupFlowView: View {
       }
       .disabled(model.isSigningOut)
     } message: {
-      Text(SettingsCopy.logoutMessage)
+      Text(model.logoutMessage)
     }
     .alert(SettingsCopy.logoutFailedTitle, isPresented: $isShowingSignOutFailure) {
       Button(SettingsCopy.cancel, role: .cancel) {}
@@ -88,25 +118,29 @@ struct SetupFlowView: View {
       .ignoresSafeArea()
   }
 
-  private var brandHeader: some View {
-    VStack(spacing: WhirrSpacing.small) {
-      Image("AppLogo")
-        .resizable()
-        .scaledToFit()
-        .frame(width: 76, height: 76)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(.white.opacity(0.2), lineWidth: 0.5)
-        }
-        .shadow(color: Color.black.opacity(0.18), radius: 14, y: 8)
-        .accessibilityHidden(true)
+  private var entry: SetupEntry {
+    if isResumingLibraries { return .resuming }
+    return onUsePodcastsOnly == nil ? .serverOnly : .welcome
+  }
 
-      Text("Whirr")
-        .font(.title.weight(.bold))
-        .tracking(-0.6)
-        .multilineTextAlignment(.center)
+  private var backButton: some View {
+    Button {
+      focusedField = nil
+      model.cancel()
+      // The welcome branch unmounts ServerURLFields, including its local disclosure and errors.
+      draft = SetupDraft()
+      choseServer = false
+    } label: {
+      Image(systemName: "chevron.left")
+        .font(.body.weight(.semibold))
+        .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
+        .contentShape(Circle())
     }
+    .buttonStyle(.glass)
+    .buttonBorderShape(.circle)
+    .accessibilityLabel("Back to Welcome")
+    .accessibilityIdentifier("setup.backToWelcome")
+    .padding(.leading, WhirrSpacing.medium)
   }
 
   private var setupForm: some View {
@@ -248,13 +282,16 @@ struct SetupFlowView: View {
           .accessibilityIdentifier("setup.libraryDiscovery.signOut")
       }
     case .authenticated:
-      SetupSuccessMark(bounces: SetupFlowMotion.bouncesSuccessSymbol(reduceMotion: reduceMotion))
+      // `SetupSuccessView` covers the whole screen in this state.
+      EmptyView()
     }
   }
 
   private func attemptSignOut() async {
     if await model.signOut() == false {
       isShowingSignOutFailure = true
+    } else {
+      onLoggedOut()
     }
   }
 
@@ -388,22 +425,5 @@ struct SetupFlowView: View {
       }
       await model.submitCredentials(username: draft.username)
     }
-  }
-}
-
-/// The success state's checkmark, bouncing once as it appears unless Reduce Motion is on.
-private struct SetupSuccessMark: View {
-  let bounces: Bool
-  @State private var bounceTrigger = false
-
-  var body: some View {
-    Image(systemName: "checkmark.circle.fill")
-      .font(.system(size: 44))
-      .foregroundStyle(.tint)
-      .symbolEffect(.bounce, value: bounceTrigger)
-      .accessibilityHidden(true)
-      .onAppear {
-        if bounces { bounceTrigger.toggle() }
-      }
   }
 }

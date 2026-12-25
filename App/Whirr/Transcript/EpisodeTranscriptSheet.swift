@@ -13,6 +13,9 @@ struct EpisodeTranscriptSheet: View {
   /// The show's colour for the sheet's actions, and the ink that reads on it.
   let accent: TranscriptAccent
   let chapters: () -> [PlaybackChapter]
+  /// Called after every request this sheet makes, so the transcript can keep going in the
+  /// background.
+  let onStartTranscription: () -> Void
 
   @Environment(\.dismiss) private var dismiss
   @AppStorage(TranscriptBatteryConfirmation.skipKey) private var skipsBatteryConfirmation = false
@@ -76,10 +79,10 @@ struct EpisodeTranscriptSheet: View {
     .alert(
       TranscriptBatteryConfirmation.title, isPresented: $isConfirmingOnBattery
     ) {
-      Button(TranscriptBatteryConfirmation.transcribe) { model.transcribe() }
+      Button(TranscriptBatteryConfirmation.transcribe) { transcribe() }
       Button(TranscriptBatteryConfirmation.transcribeAndStopAsking) {
         skipsBatteryConfirmation = true
-        model.transcribe()
+        transcribe()
       }
       Button("Cancel", role: .cancel) {}
     } message: {
@@ -186,10 +189,15 @@ struct EpisodeTranscriptSheet: View {
   /// first, since a long episode keeps the Neural Engine busy for minutes.
   private func requestTranscription() {
     if skipsBatteryConfirmation || TranscriptBatteryConfirmation.isOnExternalPower() {
-      model.transcribe()
+      transcribe()
     } else {
       isConfirmingOnBattery = true
     }
+  }
+
+  private func transcribe() {
+    model.transcribe()
+    onStartTranscription()
   }
 
   private var currentMatchSentence: Int? {
@@ -275,10 +283,20 @@ private struct TranscriptPlaceholder: View {
       working("Waiting to Start", symbol: "hourglass", detail: "Another episode is being worked on.") {
         EmptyView()
       }
-    case .held(.paused, _):
+    case .held(.paused(.checking), _):
+      working(
+        "Checking Conditions", symbol: "hourglass",
+        detail: "Checking power and temperature before transcribing."
+      ) { EmptyView() }
+    case .held(.paused(.lowPowerMode), _):
+      working(
+        "Paused", symbol: "battery.25percent",
+        detail: "Transcription will resume when Low Power Mode is off."
+      ) { EmptyView() }
+    case .held(.paused(.thermal), _):
       working(
         "Paused", symbol: "pause.circle",
-        detail: "Low Power Mode is on, or this iPhone is warm. It carries on when it can."
+        detail: "Transcription will resume when this iPhone cools down."
       ) { EmptyView() }
     case .generating(let fraction):
       working(

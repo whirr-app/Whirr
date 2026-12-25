@@ -128,7 +128,7 @@
       leadingCover.removeAnimation(forKey: Self.coverKey)
       guard window != nil, let timeline else { return }
 
-      let begin = travelLayer.convertTime(CACurrentMediaTime(), from: nil) + timeline.startDelay
+      let begin = travelLayer.convertTime(CACurrentMediaTime(), from: nil)
       travelLayer.add(
         Self.animation("transform.translation.x", timeline.offset, timeline, begin),
         forKey: Self.travelKey)
@@ -150,8 +150,6 @@
       animation.duration = timeline.cycleDuration
       animation.repeatCount = .infinity
       animation.beginTime = beginTime
-      // Holds the first keyframe (at rest, prefix clear) through the start delay.
-      animation.fillMode = .backwards
       animation.isRemovedOnCompletion = false
       return animation
     }

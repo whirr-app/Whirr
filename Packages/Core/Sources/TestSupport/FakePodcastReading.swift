@@ -120,6 +120,7 @@ public final class FakePodcastReading: PodcastReading, @unchecked Sendable {
     var prefixes: [String: PodcastEpisodePrefix] = [:]
     var defaultPrefix: PodcastEpisodePrefix?
     var contexts: [EpisodeKey: PodcastEpisodeContext] = [:]
+    var showFacts: [String: PodcastShowFacts] = [:]
     var descriptions: [String] = []
     var descriptionsError: (any Error)?
   }
@@ -129,6 +130,8 @@ public final class FakePodcastReading: PodcastReading, @unchecked Sendable {
   private let diagnosticsHub = KeyedObservationHub<String, PodcastShowDiagnostics?>()
   private let progressHub = KeyedObservationHub<String, [String: Double]>()
   private let copiesHub = KeyedObservationHub<String, [String]>()
+  private let showFactsHub = KeyedObservationHub<String, PodcastShowFacts?>()
+  private let continueHub = KeyedObservationHub<String, String?>()
 
   /// - Parameter episodes: the list every show starts with. `nil` leaves `observeEpisodes` silent
   ///   until a test pushes.
@@ -183,6 +186,20 @@ public final class FakePodcastReading: PodcastReading, @unchecked Sendable {
     progressHub.push(progress, for: itemID)
   }
 
+  /// What `showFacts(itemId:)` answers for `itemID`, the synchronous first-frame baseline.
+  public func stubShowFacts(_ facts: PodcastShowFacts?, itemID: String) {
+    stubs.withValue { $0.showFacts[itemID] = facts }
+  }
+
+  public func pushShowFacts(_ facts: PodcastShowFacts?, itemID: String? = nil) {
+    showFactsHub.push(facts, for: itemID)
+  }
+
+  /// What `observeContinueEpisodeID` yields for `itemID`, or for every show when it is omitted.
+  public func pushContinueEpisodeID(_ episodeID: String?, itemID: String? = nil) {
+    continueHub.push(episodeID, for: itemID)
+  }
+
   public func pushServerCopies(_ itemIDs: [String], fingerprint: String) {
     copiesHub.push(itemIDs, for: fingerprint)
   }
@@ -221,6 +238,18 @@ public final class FakePodcastReading: PodcastReading, @unchecked Sendable {
     let (descriptions, error) = stubs.withValue { ($0.descriptions, $0.descriptionsError) }
     if let error { throw error }
     return Array(descriptions.prefix(limit))
+  }
+
+  public func observeShowFacts(itemId: String) -> AsyncStream<PodcastShowFacts?> {
+    showFactsHub.stream(for: itemId)
+  }
+
+  public func showFacts(itemId: String) -> PodcastShowFacts? {
+    stubs.withValue { $0.showFacts[itemId] }
+  }
+
+  public func observeContinueEpisodeID(itemId: String) -> AsyncStream<String?> {
+    continueHub.stream(for: itemId)
   }
 
   public func observeServerCopyItemIDs(podcastFeedFingerprint: String) -> AsyncStream<[String]> {

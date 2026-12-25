@@ -1,11 +1,17 @@
 import AppModel
+import DesignSystem
 import SwiftUI
 
 /// Settings → Playback, grouped by what each setting is for: speed, skipping, the sleep timer,
 /// audio effects, then books that have both text and audio. The speed and sleep timer sections
 /// draw their shortcuts as the player's chips; the toolbar's Edit button edits both.
 struct PlaybackSettingsView: View {
+  #if DEBUG
+    @Environment(\.renderProbe) private var renderProbe
+  #endif
   let playbackRate: PlaybackRateCoordinator
+  /// Pick Up Offer is a book control, so podcasts-only does not draw it.
+  let mode: SettingsMode
 
   @AppStorage(UserDefaultsPlaybackPreferences.smartRewindKey)
   private var smartRewindEnabled = true
@@ -24,12 +30,17 @@ struct PlaybackSettingsView: View {
   private typealias Copy = PlaybackSettingsPresentation
 
   var body: some View {
+    #if DEBUG
+      let _ = renderProbe?.count("PlaybackSettingsView")
+    #endif
     Form {
       DefaultSpeedSettingsSection(playbackRate: playbackRate)
       skipSection
       SleepTimerSettingsSection()
       audioSection
-      pickUpOfferSection
+      if SettingsViewPresentation.isShown(.pickUpOffer, mode: mode) {
+        pickUpOfferSection
+      }
     }
     .formStyle(.grouped)
     .navigationTitle("Playback")

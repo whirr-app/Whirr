@@ -77,6 +77,12 @@ public struct NativePodcastSettingsStore: PodcastSettingsReading, PodcastSetting
     }
     try await RSSFeedSettingsStore(database: database).setNotificationOverride(feedId: feedID, override: override)
   }
+  public func setShowEpisodeSortOrder(itemID: String, order: RSSEpisodeSortOrder?) async throws {
+    guard let feedID = PodcastSourceIdentity(itemId: itemID)?.rssFeedId else {
+      throw PodcastSettingsStoreError.itemNotFound
+    }
+    try await RSSFeedSettingsStore(database: database).setEpisodeSortOrder(feedId: feedID, order: order)
+  }
   private func update(_ body: @Sendable (inout NativePodcastSettingsRecord) -> Void) async throws {
     try await database.writeAsync { db in
       var record =

@@ -215,7 +215,7 @@ struct PodcastBackupsSettingsView: View {
     switch restore.phase {
     case .preview(let document, let outcome):
       previewHasChanges(outcome)
-        ? "\(Self.backupDate(document.exportedAt)) "
+        ? "\(PodcastBackupPresentation.backupDate(document.exportedAt)) "
           + PodcastBackupPresentation.previewMessage(
             outcome, syncOn: syncOn, smartLists: restore.smartListsPending,
             listeningDays: restore.listeningDaysPending)
@@ -254,10 +254,6 @@ struct PodcastBackupsSettingsView: View {
     case .finished, .failed: restore.reset()
     case .idle, .reading, .preview, .restoring: break
     }
-  }
-
-  private static func backupDate(_ date: Date) -> String {
-    "Backup from \(date.formatted(date: .abbreviated, time: .shortened))."
   }
 }
 

@@ -255,6 +255,26 @@ struct LibraryBrowsePresentationTests {
         BrowseFilters(categories: MediaFilter.podcasts.browseCategories)))
   }
 
+  // MARK: - Author and series rows
+
+  /// The row opens the whole shelf, so a filtered count says what it is a part of.
+  @Test("a filtered entity row states its matches out of its whole shelf")
+  func filteredEntitySubtitleNamesTheShelf() {
+    let author = AuthorSeriesEntity(
+      kind: .author, entityID: "author-1", name: "Haruki Murakami", libraryID: "lib-1")
+    let shelf = (1...6).map { Self.item(id: "\($0)", title: "Book \($0)", author: "Haruki Murakami") }
+    let filtered = LibraryEntityGroup(
+      entity: author, items: [shelf[0]], isFiltered: true, shelfBookCount: 6)
+    let complete = LibraryEntityGroup(
+      entity: author, items: shelf, isFiltered: true, shelfBookCount: 6)
+    let single = LibraryEntityGroup(
+      entity: author, items: [shelf[0]], isFiltered: true, shelfBookCount: 1)
+
+    #expect(LibraryBrowsePresentation.entitySubtitle(for: filtered) == "1 of 6 books")
+    #expect(LibraryBrowsePresentation.entitySubtitle(for: complete) == "6 books")
+    #expect(LibraryBrowsePresentation.entitySubtitle(for: single) == "1 book")
+  }
+
   private static func item(
     id: String, title: String, category: ItemMediaCategory = .audiobook, author: String? = nil
   ) -> ItemSummary {

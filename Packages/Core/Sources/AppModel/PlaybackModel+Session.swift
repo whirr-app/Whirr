@@ -80,6 +80,13 @@ extension PlaybackModel {
     {
       return
     }
+    let startsEpisode = episodeID != nil && playAfterStart
+    if startsEpisode { pendingEpisodeStarts[itemID, default: 0] += 1 }
+    defer {
+      if startsEpisode, let count = pendingEpisodeStarts[itemID] {
+        pendingEpisodeStarts[itemID] = count > 1 ? count - 1 : nil
+      }
+    }
     // Anything this process starts itself supersedes the relaunch reconciliation below: from here
     // on, a row is consumed by the start that actually happened, never by the retained projection.
     hasReconciledRetainedIdentity = true
@@ -120,7 +127,7 @@ extension PlaybackModel {
     if forceFreshSession == false, shouldStartFreshLocalSession == false,
       playAfterStart,
       isActiveIdentity, Self.isResumable(phase),
-      fromStart == false || (loadedItemID == itemID && loadedEpisodeID == episodeID)
+      fromStart == false || (episodeID == nil && loadedItemID == itemID && loadedEpisodeID == episodeID)
     {
       await resumeActiveSession(
         itemID: itemID, episodeID: episodeID, fromStart: fromStart, origin: origin, run: run,
@@ -131,8 +138,8 @@ extension PlaybackModel {
     await beginFreshSession(
       itemID: itemID, episodeID: episodeID, fromStart: fromStart, origin: origin,
       retireActiveSession: shouldRetireActiveSession, playAfterStart: playAfterStart,
-      initialPosition: authorization.initialPosition, run: run, extent: extent,
-      displacing: displaced)
+      initialPosition: authorization.initialPosition, listenerChosePosition: initialPosition != nil,
+      run: run, extent: extent, displacing: displaced)
   }
 
   /// The gate a start crosses again after each await: logout and a displaced generation both stop
@@ -158,7 +165,7 @@ extension PlaybackModel {
       guard !fromStart, let position, position.isFinite, position >= 0 else {
         return (initialPosition, nil)
       }
-      return (position, position)
+      return (episodeID == nil ? position : initialPosition ?? position, position)
     case .denied(let message):
       setStartFailure(PlaybackStartFailure(message: message, origin: origin))
       return nil
@@ -204,8 +211,9 @@ extension PlaybackModel {
   /// Opens a new generation-owned session behind the start operation tail.
   private func beginFreshSession(
     itemID: String, episodeID: String?, fromStart: Bool, origin: PlaybackStartFailure.Origin,
-    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?, run: RunIntent?,
-    extent: QueueStartExtent?, displacing displaced: ListeningIdentity?
+    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?,
+    listenerChosePosition: Bool, run: RunIntent?, extent: QueueStartExtent?,
+    displacing displaced: ListeningIdentity?
   ) async {
     playbackGeneration += 1
     let requestedGeneration = playbackGeneration
@@ -224,8 +232,8 @@ extension PlaybackModel {
       await self.performStart(
         itemID: itemID, episodeID: episodeID, generation: requestedGeneration, fromStart: fromStart,
         origin: origin, retireActiveSession: retireActiveSession,
-        playAfterStart: playAfterStart, initialPosition: initialPosition, run: run,
-        extent: extent, displacing: displaced)
+        playAfterStart: playAfterStart, initialPosition: initialPosition,
+        listenerChosePosition: listenerChosePosition, run: run, extent: extent, displacing: displaced)
     }
     startOperationTail = operation
     await withTaskCancellationHandler {
@@ -242,8 +250,9 @@ extension PlaybackModel {
   private func performStart(
     itemID: String, episodeID: String?, generation: Int, fromStart: Bool,
     origin: PlaybackStartFailure.Origin,
-    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?, run: RunIntent?,
-    extent: QueueStartExtent?, displacing displaced: ListeningIdentity?
+    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?,
+    listenerChosePosition: Bool, run: RunIntent?, extent: QueueStartExtent?,
+    displacing displaced: ListeningIdentity?
   ) async {
     guard ownsGeneration(generation) else { return }
     guard Task.isCancelled == false else {
@@ -275,7 +284,7 @@ extension PlaybackModel {
       await loadPreparedSession(
         prepared, item: item, itemID: itemID, episodeID: episodeID, generation: generation,
         fromStart: fromStart, playAfterStart: playAfterStart, initialPosition: initialPosition,
-        extent: extent)
+        listenerChosePosition: listenerChosePosition, extent: extent)
     else { return }
 
     seekPendingStart(itemID: itemID, episodeID: episodeID, generation: generation)
@@ -349,10 +358,23 @@ extension PlaybackModel {
   private func loadPreparedSession(
     _ prepared: PreparedPlayback, item: PlayerItem, itemID: String, episodeID: String?,
     generation: Int, fromStart: Bool, playAfterStart: Bool, initialPosition: Double?,
-    extent: QueueStartExtent?
+    listenerChosePosition: Bool, extent: QueueStartExtent?
   ) async -> Bool {
-    // Trim Silences' map, if ready within its budget, rides on the load. The wait can lose
-    // ownership just as preparation can, so it is checked again.
+    // A technical restart of this episode keeps its original pair and never repeats the intro.
+    var item = item
+    let recovering =
+      episodeID != nil && loadedItemID == itemID && loadedEpisodeID == episodeID
+      && !fromStart && player.state.phase != .ended
+    if episodeID != nil, item.timeline.tracks.count == 1, !recovering,
+      let settings = try? await podcastCutSettings?.read(itemID: itemID)
+    {
+      item.podcastCuts = PodcastCuts(
+        intro: settings.intro, outro: settings.outro,
+        automaticStart: !listenerChosePosition && extent?.chapter == nil)
+    } else if recovering {
+      item.podcastCuts = player.state.item?.podcastCuts.resuming ?? PodcastCuts()
+    }
+    // Both settings and the budgeted trim preparation can lose ownership.
     let pendingTrim = await prepareTrimBeforeLoad(for: prepared)
     guard ownsGeneration(generation) else {
       pendingTrim?.task.cancel()
@@ -365,8 +387,21 @@ extension PlaybackModel {
     let resolvedRate = rateCoordinator?.effectiveRate(forItemID: itemID) ?? player.state.rate
     // A queued chapter starts where the chapter does, whatever the book's saved or authorized
     // position: the listener asked for that chapter.
-    let loadPosition =
+    var loadPosition =
       extent?.chapter?.start ?? (fromStart ? 0 : (initialPosition ?? prepared.startPosition))
+    // A listener may have picked a timestamp during any of the preparation awaits.
+    if let episodeID, let pending = pendingStartSeek, pending.itemID == itemID,
+      pending.episodeID == episodeID, pending.generation == generation
+    {
+      pendingStartSeek = nil
+      if pending.offset.isFinite {
+        loadPosition = pending.offset
+        item.podcastCuts = item.podcastCuts.resuming
+      }
+    }
+    if episodeID != nil {
+      loadPosition = min(item.timeline.totalDuration, max(0, loadPosition))
+    }
     player.send(
       .load(
         item: item, initialGlobalPosition: loadPosition, rate: resolvedRate,
@@ -393,7 +428,10 @@ extension PlaybackModel {
     // Only a queue row decides the stop. Every other load leaves it to PlayerCore, which keeps a
     // chapter stop across a reload of the same title and drops it for any other. Sent before
     // play, so the stop is armed for the first second played.
-    if let extent { sendSegment(for: extent) }
+    if let extent {
+      playingQueueChapter = extent.chapter
+      sendSegment(for: extent)
+    }
     sendQueuedChapterStopAfterLoad()
     if playAfterStart {
       player.send(.play)
@@ -461,6 +499,7 @@ extension PlaybackModel {
     if let chapter = extent.chapter {
       seek(itemID: itemID, toGlobalOffset: chapter.start)
     }
+    playingQueueChapter = extent.chapter
     sendSegment(for: extent)
     player.send(.play)
     if let identity = ListeningIdentity.resolving(itemID: itemID, episodeID: episodeID) {

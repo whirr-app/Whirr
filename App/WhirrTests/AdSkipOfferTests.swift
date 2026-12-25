@@ -9,8 +9,6 @@ import Testing
 @Suite("Ad skip offer")
 struct AdSkipOfferTests {
   typealias Presentation = AdSkipOfferPresentation
-  typealias Installer = AdSkipSettingsModelTests.Installer
-  typealias Network = AdSkipSettingsModelTests.Network
 
   private static let presentable = Presentation.Inputs(
     status: .notEnabled, asset: .notInstalled, hasChosenSetting: false, isAnswered: false,
@@ -27,13 +25,6 @@ struct AdSkipOfferTests {
     let defaults = try #require(UserDefaults(suiteName: name))
     defaults.removePersistentDomain(forName: name)
     return defaults
-  }
-
-  private func model(
-    _ installer: Installer, network: Network = Network(), defaults: UserDefaults
-  ) -> AdSkipSettingsModel {
-    AdSkipSettingsModel(
-      installer: installer, network: network, defaults: defaults, onInstalled: {}, onForget: {})
   }
 
   @Test("offered for an episode analysis would cover, with the setting off and never chosen")
@@ -105,63 +96,6 @@ struct AdSkipOfferTests {
     #expect(store.hasChosenSetting)
   }
 
-  @Test("with the speech model installed, Turn On turns the setting on without asking")
-  func acceptWithModelInstalled() async throws {
-    let defaults = try defaults()
-    let model = model(Installer(.installed), defaults: defaults)
-    await model.refresh()
-    var asked = false
-    Presentation.accept(on: model) { asked = true }
-    #expect(asked == false)
-    #expect(AdSkipPreference.isEnabled(in: defaults))
-    #expect(AdSkipOfferStore(defaults: defaults).hasChosenSetting)
-  }
-
-  @Test("without the model, Turn On asks, through the offer and not the shared Settings prompt")
-  func acceptWithoutModelAsks() async throws {
-    let defaults = try defaults()
-    let model = model(Installer(.notInstalled), defaults: defaults)
-    await model.refresh()
-    var asked = false
-    Presentation.accept(on: model) { asked = true }
-    #expect(asked)
-    #expect(model.isConfirmingDownload == false)
-    #expect(AdSkipPreference.isEnabled(in: defaults) == false)
-    #expect(AdSkipOfferStore(defaults: defaults).hasChosenSetting == false)
-  }
-
-  @Test("confirming downloads on the chosen network and turns the setting on")
-  func confirmDownloads() async throws {
-    let defaults = try defaults()
-    let installer = Installer(.notInstalled)
-    let model = model(installer, defaults: defaults)
-    await model.refresh()
-    Presentation.confirmDownload(on: model, allowingCellular: true)
-    await model.waitForDownload()
-    #expect(installer.installs.withLock { $0 } == 1)
-    #expect(AdSkipPreference.isEnabled(in: defaults))
-  }
-
-  @Test("a prompt confirmed after a download began turns the setting on without restarting it")
-  func confirmAfterDownloadBegan() async throws {
-    let defaults = try defaults()
-    let network = Network()
-    let model = model(Installer(.notInstalled), network: network, defaults: defaults)
-    await model.refresh()
-    // Settings started a Wi-Fi download while the offer's prompt was up.
-    model.confirmDownload(allowingCellular: false)
-    #expect(model.asset == .waitingForWiFi)
-    defaults.removeObject(forKey: AdSkipPreference.key)
-
-    Presentation.confirmDownload(on: model, allowingCellular: true)
-
-    #expect(model.asset == .waitingForWiFi)
-    #expect(network.waits.withLock { $0 } <= 1)
-    #expect(AdSkipPreference.isEnabled(in: defaults))
-    network.connect()
-    await model.waitForDownload()
-  }
-
   @Test("the offer's keys stay on this device")
   func keysStayLocal() {
     let synced = Set(ICloudSettingsSync.syncedKeys)
@@ -169,15 +103,15 @@ struct AdSkipOfferTests {
     #expect(synced.contains(AdSkipOfferStore.showingsKey) == false)
   }
 
-  @Test("the overlay offers only in the off-and-covered state, after the receipt and the status")
-  func overlayOrder() throws {
-    let root = ViewSourceScan.repositoryRoot()
-    let text = try ViewSourceScan.executableText(
-      of: root.appending(path: "App/Whirr/AdSkip/AdSkipReceipt.swift"))
-    let receipt = try #require(text.range(of: "if let receipt = visible"))
-    let status = try #require(text.range(of: "} else if let status {"))
-    let offer = try #require(text.range(of: "} else if playback.adAnalysisStatus == .notEnabled {"))
-    #expect(receipt.lowerBound < status.lowerBound)
-    #expect(status.lowerBound < offer.lowerBound)
+  @Test("the overlay shows the status, else the offer, and neither while a receipt shows")
+  func overlaySlot() {
+    typealias Slot = AdSkipStatusOverlay.Slot
+    let status = AdSkipStatusPresentation.Content(
+      text: "Checking this episode for ads", systemImage: "waveform", offersCheckNow: false)
+    #expect(Slot.resolve(receiptShowing: false, status: status, offerEligible: true) == .status(status))
+    #expect(Slot.resolve(receiptShowing: false, status: nil, offerEligible: true) == .offer)
+    #expect(Slot.resolve(receiptShowing: false, status: nil, offerEligible: false) == .none)
+    #expect(Slot.resolve(receiptShowing: true, status: status, offerEligible: true) == .none)
+    #expect(Slot.resolve(receiptShowing: true, status: nil, offerEligible: true) == .none)
   }
 }
