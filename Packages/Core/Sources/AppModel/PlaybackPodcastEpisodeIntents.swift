@@ -43,8 +43,11 @@ public final class PlaybackPodcastEpisodeIntents: PodcastEpisodeIntents {
     try await queue.insertNext(identity: try listeningIdentity(itemID: itemID, episodeID: episodeID))
   }
 
-  public func addToUpNext(itemID: String, episodeID: String) async throws {
-    _ = try await queue.append(identity: try listeningIdentity(itemID: itemID, episodeID: episodeID))
+  @discardableResult
+  public func addToUpNext(
+    itemID: String, episodeID: String
+  ) async throws -> ListeningQueueAppendOutcome {
+    try await queue.append(identity: try listeningIdentity(itemID: itemID, episodeID: episodeID))
   }
 
   /// Returns whether the shelf inserted a new identity or found this episode already saved.
@@ -84,10 +87,12 @@ public final class PlaybackPodcastEpisodeIntents: PodcastEpisodeIntents {
     try await downloadIntents.resumeEpisodeDownload(itemID: itemID, episodeID: episodeID)
   }
 
-  public func removeDownload(itemID: String, episodeID: String) async throws {
+  public func removeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws {
     try requireDecodable(itemID)
     try await downloadIntents.purgeEpisodeDownload(
-      itemID: itemID, episodeID: episodeID, source: .podcastEpisodeRemoval)
+      itemID: itemID, episodeID: episodeID, source: source)
   }
 
   /// Stops playback first, and only when this episode is the one playing. Finishing the episode
@@ -105,6 +110,7 @@ public final class PlaybackPodcastEpisodeIntents: PodcastEpisodeIntents {
     try await withCopy(PodcastCopy.actionFailed) {
       try await progress.markFinished(itemID: itemID, episodeID: episodeID, duration: duration)
     }
+    playback.enhancements.finishTrim(itemID: itemID, episodeID: episodeID)
     if let generation {
       await playback.prepareContinuationPaused(
         after: identity, clearing: .everyRow, generation: generation)
@@ -141,6 +147,11 @@ public final class PlaybackPodcastEpisodeIntents: PodcastEpisodeIntents {
     guard episodes.isEmpty == false else { return }
     try await withCopy(PodcastCopy.actionFailed) {
       try await progress.setFinished(itemID: itemID, episodes: episodes, isFinished: isFinished)
+    }
+    if isFinished {
+      for episode in episodes {
+        playback.enhancements.finishTrim(itemID: itemID, episodeID: episode.episodeID)
+      }
     }
   }
 

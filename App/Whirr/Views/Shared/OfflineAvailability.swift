@@ -78,7 +78,9 @@ extension OfflineAvailability {
   /// A row whose label is a plain string (`WideCompactCard`) appends the copy to it instead of
   /// through `unavailableOfflineAccessibility`, which would land on its container.
   static func spokenLabel(_ label: String, isUnplayable: Bool) -> String {
-    isUnplayable ? "\(label), \(ItemDownloadCopy.unavailableOffline)" : label
+    guard isUnplayable else { return label }
+    return label.isEmpty
+      ? ItemDownloadCopy.unavailableOffline : "\(label), \(ItemDownloadCopy.unavailableOffline)"
   }
 }
 

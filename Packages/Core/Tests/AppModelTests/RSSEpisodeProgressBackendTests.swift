@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 import Persistence
 import SyncEngine
+import Synchronization
 import TestSupport
 import Testing
 
@@ -50,6 +51,28 @@ struct RSSEpisodeProgressBackendTests {
     let state = try await stateStore.fetchState(episodeId: rowID)
     #expect(state?.finished == true)
     #expect(state?.position == 42)
+  }
+
+  /// No playback session settles for a finish or reset made from a list, so the backend says so.
+  @Test func aFinishOrResetReportsTheEpisodesItMovedOnceTheyAreStored() async throws {
+    let fixture = try await Self.makeFixture(
+      episodes: [Self.episode(identityKey: "episode-a"), Self.episode(identityKey: "episode-b")])
+    let first = try #require(fixture.episodeIDs["episode-a"])
+    let second = try #require(fixture.episodeIDs["episode-b"])
+    let changes = Mutex<[Set<Int64>]>([])
+    let sut = Self.makeBackend(fixture: fixture, placeChanged: { ids in changes.withLock { $0.append(ids) } })
+
+    try await sut.markFinished(itemID: fixture.itemID, episodeID: "episode-a", duration: nil)
+    try await sut.resetProgress(itemID: fixture.itemID, episodeID: "episode-a")
+    try await sut.setFinished(
+      itemID: fixture.itemID,
+      episodes: ["episode-a", "episode-b"].map { EpisodeProgressChange(episodeID: $0, currentTime: 0) },
+      isFinished: true)
+    await #expect(throws: (any Error).self) {
+      try await sut.resetProgress(itemID: fixture.itemID, episodeID: "missing")
+    }
+
+    #expect(changes.withLock { $0 } == [[first], [first], [first, second]])
   }
 
   @Test func hideFromContinueListeningDismissesOnlyTheNamedEpisode() async throws {
@@ -239,13 +262,14 @@ struct RSSEpisodeProgressBackendTests {
     downloadPreferences: any DownloadPreferences = NoOpDownloadPreferences(),
     requestFinishedDownloadDeletion: @escaping @Sendable (String, String?) async -> Void = {
       _, _ in
-    }
+    },
+    placeChanged: @escaping @Sendable (Set<Int64>) -> Void = { _ in }
   ) -> RSSEpisodeProgressBackend {
     RSSEpisodeProgressBackend(
       episodeStore: RSSEpisodeStore(database: fixture.database),
       stateStore: RSSEpisodeStateStore(database: fixture.database),
       downloadPreferences: downloadPreferences,
-      requestFinishedDownloadDeletion: requestFinishedDownloadDeletion)
+      requestFinishedDownloadDeletion: requestFinishedDownloadDeletion, placeChanged: placeChanged)
   }
 
   private static func makeFixture(episodes: [RSSEpisodeUpsert]) async throws -> Fixture {

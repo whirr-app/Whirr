@@ -7,7 +7,7 @@ import SwiftUI
 /// options menu, where a show's many seasons fit; beside the chips it squeezed them.
 struct PodcastShowEpisodeListHeader: View {
   let filter: PodcastEpisodeFilter
-  let accent: Color?
+  let palette: PodcastShowViewPresentation.ShowPalette
   let onSelectFilter: (PodcastEpisodeFilter) -> Void
   /// Archived episodes the chip and season match; zero hides the line.
   var archivedCount = 0
@@ -30,7 +30,7 @@ struct PodcastShowEpisodeListHeader: View {
       labels: filters.map(PodcastShowListCopy.filterLabel),
       selectedIndex: filters.firstIndex(of: filter) ?? 0,
       style: .chips,
-      selectionTint: accent,
+      selectionTint: palette.accent,
       onSelect: { index in
         guard filters.indices.contains(index) else { return }
         onSelectFilter(filters[index])
@@ -45,15 +45,15 @@ struct PodcastShowEpisodeListHeader: View {
     HStack(spacing: WhirrSpacing.small) {
       Label(PodcastShowListCopy.archivedCount(archivedCount), systemImage: PodcastEpisodeRowView.archivedSystemImage)
         .labelStyle(.titleAndIcon)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(WashInk.secondary)
       Spacer(minLength: WhirrSpacing.small)
       Button(PodcastShowListCopy.archivedToggle(isShowing: isShowingArchived), action: onToggleArchived)
         .buttonStyle(.borderless)
         .fontWeight(.semibold)
-        .tint(accent ?? AppChrome.brandTint)
+        .tint(palette.pageText)
         .frame(minHeight: WhirrMetric.minimumTouchTarget)
     }
-    .font(WhirrTypeToken.caption.font)
+    .font(.footnote)
     .padding(.horizontal, WhirrSpacing.medium)
   }
 }

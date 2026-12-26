@@ -54,6 +54,20 @@ extension WatchPlaybackController {
         sharedObservedAt: nil))
   }
 
+  /// The place the phone has sent since this paused copy was last heard here, if that is the newer
+  /// listen. An offer still on its way is not waited for.
+  func phoneResumePosition(_ native: WatchNativeSelection, _ id: Attempt) async throws -> Double? {
+    let paused = WatchNativeListen(
+      position: audio.position, lastListenedAt: listening.lastListened(native.selection),
+      isFinished: false, duration: nil)
+    let entry = await model.episodes.receivedEpisodeStore?.entry(for: native)
+    try Task.checkCancellation()
+    guard machine.isCurrent(id), let entry else { return nil }
+    return WatchNativeResumePosition.movedOnPhone(
+      since: paused, phonePosition: entry.phonePosition,
+      phoneLastListenedAt: entry.phoneLastListenedAt, duration: audio.duration)
+  }
+
   /// Answers the phone's pause request. The Watch pauses the named episode through the
   /// same peer pause a start hands over, so its row closes before the reply names the position, and
   /// then reports the listen. Another title, or a paused Watch, answers that it was not playing it.

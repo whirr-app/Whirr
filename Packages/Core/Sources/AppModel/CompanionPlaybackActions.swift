@@ -150,7 +150,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
   public func resume() -> CompanionPlaybackActionResult {
     guard playbackIsAdmitted else { return .rejected(.accountUnavailable) }
     guard hasLoadedPlayback else { return .rejected(.noActivePlayback) }
-    if !playback.resumeThroughFreshSessionIfNeeded() { player.send(.play) }
+    if !playback.resumeThroughFreshSessionIfNeeded(explicitResume: true) { player.send(.play) }
     return .accepted
   }
 
@@ -178,7 +178,7 @@ public final class CompanionPlaybackActions: CompanionPlaybackActionHandling {
     // Unclamped and sent as the relative intent: clamping here made the Watch card the one surface
     // that could not finish an item by skipping, and PlayerCore owns the end-of-item rule for
     // every other surface already.
-    player.send(.skip(by: seconds))
+    if !playback.keepMoveWhileReopening(.skip(by: seconds)) { player.send(.skip(by: seconds)) }
     return .accepted
   }
 

@@ -141,6 +141,22 @@ import Testing
     #expect(preserved.first?.payloadIsFinished == nil)
   }
 
+  @Test(arguments: [false, true])
+  func onlyActivityTheServerHasNotSeenIsPreservedWhenASessionIsGone(listensAfterTheSync: Bool) async throws {
+    let f = try await makeFixture()
+    let sessionId = try onlineSession(f)
+    _ = try f.store.recordTick(sessionId: sessionId, tick: tick(position: 30, delta: 15, sequence: 1, at: at(30)))
+    let operationId = try #require(try outboxRows(f).first?.id)
+    try f.store.acknowledgeSync(operationId: operationId, sessionId: sessionId)
+    if listensAfterTheSync {
+      _ = try f.store.recordTick(sessionId: sessionId, tick: tick(position: 45, delta: 15, sequence: 2, at: at(45)))
+    }
+
+    _ = try f.store.markSessionGone(sessionId: sessionId, now: at(600))
+
+    #expect(try outboxRows(f).map(\.payloadCurrentTime) == (listensAfterTheSync ? [45] : []))
+  }
+
   @Test func acknowledgingASyncRecordsTheActivityItCarried() async throws {
     let f = try await makeFixture()
     let sessionId = try onlineSession(f)
@@ -188,6 +204,27 @@ import Testing
     #expect(
       try f.dao.pendingAudioReachedAt(accountId: f.accountId, identity: identity) == at(90),
       "an open local session the server has not seen is a claim too")
+  }
+
+  /// Play was pressed and the app died before anything was saved. The sitting stays open, and its
+  /// start is later than a finish on another device that this one has not pulled yet.
+  @Test func anOpenLocalSessionClaimsNothingUntilItHasActivity() async throws {
+    let f = try await makeFixture()
+    let identity = MediaProgressIdentity.item(itemId: f.itemId)
+    let sessionId = try #require(
+      try f.store.startSession(
+        accountId: f.accountId, clientSessionId: "offline-1", itemId: f.itemId, startedAt: at(40), isOffline: true
+      ).id)
+    #expect(try f.store.hasActiveOfflineSession(accountId: f.accountId, itemId: f.itemId) == false)
+    #expect(try await f.store.hasActiveOfflineSessionAsync(accountId: f.accountId, itemId: f.itemId) == false)
+    #expect(try await f.dao.hasPendingStartWrite(accountId: f.accountId, identity: identity) == false)
+    #expect(try f.dao.pendingAudioReachedAt(accountId: f.accountId, identity: identity) == nil)
+
+    // A seek adds no listening, and is still a place the server has not seen.
+    _ = try f.store.recordLocalTick(sessionId: sessionId, tick: tick(position: 60, delta: 0, sequence: 1, at: at(50)))
+    #expect(try f.store.hasActiveOfflineSession(accountId: f.accountId, itemId: f.itemId))
+    #expect(try await f.dao.hasPendingStartWrite(accountId: f.accountId, identity: identity))
+    #expect(try f.dao.pendingAudioReachedAt(accountId: f.accountId, identity: identity) == at(50))
   }
 
   @Test func anExplicitWriteMakesThePendingClaimTimeUnknown() async throws {

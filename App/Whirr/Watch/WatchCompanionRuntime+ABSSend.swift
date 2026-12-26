@@ -22,6 +22,7 @@ extension WatchCompanionRuntime {
       removesFinished: { WatchEpisodeSendPreferences.removesPlayedEpisodes() })
     let record = absInventoryRecord
     let model = absCopies
+    publisher.onOfferLimited = { model.applyOfferLimited($0) }
     let inbox = ABSWatchInventoryInbox(store: store, stamp: stamp, resolver: resolver, record: record)
     inbox.onAccountMatch = { model.applyInventoryMatch($0) }
     inbox.onApplied = { [weak publisher] snapshot in

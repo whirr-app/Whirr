@@ -129,7 +129,8 @@ extension RSSWatchCopyStore {
           membershipChanged = true
         case .declined:
           let reason = entry.declineReason ?? .invalid
-          guard copy.state != .declined || copy.declineReason != reason else { continue }
+          // A report sent before the Watch heard of a removal must not bring the copy back.
+          guard copy.state != .removed, copy.state != .declined || copy.declineReason != reason else { continue }
           copy.state = .declined
           copy.declineReason = reason
           copy.removedBy = nil

@@ -153,6 +153,79 @@ import Testing
     #expect(try await stateStore.fetchState(episodeId: episodeID)?.localSequence == 2)
   }
 
+  @Test func repeatedPausedTicksCannotReopenARemoteFinish() async throws {
+    let fixture = try await Self.makeFixture(episodes: [Self.episode(identityKey: "episode")])
+    let episodeID = try #require(fixture.episodeIDs["episode"])
+    let store = RSSEpisodeStateStore(database: fixture.database)
+    let coordinator = Self.makeCoordinator(fixture: fixture)
+    _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
+    await coordinator.notifyPlaybackPhase(.paused)
+    try await fixture.database.writeAsync { db in
+      try RSSEpisodeStateStore.applyRemote(
+        episodeId: episodeID, position: 10, finished: true, hideFromContinueListening: false,
+        updatedAt: Self.date(100), in: db)
+    }
+    for _ in 0..<2 {
+      await coordinator.recordProgressTick(
+        itemID: fixture.itemID, episodeID: "episode", currentTime: 20,
+        listenedDelta: 0, isFinished: false, isSeek: false)
+    }
+    let state = try await store.fetchState(episodeId: episodeID)
+    #expect(state?.finished == true)
+    #expect(state?.position == 10)
+    await coordinator.notifyPlaybackPhase(.playing)
+    await coordinator.recordProgressTick(
+      itemID: fixture.itemID, episodeID: "episode", currentTime: 21,
+      listenedDelta: 1, isFinished: false, isSeek: true)
+    #expect(try await store.fetchState(episodeId: episodeID)?.finished == false)
+  }
+
+  /// The bridge reports a seek as `.buffering` before its tick, so a scrub while paused is the
+  /// listener's choice and reopens a finish; only the settled paused ticks around it cannot. A
+  /// paused player sends no other tick, so the scrub itself must land despite the stale sequence
+  /// the remote write left the session holding.
+  @Test func aPausedScrubReopensAFinish() async throws {
+    let fixture = try await Self.makeFixture(episodes: [Self.episode(identityKey: "episode")])
+    let episodeID = try #require(fixture.episodeIDs["episode"])
+    let store = RSSEpisodeStateStore(database: fixture.database)
+    let coordinator = Self.makeCoordinator(fixture: fixture)
+    _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
+    await coordinator.notifyPlaybackPhase(.paused)
+    try await fixture.database.writeAsync { db in
+      try RSSEpisodeStateStore.applyRemote(
+        episodeId: episodeID, position: 10, finished: true, hideFromContinueListening: false,
+        updatedAt: Self.date(100), in: db)
+    }
+
+    await Self.pausedScrub(coordinator, fixture: fixture, to: 4)
+
+    let state = try await store.fetchState(episodeId: episodeID)
+    #expect(state?.finished == false)
+    #expect(state?.position == 4)
+    #expect(state?.localSequence == 2)
+  }
+
+  @Test func aPausedScrubLandsAfterARemotePosition() async throws {
+    let fixture = try await Self.makeFixture(episodes: [Self.episode(identityKey: "episode")])
+    let episodeID = try #require(fixture.episodeIDs["episode"])
+    let store = RSSEpisodeStateStore(database: fixture.database)
+    let coordinator = Self.makeCoordinator(fixture: fixture)
+    _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
+    await coordinator.notifyPlaybackPhase(.paused)
+    try await fixture.database.writeAsync { db in
+      try RSSEpisodeStateStore.applyRemote(
+        episodeId: episodeID, position: 30, finished: false, hideFromContinueListening: false,
+        updatedAt: Self.date(100), in: db)
+    }
+
+    await Self.pausedScrub(coordinator, fixture: fixture, to: 90)
+
+    let state = try await store.fetchState(episodeId: episodeID)
+    #expect(state?.finished == false)
+    #expect(state?.position == 90)
+    #expect(state?.localSequence == 2)
+  }
+
   @Test func stopSessionMakesSubsequentTicksNoOps() async throws {
     let fixture = try await Self.makeFixture(episodes: [Self.episode(identityKey: "episode")])
     let episodeID = try #require(fixture.episodeIDs["episode"])
@@ -340,13 +413,45 @@ import Testing
 
     _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
     #expect(tracker.activeEpisodeRowIDs == [episodeID])
+    #expect(tracker.cloudPlayback == .paused(episodeID))
+    await coordinator.notifyPlaybackPhase(.playing)
+    #expect(tracker.cloudPlayback == .playing(episodeID))
+    await coordinator.notifyPlaybackPhase(.paused)
+    #expect(tracker.cloudPlayback == .paused(episodeID))
+    await coordinator.notifyImmediateSyncTrigger(.paused)
+    #expect(tracker.activeEpisodeRowIDs == [episodeID])
+    await coordinator.notifyPlaybackPhase(.playing)
+    #expect(tracker.cloudPlayback == .playing(episodeID))
     try await coordinator.stopSession()
+    #expect(tracker.cloudPlayback == .idle)
     #expect(tracker.activeEpisodeRowIDs.isEmpty)
 
     _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
     #expect(tracker.activeEpisodeRowIDs == [episodeID])
     await coordinator.quiesceForLogout()
     #expect(tracker.activeEpisodeRowIDs.isEmpty)
+  }
+
+  /// Seeking, stalls and rebuffering report `.buffering`. Listening continues through them, so
+  /// they keep whichever state the listener last chose rather than reading as a pause.
+  @Test func bufferingKeepsTheListenersPlayOrPause() async throws {
+    let fixture = try await Self.makeFixture(episodes: [Self.episode(identityKey: "episode")])
+    let episodeID = try #require(fixture.episodeIDs["episode"])
+    let tracker = RSSActivePlaybackTracker()
+    let coordinator = Self.makeCoordinator(fixture: fixture, tracker: tracker)
+    _ = try await coordinator.startSession(itemID: fixture.itemID, episodeID: "episode")
+
+    await coordinator.notifyPlaybackPhase(.playing)
+    await coordinator.notifyPlaybackPhase(.buffering)
+    #expect(tracker.cloudPlayback == .playing(episodeID))
+
+    await coordinator.notifyPlaybackPhase(.paused)
+    await coordinator.notifyPlaybackPhase(.buffering)
+    #expect(tracker.cloudPlayback == .paused(episodeID))
+
+    await coordinator.notifyPlaybackPhase(.playing)
+    await coordinator.notifyPlaybackPhase(.stopped)
+    #expect(tracker.cloudPlayback == .paused(episodeID))
   }
 
   @Test func activePlaybackIsExcludedWhileStartSessionIsPreparing() async throws {

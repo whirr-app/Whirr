@@ -6,6 +6,7 @@ public enum DiagnosticsCategory: String, Sendable, Equatable, Codable, CaseItera
   DatabaseValueConvertible
 {
   case syncRun
+  case libraryItemShortfall
   case outboxTransition
   case decodeDiagnostic
   case clockSkew

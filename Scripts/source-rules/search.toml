@@ -22,3 +22,14 @@ files = [
 ]
 forbid = '\.padding\(\.horizontal, WhirrSpacing\.medium\)'
 example = 'list.padding(.horizontal, WhirrSpacing.medium)'
+
+[[rule]]
+id = "search-idle-header-uses-the-secondary-token"
+why = """\
+The recents header is a List section header, which the system already dims. The hierarchical \
+`.secondary` style dims again relative to that and leaves Clear too faint; \
+`WhirrColorToken.textSecondary` is an absolute colour."""
+files = ["App/Whirr/**/SearchIdleView.swift"]
+forbid = '\.foreground(Style|Color)\(\.secondary\)'
+example = '.foregroundStyle(.secondary)'
+ok = ['.foregroundStyle(WhirrColorToken.textSecondary.color)']

@@ -1,4 +1,5 @@
 import ABSApi
+import DesignSystem
 import Foundation
 import Persistence
 import SwiftUI
@@ -347,6 +348,17 @@ struct CoverImagePresentationTests {
 
     #expect(cache.primaryReads >= 2, "the task never consulted the prepared cache")
     #expect(painted, "the prepared hit never replaced the placeholder")
+  }
+
+  @Test("the widest badge at the largest text size still fits a 56-point cover")
+  func twoSymbolBadgeFitsAThumbnail() {
+    let cap = CoverArtworkMarksOverlay.typeSizeCap(forCoverSide: 56)
+    let host = UIHostingController(
+      rootView: MediaKindBadgeView(kind: .audiobookAndEbook, label: "")
+        .dynamicTypeSize(...cap)
+        .environment(\.dynamicTypeSize, .accessibility5))
+    let width = host.sizeThatFits(in: CGSize(width: 1_000, height: 1_000)).width
+    #expect(width <= 48, "\(width)")
   }
 
   // MARK: - Helpers

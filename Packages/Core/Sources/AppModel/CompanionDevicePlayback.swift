@@ -34,6 +34,17 @@ public struct CompanionDevicePlayback: Sendable, Equatable {
 extension PlaybackModel {
   /// Holds `report` until it expires, replacing any earlier one; `nil` or a stale report clears.
   public func setCompanionDevicePlayback(_ report: CompanionDevicePlayback?, now: Date = Date()) {
+    presentation.setCompanionDevicePlayback(report, now: now)
+  }
+
+  /// Whether the other device is playing this title now, as far as this device knows.
+  public func isPlayingOnCompanion(itemID: String, episodeID: String?) -> Bool {
+    companionDevicePlayback?.isPlaying(itemID: itemID, episodeID: episodeID) ?? false
+  }
+}
+
+extension PlaybackPresentation {
+  func setCompanionDevicePlayback(_ report: CompanionDevicePlayback?, now: Date) {
     companionExpiryTask?.cancel()
     companionExpiryTask = nil
     guard let report, report.isCurrent(at: now) else {
@@ -50,10 +61,5 @@ extension PlaybackModel {
       self.companionDevicePlayback = nil
       self.companionExpiryTask = nil
     }
-  }
-
-  /// Whether the other device is playing this title now, as far as this device knows.
-  public func isPlayingOnCompanion(itemID: String, episodeID: String?) -> Bool {
-    companionDevicePlayback?.isPlaying(itemID: itemID, episodeID: episodeID) ?? false
   }
 }

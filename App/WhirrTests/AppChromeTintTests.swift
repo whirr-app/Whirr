@@ -13,6 +13,14 @@ import UIKit
 /// to system blue. The app root now tints explicitly; these tests pin that value.
 @Suite("App chrome tint")
 struct AppChromeTintTests {
+  @Test func darkFloatingTabsMatchPhone() {
+    let floating = AppChrome.tabTint(for: .regular, placement: .topBar, scheme: .dark)
+    #expect(floating.resolved(.dark) == AppChrome.tint.resolved(.dark))
+    let sidebar = AppChrome.tabTint(for: .regular, placement: .sidebar, scheme: .dark)
+    #expect(sidebar.resolved(.dark) == AppChrome.brandTint.resolved(.dark))
+    let light = AppChrome.tabTint(for: .regular, placement: .topBar, scheme: .light)
+    #expect(light.resolved(.light) == AppChrome.brandTint.resolved(.light))
+  }
 
   @Test("the chrome tint is near-white in the dark appearance and graphite in the light one")
   func chromeTintTracksTheAppearance() {
@@ -64,6 +72,15 @@ struct AppChromeTintTests {
     }
   }
 
+  @Test("the sidebar carries white text while compact tabs keep the neutral tint")
+  func tabSelectionContrast() {
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      let fill = AppChrome.tabTint(for: .regular).resolved(style)
+      #expect(contrastRatio(fill, WhirrRGBColor(1, 1, 1)) >= 4.5)
+      #expect(AppChrome.tabTint(for: .compact).resolved(style) == AppChrome.tint.resolved(style))
+    }
+  }
+
   /// A native `List(selection:)` fills its multiselect circle with the inherited tint and draws a
   /// white tick inside it. The neutral tint is near-white in dark mode, which left a white tick on
   /// a white disc. The selection mark therefore states the navy, and it must clear the same
@@ -84,6 +101,21 @@ struct AppChromeTintTests {
   @Test("the neutral chrome tint could not have carried that tick in the dark appearance")
   func neutralTintCannotCarryTheSelectionTick() {
     #expect(contrastRatio(AppChrome.tint.resolved(.dark), WhirrRGBColor(1, 1, 1)) < 4.5)
+  }
+
+  /// Glass can resolve a button's label in the opposite appearance to its fill, so a pair for a
+  /// glass button must stay legible however each half resolves.
+  @Test("a pair fixed to one appearance stays legible when glass flips its label")
+  func fixedAccentPairSurvivesAFlippedLabel() {
+    for scheme in [ColorScheme.light, .dark] {
+      let pair = legibleAccentColors(for: AppChrome.tint, in: scheme)
+      for fillStyle in [UIUserInterfaceStyle.light, .dark] {
+        for inkStyle in [UIUserInterfaceStyle.light, .dark] {
+          let ratio = contrastRatio(pair.fill.resolved(fillStyle), pair.ink.resolved(inkStyle))
+          #expect(ratio >= 4.5, "fill \(fillStyle) with ink \(inkStyle) in \(scheme)")
+        }
+      }
+    }
   }
 
   /// The setup flow tints its whole `ZStack`, so a bare bright blue literal reached every control

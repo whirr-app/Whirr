@@ -27,7 +27,7 @@ nonisolated final class FakeBackgroundDownloadSessionProviding: BackgroundDownlo
 
   func makeDownloadTask(for request: URLRequest) -> BackgroundDownloadTaskHandle {
     madeRequestsBox.withValue { $0.append(request) }
-    let task = FakeBackgroundDownloadTaskHandle()
+    let task = FakeBackgroundDownloadTaskHandle(originalRequest: request)
     madeTasksBox.withValue { $0.append(task) }
     return task
   }

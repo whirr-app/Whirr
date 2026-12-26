@@ -14,6 +14,30 @@ import Testing
 
   private static let itemID = "item-1"
 
+  @Test(arguments: [false, true])
+  func releasingDetailEndsBothObservations(suspendSeed: Bool) async throws {
+    let reading = FakeDownloadReading()
+    if suspendSeed { reading.asyncStatusGate.hold() }
+    defer {
+      reading.asyncStatusGate.release(.completed)
+      reading.finishItemObservations(itemId: Self.itemID)
+    }
+    var model: ItemDownloadModel? = ItemDownloadModel(
+      itemID: Self.itemID, downloadReading: reading, downloadIntents: FakeDownloadIntents())
+    weak let observed = model
+    if suspendSeed { await reading.asyncStatusGate.waitUntilParked() }
+    try #require(
+      await waitUntil {
+        model?.hasResolvedFormatStatus == true && model?.hasResolvedInitialStatus == !suspendSeed
+      })
+
+    model = nil
+    try #require(observed == nil)
+    if suspendSeed { reading.asyncStatusGate.release(.completed) }
+    await reading.itemObservationTerminations.waitUntil(count: 2)
+    #expect(reading.itemObservationTerminations.count == 2)
+  }
+
   @Test func noAPICallHappensOnConstruction() {
     let reading = FakeDownloadReading()
     let intents = FakeDownloadIntents()
@@ -251,6 +275,9 @@ import Testing
   @Test func aSizeMismatchSendsTheListenerToRescanOnTheServer() {
     let reason = ItemDownloadCopy.failureReason(category: .sizeMismatch)
     #expect(reason.localizedStandardContains("re-scan"))
+    #expect(reason.localizedStandardContains("remove"))
+    #expect(reason.localizedStandardContains("download again"))
+    #expect(!reason.localizedStandardContains("try again"))
     #expect(reason.localizedStandardContains("server"))
   }
 

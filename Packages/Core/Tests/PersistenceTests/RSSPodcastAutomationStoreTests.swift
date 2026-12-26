@@ -122,6 +122,37 @@ struct RSSPodcastAutomationStoreTests {
     #expect(candidates.map(\.episodeID) == ["episode-4"])
   }
 
+  @Test("an episode a list fetched and let go of is still its show's to download, once")
+  func anEpisodeAListLetGoOfIsEligibleOnce() async throws {
+    let fixture = try await Fixture(episodeCount: 1)
+    try await fixture.settings.setGlobalAutoDownloadEnabled(true)
+    try await fixture.settings.setGlobalKeepLatestCount(3)
+    let episodeID = try #require(fixture.episodes.first?.id)
+    let store = RSSPodcastAutoDownloadSelectionStore(database: fixture.database, accountId: fixture.accountID)
+
+    for (origin, isEligibleAfterwards) in [(DownloadOrigin.manual, true), (.automatic, false)] {
+      let row = try fixture.downloads.claimOrCreate(
+        episodeId: episodeID, origin: origin, decidedStamp: Date(timeIntervalSince1970: 500))
+      try fixture.downloads.markDeleting(downloadId: try #require(row.id))
+      try fixture.downloads.finalizeDeletion(downloadId: try #require(row.id))
+      let candidates = try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20)
+      #expect(candidates.isEmpty == (isEligibleAfterwards == false))
+    }
+  }
+
+  @Test("Delete All stays decided when the app dies before the files go")
+  func deleteAllIsDecidedAsItIsMarked() async throws {
+    let fixture = try await Fixture(episodeCount: 1)
+    let episodeID = try #require(fixture.episodes.first?.id)
+    _ = try fixture.downloads.claimOrCreate(episodeId: episodeID, origin: .manual, decidedStamp: Date())
+
+    _ = try await DownloadStore(database: fixture.database).markAllDeletingIncludingRSSAsync()
+
+    let episode = try #require(
+      await fixture.database.readAsync { db in try RSSEpisodeRecord.fetchOne(db, key: episodeID) })
+    #expect(episode.autoDownloadDecidedAt != nil)
+  }
+
   @Test("retention reaps automatic completed rows outside keep-latest or finished")
   func retentionPolicies() async throws {
     let fixture = try await Fixture(episodeCount: 3)
@@ -162,6 +193,70 @@ struct RSSPodcastAutomationStoreTests {
     let candidates = try await store.reapCandidates()
 
     #expect(candidates.map(\.episodeID) == [])
+  }
+
+  @Test("a withdrawn episode takes no Keep Latest place and is not aged out by it")
+  func withdrawnEpisodeIsOutsideKeepLatest() async throws {
+    let fixture = try await Fixture(episodeCount: 3)
+    try await fixture.settings.setGlobalAutoDownloadEnabled(true)
+    try await fixture.settings.setGlobalKeepLatestCount(1)
+    for episode in fixture.episodes {
+      try fixture.insertCompletedDownload(episode: episode, origin: .automatic)
+    }
+    let store = RSSPodcastAutoDownloadReapStore(database: fixture.database)
+
+    // The newest and the oldest leave the feed; their downloads keep both rows as history.
+    try await fixture.refresh(episodes: [2])
+
+    #expect(try await store.reapCandidates().isEmpty)
+
+    // Back in the feed, episode 3 is live again although `retained` stays set.
+    try await fixture.refresh(episodes: [2, 3])
+    let revived = try #require(
+      await RSSEpisodeStore(database: fixture.database).fetchEpisode(
+        feedId: fixture.feedID, identityKey: "episode-3"))
+    #expect(revived.retained)
+    #expect(try await store.reapCandidates().map(\.episodeID) == ["episode-2"])
+  }
+
+  @Test("an archived episode that was withdrawn takes no Keep Latest place")
+  func archivedWithdrawnEpisodeIsNotRanked() async throws {
+    let fixture = try await Fixture(episodeCount: 2)
+    try await fixture.settings.setGlobalAutoDownloadEnabled(true)
+    try await fixture.settings.setGlobalKeepLatestCount(1)
+    try fixture.insertCompletedDownload(episode: fixture.episodes[0], origin: .automatic)
+    let archivedID = try #require(fixture.episodes[1].id)
+    try await fixture.database.writeAsync { db in
+      try db.execute(
+        sql: "INSERT INTO rssEpisodeArchive(episodeId, archivedAt, revision) VALUES (?, ?, 'test')",
+        arguments: [archivedID, Date(timeIntervalSince1970: 500)])
+    }
+
+    try await fixture.refresh(episodes: [1])
+
+    let archived = try #require(
+      await RSSEpisodeStore(database: fixture.database).fetchEpisode(episodeId: archivedID))
+    #expect(archived.retained == false, "the sweep defers an archived episode")
+    #expect(
+      try await RSSPodcastAutoDownloadReapStore(database: fixture.database).reapCandidates().isEmpty)
+  }
+
+  @Test("Delete After Played still removes a withdrawn episode's automatic download")
+  func withdrawnFinishedEpisodeIsStillReaped() async throws {
+    let fixture = try await Fixture(episodeCount: 2)
+    try await fixture.settings.setGlobalAutoDownloadEnabled(true)
+    try await fixture.settings.setGlobalKeepLatestCount(1)
+    try await fixture.settings.setGlobalDeleteAfterPlayed(true)
+    try fixture.insertCompletedDownload(episode: fixture.episodes[1], origin: .automatic)
+    _ = try await fixture.states.recordTick(
+      episodeId: try #require(fixture.episodes[1].id), position: 60, finished: true,
+      capturedSequence: 0, now: Date(timeIntervalSince1970: 500))
+
+    try await fixture.refresh(episodes: [1])
+
+    #expect(
+      try await RSSPodcastAutoDownloadReapStore(database: fixture.database).reapCandidates()
+        .map(\.episodeID) == ["episode-2"])
   }
 
   /// A Watch copy no longer pins the phone's own file: the Watch downloads the enclosure itself
@@ -240,19 +335,28 @@ private struct Fixture {
     let episodeStore = RSSEpisodeStore(database: database)
     _ = try await episodeStore.applyRefresh(
       feedId: feedID,
-      episodes: (1...episodeCount).map { index in
-        RSSEpisodeUpsert(
-          identityKey: "episode-\(index)", guid: "episode-\(index)", title: "Episode \(index)",
-          enclosureURL: URL(string: "https://cdn.invalid/\(index).mp3")!,
-          enclosureType: "audio/mpeg", declaredBytes: 100,
-          publishedAt: Date(timeIntervalSince1970: TimeInterval(index * 100)),
-          durationSeconds: 60)
-      })
+      episodes: (1...episodeCount).map(Self.upsert))
     episodes = try await database.readAsync { db in
       try RSSEpisodeRecord.fetchAll(
         db, sql: "SELECT * FROM rssEpisode WHERE feedId = ? ORDER BY publishedAt",
         arguments: [createdFeedID])
     }
+  }
+
+  private static func upsert(_ index: Int) -> RSSEpisodeUpsert {
+    RSSEpisodeUpsert(
+      identityKey: "episode-\(index)", guid: "episode-\(index)", title: "Episode \(index)",
+      enclosureURL: URL(string: "https://cdn.invalid/\(index).mp3")!,
+      enclosureType: "audio/mpeg", declaredBytes: 100,
+      publishedAt: Date(timeIntervalSince1970: TimeInterval(index * 100)),
+      durationSeconds: 60)
+  }
+
+  /// A later refresh whose document lists only `episodes`, with the sweep that follows one.
+  func refresh(episodes: [Int]) async throws {
+    let store = RSSEpisodeStore(database: database)
+    _ = try await store.applyRefresh(feedId: feedID, episodes: episodes.map(Self.upsert))
+    _ = try await store.sweepDroppedEpisodes(feedId: feedID)
   }
 
   func insertCompletedDownload(episode: RSSEpisodeRecord, origin: DownloadOrigin) throws {

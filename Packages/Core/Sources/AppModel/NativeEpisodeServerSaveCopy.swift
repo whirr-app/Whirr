@@ -12,6 +12,11 @@ public enum NativeEpisodeServerSaveCopy {
   public static let saveAction = MediaActionCopy.saveToServer.title
   public static let removeAction = MediaActionCopy.removeFromServer.title
   public static let saveHint = "Copies this episode to the Audiobookshelf server."
+  public static let retryAction = "Retry Save to Server"
+  public static let retryHint =
+    "Checks the server, then asks it to download this episode again."
+  public static let retryStillUncertain =
+    "Whirr still can\u{2019}t confirm this episode is on the server. Try again later."
   public static let removeHint =
     "Removes this episode from Audiobookshelf for everyone on the server."
   public static let saveSystemImage = MediaActionCopy.saveToServer.systemImage
@@ -170,20 +175,25 @@ public enum NativeEpisodeServerSaveCopy {
   }
 
   /// The second sentence is required by the NP12 plan, not optional politeness: removal deletes
-  /// the server's episode record, and whether the underlying file's storage is ever reclaimed was
-  /// never established by live evidence. Claiming reclaimed space would be an unproven promise.
+  /// the server's episode record and only attempts the file. A success response does not prove the
+  /// file was deleted (live-server-notes case A9: 200 with the file left behind), so claiming
+  /// reclaimed space would be an unproven promise.
   public static let removeConsequence =
     "Removing this episode removes the episode, its progress, and its playlist references for "
-    + "everyone on the server. Whether storage on the server is reclaimed is not known."
+    + "everyone on the server. Audiobookshelf also tries to delete the audio file, but whether "
+    + "that succeeded is not known, so storage may not be reclaimed."
 
-  public static let saveUncertain =
+  public static let createUncertain =
     "The save outcome is unknown. Whirr will check the server."
+  public static let saveUncertain =
+    "Whirr can\u{2019}t confirm this episode is on the server. You can retry the save."
   public static let removeUncertain =
     "The removal outcome is unknown. Whirr will check the server."
 
   /// The uncertainty message for the half of the lifecycle the attempt actually stalled in.
   public static func uncertain(phase: NativeEpisodeServerSavePhase) -> String {
     switch phase {
+    case .create: return createUncertain
     case .save: return saveUncertain
     case .remove: return removeUncertain
     }
@@ -244,11 +254,9 @@ public enum NativeEpisodeServerSaveCopy {
       return "Whirr is removing this episode from the server."
     case .removed:
       return "This episode was removed from Audiobookshelf."
-    case .uncertain(_, .save):
-      return "The save outcome is unknown. Whirr will check the server."
-    case .uncertain(_, .remove):
-      return "The removal outcome is unknown. Whirr will check the server."
-    case .failed(_, .save):
+    case .uncertain(_, let phase):
+      return uncertain(phase: phase)
+    case .failed(_, .save), .failed(_, .create):
       return "Saving this episode on the server failed and needs attention."
     case .failed(_, .remove):
       return "Removing this episode from the server failed and needs attention."

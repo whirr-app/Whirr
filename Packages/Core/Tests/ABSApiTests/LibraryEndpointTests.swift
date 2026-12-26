@@ -381,6 +381,23 @@ struct LibraryEndpointTests {
     #expect(page.items.map(\.hasServerArtwork) == [true, false, nil, nil])
   }
 
+  @Test("decodes the missing flag and keeps an item whose flag is unusable")
+  func minifiedItemsDecodeTheMissingFlag() async throws {
+    let flags: [Any?] = [true, false, nil, NSNull(), "yes"]
+    let results = flags.enumerated().map { index, flag -> [String: Any] in
+      var item: [String: Any] = ["id": "item-\(index)", "mediaType": "book"]
+      item["isMissing"] = flag
+      return item
+    }
+    let envelope: [String: Any] = ["results": results, "total": 5, "limit": 5, "page": 0]
+    let (client, _, account) = try makeClient(responses: [jsonResponse(object: envelope)])
+
+    let page = try await client.listLibraryItems(account: account, library: "library-book")
+
+    #expect(page.items.map(\.isMissing) == [true, false, nil, nil, nil])
+    #expect(page.droppedCount == 0)
+  }
+
   /// A podcast's creator is at `media.metadata.author`, not `authorName`. That key is the book
   /// shape's flattening of its `authors[]` array, and podcast metadata has no such array (see
   /// `ItemDetail`'s podcast decoder). `authorName` still wins where both appear.
@@ -539,6 +556,7 @@ struct LibraryEndpointTests {
     )
 
     #expect(page.items.map(\.id) == ["valid-id"])
+    #expect(page.droppedCount == 3)
     let entries = diagnostics.entries
     #expect(entries.count == 3)
     #expect(entries.allSatisfy { $0.endpoint == "/api/libraries/:id/items" })

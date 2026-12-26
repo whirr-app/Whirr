@@ -12,6 +12,7 @@ struct ListeningStatsWeekComparison: View {
   let previousColor: Color
   var showsTitle: Bool = true
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .caption) private var barHeight: CGFloat = 8
 
   private var peak: Double { max(current, previous) }
@@ -42,10 +43,14 @@ struct ListeningStatsWeekComparison: View {
     let fraction = peak > 0 ? min(max(seconds / peak, 0), 1) : 0
     let duration = ListeningStatsSummary.durationText(seconds: seconds)
     return VStack(alignment: .leading, spacing: 2) {
-      HStack(alignment: .firstTextBaseline, spacing: WhirrSpacing.small) {
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: WhirrSpacing.small))
+      layout {
         Text(label)
           .foregroundStyle(WashInk.secondary)
-        Spacer(minLength: WhirrSpacing.small)
+        if !typeSize.isAccessibilitySize { Spacer(minLength: WhirrSpacing.small) }
         Text(duration)
           .foregroundStyle(.primary)
           .monospacedDigit()

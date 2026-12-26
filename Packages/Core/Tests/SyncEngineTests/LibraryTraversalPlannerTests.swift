@@ -61,17 +61,29 @@ import Testing
     #expect(seenItemIds == ["a", "b", "c", "d"])
   }
 
-  @Test func terminatesOnShortPageEvenIfTotalNotCovered() {
+  @Test(arguments: [[], ["a", "b"]])
+  func shortPageBelowReportedTotalIsIncomplete(ids: [String]) {
     var planner = LibraryTraversalPlanner(pageSize: 3)
     _ = planner.start()
-    // Reported total says 10, but a short (< pageSize) page is an authoritative end-of-data
-    // signal, independent of total coverage.
-    let action = planner.handle(Page(pageNumber: 0, itemIds: ["a", "b"], reportedTotal: 10))
-    guard case .finish(.complete(let seenItemIds)) = action else {
-      Issue.record("expected complete outcome, got \(action)")
-      return
-    }
-    #expect(seenItemIds == ["a", "b"])
+    let action = planner.handle(Page(pageNumber: 0, itemIds: ids, reportedTotal: 10))
+    #expect(action == .finish(.incomplete(reason: .shortfall, seenItemIds: Set(ids))))
+  }
+
+  @Test func duplicateWithinOnePageCannotCoverMissingID() {
+    var planner = LibraryTraversalPlanner(pageSize: 2)
+    _ = planner.start()
+    #expect(planner.handle(Page(pageNumber: 0, itemIds: ["a", "a"], reportedTotal: 2)) == .requestPage(1))
+    let action = planner.handle(Page(pageNumber: 1, itemIds: [], reportedTotal: 2))
+    #expect(action == .finish(.incomplete(reason: .shortfall, seenItemIds: ["a"])))
+  }
+
+  @Test func fullyMalformedPageStillAdvancesWithinBudget() {
+    var planner = LibraryTraversalPlanner(pageSize: 2)
+    _ = planner.start()
+    let first = Page(pageNumber: 0, itemIds: [], reportedTotal: 3, wireCount: 2)
+    #expect(planner.handle(first) == .requestPage(1))
+    let last = Page(pageNumber: 1, itemIds: ["c"], reportedTotal: 3)
+    #expect(planner.handle(last) == .finish(.incomplete(reason: .droppedIdentity, seenItemIds: ["c"])))
   }
 
   @Test func terminatesOnEmptyFirstPage() {

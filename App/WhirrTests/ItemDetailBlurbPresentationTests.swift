@@ -23,4 +23,12 @@ struct ItemDetailBlurbPresentationTests {
     #expect(ItemDetailBlurbPresentation.toggleHint(isExpanded: false) == "Shows the full description")
     #expect(ItemDetailBlurbPresentation.toggleHint(isExpanded: true) == "Shows less of the description")
   }
+
+  @Test("only text the line limit actually hides counts as truncated")
+  func truncationNeedsMoreThanRounding() {
+    #expect(ItemDetailBlurbPresentation.isTruncated(collapsedHeight: 60, fullHeight: 60) == false)
+    #expect(ItemDetailBlurbPresentation.isTruncated(collapsedHeight: 60, fullHeight: 60.5) == false)
+    #expect(ItemDetailBlurbPresentation.isTruncated(collapsedHeight: 60, fullHeight: 61))
+    #expect(ItemDetailBlurbPresentation.isTruncated(collapsedHeight: 0, fullHeight: 0) == false)
+  }
 }

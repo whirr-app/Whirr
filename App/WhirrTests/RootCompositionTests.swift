@@ -158,8 +158,7 @@ struct RootCompositionTests {
     #expect(actionsQueue is QueueAutoDownload)
 
     let playbackQueue = try #require(
-      Mirror(reflecting: composition.root.playback).children
-        .first(where: { $0.label == "listeningQueue" })?.value)
+      Mirror(reflecting: composition.root.playback).descendant("queue", "sources", "store"))
     #expect(playbackQueue is QueueAutoDownload)
 
     let sheetQueue = try #require(

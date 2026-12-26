@@ -2,7 +2,30 @@
   import AppModel
   import Foundation
   import Persistence
+  import SwiftUI
   import SyncEngine
+
+  struct HarnessStatsScreen: View {
+    let session: UIHarnessSession
+    @State private var model = ListeningStatsModel(
+      stats: HarnessListeningStatsProviding(snapshot: UIHarnessFixtures.dashboardStats(now: UIHarnessFixtures.homeNow)))
+
+    var body: some View {
+      NavigationStack {
+        ListeningStatsView(
+          model: model, nativePodcastsEnabled: false, coverClient: session.coverClient,
+          catalogued: { id in
+            guard id != "stats-3" else { return nil }
+            let book = id == UIHarnessFixtures.itemID
+            return ItemSummary(
+              serverItemId: id, mediaKind: book ? "book" : "podcast",
+              title: book ? "The Harness Book" : "Ocean Signals", author: nil,
+              durationSeconds: nil, category: book ? .audiobook : .podcast)
+          }, onSelectItem: { _ in })
+      }
+      .preferredColorScheme(UIHarness.harnessColorScheme)
+    }
+  }
 
   /// A fixed listening-stats snapshot, so Home's card and the Stats screen render without a server.
   nonisolated struct HarnessListeningStatsProviding: ListeningStatsProviding {
@@ -24,6 +47,26 @@
   }
 
   extension UIHarnessFixtures {
+    /// A longer history exercises all chart columns and reflow when the simulator rotates.
+    nonisolated static func dashboardStats(now: Date) -> ListeningStatsSnapshot {
+      let calendar = Calendar(identifier: .gregorian)
+      let formatter = DateFormatter()
+      formatter.calendar = calendar
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.dateFormat = "yyyy-MM-dd"
+      var weekdays: [Int: Double] = [:]
+      let days = (0..<180).reversed().map { offset in
+        let date = calendar.date(byAdding: .day, value: -offset, to: now) ?? now
+        let minutes = offset > 41 && offset.isMultiple(of: 7) ? 0 : 12 + (offset * 79 + 23) % 137
+        let seconds = Double(minutes * 60)
+        weekdays[calendar.component(.weekday, from: date), default: 0] += seconds
+        return ListeningStatsSnapshot.Day(date: formatter.string(from: date), seconds: seconds)
+      }
+      return ListeningStatsSnapshot(
+        fetchedAt: now, totalSeconds: days.reduce(0) { $0 + $1.seconds },
+        days: days, weekdaySeconds: weekdays, titles: listeningStats(now: now).titles)
+    }
+
     nonisolated static func listeningStats(now: Date) -> ListeningStatsSnapshot {
       let calendar = Calendar(identifier: .gregorian)
       let formatter = DateFormatter()

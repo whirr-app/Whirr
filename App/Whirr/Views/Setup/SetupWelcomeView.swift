@@ -29,10 +29,17 @@ struct SetupBrandHeader: View {
 }
 
 struct SetupWelcomeView: View {
-  let connect: () -> Void
-  let openPodcasts: () async -> Bool
+  let model: SetupFlowModel
+  let connect: (String?) -> Void
+  let openPodcasts: (String?) async -> Bool
+
+  @State private var restored: (server: String, clientUUID: String)?
+  @State private var choosingRecovery = false
 
   @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var position = ScrollPosition(edge: .top)
+  @AccessibilityFocusState private var focusedChoice: Choice?
+  private nonisolated enum Choice: Hashable, Sendable { case server, podcasts }
   @State private var entering = false
   @State private var failed = false
 
@@ -43,14 +50,18 @@ struct SetupWelcomeView: View {
         WelcomeChoices {
           choice(
             title: SetupFlowCopy.serverTitle, detail: SetupFlowCopy.serverDetail,
-            icon: "books.vertical", action: { if !entering { connect() } }
+            icon: "books.vertical", action: { if !entering { connect(nil) } }
           )
           .accessibilityIdentifier("setup.connectAudiobookshelf")
+          .accessibilityFocused($focusedChoice, equals: .server)
+          .id(Choice.server)
           choice(
             title: SetupFlowCopy.podcastsOnlyButton, detail: SetupFlowCopy.podcastsDetail,
             icon: "antenna.radiowaves.left.and.right", busy: entering, action: startPodcasts
           )
           .accessibilityIdentifier("setup.usePodcastsOnly")
+          .accessibilityFocused($focusedChoice, equals: .podcasts)
+          .id(Choice.podcasts)
         }
         .disabled(entering)
 
@@ -60,13 +71,38 @@ struct SetupWelcomeView: View {
           .multilineTextAlignment(.center)
           .padding(.horizontal, WhirrSpacing.small)
       }
+      .scrollTargetLayout()
       .frame(maxWidth: 480)
       .padding(.horizontal, WhirrSpacing.medium)
       .padding(.vertical, WhirrSpacing.xLarge)
       .frame(maxWidth: .infinity)
     }
-    .defaultScrollAnchor(.center, for: .alignment)
+    .scrollPosition($position)
+    .defaultScrollAnchor(typeSize.isAccessibilitySize ? .top : .center, for: .alignment)
+    .onChange(of: typeSize) { _, _ in
+      if let focusedChoice {
+        position.scrollTo(id: focusedChoice, anchor: .center)
+      } else {
+        position.scrollTo(edge: .top)
+      }
+    }
+    .defaultScrollAnchor(.top, for: .sizeChanges)
     .scrollBounceBehavior(.basedOnSize)
+    .confirmationDialog(
+      "Keep your Audiobookshelf data?", isPresented: $choosingRecovery, titleVisibility: .visible,
+      presenting: restored
+    ) { account in
+      Button("Sign in to \(account.server)") { connect(account.server) }
+        .keyboardShortcut(.defaultAction)
+      Button("Remove data and use Podcasts", role: .destructive) {
+        enterPodcasts(confirming: account.clientUUID)
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text(
+        "Sign in to keep your library. Removing this account deletes its downloads and local data from this device. Unsynced listening progress and bookmarks will be lost."
+      )
+    }
     .alert(SetupFlowCopy.podcastsEntryFailed, isPresented: $failed) {
       Button("OK", role: .cancel) {}
     }
@@ -74,11 +110,24 @@ struct SetupWelcomeView: View {
 
   private func startPodcasts() {
     guard !entering else { return }
+    do {
+      if let account = try model.podcastsOnlyAccount() {
+        restored = account
+        choosingRecovery = true
+      } else {
+        enterPodcasts(confirming: nil)
+      }
+    } catch {
+      failed = true
+    }
+  }
+
+  private func enterPodcasts(confirming clientUUID: String?) {
     entering = true
     Task {
       // Allow the spinner to draw before composing the podcast shell on the main actor.
       try? await Task.sleep(for: .milliseconds(50))
-      if await openPodcasts() == false {
+      if await openPodcasts(clientUUID) == false {
         entering = false
         failed = true
       }

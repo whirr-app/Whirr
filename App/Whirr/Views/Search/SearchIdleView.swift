@@ -104,10 +104,11 @@ struct SearchIdleView: View {
                 onClearRecents()
               }
               .font(WhirrTypeToken.caption.font)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(WhirrColorToken.textSecondary.color)
             }
           }
-          .padding(.horizontal, pageInset)
+          // Insets rather than padding: a header keeps the list's own margin and padding adds to it.
+          .listRowInsets(EdgeInsets(top: 0, leading: pageInset, bottom: 0, trailing: pageInset))
           .padding(.top, WhirrSpacing.medium)
           .padding(.bottom, WhirrSpacing.xSmall)
           .textCase(nil)

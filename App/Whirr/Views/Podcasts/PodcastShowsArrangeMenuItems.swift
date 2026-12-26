@@ -25,7 +25,7 @@ enum PodcastShowsArrangeMenuItems {
   }
 
   /// The Layout icons, then the Episode Badges switch wherever the layout draws a recent count:
-  /// both Arrange menus and the connected root's Layout menu open with these. A screen with no
+  /// both Arrange menus open with these. A screen with no
   /// layout choice draws Standard tiles, which carry badges.
   @ViewBuilder
   static func layoutSections(
@@ -72,18 +72,73 @@ enum PodcastShowsArrangeMenuItems {
   }
 }
 
-/// The connected Podcasts root's Layout menu. Its icon is the current layout, so the bar says how
+/// The connected Podcasts root's Layout sheet. Its icon is the current layout, so the bar says how
 /// Your Shows is drawn. The pushed Your Shows page offers the same two controls in its Arrange
 /// menu, over the same store.
 struct PodcastShowsLayoutMenu: View {
   let layout: PodcastShowGridDensityStore
   let episodeBadges: PodcastEpisodeBadgePreference?
 
+  // The toolbar environment caps Dynamic Type. Use the page's size for presentation.
+  let contentTypeSize: DynamicTypeSize
+  @State private var presentsLayout = false
+
   var body: some View {
-    Menu {
-      PodcastShowsArrangeMenuItems.layoutSections(layout, episodeBadges: episodeBadges)
+    Button {
+      presentsLayout = true
     } label: {
       Label(PodcastShowsViewPresentation.layoutMenuLabel, systemImage: layout.density.systemImage)
+    }
+    .sheet(isPresented: $presentsLayout) {
+      NavigationStack {
+        Form {
+          Picker(
+            PodcastShowsViewPresentation.layoutMenuLabel,
+            selection: Binding(get: { layout.density }, set: { layout.set($0) })
+          ) {
+            ForEach(PodcastShowGridDensity.allCases, id: \.self) { option in
+              Group {
+                if contentTypeSize.isAccessibilitySize {
+                  Text(option.label)
+                } else {
+                  Label(option.label, systemImage: option.systemImage)
+                    .labelStyle(.titleAndIcon)
+                }
+              }
+              .tag(option)
+            }
+          }
+          .pickerStyle(.inline)
+          .labelsHidden()
+
+          if let episodeBadges, layout.offersEpisodeBadges {
+            Section {
+              Toggle(
+                PodcastEpisodeBadgePreference.menuTitle,
+                isOn: Binding(get: { episodeBadges.isEnabled }, set: { episodeBadges.setEnabled($0) })
+              )
+              .tint(AppChrome.brandTint)
+              .accessibilityHint(PodcastEpisodeBadgePreference.menuSubtitle)
+            } footer: {
+              Text(PodcastEpisodeBadgePreference.menuSubtitle)
+                .foregroundStyle(AppChrome.promptInk)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .navigationTitle(PodcastShowsViewPresentation.layoutMenuLabel)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button("Done") { presentsLayout = false }
+          }
+        }
+      }
+      .dynamicTypeSize(contentTypeSize)
+      // Keep the small footer legible over bright or saturated show covers.
+      .presentationBackground(Color(uiColor: .systemGroupedBackground))
+      .adaptiveSheetPresentation(
+        role: .form, compactDetents: contentTypeSize >= .xxLarge ? [.large] : [.medium, .large])
     }
   }
 }

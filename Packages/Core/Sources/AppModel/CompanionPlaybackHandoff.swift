@@ -24,6 +24,8 @@ public struct CompanionPlaybackPeerState: Sendable, Equatable {
 public final class CompanionPlaybackHandoff {
   private let playback: PlaybackModel
   private let actions: any CompanionPlaybackActionHandling
+  /// The load whose session a completed flush closed, so a second report has nothing left to close.
+  private var closedGeneration: Int?
 
   public init(
     playback: PlaybackModel,
@@ -59,17 +61,25 @@ public final class CompanionPlaybackHandoff {
   /// The peer reports the title this phone has loaded and paused, and has been on it since the
   /// phone last listened. The peer only asks a playing phone to pause, so this is how a handoff
   /// from a paused phone is seen. Closes the session now, so a later close cannot overwrite what
-  /// the peer uploads, and makes the next phone play a start. `false` when the phone is playing,
-  /// has another title loaded, or already knows.
+  /// the peer uploads, and makes the next phone play a start. `false` when the phone is playing or
+  /// about to, has another title loaded, or already closed the session for the peer. A start in
+  /// preparation has just asked the peer, whose pause arrives here as a report, and closing the
+  /// session would fail that start. A next play that is already a start is no reason to stop: a
+  /// sleep timer makes it one and leaves a feed episode's session open.
   @discardableResult
   public func peerTookOver(itemID: String, episodeID: String?) async -> Bool {
-    guard !playback.isQuiescedForLogout, !playback.isPlaybackIntended,
-      !playback.nextPlayStartsFresh(itemID: itemID, episodeID: episodeID),
+    guard !playback.isQuiescedForLogout, !playback.isPlaybackIntended, playback.phase != .preparing,
+      !isClosedForPeer(itemID: itemID, episodeID: episodeID),
       let state = peerState(), state.selection.itemID == itemID, state.selection.episodeID == episodeID
     else { return false }
     latchFreshStart(state.selection)
     await flushProgress()
-    return true
+    return isClosedForPeer(itemID: itemID, episodeID: episodeID)
+  }
+
+  private func isClosedForPeer(itemID: String, episodeID: String?) -> Bool {
+    closedGeneration == playback.playbackGeneration
+      && playback.nextPlayStartsFresh(itemID: itemID, episodeID: episodeID)
   }
 
   /// The phone's position for the title is stale once the peer has it, so the next phone play must
@@ -81,11 +91,17 @@ public final class CompanionPlaybackHandoff {
 
   /// Drains the in-memory progress and closes the account session, as backgrounding a paused
   /// title does. A session left open would close later with this pause position and overwrite the
-  /// progress the peer has uploaded since; a resume on the phone opens a new one.
+  /// progress the peer has uploaded since; a resume on the phone opens a new one, which this must
+  /// not close when it begins before the session is closed.
   public func flushProgress() async {
     guard !playback.isQuiescedForLogout, !Task.isCancelled else { return }
+    let generation = playback.playbackGeneration
     await playback.sync.notifyImmediateSyncTrigger(.paused)
-    guard !playback.isQuiescedForLogout, !Task.isCancelled, !playback.isPlaybackIntended else { return }
+    guard !playback.isQuiescedForLogout, !Task.isCancelled, !playback.isPlaybackIntended,
+      playback.playbackGeneration == generation
+    else { return }
     try? await playback.sync.stopSession()
+    closedGeneration = generation
+    await playback.sync.notifyImmediateSyncTrigger(.catchUp)
   }
 }

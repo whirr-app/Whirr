@@ -12,6 +12,21 @@ import Testing
 /// chapters-sheet detent idiom, widened to `.large` for full show notes. Regular uses the shared
 /// page-sized host.
 @Suite struct PodcastEpisodeCardViewPresentationTests {
+  @Test func splitNeedsRoomForBothColumnsAndReadableNotes() {
+    #expect(Metric.usesColumns(width: 840, typeSize: .large, hasNotes: true))
+    #expect(!Metric.usesColumns(width: 620, typeSize: .large, hasNotes: true))
+    #expect(!Metric.usesColumns(width: 840, typeSize: .accessibility1, hasNotes: true))
+    #expect(!Metric.usesColumns(width: 840, typeSize: .large, hasNotes: false))
+  }
+
+  @Test func onlyCompletedArchiveDismissesCard() {
+    typealias Card = PodcastEpisodeCardViewPresentation
+    #expect(Card.dismissesAfterArchive(restoring: false, succeeded: true, canUndo: true))
+    #expect(!Card.dismissesAfterArchive(restoring: true, succeeded: true, canUndo: true))
+    #expect(!Card.dismissesAfterArchive(restoring: false, succeeded: false, canUndo: true))
+    #expect(!Card.dismissesAfterArchive(restoring: false, succeeded: true, canUndo: false))
+  }
+
   private typealias Metric = PodcastEpisodeCardViewPresentation.Metric
 
   /// The sheet draws its artwork larger than the row but requests the row's width. Cover bytes
@@ -50,8 +65,8 @@ import Testing
     #expect(PodcastEpisodeCardViewPresentation.detents == [.medium, .large])
   }
 
-  @Test("regular episode-card mode uses page sizing without detents")
-  func regularEpisodeCardModeUsesPageSizingWithoutDetents() throws {
+  @Test("regular episodes fit loaded notes without using compact detents")
+  func regularEpisodeCardFitsMeasuredContent() throws {
     #expect(
       SheetViewPresentation.mode(for: .regular, role: .episodeCard) == .regularPage)
 
@@ -64,12 +79,12 @@ import Testing
         range: regularStart.upperBound..<text.endIndex))
     let regularBranch = text[regularStart.lowerBound..<regularEnd.lowerBound]
 
-    // Not `.fitted`. The card body is one `ScrollView` whose ideal height is its content's, and
-    // that height is measured while the model is `.loading`. Fitting would size the sheet to the
-    // spinner and it would never grow once the episode arrived. `.regularForm` avoids `.fitted`
-    // for the same reason.
-    #expect(regularBranch.contains(".presentationSizing(.page)"))
-    #expect(regularBranch.contains(".fitted(") == false)
+    // During loading only a spinner exists. The form needs a nonzero ideal height before
+    // the loaded notes can supply their own measurement.
+    #expect(regularBranch.contains(".presentationSizing("))
+    #expect(regularBranch.contains("CardSize("))
+    #expect(regularBranch.contains("Metric.sheetHeight(content: notesHeight"))
+    #expect(regularBranch.contains("Button(role: .close)"))
     #expect(regularBranch.contains(".presentationDetents(") == false)
   }
 
@@ -82,9 +97,9 @@ import Testing
   func notesWrapWithoutAnAppTruncationRule() throws {
     let source = try ViewSourceScan.source(declaring: "PodcastEpisodeCardView")
     let text = try ViewSourceScan.executableText(of: source)
-    let notesStart = try #require(text.range(of: "private func notesSection("))
+    let notesStart = try #require(text.range(of: "func notesSection("))
     let notesEnd = try #require(
-      text.range(of: "private func playRow(", range: notesStart.upperBound..<text.endIndex))
+      text.range(of: "func playRow(", range: notesStart.upperBound..<text.endIndex))
     let notesImplementation = text[notesStart.lowerBound..<notesEnd.lowerBound]
 
     #expect(notesImplementation.contains(".fixedSize(horizontal: false, vertical: true)"))
@@ -435,4 +450,25 @@ import Testing
     #expect(Presentation.secondaryInk(onSystemGlass: false) == .token)
   }
 
+}
+
+@Suite struct PadEpisodeSizingTests {
+  @Test func splitReservesPlaybackSpaceEvenWhenTheTitleOverflows() {
+    typealias Metric = PodcastEpisodeCardViewPresentation.Metric
+    let play: CGFloat = 60
+    let summary = Metric.summaryContentHeight(header: 900, playback: play)
+    #expect(summary == 900 + WhirrSpacing.medium + play + 2 * Metric.horizontalPadding)
+    #expect(Metric.sheetHeight(content: summary, accessible: false) == 840)
+    let short = Metric.summaryContentHeight(header: 160, playback: play)
+    #expect(Metric.sheetHeight(content: short, accessible: false) == 360)
+    #expect(Metric.summaryContentHeight(header: 160, playback: play + 20) == short + 20)
+  }
+
+  @Test func fitsAfterLoading() {
+    typealias Metric = PodcastEpisodeCardViewPresentation.Metric
+    #expect(Metric.sheetHeight(content: 0, accessible: false) == 360)
+    #expect(Metric.sheetHeight(content: 430, accessible: false) == 502)
+    #expect(Metric.sheetHeight(content: 2000, accessible: false) == 840)
+    #expect(Metric.sheetHeight(content: 100, accessible: true) >= 620)
+  }
 }

@@ -277,6 +277,26 @@ extension PodcastCloudTransportStore {
     }
   }
 
+  /// Drops the server archives of every namespace but the current one. A session bootstraps before
+  /// it sends, which fetches its own, so an ended namespace's archives are never read again. In
+  /// batches, each its own transaction, so a large backlog does not hold up other writers.
+  public func pruneEndedSystemFields(batchSize: Int = 1_000) async throws {
+    while true {
+      try Task.checkCancellation()
+      let dropped = try await database.writeAsync { db in
+        try db.execute(
+          sql: """
+            DELETE FROM podcastCloudSystemFields WHERE rowid IN (
+              SELECT rowid FROM podcastCloudSystemFields
+              WHERE namespace <> (SELECT namespace FROM podcastCloudTransport WHERE id = 1)
+              LIMIT ?)
+            """, arguments: [batchSize])
+        return db.changesCount
+      }
+      if dropped < batchSize { return }
+    }
+  }
+
   public func hasHeldRecords(namespace: Data) async throws -> Bool {
     try await database.readAsync { db in
       try Bool.fetchOne(

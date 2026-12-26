@@ -131,6 +131,14 @@ public enum PodcastCloudRecordLayout {
         Field(name: "savedAt", kind: .date, isEncrypted: true),
       ] + stamp("saved"))
 
+  public static let archivedEpisode = RecordType(
+    name: "PodcastArchivedEpisode", identityKind: "archive",
+    fields: [schema] + identityFields()
+      + [
+        Field(name: "isArchived", kind: .boolean, isEncrypted: true),
+        Field(name: "archivedAt", kind: .date, isEncrypted: true),
+      ] + stamp("write"))
+
   /// Mirrors `StampedGlobalSettings`.
   public static let globalSettings = RecordType(
     name: "PodcastGlobalSettings", identityKind: "globals",
@@ -159,7 +167,7 @@ public enum PodcastCloudRecordLayout {
     fields: [schema, Field(name: recordNameKeyFieldName, kind: .data, isEncrypted: true)])
 
   public static let allRecordTypes: [RecordType] = [
-    subscription, feedSettings, episodeState, episodeIdentity, savedEpisode, globalSettings,
+    subscription, feedSettings, episodeState, episodeIdentity, savedEpisode, archivedEpisode, globalSettings,
     lastPlayed, keyring,
   ]
 

@@ -32,6 +32,8 @@ struct ListeningQueueSheet: View {
   /// player's upper region, on the ambient canvas, where the Up Next quick action closes it. `.tab`
   /// is the podcasts-only mode's Up Next tab, inside the shell's own stack.
   var style: Style = .sheet
+  var inlineCanvas: AmbientCanvas?
+  @Environment(\.colorSchemeContrast) var queueContrast
   /// Resolves the anchor and Next card washes. Without it (the harness) the queue is neutral.
   var paletteService: CoverPaletteService? = nil
   /// A followed show's artwork source, which a playback bookmark does not carry.
@@ -40,6 +42,9 @@ struct ListeningQueueSheet: View {
   var onOpenNowPlaying: (() -> Void)? = nil
   /// The empty tab's way out, to Latest Episodes. Only `.tab` shows it.
   var onBrowseEpisodes: (() -> Void)? = nil
+  /// False while the expanded player keeps its closed inline queue mounted. Closing it there is
+  /// not a disappearance, so this stands in for one.
+  var isShown = true
 
   enum Style: Equatable {
     case sheet
@@ -64,12 +69,20 @@ struct ListeningQueueSheet: View {
   @AccessibilityFocusState var isUndoFocused: Bool
   /// Washes by item: the anchor cover's and the Next card's (`ListeningQueueSheet+Wash.swift`).
   @State var washes: [String: CoverWash] = [:]
+  @Environment(\.dynamicTypeSize) var dynamicTypeSize
   @Environment(\.displayScale) var displayScale
   /// The active smart list run. Optional because the harness mounts the sheet without a shell.
   @Environment(SmartListRunModel.self) var smartListRun: SmartListRunModel?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.listenOfferStarts) private var listenOfferStarts
   @Environment(\.offlineAvailability) var offlineAvailability
+
+  /// The series suggestion refreshes when playback moves on or the queue is shown again, never while
+  /// a kept-mounted inline queue is closed.
+  private struct SeriesSuggestionKey: Equatable {
+    let nowPlaying: ListeningIdentity?
+    let isShown: Bool
+  }
 
   private var content: ListeningQueueSheetPresentation.Content {
     ListeningQueueSheetPresentation.content(
@@ -83,7 +96,6 @@ struct ListeningQueueSheet: View {
     container
       .tint(accent)
       .environment(\.coverAccent, accent)
-      .task(id: washRequest) { await resolveWashes(washRequest) }
       .alert(
         ListeningQueueSheetPresentation.errorAlertTitle,
         isPresented: Binding(
@@ -101,7 +113,11 @@ struct ListeningQueueSheet: View {
         if Task.isCancelled == false { didClear = false }
       }
       .onDisappear { didClear = false }
-      .task(id: playback.nowPlayingIdentity) {
+      .onChange(of: isShown) { _, shown in
+        if shown == false { didClear = false }
+      }
+      .task(id: SeriesSuggestionKey(nowPlaying: playback.nowPlayingIdentity, isShown: isShown)) {
+        guard isShown else { return }
         await model.refreshSeriesSuggestion(nowPlaying: playback.nowPlayingIdentity)
       }
       // The sheet covers the player, so it shows an ask raised from inside it.
@@ -139,7 +155,7 @@ struct ListeningQueueSheet: View {
       }
       .presentationBackground(WhirrColorToken.surfacePrimary.color)
     case .tab:
-      contentBody
+      tabContent
         .background { WhirrColorToken.editorialBackground.color.ignoresSafeArea() }
         .toolbar {
           // Beside the shell's Settings, which holds the outside edge.
@@ -169,14 +185,14 @@ struct ListeningQueueSheet: View {
 
   /// "Up Next" over "2 items · 6 hr 26 min", in the sheet's bar and the inline title row alike.
   /// The total takes the queue's own secondary colour, so it reads the same at every detent.
-  private func titleStack(alignment: HorizontalAlignment) -> some View {
+  func titleStack(alignment: HorizontalAlignment, large: Bool = false) -> some View {
     VStack(alignment: alignment, spacing: 0) {
       Text(ListeningQueueSheetPresentation.title)
-        .font(WhirrTypeToken.headline.font)
+        .font(large ? WhirrTypeToken.display.font : WhirrTypeToken.headline.font)
         .accessibilityAddTraits(.isHeader)
       if let headerSummary {
         Text(headerSummary.text)
-          .font(WhirrTypeToken.caption.font.monospacedDigit())
+          .font((large ? WhirrTypeToken.subheadline.font : WhirrTypeToken.caption.font).monospacedDigit())
           .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
           .accessibilityLabel(headerSummary.accessibilityLabel)
       }
@@ -202,9 +218,17 @@ struct ListeningQueueSheet: View {
   /// hand-off line everywhere.
   var hasLeadingSection: Bool { showsHeaderRow || showsNowPlayingCard || handOffLine != nil }
 
-  @ViewBuilder private var contentBody: some View {
-    let layout = ListeningQueueSheetPresentation.layout(
+  var queueLayout: ListeningQueueSheetPresentation.Layout {
+    ListeningQueueSheetPresentation.layout(
       content: content, run: smartListRun?.run, series: model.seriesSuggestion)
+  }
+
+  var contentBody: some View {
+    queueContent(queueLayout)
+      .task(id: washRequest) { await resolveWashes(washRequest) }
+  }
+
+  @ViewBuilder private func queueContent(_ layout: ListeningQueueSheetPresentation.Layout) -> some View {
     if layout.isSectioned || hasLeadingSection {
       sectionedList(layout)
     } else {

@@ -13,10 +13,12 @@ public enum ProgressResetMedium: String, Sendable, Equatable {
 public enum ProgressResetPhase: String, Sendable, Equatable {
   /// Nothing has been sent. The drain reads the server row and captures the other medium.
   case resolve
-  /// The capture is persisted and the row is being deleted. A resumed attempt re-reads the row and
-  /// deletes whatever is still there, keeping the first capture.
+  /// The capture and the observed row are persisted and that row is being deleted. A resumed
+  /// attempt deletes it only if it is still there unchanged; any other server state is held for
+  /// the user, since another device may have written it.
   case delete
-  /// The row is gone. Only the restore PATCH of the captured position remains, if there is one.
+  /// This attempt saw the row gone. Only the restore PATCH of the captured position remains, if
+  /// there is one.
   case restore
 }
 
@@ -75,6 +77,7 @@ extension OutboxStore {
     podcastEpisodeId: Int64?,
     medium: ProgressResetMedium,
     localSequence: Int64,
+    reachedAt: Date,
     clientOperationId: String = UUID().uuidString
   ) throws -> OutboxOperationRecord {
     var sequence = localSequence
@@ -110,16 +113,17 @@ extension OutboxStore {
       payloadVersion: 1,
       localSequence: sequence,
       payloadResetMedium: medium.rawValue,
-      payloadResetPhase: ProgressResetPhase.resolve.rawValue)
+      payloadResetPhase: ProgressResetPhase.resolve.rawValue,
+      reachedAt: reachedAt)
     try Self.insertRespectingItemQuarantine(db, record: &record)
     return record
   }
 
-  /// Persists the capture and enters the delete phase, before the first DELETE is sent. A row that
-  /// already holds a capture keeps it: the first read is the only one taken before anything was
-  /// deleted.
+  /// Persists the capture and the observed row, and enters the delete phase, before the first
+  /// DELETE is sent. A row that already holds a capture keeps it: the first read is the only one
+  /// taken before anything was deleted.
   public func recordProgressResetCaptureAsync(
-    operationId: Int64, capture: ProgressResetCapture
+    operationId: Int64, capture: ProgressResetCapture, baselineId: String, baselineLastUpdate: Int64?
   ) async throws {
     try await database.writeAsync { db in
       guard var operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else {
@@ -130,8 +134,23 @@ extension OutboxStore {
       operation.payloadRestoreProgress = capture.progress
       operation.payloadEbookProgress = capture.ebookProgress
       operation.payloadEbookLocation = capture.ebookLocation
+      operation.resetBaselineId = baselineId
+      operation.resetBaselineLastUpdate = baselineLastUpdate
       operation.payloadResetPhase = ProgressResetPhase.delete.rawValue
       try operation.update(db)
+    }
+  }
+
+  /// Resets held for the user (`needsResolution`): each found server progress it must not delete
+  /// or overwrite on its own.
+  public func fetchHeldProgressResetsAsync(accountId: Int64) async throws -> [OutboxOperationRecord] {
+    try await database.readAsync { db in
+      try OutboxOperationRecord
+        .filter(Column("accountId") == accountId)
+        .filter(Column("operationKind") == OutboxOperationKind.progressReset.rawValue)
+        .filter(Column("state") == OutboxOperationState.needsResolution.rawValue)
+        .order(Column("id"))
+        .fetchAll(db)
     }
   }
 

@@ -120,7 +120,7 @@ extension PlaybackModelTests {
     let bookmark = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(bookmark)
     await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-    model.nativeSubscriptionsEnabled = nil
+    model.presentation.nativeSubscriptionsEnabled = nil
 
     await model.close()
 

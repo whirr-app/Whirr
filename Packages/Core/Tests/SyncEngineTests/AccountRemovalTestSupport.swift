@@ -103,6 +103,7 @@ final class AccountRemovalTestHarness: @unchecked Sendable {
     cancelForegroundSync: @escaping @Sendable () async -> Void = {},
     drainOutboxBeforeRemoval: @escaping @Sendable () async -> Void = {},
     outboxDrainBound: Duration = .seconds(5),
+    clearSearchIndex: @escaping @Sendable () async -> Void = {},
     clearCachedArtwork: @escaping @Sendable () async throws -> Void = {},
     client liveClient: ABSClient? = nil,
     useDownloadsRoot: Bool = true,
@@ -114,8 +115,6 @@ final class AccountRemovalTestHarness: @unchecked Sendable {
     let headerStore = customHeaderStore ?? InMemoryCustomHeaderStore()
     return AccountRemovalCoordinator(
       tokenStore: overrideTokenStore ?? tokenStore,
-      accountDAO: AccountDAO(database: database),
-      accountEndpointDAO: AccountEndpointDAO(database: database),
       journalStore: AccountRemovalJournalStore(database: database),
       accountRemover: AccountRemover(database: database),
       customHeaderStore: headerStore,
@@ -136,6 +135,7 @@ final class AccountRemovalTestHarness: @unchecked Sendable {
       coverCacheRootURL: useCoverCache ? coverCacheRootURL : nil,
       exportedDiagnosticsRootURL: useDiagnostics ? exportedDiagnosticsRootURL : nil,
       widgetRootURLs: useWidgetRoots ? widgetRootURLs : [],
+      clearSearchIndex: clearSearchIndex,
       clearCachedArtwork: clearCachedArtwork
     )
   }

@@ -564,3 +564,28 @@ final class RealAudioQueuePlayer: NSObject, AudioQueuePlayerControlling {
     }
   }
 }
+
+/// Plays the short skip cue at its own rate and gain, independent of the spoken audio queue.
+/// The main engine retains ownership of the shared audio session.
+@MainActor
+final class AdSkipChimePlayer {
+  private var sound: AVAudioPlayer?
+
+  private func load() -> AVAudioPlayer? {
+    if let sound { return sound }
+    guard let url = Bundle.main.url(forResource: "AdSkipChime", withExtension: "wav") else { return nil }
+    sound = try? AVAudioPlayer(contentsOf: url)
+    return sound
+  }
+
+  func prepare() {
+    _ = load()?.prepareToPlay()
+  }
+
+  func play(volume: Float) {
+    guard let chime = load() else { return }
+    chime.volume = volume
+    chime.currentTime = 0
+    if !chime.play() { sound = nil }
+  }
+}

@@ -41,7 +41,7 @@ struct ItemContextMenuRowsTests {
       + [ItemDownloadFormat.audio, .ebook, .both].map { .downloadFormat($0) }
       + [
         .sendToEreader(deviceName: "Kindle: Rhys"), .creatorLink, .narratorLink, .closingAction,
-        .sendToWatchAnyway,
+        .sendToWatchAnyway, .listeningHistory,
       ]
     for selection in selections {
       #expect(ItemMenuSelection(id: selection.id) == selection)
@@ -64,9 +64,8 @@ struct ItemContextMenuRowsTests {
         ["", "Read"],
         ["Save for Later"],
         [MediaActionCopy.moreFrom.title],
-        ["Download"],
+        ["Download", "Send to Kindle"],
         [MediaActionCopy.progress.title],
-        ["Send to Kindle"],
       ])
     // Play and the queue pair are one horizontal row, as in Apple Music.
     #expect(rows[0].first?.childrenStyle == .controlGroup)
@@ -176,6 +175,47 @@ struct ItemContextMenuRowsTests {
       downloads, context: Self.bookContext(), closing: closing)
     #expect(closingOnly.last?.map(\.id) == [closing.id])
     #expect(closingOnly.count == downloads.count + 1)
+  }
+
+  /// Item detail's Listening History is the screen's own row, drawn at the head of the progress
+  /// section so History and Progress read as one family, as they do on the player.
+  @Test func listeningHistoryLeadsTheProgressSection() {
+    let state = BookMenuPresentation.State(
+      capability: .audioAndEbook, queueAvailability: .both, playbackStatus: .inProgress,
+      canSendToEreader: true, watchCopy: .notOnWatch)
+    let history = Presentation.listeningHistoryRow
+    let rows = Presentation.menuSections(
+      BookMenuPresentation.actionSections(state, surface: .itemDetail),
+      context: Self.bookContext(delivery: .single(EbookDeliveryDevice(name: "Kindle"))),
+      progressLead: history)
+
+    #expect(history.id == ItemMenuSelection.listeningHistory.id)
+    #expect(history.label == MediaActionCopy.listeningHistory.title)
+    #expect(
+      rows.map { $0.map(\.id) } == [
+        [MediaItemMenuLayout.Fold.controlGroup.id],
+        [MediaItemAction.sendToWatch.actionID, ItemMenuSelection.sendToEreader(deviceName: "Kindle").id],
+        [history.id, MediaItemMenuLayout.Submenu.progress.id],
+      ])
+  }
+
+  /// With no progress section to join, the row still sits where that section would, ahead of the
+  /// removal; and no caller row means no change.
+  @Test func listeningHistoryWithoutProgressTakesTheProgressSlot() {
+    let history = Presentation.listeningHistoryRow
+    let sections: [MediaItemActionSection] = [
+      .init(kind: .primary, actions: [.playNext]),
+      .init(kind: .destructive, actions: [.removeDownload]),
+    ]
+    let rows = Presentation.menuSections(sections, context: Self.bookContext(), progressLead: history)
+    #expect(
+      rows.map { $0.map(\.id) } == [
+        [MediaItemAction.playNext.actionID], [history.id], [MediaItemAction.removeDownload.actionID],
+      ])
+    #expect(
+      Presentation.menuSections(sections, context: Self.bookContext()).map { $0.map(\.id) } == [
+        [MediaItemAction.playNext.actionID], [MediaItemAction.removeDownload.actionID],
+      ])
   }
 
   @Test func archiveSharesTheEpisodeProgressSection() {

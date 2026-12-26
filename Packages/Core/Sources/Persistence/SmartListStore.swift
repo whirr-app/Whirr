@@ -99,11 +99,12 @@ public struct SmartListStore: Sendable {
 
   // MARK: - Writing
 
-  /// Appends a list. Refuses the 51st with `listLimitReached`.
+  /// Appends a list with its shows and hidden episodes, all or nothing. Refuses the 51st with
+  /// `listLimitReached`.
   @discardableResult
   public func create(
     name: String, rules: SmartListRules = .default, shows: [SmartListShowSelection] = [],
-    now: Date = Date()
+    hiddenEpisodes: [(itemID: String, episodeID: String)] = [], now: Date = Date()
   ) async throws -> SmartList {
     let name = try Self.validated(name: name, rules: rules)
     return try await database.writeAsync { db in
@@ -112,7 +113,10 @@ public struct SmartListStore: Sendable {
       var record = SmartListRecord(
         name: name, position: count, rules: rules, createdAt: now, updatedAt: now)
       try record.insert(db)
-      if let id = record.id { try Self.replaceShows(db, listID: id, shows: shows) }
+      if let id = record.id {
+        try Self.replaceShows(db, listID: id, shows: shows)
+        try SmartListHiddenEpisodeStore.hide(listID: id, episodes: hiddenEpisodes, in: db)
+      }
       return Self.value(from: record)
     }
   }

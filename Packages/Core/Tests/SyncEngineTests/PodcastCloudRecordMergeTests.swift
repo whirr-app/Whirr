@@ -85,6 +85,43 @@ import Testing
     }
   }
 
+  private func feedSettings(
+    keepLatest: Int = 3, trim: String? = nil, boost: String? = nil, sort: String? = nil,
+    intro: Int? = nil, outro: Int? = nil
+  ) throws -> PodcastCloudRecordFields {
+    try PodcastCloudRecordCodec.encode(
+      feedSettings: FeedSettingsSnapshot(
+        autoDownload: "inherit", keepLatest: keepLatest, deleteAfterPlayed: nil, rateStep: 20,
+        includeInLatest: true, notificationOverride: "inherit", trimSilencesOverride: trim,
+        voiceBoostOverride: boost, episodeSortOrder: sort, introSeconds: intro, outroSeconds: outro,
+        stamp: try stamp(1_000)),
+      recordName: "v1.settings.x.y")
+  }
+
+  /// A seed stamp leaves defaults out, so a build that predates a setting and one that writes its
+  /// default mint the same stamp for the same settings.
+  @Test func settingsThatDifferOnlyByAnUnwrittenDefaultAreAnEchoNotACollision() throws {
+    let older = try feedSettings()
+    let newer = try feedSettings(trim: "inherit", boost: "inherit", sort: "default", intro: 0, outro: 0)
+    #expect(older != newer)
+
+    #expect(try PodcastCloudRecordMerge.merge(local: newer, server: older) == .keepServer)
+    #expect(try PodcastCloudRecordMerge.merge(local: older, server: newer) == .keepServer)
+  }
+
+  @Test func realSettingsDifferencesUnderOneStampAreStillACollision() throws {
+    let server = try feedSettings()
+    for local in [
+      try feedSettings(keepLatest: 5), try feedSettings(trim: "off"), try feedSettings(boost: "off"),
+      try feedSettings(sort: "oldestFirst"), try feedSettings(intro: 45, outro: 0),
+      try feedSettings(intro: 0, outro: 90),
+    ] {
+      #expect(throws: PodcastCloudRecordMerge.Failure.stampCollision) {
+        try PodcastCloudRecordMerge.merge(local: local, server: server)
+      }
+    }
+  }
+
   @Test func differentRecordsCannotBeMerged() throws {
     let globals = try globals(at: 1_000, keepLatest: 3)
     let state = try state(position: 1, write: 1_000)
@@ -221,6 +258,50 @@ import Testing
 
     // Merging the union back against itself is an echo: union is idempotent.
     #expect(try PodcastCloudRecordMerge.merge(local: merged, server: merged) == .keepServer)
+  }
+
+  // MARK: - Archive membership
+
+  private static let archiveName =
+    "v1.archive.0a0a0a0a-0a0a-8a0a-8a0a-0a0a0a0a0a0a.0b0b0b0b-0b0b-8b0b-8b0b-0b0b0b0b0b0b."
+    + String(repeating: "c", count: 64)
+
+  private func archive(
+    _ archivedAt: Date?, stamp: PodcastCloudMutationStamp, aliases: [String] = []
+  ) throws -> PodcastCloudRecordFields {
+    try PodcastCloudRecordCodec.encode(
+      archivedAt: archivedAt, stamp: stamp,
+      identity: PodcastCloudEpisodeIdentityFields(identityKey: "guid:one", aliases: aliases),
+      recordName: Self.archiveName)
+  }
+
+  /// Two devices backfilling one archive from the same date mint the same seed stamp, while
+  /// their identity fields reflect what each device's feed copy has seen.
+  @Test func oneSeededArchiveFromTwoDevicesIsAnEchoNotACollision() throws {
+    let date = Date(timeIntervalSince1970: 1_700_000_000.123)
+    let seed = try PodcastCloudLocalReconciler.seedStamp(
+      at: date, recordName: Self.archiveName, value: "archive")
+    let local = try archive(date, stamp: seed, aliases: ["guid:one", "url:old"])
+    let server = try archive(date, stamp: seed)
+
+    #expect(try PodcastCloudRecordMerge.merge(local: local, server: server) == .keepServer)
+  }
+
+  @Test func twoArchiveValuesUnderOneStampAreACollision() throws {
+    let local = try archive(Date(timeIntervalSince1970: 1_000), stamp: try stamp(5))
+    let server = try archive(nil, stamp: try stamp(5))
+
+    #expect(throws: PodcastCloudRecordMerge.Failure.stampCollision) {
+      try PodcastCloudRecordMerge.merge(local: local, server: server)
+    }
+  }
+
+  @Test func archiveMembershipIsLastWriterWins() throws {
+    let archived = try archive(Date(timeIntervalSince1970: 1_000), stamp: try stamp(1))
+    let restored = try archive(nil, stamp: try stamp(2, mutation: 2))
+
+    #expect(try PodcastCloudRecordMerge.merge(local: restored, server: archived) == .publish(restored))
+    #expect(try PodcastCloudRecordMerge.merge(local: archived, server: restored) == .keepServer)
   }
 
   // MARK: - Governing stamp and size

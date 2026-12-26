@@ -120,6 +120,7 @@ struct WatchPhoneBridgeTests {
         return .applied(localSequence: 1)
       },
       isPlayingHere: { _ in false },
+      releasePaused: { _ in },
       removeFromWatch: { _ in })
     bridge.nativeProgressInbox = { inbox }
     let first = try Self.nativeProgress(install: install, sequence: 1, position: 100)
@@ -706,7 +707,7 @@ struct WatchPhoneHandoffRoutingTests {
     #expect(statusStored.first == status)
   }
 
-  @Test("a status report reaches the setup model only for the bound account")
+  @Test("a status report reaches the setup model for the bound account")
   func routesAStatusReportForTheBoundAccount() async throws {
     let bridge = WatchPhoneBridge(bootstrap: {}, isDatabaseAvailable: { true })
     bridge.authenticatedStamp = { stamp }
@@ -726,12 +727,12 @@ struct WatchPhoneHandoffRoutingTests {
     #expect(stored.first == report)
   }
 
-  @Test("a status report for another account, an oversized one and a malformed one are dropped")
-  func dropsUnacceptableStatusReports() async throws {
+  @Test("valid account facts reach setup while oversized and malformed reports are dropped")
+  func routesAccountFacts() async throws {
     let bridge = WatchPhoneBridge(bootstrap: {}, isDatabaseAvailable: { true })
     bridge.authenticatedStamp = { stamp }
-    var stored = 0
-    bridge.storeStatusReport = { _ in stored += 1 }
+    var reports: [WatchStatusReport] = []
+    bridge.storeStatusReport = { reports.append($0) }
     let other = try WatchAccountStamp(accountIdentityHash: "other", serverIdentityHash: "server")
     let foreign = try WatchStatusReport(accountStamp: other, reportedAt: Date(timeIntervalSinceReferenceDate: 300))
     let signedOut = try WatchStatusReport(accountStamp: nil, reportedAt: Date(timeIntervalSinceReferenceDate: 300))
@@ -742,7 +743,10 @@ struct WatchPhoneHandoffRoutingTests {
     bridge.receive(message: [key: Data(repeating: 0, count: WatchStatusReport.maxWireBytes + 1)]) { _ in }
     bridge.receive(message: [key: Data("nonsense".utf8)]) { _ in }
 
-    #expect(await awaitQuiescence("status reports stay dropped", stableFor: 10) { String(stored) }.isObserved)
-    #expect(stored == 0)
+    #expect(
+      await awaitCondition(
+        "both account facts", observing: { String(reports.count) }, until: { reports.count == 2 }
+      ).isObserved)
+    #expect(reports.contains(foreign) && reports.contains(signedOut))
   }
 }

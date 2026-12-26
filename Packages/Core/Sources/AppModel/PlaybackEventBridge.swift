@@ -198,7 +198,7 @@ internal final class PlaybackEventBridge {
       currentTime: event.currentTime,
       listenedDelta: event.listenedDelta,
       isFinished: event.phase == .ended,
-      isSeek: event.phase == .seeking,
+      isSeek: event.phase == .seeking && event.isReload == false,
       sleepTimerExpired: event.sleepTimerExpiry == .expired)
     guard Task.isCancelled == false, isCurrent(envelope) else { return }
 

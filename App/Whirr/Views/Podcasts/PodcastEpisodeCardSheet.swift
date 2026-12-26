@@ -23,6 +23,9 @@ struct PodcastEpisodeCardSheet: View {
   /// The window's size class, not the sheet's. See `EnvironmentValues.windowHorizontalSizeClass`.
   @Environment(\.windowHorizontalSizeClass) private var windowHorizontalSizeClass
 
+  @State private var notesHeight: CGFloat = 0
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   private typealias Metric = PodcastEpisodeCardViewPresentation.Metric
 
   private var mode: SheetViewPresentation.Mode {
@@ -42,27 +45,43 @@ struct PodcastEpisodeCardSheet: View {
         .presentationDetents(PodcastEpisodeCardViewPresentation.detents)
         .presentationDragIndicator(.visible)
     case .regularPage:
-      // A page-sized sheet has no detents, so an explicit Close replaces the indicator. `.page`,
-      // not `.page.fitted(vertical:)`: the sheet is measured while the model is `.loading` (a
-      // spinner), so fitting would open a strip that never grows when the episode arrives.
+      // Measure the loaded content inside the scroll view. The loading spinner must never
+      // determine the sheet height, and long notes must remain scrollable in short windows.
       NavigationStack {
-        card()
-          .frame(maxWidth: Metric.cardMaxWidth)
-          .frame(maxWidth: .infinity)
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button(role: .close) { dismiss() }
-            }
+        GeometryReader { proxy in
+          card(sheetWidth: proxy.size.width)
+        }
+        .frame(maxWidth: Metric.cardMaxWidth)
+        .frame(maxWidth: .infinity)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(role: .close) { dismiss() }
           }
+        }
       }
-      .presentationSizing(.page)
+      .presentationSizing(
+        CardSize(
+          width: typeSize > .xLarge ? 620 : Metric.cardMaxWidth,
+          height: Metric.sheetHeight(content: notesHeight, accessible: typeSize.isAccessibilitySize))
+      )
       .presentationDragIndicator(.hidden)
     case .compactLarge, .regularForm, .regularFitted, .regularFullPage, .exempt:
       card()
     }
   }
 
-  private func card(onSystemGlass: Bool = false) -> some View {
+  /// A fitted navigation stack can keep the loading view's height after its ideal
+  /// frame changes. Put the measurement in the proposal so the sheet resizes too.
+  private nonisolated struct CardSize: PresentationSizing {
+    let width: CGFloat
+    let height: CGFloat
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+      ProposedViewSize(width: width, height: height)
+    }
+  }
+
+  private func card(onSystemGlass: Bool = false, sheetWidth: CGFloat = 0) -> some View {
     PodcastEpisodeCardView(
       itemID: itemID,
       episodeID: episodeID,
@@ -74,7 +93,9 @@ struct PodcastEpisodeCardSheet: View {
       host: host,
       onSystemGlass: onSystemGlass,
       listContext: listContext,
-      transcriptCoordinator: transcriptCoordinator
+      transcriptCoordinator: transcriptCoordinator,
+      sheetWidth: sheetWidth,
+      reportHeight: onSystemGlass ? nil : { notesHeight = $0 }
     )
     #if PERF_INVESTIGATION
       .modifier(MicrostutterSheetAblation())

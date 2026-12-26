@@ -136,6 +136,7 @@ public struct RSSContinueListeningReading: NativeContinueListeningReading, Senda
       WHERE state.position > 0
         AND state.finished = 0
         AND state.hideFromContinueListening = 0
+        AND NOT EXISTS (SELECT 1 FROM rssEpisodeArchive WHERE episodeId = episode.id AND archivedAt IS NOT NULL)
         AND (
           \(duration) IS NULL
           OR \(duration) <= 0

@@ -278,10 +278,15 @@ struct ItemActionsBatchTests {
     let playback = playbackHarness.model
     let services = BatchServices(player: player, failing: failing, holding: holding)
     let downloads = FakeDownloadIntents()
+    // The production shape: episodes reach the same services through the intents.
+    let episodeIntents = PlaybackPodcastEpisodeIntents(
+      playback: playback, queue: services, downloadIntents: downloads,
+      progress: ABSEpisodeProgressBackend(progressIntents: services), savedShelf: services)
     let model = ItemActionsModel(
       downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: downloads, progressIntents: services,
-      extrasAccess: NoOpItemDetailExtrasAccess(), listeningQueue: services, savedShelf: services)
+      extrasAccess: NoOpItemDetailExtrasAccess(), listeningQueue: services,
+      episodeIntents: episodeIntents, savedShelf: services)
     return Harness(
       model: model, playback: playback, player: player, sync: sync, services: services,
       downloads: downloads, queue: queue)

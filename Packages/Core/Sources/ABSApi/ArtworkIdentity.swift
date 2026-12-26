@@ -130,8 +130,19 @@ public enum ArtworkVariant: Hashable, Sendable {
     .libraryThumbnail(pixelWidth: exactPixelWidth(displaySize: displaySize, displayScale: displayScale))
   }
 
+  /// The standard card's size in points, and the one width it is requested at on every device.
+  ///
+  /// Each cover's saved colours are read from this rendition, and the server's resize changes the
+  /// pixels enough to pick a different hue. A 2x device therefore asks for the 3x width, so the
+  /// same cover is the same colour on an iPad and an iPhone.
+  public static let standardCardDisplaySize: Double = 140
+  public static let standardCardPixelWidth = 420
+
   public static func homeCard(displaySize: Double, displayScale: Double) -> Self {
-    .homeCard(pixelWidth: exactPixelWidth(displaySize: displaySize, displayScale: displayScale))
+    if displaySize == standardCardDisplaySize {
+      return .homeCard(pixelWidth: standardCardPixelWidth)
+    }
+    return .homeCard(pixelWidth: exactPixelWidth(displaySize: displaySize, displayScale: displayScale))
   }
 
   public static func highFidelity(displaySize: Double, displayScale: Double) -> Self {

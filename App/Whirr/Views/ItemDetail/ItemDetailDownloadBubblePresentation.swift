@@ -71,6 +71,11 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
     return ItemDownloadCopy.failureReason(category: category, retryScheduled: retryScheduled)
   }
 
+  static func canRetry(_ status: ItemDownloadStatus) -> Bool {
+    guard case .failed(let category, _) = status else { return false }
+    return category != .sizeMismatch
+  }
+
   static func tapBehavior(for kind: DownloadControlKind) -> TapBehavior {
     switch kind {
     case .notDownloaded, .paused, .pausedAuth, .interrupted:
@@ -193,6 +198,33 @@ nonisolated enum ItemDetailDownloadBubblePresentation {
     guard hasResolvedStatus else { return false }
     let picksGlyphFromFormats = category == .audiobook && hasReadableEbook
     return picksGlyphFromFormats == false || hasResolvedFormatStatus
+  }
+
+  // MARK: - Menu inputs
+
+  /// Everything the bubble's menu draws from. No progress and no percentage: a menu rebuilt on a
+  /// transfer tick loses the tap on its open Pause.
+  struct MenuInput: Equatable {
+    let kind: DownloadControlKind
+    let category: ItemMediaCategory
+    let formatOptions: [DownloadOption]
+    let removalFormat: ItemDownloadFormat?
+    let partialPair: PartialPair?
+    let isActionable: Bool
+  }
+
+  @MainActor
+  static func menuInput(
+    status: ItemDownloadStatus, formatStatus: ItemFormatDownloadStatus,
+    removalFormat: ItemDownloadFormat?, isActionable: Bool, category: ItemMediaCategory,
+    hasReadableEbook: Bool
+  ) -> MenuInput {
+    let kind = ItemDetailViewPresentation.controlKind(for: status)
+    let options = downloadOptions(
+      for: status, formatStatus: formatStatus, category: category, hasReadableEbook: hasReadableEbook)
+    return MenuInput(
+      kind: kind, category: category, formatOptions: options, removalFormat: removalFormat,
+      partialPair: partialPair(for: kind, options: options), isActionable: isActionable)
   }
 
   // MARK: - A transfer beside a completed format

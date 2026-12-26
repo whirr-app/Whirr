@@ -48,6 +48,43 @@ import Testing
     #expect(harness.playback.isLoaded(itemID: "book-position", episodeID: nil))
   }
 
+  @Test(
+    "a place a peer left behind starts a download, and a stream keeps the server's",
+    arguments: [(PreparedPlaybackSource.local, 60.0), (.streaming, 25.0)])
+  func aPlaceLeftBehindIsForADownload(source: PreparedPlaybackSource, expected: Double) async throws {
+    let harness = Self.makeHarness()
+    harness.sync.stubStartSession(
+      .success(Self.prepared(itemID: "book", startPosition: 25, source: source)))
+    harness.playback.authorizePlaybackStart = { _, _ in .allowed(position: nil, positionIfDownloaded: 60) }
+
+    await harness.playback.start(itemID: "book")
+
+    #expect(Self.loads(harness.player) == [expected])
+  }
+
+  @Test("a live peer position, a chosen start and a start from the beginning all beat the place left behind")
+  func aPlaceLeftBehindIsTheLastResort() async throws {
+    let live = Self.makeHarness()
+    live.sync.stubStartSession(.success(Self.prepared(itemID: "book", startPosition: 25, source: .local)))
+    live.playback.authorizePlaybackStart = { _, _ in .allowed(position: 40, positionIfDownloaded: 60) }
+    await live.playback.start(itemID: "book")
+    #expect(Self.loads(live.player) == [40])
+
+    let beginning = Self.makeHarness()
+    beginning.sync.stubStartSession(.success(Self.prepared(itemID: "book", startPosition: 25, source: .local)))
+    beginning.playback.authorizePlaybackStart = { _, _ in .allowed(position: nil, positionIfDownloaded: 60) }
+    await beginning.playback.start(itemID: "book", fromStart: true)
+    #expect(Self.loads(beginning.player) == [0])
+
+    let chosen = Self.makeHarness()
+    chosen.sync.stubStartSession(.success(Self.prepared(itemID: "book", startPosition: 25, source: .local)))
+    chosen.playback.authorizePlaybackStart = { _, _ in .allowed(position: nil, positionIfDownloaded: 60) }
+    await chosen.playback.start(
+      itemID: "book", episodeID: nil, fromStart: false, origin: .requested, forceFreshSession: false,
+      expectedGeneration: nil, initialPosition: 12)
+    #expect(Self.loads(chosen.player) == [12])
+  }
+
   @Test("a peer position seeks the title that is already loaded before resuming it")
   func peerPositionSeeksLoadedTitle() async throws {
     let harness = Self.makeHarness()
@@ -123,14 +160,23 @@ import Testing
     return Harness(playback: playback.model, player: playback.player, sync: playback.sync, account: account)
   }
 
-  private static func prepared(itemID: String) -> PreparedPlayback {
+  private static func loads(_ player: FakePlaybackControlling) -> [Double] {
+    player.intents.compactMap { intent in
+      if case .load(_, let initialGlobalPosition, _, _) = intent { return initialGlobalPosition }
+      return nil
+    }
+  }
+
+  private static func prepared(
+    itemID: String, startPosition: Double = 0, source: PreparedPlaybackSource = .streaming
+  ) -> PreparedPlayback {
     PlaybackFixture.prepared(
-      itemID: itemID, episodeID: nil, startPosition: 0, duration: 100,
+      itemID: itemID, episodeID: nil, startPosition: startPosition, duration: 100,
       tracks: [
         PlaybackFixture.track(
           index: 0, startOffset: 0, duration: 100,
           url: URL(string: "https://example.test/track.mp3")!, mimeType: "audio/mpeg", title: itemID)
-      ], chapters: [])
+      ], chapters: [], source: source)
   }
 
   private static func startCalls(

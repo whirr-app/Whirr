@@ -83,7 +83,7 @@
       HarnessPodcastsScreen(session: session, showsNotificationOffer: true)
     }
 
-    var podcastShowBody: some View {
+    @ViewBuilder var podcastShowBody: some View {
       let scenario = UIHarness.podcastScenario
       let content = NavigationStack {
         PodcastShowView(
@@ -107,7 +107,11 @@
           refreshOnAppear: scenario != .loading)
       }
 
-      return applyingPodcastHarnessFormFactor(to: content)
+      if ProcessInfo.processInfo.environment["WHIRR_UI_HARNESS_FORM_FACTOR"] == "window" {
+        content.preferredColorScheme(UIHarness.harnessColorScheme)
+      } else {
+        applyingPodcastHarnessFormFactor(to: content)
+      }
     }
 
     private func applyingPodcastHarnessFormFactor<Content: View>(to content: Content) -> some View {

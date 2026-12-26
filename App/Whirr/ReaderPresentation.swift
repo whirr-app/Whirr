@@ -90,20 +90,50 @@ enum ReaderPresentation {
     }
   }
 
+  /// The page the reader shows. `appScheme` is the app's effective appearance, never the reader
+  /// window's own: that follows this value, so reading it back would pin Auto to its last answer.
   static func designTheme(
-    for theme: ReaderCore.ReaderTheme, systemScheme: ColorScheme
+    for preferences: ReaderPreferences, appScheme: ColorScheme
   ) -> DesignSystem.ReaderTheme {
-    switch theme {
-    case .system: return systemScheme == .dark ? .dark : .light
-    case .light: return .light
+    switch preferences.resolvedTheme(appIsDark: appScheme == .dark) {
+    case .light, .system: return .light
     case .sepia: return .sepia
     case .dark: return .dark
     }
   }
 
+  /// The stored theme for the panel's draft: Auto stays `.system` whatever page it resolved to.
+  static func coreTheme(
+    for theme: DesignSystem.ReaderTheme, isAuto: Bool
+  ) -> ReaderCore.ReaderTheme {
+    isAuto ? .system : coreTheme(for: theme)
+  }
+
+  static func designDayTheme(for day: ReaderAutoDayTheme) -> DesignSystem.ReaderTheme {
+    switch day {
+    case .light: return .light
+    case .sepia: return .sepia
+    }
+  }
+
+  /// Only Light and Sepia are daytime pages; anything else falls back to Light.
+  static func coreDayTheme(for theme: DesignSystem.ReaderTheme) -> ReaderAutoDayTheme {
+    theme == .sepia ? .sepia : .light
+  }
+
   /// The window appearance a reading theme asks for. The reader applies this itself, because a
   /// `preferredColorScheme` on the presenting view never reaches a full-screen cover's status bar,
   /// which stays on the app's stored appearance, so a light page would keep white glyphs.
+  /// The theme the reader claims for the window, or `nil` to leave the window to the app. A claimed
+  /// scheme pins the window scene's appearance, which then stops reporting system changes, so Auto
+  /// claims nothing: its page always resolves to the app's own scheme anyway.
+  static func windowTheme(
+    for preferences: ReaderPreferences, appScheme: ColorScheme
+  ) -> DesignSystem.ReaderTheme? {
+    guard preferences.theme != .system else { return nil }
+    return designTheme(for: preferences, appScheme: appScheme)
+  }
+
   static func windowScheme(for theme: DesignSystem.ReaderTheme) -> ColorScheme {
     switch theme {
     case .light, .sepia: return .light

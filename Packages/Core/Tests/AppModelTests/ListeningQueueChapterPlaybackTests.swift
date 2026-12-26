@@ -307,6 +307,55 @@ struct ListeningQueueChapterPlaybackTests {
     #expect(await queue.rowIDs == [2])
   }
 
+  @MainActor
+  @Test("retrying a chapter the offline gate refused replays the chapter and consumes its row")
+  func retryAfterAnOfflineRefusalReplaysTheChapter() async throws {
+    let (model, player, sync, queue) = Self.makeModel()
+    let book = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    let rows = [Self.row(1, book, chapter: Self.chapterTwo), Self.row(2, book, chapter: Self.chapterThree)]
+    await queue.configure(rows: rows)
+    model.isUnplayableOffline = { _, _ in true }
+
+    await model.start(queueItem: rows[0], origin: .queueAdvance)
+    #expect(model.startFailureMessage == PlaybackCopy.unplayableOffline)
+    #expect(await queue.rowIDs == [1, 2], "a refused start consumes nothing")
+
+    model.isUnplayableOffline = { _, _ in false }
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-1", startPosition: 250)))
+    #expect(model.retry())
+    await queue.waitForAcknowledgements(1)
+
+    #expect(Self.loadPosition(player.intents) == 1_000)
+    #expect(player.intents.contains(.setSegment(start: 1_000, end: 2_000)))
+    #expect(await queue.rowIDs == [2])
+  }
+
+  @MainActor
+  @Test("retrying a paused continuation the offline gate refused replays its chapter")
+  func retryAfterARefusedPausedContinuationReplaysTheChapter() async throws {
+    let (model, player, sync, queue) = Self.makeModel()
+    let book1 = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
+    let book2 = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-1")))
+    await model.start(itemID: "book-1")
+    await model.stop()
+    await queue.configure(rows: [Self.row(1, book2, chapter: Self.chapterTwo)])
+    model.isUnplayableOffline = { _, _ in true }
+
+    await model.prepareContinuationPaused(
+      after: book1, clearing: .everyRow, generation: model.playbackGeneration)
+    #expect(model.startFailureMessage == PlaybackCopy.unplayableOffline)
+
+    model.isUnplayableOffline = { _, _ in false }
+    sync.stubStartSession(.success(Self.prepared(itemID: "book-2", startPosition: 250)))
+    #expect(model.retry())
+    await queue.waitForAcknowledgements(2)
+
+    #expect(Self.loadPosition(player.intents) == 1_000)
+    #expect(player.intents.contains(.setSegment(start: 1_000, end: 2_000)))
+    #expect(await queue.rowIDs.isEmpty)
+  }
+
   // MARK: - A chapter of the playing book first in Up Next
 
   @MainActor
@@ -334,9 +383,9 @@ struct ListeningQueueChapterPlaybackTests {
     await model.start(itemID: "book-1")
 
     reading.push([Self.row(1, otherBook, chapter: Self.chapterThree)])
-    await waitUntil("the first row is read") { model.upNextFront != nil }
+    await waitUntil("the first row is read") { model.queue.upNextFront != nil }
     reading.push([Self.row(1, otherBook)])
-    await waitUntil("the second first row is read") { model.upNextFront?.chapter == nil }
+    await waitUntil("the second first row is read") { model.queue.upNextFront?.chapter == nil }
 
     #expect(Self.chapterStops(player.intents).allSatisfy { $0 == false })
   }
@@ -347,7 +396,7 @@ struct ListeningQueueChapterPlaybackTests {
     let (model, player, sync, reading) = Self.makeModelReadingTheQueue()
     let book = try #require(ListeningIdentity.audiobook(itemID: "book-1"))
     reading.push([Self.row(1, book, chapter: Self.chapterThree)])
-    await waitUntil("the first row is read") { model.upNextFront != nil }
+    await waitUntil("the first row is read") { model.queue.upNextFront != nil }
 
     sync.stubStartSession(.success(Self.prepared(itemID: "book-1")))
     await model.start(itemID: "book-1")

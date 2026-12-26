@@ -8,8 +8,10 @@ extension OutboxStore {
   /// an audio progress operation. The operation kind is part of the query as well as this key,
   /// so a caller cannot merge the two media shapes by passing the same arbitrary string.
   public static func ebookPositionCoalescingKey(accountId: Int64, entityKey: String) -> String {
-    "ebook-position:\(accountId):\(entityKey)"
+    "\(ebookPositionCoalescingKeyPrefix)\(accountId):\(entityKey)"
   }
+
+  public static let ebookPositionCoalescingKeyPrefix = "ebook-position:"
 
   /// Enqueues an ebook position operation, coalescing only an unsent ebook position for the same
   /// account/item. `updatingLocalState` is part of this transaction;
@@ -48,7 +50,8 @@ extension OutboxStore {
     localSequence: Int64,
     payload: OutboxEbookPositionPayload,
     clientOperationId: String,
-    payloadVersion: Int = 1
+    payloadVersion: Int = 1,
+    reachedAt: Date = Date()
   ) throws -> OutboxOperationRecord {
     let coalescingKey = Self.ebookPositionCoalescingKey(
       accountId: accountId, entityKey: entityKey)
@@ -66,6 +69,7 @@ extension OutboxStore {
       existing.payloadEbookProgress = payload.ebookProgress
       existing.payloadEbookLocation = payload.ebookLocation
       existing.localSequence = localSequence
+      existing.reachedAt = Self.later(existing.reachedAt, reachedAt)
       try existing.update(db)
       return existing
     }
@@ -80,52 +84,8 @@ extension OutboxStore {
       payloadVersion: payloadVersion,
       localSequence: localSequence,
       payloadEbookProgress: payload.ebookProgress,
-      payloadEbookLocation: payload.ebookLocation)
-    try record.insert(db)
-    return record
-  }
-
-  /// The already-open-transaction core for a non-coalescing ebook reset. A reset is an explicit
-  /// boundary and must remain ordered behind any earlier ebook position or finish operation.
-  @discardableResult
-  static func enqueueEbookReset(
-    _ db: Database,
-    accountId: Int64,
-    entityKey: String,
-    localSequence: Int64,
-    clientOperationId: String = UUID().uuidString,
-    payloadVersion: Int = 1
-  ) throws -> OutboxOperationRecord {
-    let liveStates = [
-      OutboxOperationState.pending,
-      .sending,
-      .retryWaiting,
-    ].map(\.rawValue)
-    let latestEbookSequence =
-      try Int64.fetchOne(
-        db,
-        sql: """
-          SELECT MAX(localSequence) FROM outboxOperation
-          WHERE accountId = ? AND entityKey = ?
-            AND operationKind IN (?, ?, ?) AND state IN (?, ?, ?)
-          """,
-        arguments: [
-          accountId, entityKey,
-          OutboxOperationKind.ebookPosition.rawValue,
-          OutboxOperationKind.sharedFinish.rawValue,
-          OutboxOperationKind.ebookReset.rawValue,
-          liveStates[0], liveStates[1], liveStates[2],
-        ]) ?? 0
-
-    var record = OutboxOperationRecord(
-      accountId: accountId,
-      clientOperationId: clientOperationId,
-      entityKey: entityKey,
-      podcastEpisodeId: nil,
-      operationKind: OutboxOperationKind.ebookReset.rawValue,
-      coalescingKey: "ebook-reset:\(clientOperationId)",
-      payloadVersion: payloadVersion,
-      localSequence: max(localSequence, latestEbookSequence + 1))
+      payloadEbookLocation: payload.ebookLocation,
+      reachedAt: reachedAt)
     try record.insert(db)
     return record
   }

@@ -9,6 +9,7 @@ struct ListeningStatsHeroCard: View {
   let summary: ListeningStatsSummary
   let dots: [ListeningStatsScreenPresentation.WeekDot]
   var isStale = false
+  var paired = false
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,10 +28,26 @@ struct ListeningStatsHeroCard: View {
         : AnyLayout(HStackLayout(alignment: .top, spacing: WhirrSpacing.large))
       layout {
         ringColumn
-        figures
+        if paired {
+          VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
+            streak
+            Text(
+              ListeningStatsCopy.allTimeLabel + " · "
+                + ListeningStatsSummary.durationText(seconds: summary.totalSeconds)
+            )
+            .font(.subheadline.weight(.medium))
+            .monospacedDigit()
+            ListeningStatsWeekStrip(dots: dots, mark: WhirrStatsPalette.tint.color)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          figures
+        }
       }
 
-      ListeningStatsWeekStrip(dots: dots, mark: WhirrStatsPalette.tint.color)
+      if !paired {
+        ListeningStatsWeekStrip(dots: dots, mark: WhirrStatsPalette.tint.color)
+      }
 
       ListeningStatsWeekComparison(
         current: summary.lastSevenDaysSeconds,

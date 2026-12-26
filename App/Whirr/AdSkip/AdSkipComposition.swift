@@ -207,6 +207,12 @@ nonisolated enum AdSkipPreference {
     defaults.bool(forKey: key)
   }
 
+  static let soundKey = "com.remoteconcern.whirr.adSkipSound"
+
+  static func isSoundEnabled(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: soundKey) as? Bool ?? true
+  }
+
   /// Analyse only on external power. Off by default: only the stretches that recur are
   /// transcribed, so analysis is cheap outside a large batch. Kept on this device rather than
   /// synced: whether battery can be spared is a property of the phone, not the listener.

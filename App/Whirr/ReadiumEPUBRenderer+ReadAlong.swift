@@ -86,19 +86,18 @@ extension ReadiumEPUBRenderer: ReadAlongRendering {
 
   /// The reader theme's accent for the theme in force, so the highlight reads on the page.
   var readAlongTint: UIColor {
-    let palette = Self.readAlongPalette(for: currentPreferences.theme, systemTheme: systemTheme)
+    let palette = Self.readAlongPalette(for: currentPreferences, appIsDark: appIsDark)
     let accent = palette.accent
     return UIColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 1)
   }
 
   static func readAlongPalette(
-    for theme: ReaderCore.ReaderTheme, systemTheme: ReadiumNavigator.Theme
+    for preferences: ReaderPreferences, appIsDark: Bool
   ) -> ReaderThemePalette {
-    switch theme {
-    case .light: .light
+    switch preferences.resolvedTheme(appIsDark: appIsDark) {
+    case .light, .system: .light
     case .sepia: .sepia
     case .dark: .dark
-    case .system: systemTheme == .dark ? .dark : .light
     }
   }
 

@@ -416,9 +416,12 @@ public struct SyncRunDAO: Sendable {
       guard let itemId = item.id else { continue }
       if try Self.isReferenced(db, itemId: itemId) {
         var tombstone = item
-        tombstone.title = ""
-        tombstone.sortTitle = ""
-        tombstone.author = nil
+        // Up Next draws the row from these until the listener removes it.
+        if try Self.isQueued(db, itemId: itemId) == false {
+          tombstone.title = ""
+          tombstone.sortTitle = ""
+          tombstone.author = nil
+        }
         tombstone.durationSeconds = nil
         try tombstone.update(db)
         tombstonedCount += 1
@@ -461,17 +464,21 @@ public struct SyncRunDAO: Sendable {
     }
     if try PlaybackSessionRecord.filter(Column("itemId") == itemId).fetchCount(db) > 0 { return true }
     if try DownloadRecord.filter(Column("itemId") == itemId).fetchCount(db) > 0 { return true }
-    // `listeningQueueEntry` is the universal queue, so a directly-queued audiobook item
-    // (`itemId` on the row itself, no episode) is a reference in its own right, not only a
-    // queued episode of a podcast show.
-    if try ListeningQueueEntryRecord.filter(Column("itemId") == itemId).fetchCount(db) > 0 {
-      return true
-    }
+    if try Self.isQueued(db, itemId: itemId) { return true }
     // Saved for Later episode rows carry the parent `itemId`, so no episode join is needed.
     if try SavedShelfEntryRecord.filter(Column("itemId") == itemId).fetchCount(db) > 0 {
       return true
     }
-    if try Int.fetchOne(
+    return false
+  }
+
+  /// `listeningQueueEntry` is the universal queue, so a directly-queued audiobook item (`itemId` on
+  /// the row itself, no episode) counts as well as a queued episode of a podcast show.
+  private static func isQueued(_ db: Database, itemId: Int64) throws -> Bool {
+    if try ListeningQueueEntryRecord.filter(Column("itemId") == itemId).fetchCount(db) > 0 {
+      return true
+    }
+    return try Int.fetchOne(
       db,
       sql: """
         SELECT 1
@@ -481,9 +488,5 @@ public struct SyncRunDAO: Sendable {
         LIMIT 1
         """,
       arguments: [itemId]) != nil
-    {
-      return true
-    }
-    return false
   }
 }

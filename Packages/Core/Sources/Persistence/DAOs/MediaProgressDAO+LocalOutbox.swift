@@ -2,53 +2,6 @@ import Foundation
 import GRDB
 
 extension MediaProgressDAO {
-  /// Applies one explicitly-medium-tagged local position write. The write is
-  /// `writeAsync`: readers and sync actors may call it from cooperative threads without entering
-  /// GRDB's synchronous writer path.
-  @discardableResult
-  public func writeLocalAsync(
-    accountId: Int64,
-    identity: MediaProgressIdentity,
-    field: MediaProgressField,
-    originKey: String,
-    now: Date = Date()
-  ) async throws -> MediaProgressRecord {
-    try await database.writeAsync { db in
-      var record =
-        try Self.fetchProgress(db, accountId: accountId, identity: identity)
-        ?? MediaProgressRecord(
-          accountId: accountId,
-          itemId: identity.itemId,
-          podcastEpisodeId: identity.podcastEpisodeId,
-          currentTime: 0,
-          isFinished: false,
-          localSequence: 0,
-          origin: .local,
-          originKey: originKey)
-
-      switch field {
-      case .audio(let currentTime, let isFinished):
-        record.currentTime = currentTime
-        record.setLocalFinish(isFinished, at: now)
-        record.hideFromContinueListening = false
-      case .ebook(let readingPositionJSON, let ebookProgress):
-        try Self.validateEbookPositionJSON(readingPositionJSON)
-        let validatedProgress = try Self.validatedEbookProgress(ebookProgress)
-        if validatedProgress != record.ebookProgress { record.lastReadAt = now }
-        record.ebookProgress = validatedProgress
-        record.readingPositionJSON = readingPositionJSON
-      // `ebookLocation` is server-pulled state. Local Locator JSON is not a CFI rewrite.
-      }
-
-      record.localSequence += 1
-      record.lastActivityAt = now
-      record.origin = .local
-      record.originKey = originKey
-      try record.save(db)
-      return record
-    }
-  }
-
   /// Writes the local ebook position and enqueues its ebook-only PATCH in one transaction
   /// The local Locator JSON is retained only in `mediaProgress`; the outbox
   /// carries the fraction and optional server CFI. Ebook progress is item-scoped, so an episode
@@ -89,7 +42,7 @@ extension MediaProgressDAO {
           localSequence: 0,
           origin: .local,
           originKey: originKey)
-      // Opening the book re-writes the restored place; only a moved fraction is reading.
+      // A write can repeat the saved place; only a moved fraction is reading.
       if validatedProgress != record.ebookProgress { record.lastReadAt = now }
       record.readingPositionJSON = readingPositionJSON
       record.ebookProgress = validatedProgress
@@ -107,39 +60,9 @@ extension MediaProgressDAO {
         payload: OutboxEbookPositionPayload(
           ebookProgress: validatedProgress, ebookLocation: validatedLocation),
         clientOperationId: newClientOperationId,
-        payloadVersion: payloadVersion)
+        payloadVersion: payloadVersion,
+        reachedAt: now)
       return EbookProgressWriteResult(progress: record, operation: operation)
-    }
-  }
-
-  /// Ebook-only finish intent. It updates the shared item-wide flag and local ordering metadata,
-  /// but never assigns `currentTime` (or any ebook position field).
-  @discardableResult
-  public func markEbookAsFinishedAsync(
-    accountId: Int64,
-    identity: MediaProgressIdentity,
-    originKey: String,
-    now: Date = Date()
-  ) async throws -> MediaProgressRecord {
-    try await database.writeAsync { db in
-      var record =
-        try Self.fetchProgress(db, accountId: accountId, identity: identity)
-        ?? MediaProgressRecord(
-          accountId: accountId,
-          itemId: identity.itemId,
-          podcastEpisodeId: identity.podcastEpisodeId,
-          currentTime: 0,
-          isFinished: false,
-          localSequence: 0,
-          origin: .local,
-          originKey: originKey)
-      record.setLocalFinish(true, at: now)
-      record.localSequence += 1
-      record.lastActivityAt = now
-      record.origin = .local
-      record.originKey = originKey
-      try record.save(db)
-      return record
     }
   }
 
@@ -199,9 +122,8 @@ extension MediaProgressDAO {
     acknowledgedAt: Date
   ) async throws {
     try await database.writeAsync { db in
-      guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else {
-        throw OutboxStoreError.operationNotFound(operationId)
-      }
+      // A superseded position was already deleted by the drainer, with no local apply.
+      guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else { return }
       guard
         operation.operationKind == OutboxOperationKind.ebookPosition.rawValue
           || operation.operationKind == OutboxOperationKind.ebookReset.rawValue

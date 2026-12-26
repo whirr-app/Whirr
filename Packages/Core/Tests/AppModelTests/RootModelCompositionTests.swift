@@ -605,4 +605,66 @@ extension RootModelTests {
     #expect(await storing.removedRowIDs == [row.id])
     #expect(await storing.acknowledgedCalls == [book])
   }
+
+  @Test func onlyAChangedSetOfLibrariesRerunsTheActiveSearch() async throws {
+    let account = FakeAccountLifecycle()
+    account.isAuthenticated = true
+    let both = Self.mixedSelectionSnapshot(podcastIncluded: true)
+    let selection = RootSelectionAccess(snapshot: both)
+    let sync = FakeSyncCoordinating()
+    sync.stubSearch(.success([]))
+    let model = RootModel(
+      dependencies: makeDependencies(
+        account: account, sync: sync, librarySelectionReading: selection,
+        hasConfiguredIncludedLibrary: { true }),
+      browseFilterDefaults: FakeBrowseFilterDefaults())
+    #expect(await waitUntil { selection.isObserving && model.canChooseLibraries })
+    let search = try #require(model.searchModel)
+    search.updateQuery("dune")
+    #expect(await waitUntil { sync.recordedSearches.count == 1 })
+
+    selection.emit(both)
+    await awaitQuiescence("unchanged libraries") { "\(sync.recordedSearches.count)" }
+    #expect(sync.recordedSearches.count == 1)
+
+    selection.emit(Self.mixedSelectionSnapshot(podcastIncluded: false))
+
+    #expect(await waitUntil { sync.recordedSearches.count == 2 })
+    #expect(sync.recordedSearches.map { $0.query } == ["dune", "dune"])
+  }
+
+  @Test func resetForLogoutForgetsBothBrowseFilters() throws {
+    let account = FakeAccountLifecycle()
+    account.isAuthenticated = true
+    let defaults = FakeBrowseFilterDefaults([
+      "library.filters": "downloaded=1", "search.filters": "downloaded=1",
+    ])
+    let model = RootModel(
+      dependencies: makeDependencies(account: account, hasConfiguredIncludedLibrary: { true }),
+      browseFilterDefaults: defaults)
+    let browse = try #require(model.browseModel)
+    let search = try #require(model.searchModel)
+    #expect(browse.filters.downloadedOnly)
+    #expect(search.filters.downloadedOnly)
+
+    model.resetForLogout()
+
+    #expect(browse.filters == .unfiltered)
+    #expect(search.filters == .unfiltered)
+    #expect(defaults.filterString(forKey: "library.filters") == nil)
+    #expect(defaults.filterString(forKey: "search.filters") == nil)
+  }
+
+  /// A removal resumed at launch resets a graph that never built the library models.
+  @Test func resetForLogoutClearsStoredFiltersWithoutLibraryModels() {
+    let defaults = FakeBrowseFilterDefaults([
+      "library.filters": "downloaded=1", "search.filters": "downloaded=1",
+    ])
+    let model = RootModel(dependencies: makeDependencies(), browseFilterDefaults: defaults)
+
+    model.resetForLogout()
+
+    #expect(defaults.filterString(forKey: "library.filters") == nil)
+    #expect(defaults.filterString(forKey: "search.filters") == nil)
+  }
 }

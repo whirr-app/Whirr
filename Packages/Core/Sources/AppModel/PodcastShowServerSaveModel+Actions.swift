@@ -29,6 +29,12 @@ extension PodcastShowServerSaveModel {
 
   public func saveEpisodeToServer(episodeID: String) async {
     guard let feedID = nativeFeedID else { return }
+    if serverSaveStatus(for: episodeID).isRetryableSave,
+      let attemptID = serverSaveAttemptIDs[episodeID] ?? nil
+    {
+      await serverSavePresenter.retry(episodeID: episodeID, attemptID: attemptID, sink: self)
+      return
+    }
     await serverSavePresenter.save(
       feedID: feedID, episodeID: episodeID, choice: nil, sink: self)
   }

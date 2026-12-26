@@ -19,8 +19,8 @@ struct SetupFlowView: View {
   var isResumingLibraries = false
 
   /// Setup's entry into the device-local mode. Nil hides the control, as in Settings › Add address
-  /// and the setup sheet Settings presents. Returns false when setup stays on screen.
-  var onUsePodcastsOnly: (() async -> Bool)? = nil
+  /// and the setup flow opened from Settings. Returns false when setup stays on screen.
+  var onUsePodcastsOnly: ((String?) async -> Bool)? = nil
 
   @State private var draft = SetupDraft()
   @State private var choseServer = false
@@ -38,7 +38,14 @@ struct SetupFlowView: View {
       case .welcome:
         if let onUsePodcastsOnly {
           SetupWelcomeView(
-            connect: { choseServer = true }, openPodcasts: onUsePodcastsOnly)
+            model: model,
+            connect: { server in
+              if let server, let address = ServerAddressInput(text: server, defaultScheme: .https) {
+                draft.serverAddress = address.displayAddress
+                draft.scheme = SetupServerScheme(address.scheme)
+              }
+              choseServer = true
+            }, openPodcasts: onUsePodcastsOnly)
         }
       case .resuming:
         progressView(label: "Finding your libraries")
@@ -335,7 +342,7 @@ struct SetupFlowView: View {
     case .validatingServer:
       return "Finding your shelf"
     case .needsCredentials, .loginFailed:
-      return isError ? "Couldn’t sign you in" : "Welcome back"
+      return isError ? "Couldn’t sign you in" : SetupFlowCopy.credentialsTitle
     case .loggingIn, .loadingLibraries:
       return "Opening your library"
     case .choosingLibraries:

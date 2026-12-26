@@ -13,6 +13,33 @@ import Testing
 /// `boundedContentWidth` arithmetic.
 @Suite("Podcasts root page layout")
 struct PodcastsViewLayoutTests {
+  @Test func onlyOrdinaryPairsUseRoomierRows() {
+    #expect(PodcastsViewPresentation.roomyEpisode(paired: true, featured: false))
+    #expect(!PodcastsViewPresentation.roomyEpisode(paired: false, featured: false))
+    #expect(!PodcastsViewPresentation.roomyEpisode(paired: true, featured: true))
+  }
+
+  @Test func wideFeatureKeepsSecondStartInPlaceAndHandsOffOnlyThatEpisode() {
+    let episodes = Self.datedEpisodes(Array(0..<12))
+    let second = episodes[1]
+    let wide = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.latestEpisodes], startedFeatureID: second.id, columns: 2)
+    #expect(wide.features == Array(episodes.prefix(2)))
+    #expect(wide.remaining == Array(episodes[2..<10]))
+    let shelf = HomeItem(
+      serverItemId: second.itemID, title: "Show", author: nil, category: .podcast,
+      durationSeconds: 600, progressSeconds: 90, isFinished: false,
+      addedAt: .now, isDownloaded: false, episodeID: second.episodeID, episodeTitle: second.title)
+    let moved = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.continueListening, .latestEpisodes], startedFeatureID: second.id,
+      continueListening: [shelf], columns: 2)
+    #expect(moved.features.isEmpty)
+    #expect(moved.remaining == Array(episodes.prefix(10)).filter { $0.id != second.id })
+    let lone = PodcastsViewPresentation.latestEpisodeSelection(
+      [second], drawn: [.latestEpisodes], startedFeatureID: nil, columns: 2)
+    #expect(lone.features == [second])
+    #expect(lone.remaining.isEmpty)
+  }
 
   // MARK: - Page column inset
 
@@ -189,6 +216,46 @@ struct PodcastsViewLayoutTests {
     }
     #expect(days.map { $0.episodes.count } == [3, 1, 2])
     #expect(days.flatMap(\.episodes).map(\.id) == episodes.map(\.id))
+  }
+
+  @Test("Only a missing Continue Listening promotes an unplayed episode within the preview")
+  func featuredLatestEpisode() {
+    let started = HomePodcastEpisode(
+      itemID: "other", showTitle: "Other", showAuthor: nil, episodeID: "0",
+      title: "Started", subtitle: nil, publishedAt: .now, durationSeconds: 600, progressSeconds: 90)
+    let episodes = [started] + Self.datedEpisodes(Array(0..<12))
+    let plain = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.latestEpisodes, .continueListening], startedFeatureID: nil)
+    #expect(plain.features.first == nil)
+    #expect(plain.remaining == Array(episodes.prefix(10)))
+    let promoted = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.latestEpisodes], startedFeatureID: nil)
+    #expect(promoted.features.first == episodes[1])
+    #expect(promoted.remaining == [started] + Array(episodes[2..<10]))
+    let pinned = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.latestEpisodes], startedFeatureID: started.id)
+    #expect(pinned.features.first == started)
+    #expect(pinned.remaining == Array(episodes[1..<10]))
+    let shelfItem = HomeItem(
+      serverItemId: started.itemID, title: "Other", author: nil, category: .podcast,
+      durationSeconds: 600, progressSeconds: 90, isFinished: false,
+      addedAt: .now, isDownloaded: false, episodeID: started.episodeID, episodeTitle: started.title)
+    let handedOff = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.continueListening, .latestEpisodes], startedFeatureID: started.id,
+      continueListening: [shelfItem])
+    #expect(handedOff.features.first == nil)
+    #expect(handedOff.remaining == pinned.remaining)
+    let hidden = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.latestEpisodes], startedFeatureID: started.id, continueListening: [shelfItem])
+    #expect(hidden.features.first == started)
+    let unrelated = PodcastsViewPresentation.latestEpisodeSelection(
+      episodes, drawn: [.continueListening, .latestEpisodes], startedFeatureID: episodes[1].id,
+      continueListening: [shelfItem])
+    #expect(unrelated.features.first == episodes[1])
+    let ineligible = PodcastsViewPresentation.latestEpisodeSelection(
+      [started], drawn: [.latestEpisodes], startedFeatureID: nil)
+    #expect(ineligible.features.first == nil)
+    #expect(ineligible.remaining == [started])
   }
 
   private static func datedEpisodes(_ days: [Int]) -> [HomePodcastEpisode] {

@@ -22,6 +22,9 @@ public struct ResolutionOpenItem: Sendable, Equatable, Identifiable {
     case skewConfirmation(operationId: Int64, sessionId: Int64)
     /// `reason` is the privacy-safe category already retained on the row.
     case deadLetter(operationId: Int64, reason: String?)
+    /// A progress reset that found server progress it must not delete or overwrite alone.
+    /// `hasSavedPlace`: it captured the other format's place, which the user may put back.
+    case heldReset(operationId: Int64, hasSavedPlace: Bool)
     /// Durable auth pause. One entry per distinct item with at least one `pausedAuth` download
     /// row, so a book's several audio-file rows give one entry.
     case pausedAuthDownload(itemId: Int64)
@@ -44,6 +47,7 @@ public struct ResolutionOpenItem: Sendable, Equatable, Identifiable {
     case .progressConflict(let conflictId): return "progressConflict:\(conflictId)"
     case .skewConfirmation(let operationId, _): return "skewConfirmation:\(operationId)"
     case .deadLetter(let operationId, _): return "deadLetter:\(operationId)"
+    case .heldReset(let operationId, _): return "heldReset:\(operationId)"
     case .pausedAuthDownload(let itemId): return "pausedAuthDownload:\(itemId)"
     }
   }
@@ -61,20 +65,22 @@ public struct ResolutionOpenItem: Sendable, Equatable, Identifiable {
 /// success. Every action re-checks the row's current state first, so a repeated call (including
 /// one racing a relaunch) is a no-op.
 public actor ResolutionCenter {
-  private let accountDAO: AccountDAO
+  let accountDAO: AccountDAO
   private let itemDAO: ItemDAO
-  private let mediaProgressDAO: MediaProgressDAO
-  private let outboxStore: OutboxStore
+  let mediaProgressDAO: MediaProgressDAO
+  let outboxStore: OutboxStore
   private let sessionStore: PlaybackSessionStore
   private let observedServerTime: ObservedServerTimeStore
   private let downloadStore: DownloadStore
   private let downloadCoordinator: DownloadCoordinator
-  private let client: ABSClient
+  let client: ABSClient
+  let podcastEpisodes: PodcastEpisodeDAO
   private let diagnostics: any DiagnosticsRecording
   /// Routes a re-authenticate action to the app's own auth flow (never performed here), like
   /// `OutboxDrainer.notifySessionGoneRecovery`. Success is reported back through
   /// `handleSuccessfulReauthentication()`, not inferred from this closure returning.
   private let requestReauthentication: @Sendable () async -> Void
+  private let now: @Sendable () -> Date
 
   public init(
     database: AppDatabase,
@@ -83,8 +89,10 @@ public actor ResolutionCenter {
     downloadCoordinator: DownloadCoordinator,
     client: ABSClient,
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
-    requestReauthentication: @escaping @Sendable () async -> Void = {}
+    requestReauthentication: @escaping @Sendable () async -> Void = {},
+    now: @escaping @Sendable () -> Date = Date.init
   ) {
+    podcastEpisodes = PodcastEpisodeDAO(database: database)
     accountDAO = AccountDAO(database: database)
     itemDAO = ItemDAO(database: database)
     mediaProgressDAO = MediaProgressDAO(database: database)
@@ -96,6 +104,7 @@ public actor ResolutionCenter {
     self.client = client
     self.diagnostics = diagnostics
     self.requestReauthentication = requestReauthentication
+    self.now = now
   }
 
   // MARK: - Enumeration
@@ -122,6 +131,19 @@ public actor ResolutionCenter {
         ResolutionOpenItem(
           kind: .skewConfirmation(operationId: operationId, sessionId: sessionId),
           itemTitle: await title(forSessionId: sessionId),
+          detectedAt: nil))
+    }
+
+    for operation in try await outboxStore.fetchHeldProgressResetsAsync(accountId: accountId) {
+      guard let operationId = operation.id else { continue }
+      items.append(
+        ResolutionOpenItem(
+          kind: .heldReset(
+            operationId: operationId,
+            hasSavedPlace: operation.progressResetMedium.flatMap {
+              OutboxDrainer.restoreUpdate(medium: $0, capture: operation.progressResetCapture)
+            } != nil),
+          itemTitle: await itemRecord(forDeadLetter: operation, accountId: accountId)?.title ?? "Unknown item",
           detectedAt: nil))
     }
 
@@ -164,7 +186,7 @@ public actor ResolutionCenter {
       throw ResolutionCenterError.itemNotFound
     }
     try await mediaProgressDAO.resolveConflictKeepingLocalAsync(
-      conflictId: conflictId, entityKey: itemRecord.serverItemId)
+      conflictId: conflictId, entityKey: itemRecord.serverItemId, now: now())
   }
 
   /// Take-server: applies the already-recorded server value through the ordinary
@@ -377,6 +399,7 @@ public struct BulkProgressConflictResolutionResult: Sendable, Equatable {
 /// moment of confirmation itself.
 public protocol ResolutionCenterAccess: Sendable {
   func fetchOpenItems() async throws -> [ResolutionOpenItem]
+  func progressComparison(conflictId: Int64) async throws -> ProgressComparison?
   func openCount() async throws -> Int
   func keepLocalProgress(conflictId: Int64) async throws
   func takeServerProgress(conflictId: Int64) async throws
@@ -385,10 +408,53 @@ public protocol ResolutionCenterAccess: Sendable {
   func takeServerSkew(operationId: Int64, sessionId: Int64) async throws
   func discardDeadLetter(operationId: Int64) async throws
   func refreshMetadataDeadLetter(operationId: Int64) async throws
+  func takeServerAfterReset(operationId: Int64) async throws
+  func restoreSavedPlace(operationId: Int64) async throws
   func requestReAuthentication() async
 }
 
-extension ResolutionCenter: ResolutionCenterAccess {}
+/// Only fetched for the visible resolution screen. Keep artwork identity out of badge enumeration.
+public struct ProgressComparison: Sendable, Equatable {
+  public struct Position: Sendable, Equatable {
+    public let seconds: Double
+    public let finished: Bool
+    public let ebookFraction: Double?
+  }
+
+  public let artworkItemID: String
+  public let artworkUpdatedAt: Date?
+  public let episodeTitle: String?
+  public let author: String?
+  public let duration: Double?
+  public let local: Position?
+  public let server: Position
+}
+
+extension ResolutionCenterAccess {
+  public func progressComparison(conflictId: Int64) async throws -> ProgressComparison? { nil }
+}
+
+extension ResolutionCenter: ResolutionCenterAccess {
+  public func progressComparison(conflictId: Int64) async throws -> ProgressComparison? {
+    guard let accountId = try await accountDAO.fetchAsync()?.id,
+      let snapshot = try await mediaProgressDAO.conflictSnapshotAsync(conflictId: conflictId, accountId: accountId)
+    else { return nil }
+    let conflict = snapshot.conflict
+    let item = snapshot.item
+    return ProgressComparison(
+      artworkItemID: item.serverItemId, artworkUpdatedAt: item.serverUpdatedAt,
+      episodeTitle: snapshot.episode?.title, author: item.author,
+      duration: conflict.podcastEpisodeId == nil ? item.durationSeconds : snapshot.episode?.durationSeconds,
+      local: snapshot.local.map {
+        .init(
+          seconds: $0.currentTime, finished: $0.isFinished,
+          ebookFraction: conflict.serverEbookProgress == nil ? nil : $0.ebookProgress)
+      },
+      server: .init(
+        seconds: conflict.serverCurrentTime, finished: conflict.serverIsFinished,
+        ebookFraction: conflict.serverEbookProgress))
+  }
+}
 
 /// The default no-op `ResolutionCenterAccess` conformance: no open items are ever reported and
 /// every action is a silent no-op. Serves as `AppDependencies.resolutionCenterAccess`'s default,
@@ -406,5 +472,7 @@ public struct NoOpResolutionCenterAccess: ResolutionCenterAccess, Sendable {
   public func takeServerSkew(operationId: Int64, sessionId: Int64) async throws {}
   public func discardDeadLetter(operationId: Int64) async throws {}
   public func refreshMetadataDeadLetter(operationId: Int64) async throws {}
+  public func takeServerAfterReset(operationId: Int64) async throws {}
+  public func restoreSavedPlace(operationId: Int64) async throws {}
   public func requestReAuthentication() async {}
 }

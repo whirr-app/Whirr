@@ -217,6 +217,7 @@ final class WatchSessionController {
   private struct AccountStores {
     let downloads: WatchDownloadStore
     let progress: WatchOfflineProgressStore
+    let serverProgress: WatchServerProgressFile
   }
 
   func configure(
@@ -252,7 +253,10 @@ final class WatchSessionController {
       storageBudget: model.episodes.storageBudget)
     let progress = try WatchOfflineProgressStore(
       rootURL: root.appendingPathComponent("Progress"), accountStamp: stamp)
-    return AccountStores(downloads: downloads, progress: progress)
+    return AccountStores(
+      downloads: downloads, progress: progress,
+      serverProgress: WatchServerProgressFile(
+        directory: root.appendingPathComponent(Self.serverProgressDirectory), accountStamp: stamp))
   }
 
   /// The providers capture the service and the token account, and nothing else.
@@ -300,17 +304,15 @@ final class WatchSessionController {
     model.offlineSync.resetForAccount()
     context = WatchSessionContext(
       account: record, authenticatedStamp: stamp, epoch: epoch, libraryClient: libraryClient,
-      service: service, coordinator: coordinator, downloadStore: stores.downloads,
-      progressStore: stores.progress, downloadManager: manager)
+      server: service.server, service: service, coordinator: coordinator, downloadStore: stores.downloads,
+      progressStore: stores.progress, downloadManager: manager, serverProgressFile: stores.serverProgress)
     account = record
+    model.catalogue.restoreServerProgress()
     // The download store has recorded its bytes, so the device stores can open and the phone be
     // told what the Watch holds.
     model.episodes.accountReady()
     model.downloadsController.restoreLabels(for: stamp)
-    if let bookmark = model.playback.savedBookmark(), bookmark.accountStamp == stamp {
-      retainedPosition = bookmark.position
-      retainedSelection = bookmark.selection
-    }
+    model.playback.restoreBookmark(for: stamp)
   }
 
   /// With no account, a bookmark the Watch install wrote for a received copy is restored, as
@@ -330,6 +332,7 @@ final class WatchSessionController {
     model.offlineSync.resetForAccount()
     self.context = context
     account = context.account
+    model.catalogue.restoreServerProgress()
     initialized = true
   }
 
@@ -362,8 +365,11 @@ final class WatchSessionController {
     model.episodes.accountSignedOut()
   }
 
+  /// Goes with the downloads: only a downloaded title starts from a saved place.
+  private static let serverProgressDirectory = "ServerProgress"
+
   private static func removeDownloads(under account: URL) {
-    for directory in ["Downloads", "Transfers", "ABSRequests"] {
+    for directory in ["Downloads", "Transfers", "ABSRequests", serverProgressDirectory] {
       try? FileManager.default.removeItem(at: account.appendingPathComponent(directory, isDirectory: true))
     }
   }

@@ -30,8 +30,9 @@ extension OutboxDrainer {
   // MARK: - Local session upload batches
 
   /// The bounded `local-all` reconciliation drain (API-CONVENTIONS.md rule 10). Triggers: launch,
-  /// foreground, an offline-session close while conditions are non-offline, and explicit refresh,
-  /// never a timer (rule 20). Coalesces like `PlaybackSessionCoordinator.performDrainRequest`: a
+  /// foreground, an offline-session close while conditions are non-offline, explicit refresh, and
+  /// a reset or an ebook position leaving the queue (each withholds later listening), never a timer
+  /// (rule 20). Coalesces like `PlaybackSessionCoordinator.performDrainRequest`: a
   /// mid-drain call only marks a follow-up, so co-incident triggers collapse into one pass plus at
   /// most one repeat, never concurrent batches.
   public func drainLocalSessionUploads(
@@ -52,6 +53,8 @@ extension OutboxDrainer {
     if localSessionUploadDrainRequestedAgain {
       localSessionUploadDrainRequestedAgain = false
       await drainLocalSessionUploads(now: now, randomUnit: randomUnit)
+    } else {
+      await drainWaitingReadings(now: now, randomUnit: randomUnit)
     }
   }
 
@@ -314,6 +317,8 @@ extension OutboxDrainer {
       _ = try? outboxStore.transition(operationId: operationId, to: .deadLetter, deadLetterReason: reason)
     case .retainAndHaltQueue, .cancelledRequeue, .awaitReauthentication:
       _ = try? outboxStore.transition(operationId: operationId, to: .pending)
+    case .holdForReview:
+      _ = try? outboxStore.transition(operationId: operationId, to: .needsResolution)
     }
     return true
   }

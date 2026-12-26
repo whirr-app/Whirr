@@ -219,6 +219,22 @@ import Testing
     #expect(presentation.contextActions.contains(.download) == false)
   }
 
+  @Test("a native-feed row never names a server; an Audiobookshelf row still does")
+  func availabilityCopyFollowsTheSource() {
+    func text(isAvailable: Bool, isNativeFeed: Bool) -> String {
+      PodcastShowPresentation.episode(
+        Self.episode(status: .notDownloaded, isAvailableOnServer: isAvailable), surface: .show,
+        isNativeFeed: isNativeFeed
+      ).serverAvailabilityText
+    }
+
+    #expect(text(isAvailable: true, isNativeFeed: true) == "")
+    #expect(text(isAvailable: false, isNativeFeed: true) == PodcastCopy.noLongerInFeed)
+    #expect(PodcastCopy.noLongerInFeed == "No longer in the feed")
+    #expect(text(isAvailable: true, isNativeFeed: false) == PodcastCopy.availableOnServer)
+    #expect(text(isAvailable: false, isNativeFeed: false) == PodcastCopy.unavailableOnServer)
+  }
+
   @Test(
     arguments: [
       (ItemDownloadStatus.waitingForWiFi, [MediaItemAction.removeDownload]),
@@ -300,6 +316,14 @@ import Testing
       guard let primary = presentation.primaryDeviceAction else { continue }
       #expect(presentation.contextActions.contains(primary))
     }
+  }
+
+  @Test func staleEpisodeSizeOffersOnlyRemoval() {
+    let presentation = PodcastShowPresentation.episode(
+      Self.episode(status: .failed(category: .sizeMismatch), isAvailableOnServer: true), surface: .show)
+    #expect(presentation.contextActions.contains(.removeDownload))
+    #expect(!presentation.contextActions.contains(.resumeDownload))
+    #expect(presentation.primaryDeviceAction == .removeDownload)
   }
 
   /// The row shows one synopsis line. `subtitle` is the server's own short form and wins

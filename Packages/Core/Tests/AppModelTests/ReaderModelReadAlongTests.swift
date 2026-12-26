@@ -121,6 +121,26 @@ import Testing
     #expect(reader.audio.plays.isEmpty)
   }
 
+  /// The player's Read Along opens at the saved page. That is saved only once it moves on from there.
+  @Test(arguments: [LookBackModel.AssetState.downloadable, .installed])
+  func thePlayersReadAlongSavesAPageOnlyOnceItFollows(_ asset: LookBackModel.AssetState) async {
+    let playback = playing(at: 100)
+    let reader = await PickUpReader(
+      transcriber: narrating(scenario), asset: asset, readAlong: playback, followsAudio: true,
+      restoringTo: .totalProgression(0.4))
+    await reader.settle()
+    let page = ReadingPosition(href: "chapter-4", progression: 0.4, totalProgression: 0.41)
+    let follows = asset == .installed
+    if follows {
+      await tick(playback, until: { reader.model.readAlong?.status == .following })
+    } else {
+      #expect(reader.model.pickUp == .needsAsset)
+    }
+    await reader.read(at: page)
+    await reader.model.close()
+    #expect(await reader.progress.writtenPositions == (follows ? [page] : []))
+  }
+
   @Test func aPageTurnPausesFollowingButATapThatOnlyHidesTheChromeDoesNot() async {
     let playback = playing(at: 100)
     let reader = await PickUpReader(transcriber: narrating(scenario), readAlong: playback)
@@ -161,6 +181,52 @@ import Testing
 
     #expect(readAlong?.status == nil)
     #expect(reader.model.readAlong == nil)
+  }
+
+  @Test func backgroundDuringTextExtractionDefersFollowingUntilForeground() async throws {
+    let transcriber = narrating(scenario)
+    let playback = playing(at: 100)
+    let reader = await PickUpReader(transcriber: transcriber, readAlong: playback)
+    reader.renderer.holdsTextElements = true
+    reader.model.startReadAlong()
+    await waitUntil { reader.renderer.textElementReadCount == 1 }
+
+    reader.lifecycle.simulateBackground()
+    await waitUntil { reader.model.isInBackground }
+    reader.renderer.releaseTextElements()
+    await reader.settle()
+
+    let follower = try #require(reader.model.readAlong)
+    #expect(follower.loopTask == nil)
+    #expect(transcriber.windows.isEmpty)
+
+    playback.currentTime = 400
+    reader.lifecycle.simulateForeground()
+    await tick(playback, until: { follower.status == .following })
+    #expect(transcriber.windows == [TimeSpan(start: 400, end: 460)])
+    await reader.model.close()
+  }
+
+  @Test func stoppingDeferredReadAlongPreventsStartupOnForeground() async throws {
+    let reader = await PickUpReader(transcriber: narrating(scenario), readAlong: playing(at: 100))
+    reader.renderer.holdsTextElements = true
+    reader.model.startReadAlong()
+    await waitUntil { reader.renderer.textElementReadCount == 1 }
+
+    reader.lifecycle.simulateBackground()
+    await waitUntil { reader.model.isInBackground }
+    reader.renderer.releaseTextElements()
+    await reader.settle()
+
+    let follower = try #require(reader.model.readAlong)
+    try #require(follower.resumesInForeground)
+    follower.stop()
+    reader.lifecycle.simulateForeground()
+    await waitUntil { reader.model.isInBackground == false }
+
+    #expect(follower.status == nil)
+    #expect(follower.loopTask == nil)
+    await reader.model.close()
   }
 
   @Test func theAppLeavingTheForegroundStopsFollowingAndReturningRestartsIt() async {

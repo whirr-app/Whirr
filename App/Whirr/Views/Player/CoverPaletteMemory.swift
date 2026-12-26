@@ -53,8 +53,10 @@ final class CoverPaletteMemory {
   }
 
   /// The palette for the identity `itemID`'s surfaces last asked for.
-  func palette(forItem itemID: String) -> CoverPalette? {
-    shown[itemID].flatMap { palette(for: $0) }
+  func palette(forItem itemID: String, matchingRowID: String? = nil) -> CoverPalette? {
+    guard let identity = shown[itemID], matchingRowID == nil || identity.rowID == matchingRowID
+    else { return nil }
+    return palette(for: identity)
   }
 
   /// Stores `palette` as the most recent use, evicting the least recent unpinned palettes past

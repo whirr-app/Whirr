@@ -148,6 +148,7 @@ struct PickUpReader {
   let gate: TranscriberGate
   let asset: FakePickUpAsset
   let lifecycle: FakeAppLifecycle
+  let progress: TestReaderProgressAccess
 
   init(
     scenario: PickUpScenario = PickUpScenario(),
@@ -162,9 +163,12 @@ struct PickUpReader {
     followsAudio: Bool = false,
     readsFromAudio: Bool = false,
     category: ItemMediaCategory = .audiobook,
+    restoringTo restoreTarget: ReaderRestoreTarget? = nil,
     downloadIntents: FakeDownloadIntents = FakeDownloadIntents(),
     configure: (FakePickUpAudio) -> Void = { _ in }
   ) async {
+    let progress = TestReaderProgressAccess(restoreTarget: restoreTarget)
+    self.progress = progress
     let gate = TranscriberGate()
     let asset = FakePickUpAsset(asset)
     let audio = FakePickUpAudio(source: scenario.source)
@@ -188,13 +192,14 @@ struct PickUpReader {
         playback: $0)
     }
     model = ReaderModel(
-      itemID: "book-1", category: category, stateReading: stateReading,
+      itemID: "book-1", category: category, stateReading: stateReading, progress: progress,
       preferencesStore: TestReaderPreferencesStore(), downloadIntents: downloadIntents,
       renderer: renderer, appLifecycle: lifecycle,
       pickUp: ReaderPickUpDependencies(
         lookBack: lookBack, audio: audio,
         offerPreference: FixedPickUpOfferPreference(offersPickUp: offersPickUp),
         readAlong: readAlongDependencies),
+      clock: SettableReadingClock(),
       openingIndicatorThreshold: .seconds(5))
     self.renderer = renderer
     self.audio = audio

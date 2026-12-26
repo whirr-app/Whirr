@@ -85,8 +85,7 @@ public final class ItemActionsModel {
   private let downloadStatus: DownloadStatusStore
   private let downloadIntents: any DownloadIntents
   private let progressIntents: any ItemProgressIntents
-  /// Only identifiers that strictly decode as native RSS are diverted. ABS and malformed ids
-  /// take the account-scoped service path.
+  /// Every episode action, whatever its source. The stores below serve only whole titles.
   private let episodeIntents: any PodcastEpisodeIntents
   private let extrasAccess: any ItemDetailExtrasAccess
   private let listeningQueue: any ListeningQueueStoring
@@ -104,7 +103,7 @@ public final class ItemActionsModel {
     progressIntents: any ItemProgressIntents,
     extrasAccess: any ItemDetailExtrasAccess,
     listeningQueue: any ListeningQueueStoring = NoOpListeningQueueStore(),
-    episodeIntents: any PodcastEpisodeIntents = NoOpPodcastEpisodeIntents(),
+    episodeIntents: any PodcastEpisodeIntents,
     savedShelf: any SavedShelfStoring = NoOpSavedShelfStore(),
     savedStatus: SavedStatusStore? = nil,
     continueListeningVisibility: ContinueListeningVisibilityStore? = nil,
@@ -132,14 +131,12 @@ public final class ItemActionsModel {
   public func playNext(itemID: String, episodeID: String?) async {
     let confirmation = ListeningQueueCopy.playNextConfirmation(afterList: activeSmartListName())
     _ = await performQueueIntent(succeedingWith: confirmation) {
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
-        try await self.episodeIntents.playNext(itemID: itemID, episodeID: episodeID)
-        return .added
-      }
-      let identity = try Self.identity(itemID: itemID, episodeID: episodeID)
       // An identity already queued is moved to the front, so this is always a mutation.
-      try await self.listeningQueue.insertNext(identity: identity)
+      if let episodeID {
+        try await self.episodeIntents.playNext(itemID: itemID, episodeID: episodeID)
+      } else {
+        try await self.listeningQueue.insertNext(identity: try Self.titleIdentity(itemID: itemID))
+      }
       return .added
     }
   }
@@ -149,7 +146,7 @@ public final class ItemActionsModel {
   /// mutation.
   public func playNext(itemID: String, chapter: ListeningQueueChapter) async {
     _ = await performQueueIntent(succeedingWith: ListeningQueueCopy.playingNext) {
-      let identity = try Self.identity(itemID: itemID, episodeID: nil)
+      let identity = try Self.titleIdentity(itemID: itemID)
       try await self.listeningQueue.insertNext(identity: identity, chapter: chapter)
       return .added
     }
@@ -160,7 +157,7 @@ public final class ItemActionsModel {
   @discardableResult
   public func addToUpNext(itemID: String, chapter: ListeningQueueChapter) async -> ItemActionResult {
     await performQueueIntent(succeedingWith: ListeningQueueCopy.chapterAddedToUpNext) {
-      let identity = try Self.identity(itemID: itemID, episodeID: nil)
+      let identity = try Self.titleIdentity(itemID: itemID)
       return Self.queueChange(try await self.listeningQueue.append(identity: identity, chapter: chapter))
     }
   }
@@ -172,7 +169,7 @@ public final class ItemActionsModel {
     var added = 0
     var replaced = false
     do {
-      let identity = try Self.identity(itemID: itemID, episodeID: nil)
+      let identity = try Self.titleIdentity(itemID: itemID)
       for chapter in chapters {
         switch Self.queueChange(try await listeningQueue.append(identity: identity, chapter: chapter)) {
         case .added: added += 1
@@ -195,13 +192,12 @@ public final class ItemActionsModel {
   @discardableResult
   public func addToUpNext(itemID: String, episodeID: String?) async -> ItemActionResult {
     await performQueueIntent(succeedingWith: ListeningQueueCopy.addedToUpNext) {
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
-        try await self.episodeIntents.addToUpNext(itemID: itemID, episodeID: episodeID)
-        return .added
+      if let episodeID {
+        return Self.queueChange(
+          try await self.episodeIntents.addToUpNext(itemID: itemID, episodeID: episodeID))
       }
-      let identity = try Self.identity(itemID: itemID, episodeID: episodeID)
-      return Self.queueChange(try await self.listeningQueue.append(identity: identity))
+      return Self.queueChange(
+        try await self.listeningQueue.append(identity: try Self.titleIdentity(itemID: itemID)))
     }
   }
 
@@ -225,11 +221,10 @@ public final class ItemActionsModel {
   public func saveForLater(itemID: String, episodeID: String? = nil) async -> ItemActionResult {
     await performSavedIntent(failingWith: SavedForLaterCopy.saveFailed) {
       let outcome: SavedShelfSaveOutcome =
-        switch try Self.savedIdentity(itemID: itemID, episodeID: episodeID) {
-        case .rssEpisode(let itemID, let episodeID):
+        if let episodeID {
           try await self.episodeIntents.saveForLater(itemID: itemID, episodeID: episodeID)
-        case let identity:
-          try await self.savedShelf.save(identity)
+        } else {
+          try await self.savedShelf.save(try Self.savedTitleIdentity(itemID: itemID))
         }
       return switch outcome {
       case .saved: SavedForLaterCopy.saved
@@ -241,11 +236,10 @@ public final class ItemActionsModel {
   @discardableResult
   public func removeFromSaved(itemID: String, episodeID: String? = nil) async -> ItemActionResult {
     await performSavedIntent(failingWith: SavedForLaterCopy.removeFailed) {
-      switch try Self.savedIdentity(itemID: itemID, episodeID: episodeID) {
-      case .rssEpisode(let itemID, let episodeID):
+      if let episodeID {
         try await self.episodeIntents.removeFromSaved(itemID: itemID, episodeID: episodeID)
-      case let identity:
-        try await self.savedShelf.remove(identity)
+      } else {
+        try await self.savedShelf.remove(try Self.savedTitleIdentity(itemID: itemID))
       }
       return SavedForLaterCopy.removed
     }
@@ -302,14 +296,10 @@ public final class ItemActionsModel {
   ) async -> ItemActionResult {
     await performDownloadIntent(.download, itemID: itemID, episodeID: episodeID) {
       intents, itemID, episodeID in
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
-        try await self.episodeIntents.download(itemID: itemID, episodeID: episodeID)
-        return
-      }
       if let episodeID {
-        try await intents.requestEpisodeDownload(itemID: itemID, episodeID: episodeID)
+        try await self.episodeIntents.download(itemID: itemID, episodeID: episodeID)
       } else {
+        try Self.requireServerTitle(itemID)
         try await intents.requestDownload(itemID: itemID, format: format)
       }
     }
@@ -319,15 +309,11 @@ public final class ItemActionsModel {
   public func removeDownload(itemID: String, episodeID: String? = nil) async -> ItemActionResult {
     await performDownloadIntent(.remove, itemID: itemID, episodeID: episodeID) {
       intents, itemID, episodeID in
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
-        try await self.episodeIntents.removeDownload(itemID: itemID, episodeID: episodeID)
-        return
-      }
       if let episodeID {
-        try await intents.purgeEpisodeDownload(
+        try await self.episodeIntents.removeDownload(
           itemID: itemID, episodeID: episodeID, source: .contextMenu)
       } else {
+        try Self.requireServerTitle(itemID)
         try await intents.purgeItemDownload(itemID: itemID, source: .contextMenu)
       }
     }
@@ -340,13 +326,15 @@ public final class ItemActionsModel {
     category: ItemMediaCategory = .audiobook
   ) async -> ItemActionResult {
     await performProgressIntent {
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
+      if let episodeID {
         try await self.episodeIntents.resetProgress(itemID: itemID, episodeID: episodeID)
-      } else if category == .ebook && episodeID == nil {
+        return
+      }
+      try Self.requireServerTitle(itemID)
+      if category == .ebook {
         try await self.progressIntents.resetEbookProgress(itemID: itemID)
       } else {
-        try await self.progressIntents.resetProgress(itemID: itemID, episodeID: episodeID)
+        try await self.progressIntents.resetProgress(itemID: itemID, episodeID: nil)
       }
     }
   }
@@ -365,13 +353,13 @@ public final class ItemActionsModel {
     itemID: String, episodeID: String? = nil, duration: Double?
   ) async -> ItemActionResult {
     await performProgressIntent {
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
+      if let episodeID {
         try await self.episodeIntents.markAsFinished(
           itemID: itemID, episodeID: episodeID, duration: duration)
       } else {
+        try Self.requireServerTitle(itemID)
         try await self.progressIntents.markAsFinished(
-          itemID: itemID, episodeID: episodeID, duration: duration)
+          itemID: itemID, episodeID: nil, duration: duration)
       }
     }
   }
@@ -381,13 +369,13 @@ public final class ItemActionsModel {
     itemID: String, episodeID: String? = nil
   ) async -> ItemActionResult {
     await performContinueListeningIntent {
-      if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
-        guard let episodeID else { throw Self.missingRSSEpisodeFailure }
+      if let episodeID {
         try await self.episodeIntents.removeFromContinueListening(
           itemID: itemID, episodeID: episodeID)
       } else {
+        try Self.requireServerTitle(itemID)
         try await self.progressIntents.setContinueListeningVisibility(
-          itemID: itemID, episodeID: episodeID, isHidden: true)
+          itemID: itemID, episodeID: nil, isHidden: true)
       }
       return ContinueListeningCopy.removed
     }
@@ -515,29 +503,27 @@ public final class ItemActionsModel {
     }
   }
 
-  private static func identity(itemID: String, episodeID: String?) throws -> ListeningIdentity {
-    let identity =
-      if let episodeID {
-        ListeningIdentity.podcastEpisode(itemID: itemID, episodeID: episodeID)
-      } else {
-        ListeningIdentity.audiobook(itemID: itemID)
-      }
-    guard let identity else { throw missingRSSEpisodeFailure }
-    return identity
+  /// A whole title with no episode reaches the account-scoped stores only when it is a server
+  /// item. A followed feed has no whole-title action, and an id with the reserved prefix that does
+  /// not decode is not a server item either: both fail here rather than reach those stores.
+  private static func requireServerTitle(_ itemID: String) throws {
+    guard PodcastSourceIdentity.abs(itemId: itemID) != nil else { throw missingEpisodeFailure }
   }
 
-  /// Native episodes still save through `episodeIntents`, which owns their failure copy and the
-  /// unconfigured-shelf refusal; only the identity rule is shared with `SavedStatusStore`.
-  private static func savedIdentity(itemID: String, episodeID: String?) throws
-    -> SavedShelfIdentity
-  {
-    guard let identity = SavedShelfIdentity.resolving(itemID: itemID, episodeID: episodeID) else {
-      throw missingRSSEpisodeFailure
+  private static func titleIdentity(itemID: String) throws -> ListeningIdentity {
+    try requireServerTitle(itemID)
+    guard let identity = ListeningIdentity.audiobook(itemID: itemID) else {
+      throw missingEpisodeFailure
     }
     return identity
   }
 
-  private static let missingRSSEpisodeFailure = PodcastEpisodeIntentFailure(
+  private static func savedTitleIdentity(itemID: String) throws -> SavedShelfIdentity {
+    try requireServerTitle(itemID)
+    return .item(itemID: itemID)
+  }
+
+  private static let missingEpisodeFailure = PodcastEpisodeIntentFailure(
     message: PodcastCopy.actionFailed)
 
   private func performProgressIntent(_ intent: () async throws -> Void) async -> ItemActionResult {

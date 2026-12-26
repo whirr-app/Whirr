@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Persistence
 import TestSupport
 import Testing
@@ -216,6 +217,56 @@ import Testing
     #expect(try harness.rssDownloadStore.fetch(downloadId: downloadID) == nil)
     #expect(harness.backgroundTransferring.calls.contains(.cancel(identity: .rss(rowID: downloadID))))
     #expect(await harness.coordinator.rssSuspendedTaskDownloadIds.contains(downloadID) == false)
+  }
+
+  /// ADR 0002: a manual delete is never silently re-downloaded, whoever downloaded it. A list letting
+  /// go of an episode is not the listener removing it.
+  @Test(arguments: [
+    (DownloadPurgeSource.podcastEpisodeRemoval, true), (.contextMenu, true), (.smartListRelease, false),
+    (.pinnedListRelease, false),
+  ])
+  func onlyRemovingAnEpisodeByHandStopsItsShowDownloadingIt(source: DownloadPurgeSource, stops: Bool) async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let episodeId = try #require(try await harness.seedPodcastEpisode(episodeID: "ep-1").id)
+    let row = try harness.downloadStore.enqueue(
+      accountId: harness.accountId, itemId: harness.podcastItemRowId, podcastEpisodeId: episodeId,
+      serverFileIno: "episode-file-ino", orderIndex: 0, destinationRelativePath: "ep-1.mp3", expectedBytes: 1_024,
+      expectedMimeType: "audio/mpeg", fileDurationSeconds: 60, origin: .manual)
+
+    try await markEveryDownloadCompleted(harness)
+
+    try await harness.coordinator.purgeEpisodeDownload(
+      itemID: DownloadCoordinatorHarness.podcastItemID, episodeID: "ep-1", source: source)
+
+    #expect(try harness.downloadStore.fetch(downloadId: try #require(row.id)) == nil)
+    let episode = try await harness.database.readAsync { db in try PodcastEpisodeRecord.fetchOne(db, key: episodeId) }
+    #expect((episode?.autoDownloadDecidedAt != nil) == stops)
+  }
+
+  @Test(arguments: [
+    (DownloadPurgeSource.itemDetail, true), (.storage, true), (.pinnedListRelease, false), (.storageCeiling, false),
+  ])
+  func onlyRemovingABookByHandStopsNextInSeriesDownloadingIt(source: DownloadPurgeSource, stops: Bool) async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    _ = try harness.downloadStore.enqueue(
+      accountId: harness.accountId, itemId: harness.itemRowId, serverFileIno: "100", orderIndex: 0,
+      destinationRelativePath: "book.m4b", expectedBytes: 50, expectedMimeType: "audio/mp4", fileDurationSeconds: 5,
+      origin: .manual)
+
+    try await markEveryDownloadCompleted(harness)
+
+    try await harness.coordinator.purgeItemDownload(itemID: DownloadCoordinatorHarness.itemID, source: source)
+
+    #expect(try harness.fetchDownloads(itemId: harness.itemRowId).isEmpty)
+    let claims = SeriesSuccessorDownloadStore(database: harness.database)
+    #expect(try await claims.hasClaim(serverItemId: DownloadCoordinatorHarness.itemID) == stops)
+  }
+
+  /// Automation steps aside for a transfer in flight, so these have to have finished.
+  private func markEveryDownloadCompleted(_ harness: DownloadCoordinatorHarness) async throws {
+    try await harness.database.writeAsync { db in
+      try db.execute(sql: "UPDATE download SET state = ?", arguments: [DownloadState.completed.rawValue])
+    }
   }
 
   @Test func deleteDownloadCancelsTheSuspendedTaskOfAUserPausedTransfer() async throws {

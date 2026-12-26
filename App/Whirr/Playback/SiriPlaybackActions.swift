@@ -8,6 +8,7 @@ import PlayerCore
 /// composition can never leave Siri retaining playback state from the previous account.
 @MainActor
 final class SiriPlaybackActionRouter {
+  weak var voiceQueue: VoiceQueueActions?
   private weak var handler: (any VoicePlaybackActionHandling)?
   /// Starts a smart list's run, for the smart list widget's play button. Separate from the Core
   /// handler, whose `play(selection:)` starts no run (and ends one); nil where no smart lists are
@@ -19,11 +20,13 @@ final class SiriPlaybackActionRouter {
   func bind(
     _ handler: any VoicePlaybackActionHandling, smartLists: (any SmartListPlaybackStarting)? = nil
   ) {
+    voiceQueue = nil
     self.handler = handler
     self.smartLists = smartLists
   }
 
   func unbind() {
+    voiceQueue = nil
     handler = nil
     smartLists = nil
   }

@@ -84,6 +84,52 @@ public struct DefaultSearchReading: SearchReading, Sendable {
     limit: Int,
     offset: Int
   ) async throws -> SearchPage {
+    try await searchItems(
+      query: query, libraryIDs: libraryIDs, filters: filters, limit: limit, offset: offset, indexOnly: false)
+  }
+
+  /// `indexOnly` drives the query from the FTS5 index instead of scanning every visible row: it
+  /// finds whole-word prefixes only, never a mid-word or canonical-form match. Siri tries it first.
+  func searchItems(
+    query: String, libraryIDs: [String]?, filters: BrowseFilters, limit: Int, offset: Int, indexOnly: Bool
+  ) async throws -> SearchPage {
+    try await search(
+      query: query, libraryIDs: libraryIDs, filters: filters, limit: limit, offset: offset,
+      fieldCount: 4, indexOnly: indexOnly, makeSQL: Self.itemSQL, makeRow: Self.makeRow)
+  }
+
+  public func searchEpisodes(
+    query: String,
+    libraryIDs: [String]?,
+    filters: BrowseFilters,
+    limit: Int,
+    offset: Int
+  ) async throws -> SearchPage {
+    try await searchEpisodes(
+      query: query, libraryIDs: libraryIDs, filters: filters, limit: limit, offset: offset, indexOnly: false)
+  }
+
+  func searchEpisodes(
+    query: String, libraryIDs: [String]?, filters: BrowseFilters, limit: Int, offset: Int, indexOnly: Bool
+  ) async throws -> SearchPage {
+    // Episodes are podcast content (see the type doc comment), so a non-empty `categories` that
+    // excludes `.podcast` can never match. Return early rather than run a query that finds nothing.
+    if let categories = filters.categories, categories.isEmpty == false,
+      categories.contains(.podcast) == false
+    {
+      return SearchPage(rows: [], hasMore: false)
+    }
+
+    return try await search(
+      query: query, libraryIDs: libraryIDs, filters: filters, limit: limit, offset: offset,
+      fieldCount: 3, indexOnly: indexOnly, makeSQL: Self.episodeSQL, makeRow: Self.makeEpisodeRow)
+  }
+
+  private func search(
+    query: String, libraryIDs: [String]?, filters: BrowseFilters, limit: Int, offset: Int,
+    fieldCount: Int, indexOnly: Bool, makeSQL: (Int, Int, String, BrowseFilters, Bool) -> String,
+    makeRow: @escaping @Sendable (Row, [String], [String]) -> SearchResultRow
+  ) async throws -> SearchPage {
     let tokens = SearchQueryNormalizer.tokens(query)
     guard tokens.isEmpty == false else { return SearchPage(rows: [], hasMore: false) }
 
@@ -94,27 +140,62 @@ public struct DefaultSearchReading: SearchReading, Sendable {
     let canonicalTokenPatterns = canonicalTokens.map { "%\(SearchLikePattern.escape($0))%" }
     let ftsMatchExpression = Self.ftsMatchExpression(tokens: tokens)
     let (libraryPredicateSQL, libraryArgs) = Self.libraryFilterSQL(libraryIDs)
-    let titleAllSQL = Self.tokenPredicateSQL(column: "item.title", tokenCount: tokens.count, joiner: "AND")
-    let authorAllSQL = Self.tokenPredicateSQL(
-      column: "item.author", tokenCount: tokens.count, joiner: "AND")
-    let seriesAllSQL = Self.tokenPredicateSQL(
-      column: "item.seriesName", tokenCount: tokens.count, joiner: "AND")
-    let narratorAllSQL = Self.tokenPredicateSQL(
-      column: "item.narratorName", tokenCount: tokens.count, joiner: "AND")
-    let canonicalRowAllSQL = Self.canonicalRowPredicateSQL(
-      columns: ["item.title", "item.author", "item.seriesName", "item.narratorName"],
-      tokenCount: canonicalTokens.count)
-    let downloadedOnlyPredicateSQL = ItemFilterPredicate.itemDownloadedOnly(filters.downloadedOnly)
-    let playbackPredicateSQL = ItemFilterPredicate.itemPlayback(filters.playback)
-    let categoriesPredicateSQL = Self.itemCategoriesPredicateSQL(filters.categories)
+    let sql = makeSQL(tokens.count, canonicalTokens.count, libraryPredicateSQL, filters, indexOnly)
 
-    // `matched` computes the four per-field "all tokens in this column" predicates plus the FTS5
-    // candidate's rowid/bm25 as real columns, so `filtered` can reference them by name (SQLite
-    // cannot use a SELECT-list alias in the same SELECT's WHERE, hence the two-stage CTE).
-    // `matchedField`/`matchedText` are `NULL` when a row matched only through the cross-column FTS
-    // path; `makeRow` resolves that in Swift over just the limited page.
-    let sql = """
-      WITH matched AS (
+    return try await database.readAsync { db in
+      guard let accountId = try AccountRecord.fetchOne(db)?.id else {
+        return SearchPage(rows: [], hasMore: false)
+      }
+
+      // Fetch one row past `limit` to answer `hasMore` without a second COUNT(*) query. Argument
+      // order must track the `?` placeholders as they appear in `sql` above, left to right: the
+      // FTS5 `MATCH` in the leading `fts` CTE, then the literal LIKE groups and the token-major
+      // canonical row group in `matched`'s SELECT list, then `WHERE`.
+      var arguments = StatementArguments([ftsMatchExpression])
+      for _ in 0..<fieldCount {
+        arguments += StatementArguments(tokenPatterns)
+      }
+      arguments += StatementArguments(
+        Self.repeatedPatterns(canonicalTokenPatterns, fieldCount: fieldCount))
+      arguments += StatementArguments([accountId])
+      arguments += StatementArguments(libraryArgs)
+      let prefixArg = "\(escapedNormalizedQuery)%"
+      let wordStartArg = "% \(escapedNormalizedQuery)%"
+      arguments += StatementArguments([normalizedQuery, prefixArg, wordStartArg])
+      arguments += StatementArguments([limit + 1, offset])
+
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+      let hasMore = rows.count > limit
+      return SearchPage(
+        rows: rows.prefix(limit).map {
+          makeRow($0, tokens, canonicalTokens)
+        }, hasMore: hasMore)
+    }
+  }
+
+  // MARK: - SQL
+
+  // `matched` computes the four per-field "all tokens in this column" predicates plus the FTS5
+  // candidate's rowid/bm25 as real columns, so `filtered` can reference them by name (SQLite
+  // cannot use a SELECT-list alias in the same SELECT's WHERE, hence the two-stage CTE).
+  // `matchedField`/`matchedText` are `NULL` when a row matched only through the cross-column FTS
+  // path; `makeRow` resolves that in Swift over just the limited page. Every field matches against
+  // the folded and canonical text `v129` stores on each item.
+  private static func itemSQL(
+    tokenCount: Int, canonicalCount: Int, libraryPredicateSQL: String, filters: BrowseFilters, indexOnly: Bool
+  ) -> String {
+    func allTokens(_ foldedColumn: String) -> String {
+      tokenPredicateSQL(folded: foldedColumn, tokenCount: tokenCount)
+    }
+    let canonicalRowAllSQL = canonicalRowPredicateSQL(
+      canonical: [
+        "item.searchTitleCanonical", "item.searchAuthorCanonical", "item.searchSeriesNameCanonical",
+        "item.searchNarratorNameCanonical",
+      ],
+      tokenCount: canonicalCount)
+    return """
+      \(ftsCTE(table: "itemSearch", weights: "10.0, 3.0, 3.0, 3.0")),
+      matched AS (
         SELECT
           item.id AS itemRowId, item.serverItemId AS serverItemId, item.mediaKind AS mediaKind,
           item.numAudioFiles AS numAudioFiles, item.ebookFormat AS ebookFormat,
@@ -122,10 +203,11 @@ public struct DefaultSearchReading: SearchReading, Sendable {
           item.narratorName AS narratorName, item.sortTitle AS sortTitle,
           item.serverUpdatedAt AS itemServerUpdatedAt,
           library.serverLibraryId AS libraryID,
-          (\(titleAllSQL)) AS titleMatch,
-          (\(authorAllSQL)) AS authorMatch,
-          (\(seriesAllSQL)) AS seriesMatch,
-          (\(narratorAllSQL)) AS narratorMatch,
+          item.searchTitleFolded AS foldedTitle,
+          (\(allTokens("item.searchTitleFolded"))) AS titleMatch,
+          (\(allTokens("item.searchAuthorFolded"))) AS authorMatch,
+          (\(allTokens("item.searchSeriesNameFolded"))) AS seriesMatch,
+          (\(allTokens("item.searchNarratorNameFolded"))) AS narratorMatch,
           (\(canonicalRowAllSQL)) AS canonicalMatch,
           fts.rowid AS ftsRowId,
           fts.bm25Score AS bm25Score
@@ -133,25 +215,21 @@ public struct DefaultSearchReading: SearchReading, Sendable {
         JOIN library
           ON library.id = item.libraryId
           AND library.accountId = item.accountId
-        LEFT JOIN (
-          SELECT rowid, bm25(itemSearch, 10.0, 3.0, 3.0, 3.0) AS bm25Score
-          FROM itemSearch
-          WHERE itemSearch MATCH ?
-        ) AS fts ON fts.rowid = item.id
+        \(indexOnly ? "JOIN" : "LEFT JOIN") fts ON fts.rowid = item.id
         WHERE item.accountId = ?
           AND \(ItemVisibilityPredicate.sql)
           AND \(PodcastCatalogueVisibilityPredicate.sql)
           AND (\(libraryPredicateSQL))
-          AND (\(downloadedOnlyPredicateSQL))
-          AND (\(playbackPredicateSQL))
-          AND (\(categoriesPredicateSQL))
+          AND (\(ItemFilterPredicate.itemDownloadedOnly(filters.downloadedOnly)))
+          AND (\(ItemFilterPredicate.itemPlayback(filters.playback)))
+          AND (\(itemCategoriesPredicateSQL(filters.categories)))
       ),
       filtered AS (
         SELECT *,
           CASE
-            WHEN titleMatch = 1 AND searchFold(title) = ? THEN 0
-            WHEN titleMatch = 1 AND searchFold(title) LIKE ? ESCAPE '\\' THEN 1
-            WHEN titleMatch = 1 AND searchFold(title) LIKE ? ESCAPE '\\' THEN 2
+            WHEN titleMatch = 1 AND foldedTitle = ? THEN 0
+            WHEN titleMatch = 1 AND foldedTitle LIKE ? ESCAPE '\\' THEN 1
+            WHEN titleMatch = 1 AND foldedTitle LIKE ? ESCAPE '\\' THEN 2
             WHEN titleMatch = 1 THEN 3
             WHEN authorMatch = 1 OR seriesMatch = 1 OR narratorMatch = 1 THEN 4
             WHEN ftsRowId IS NOT NULL THEN 4
@@ -177,93 +255,36 @@ public struct DefaultSearchReading: SearchReading, Sendable {
       ORDER BY rankTier ASC, COALESCE(bm25Score, 0.0) ASC, sortTitle ASC, itemRowId ASC
       LIMIT ? OFFSET ?
       """
-
-    return try await database.readAsync { db in
-      guard let accountId = try AccountRecord.fetchOne(db)?.id else {
-        return SearchPage(rows: [], hasMore: false)
-      }
-
-      // Fetch one row past `limit` to answer `hasMore` without a second COUNT(*) query. Argument
-      // order must track the `?` placeholders as they appear in `sql` above, left to right: the
-      // literal LIKE groups and then the token-major canonical row group in `matched`'s SELECT
-      // list come before the FTS5 `MATCH` placeholder, which itself comes before `WHERE`.
-      var arguments = StatementArguments()
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(
-        Self.repeatedPatterns(canonicalTokenPatterns, fieldCount: 4))
-      arguments += StatementArguments([ftsMatchExpression])
-      arguments += StatementArguments([accountId])
-      arguments += StatementArguments(libraryArgs)
-      let prefixArg = "\(escapedNormalizedQuery)%"
-      let wordStartArg = "% \(escapedNormalizedQuery)%"
-      arguments += StatementArguments([normalizedQuery, prefixArg, wordStartArg])
-      arguments += StatementArguments([limit + 1, offset])
-
-      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
-      let hasMore = rows.count > limit
-      return SearchPage(
-        rows: rows.prefix(limit).map {
-          Self.makeRow($0, tokens: tokens, canonicalTokens: canonicalTokens)
-        }, hasMore: hasMore)
-    }
   }
 
-  public func searchEpisodes(
-    query: String,
-    libraryIDs: [String]?,
-    filters: BrowseFilters,
-    limit: Int,
-    offset: Int
-  ) async throws -> SearchPage {
-    // Episodes are podcast content (see the type doc comment), so a non-empty `categories` that
-    // excludes `.podcast` can never match. Return early rather than run a query that finds nothing.
-    if let categories = filters.categories, categories.isEmpty == false,
-      categories.contains(.podcast) == false
-    {
-      return SearchPage(rows: [], hasMore: false)
+  // Title, subtitle and description match against the folded and canonical text `v128` stores on
+  // each episode, so no query re-parses a description. The description is matched and reported as
+  // `FeedHTML.plainText`, the same text the `v83` triggers index, so a query cannot find `href` or
+  // a link's URL in the markup.
+  private static func episodeSQL(
+    tokenCount: Int, canonicalCount: Int, libraryPredicateSQL: String, filters: BrowseFilters, indexOnly: Bool
+  ) -> String {
+    func allTokens(_ foldedColumn: String) -> String {
+      tokenPredicateSQL(folded: foldedColumn, tokenCount: tokenCount)
     }
-
-    let tokens = SearchQueryNormalizer.tokens(query)
-    guard tokens.isEmpty == false else { return SearchPage(rows: [], hasMore: false) }
-
-    let normalizedQuery = SearchQueryNormalizer.normalize(query)
-    let escapedNormalizedQuery = SearchLikePattern.escape(normalizedQuery)
-    let tokenPatterns = tokens.map { "%\(SearchLikePattern.escape($0))%" }
-    let canonicalTokens = SearchQueryNormalizer.tokens(SearchQueryNormalizer.canonicalize(query))
-    let canonicalTokenPatterns = canonicalTokens.map { "%\(SearchLikePattern.escape($0))%" }
-    let ftsMatchExpression = Self.ftsMatchExpression(tokens: tokens)
-    let (libraryPredicateSQL, libraryArgs) = Self.libraryFilterSQL(libraryIDs)
-    let titleAllSQL = Self.tokenPredicateSQL(
-      column: "episode.title", tokenCount: tokens.count, joiner: "AND")
-    let subtitleAllSQL = Self.tokenPredicateSQL(
-      column: "episode.subtitle", tokenCount: tokens.count, joiner: "AND")
-    // The description is matched and reported as `FeedHTML.plainText`, the same expression the
-    // `v83` triggers index, so a query cannot find `href` or a link's URL in the markup.
-    let descriptionAllSQL = Self.tokenPredicateSQL(
-      column: Self.plainDescriptionSQL, tokenCount: tokens.count, joiner: "AND")
-    let canonicalRowAllSQL = Self.canonicalRowPredicateSQL(
-      columns: ["episode.title", "episode.subtitle", Self.plainDescriptionSQL],
-      tokenCount: canonicalTokens.count)
-    let downloadedOnlyPredicateSQL = ItemFilterPredicate.episodeDownloadedOnly(
-      filters.downloadedOnly)
-    let playbackPredicateSQL = ItemFilterPredicate.episodePlayback(filters.playback)
-
-    // Same two-stage CTE as `searchItems`, with the Swift-side `matchedField` fallback for a
-    // cross-column-only match (see `makeEpisodeRow`).
-    let sql = """
-      WITH matched AS (
+    let canonicalRowAllSQL = canonicalRowPredicateSQL(
+      canonical: [
+        "episode.searchTitleCanonical", "episode.searchSubtitleCanonical", "episode.searchDescriptionCanonical",
+      ],
+      tokenCount: canonicalCount)
+    return """
+      \(ftsCTE(table: "episodeSearch", weights: "10.0, 5.0, 1.0")),
+      matched AS (
         SELECT
           episode.id AS episodeRowId, episode.serverEpisodeId AS serverEpisodeId,
           episode.title AS title, episode.subtitle AS subtitle,
           \(Self.plainDescriptionSQL) AS episodeDescription,
           item.serverItemId AS parentItemID, item.serverUpdatedAt AS itemServerUpdatedAt,
           library.serverLibraryId AS libraryID,
-          (\(titleAllSQL)) AS titleMatch,
-          (\(subtitleAllSQL)) AS subtitleMatch,
-          (\(descriptionAllSQL)) AS descriptionMatch,
+          episode.searchTitleFolded AS foldedTitle,
+          (\(allTokens("episode.searchTitleFolded"))) AS titleMatch,
+          (\(allTokens("episode.searchSubtitleFolded"))) AS subtitleMatch,
+          (\(allTokens("episode.searchDescriptionFolded"))) AS descriptionMatch,
           (\(canonicalRowAllSQL)) AS canonicalMatch,
           fts.rowid AS ftsRowId,
           fts.bm25Score AS bm25Score
@@ -272,24 +293,20 @@ public struct DefaultSearchReading: SearchReading, Sendable {
         JOIN library
           ON library.id = item.libraryId
           AND library.accountId = item.accountId
-        LEFT JOIN (
-          SELECT rowid, bm25(episodeSearch, 10.0, 5.0, 1.0) AS bm25Score
-          FROM episodeSearch
-          WHERE episodeSearch MATCH ?
-        ) AS fts ON fts.rowid = episode.id
+        \(indexOnly ? "JOIN" : "LEFT JOIN") fts ON fts.rowid = episode.id
         WHERE episode.accountId = ?
           AND episode.softDeleted = 0
           AND \(ItemVisibilityPredicate.sql)
           AND (\(libraryPredicateSQL))
-          AND (\(downloadedOnlyPredicateSQL))
-          AND (\(playbackPredicateSQL))
+          AND (\(ItemFilterPredicate.episodeDownloadedOnly(filters.downloadedOnly)))
+          AND (\(ItemFilterPredicate.episodePlayback(filters.playback)))
       ),
       filtered AS (
         SELECT *,
           CASE
-            WHEN titleMatch = 1 AND searchFold(title) = ? THEN 0
-            WHEN titleMatch = 1 AND searchFold(title) LIKE ? ESCAPE '\\' THEN 1
-            WHEN titleMatch = 1 AND searchFold(title) LIKE ? ESCAPE '\\' THEN 2
+            WHEN titleMatch = 1 AND foldedTitle = ? THEN 0
+            WHEN titleMatch = 1 AND foldedTitle LIKE ? ESCAPE '\\' THEN 1
+            WHEN titleMatch = 1 AND foldedTitle LIKE ? ESCAPE '\\' THEN 2
             WHEN titleMatch = 1 THEN 3
             WHEN subtitleMatch = 1 OR descriptionMatch = 1 THEN 4
             WHEN ftsRowId IS NOT NULL THEN 4
@@ -313,37 +330,22 @@ public struct DefaultSearchReading: SearchReading, Sendable {
       ORDER BY rankTier ASC, COALESCE(bm25Score, 0.0) ASC, title ASC, episodeRowId ASC
       LIMIT ? OFFSET ?
       """
-
-    return try await database.readAsync { db in
-      guard let accountId = try AccountRecord.fetchOne(db)?.id else {
-        return SearchPage(rows: [], hasMore: false)
-      }
-
-      // Argument order tracks the `?` placeholders left to right, as in `searchItems`.
-      var arguments = StatementArguments()
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(tokenPatterns)
-      arguments += StatementArguments(
-        Self.repeatedPatterns(canonicalTokenPatterns, fieldCount: 3))
-      arguments += StatementArguments([ftsMatchExpression])
-      arguments += StatementArguments([accountId])
-      arguments += StatementArguments(libraryArgs)
-      let prefixArg = "\(escapedNormalizedQuery)%"
-      let wordStartArg = "% \(escapedNormalizedQuery)%"
-      arguments += StatementArguments([normalizedQuery, prefixArg, wordStartArg])
-      arguments += StatementArguments([limit + 1, offset])
-
-      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
-      let hasMore = rows.count > limit
-      return SearchPage(
-        rows: rows.prefix(limit).map {
-          Self.makeEpisodeRow($0, tokens: tokens, canonicalTokens: canonicalTokens)
-        }, hasMore: hasMore)
-    }
   }
 
-  // MARK: - SQL
+  /// The FTS5 candidates as a `MATERIALIZED` CTE, so the index is searched once per query. As a
+  /// joined subquery the lookup was repeated during the join, which cost most of a short book
+  /// search. Its `?` is the statement's first
+  /// placeholder. Siri's `indexOnly` reads inner-join it; in-app reads left-join it,
+  /// so a row can also match through the `LIKE` predicates alone.
+  private static func ftsCTE(table: String, weights: String) -> String {
+    """
+    WITH fts AS MATERIALIZED (
+        SELECT rowid, bm25(\(table), \(weights)) AS bm25Score
+        FROM \(table)
+        WHERE \(table) MATCH ?
+      )
+    """
+  }
 
   /// Builds the FTS5 `MATCH` expression from already-tokenised tokens, never raw query text.
   /// `SearchQueryNormalizer.tokens` splits on every non-alphanumeric character, so a token holds no
@@ -357,16 +359,17 @@ public struct DefaultSearchReading: SearchReading, Sendable {
   /// back, so the Swift-side match fallback and the reported match text are plain text too.
   private static let plainDescriptionSQL = "searchPlainText(episode.episodeDescription)"
 
-  private static func tokenPredicateSQL(column: String, tokenCount: Int, joiner: String) -> String {
+  /// Every token in one already-folded expression, such as a stored `search…Folded` column.
+  private static func tokenPredicateSQL(folded: String, tokenCount: Int) -> String {
     guard tokenCount > 0 else { return "0" }
-    return Array(repeating: "searchFold(\(column)) LIKE ? ESCAPE '\\'", count: tokenCount)
-      .joined(separator: " \(joiner) ")
+    return Array(repeating: "\(folded) LIKE ? ESCAPE '\\'", count: tokenCount).joined(separator: " AND ")
   }
 
-  private static func canonicalRowPredicateSQL(columns: [String], tokenCount: Int) -> String {
-    guard tokenCount > 0, columns.isEmpty == false else { return "0" }
+  /// Every token in at least one of the already-canonical expressions.
+  private static func canonicalRowPredicateSQL(canonical: [String], tokenCount: Int) -> String {
+    guard tokenCount > 0, canonical.isEmpty == false else { return "0" }
     let oneToken =
-      "(" + columns.map { "searchCanonical(\($0)) LIKE ? ESCAPE '\\'" }.joined(separator: " OR ") + ")"
+      "(" + canonical.map { "\($0) LIKE ? ESCAPE '\\'" }.joined(separator: " OR ") + ")"
     return Array(repeating: oneToken, count: tokenCount).joined(separator: " AND ")
   }
 

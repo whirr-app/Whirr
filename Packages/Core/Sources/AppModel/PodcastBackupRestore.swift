@@ -140,6 +140,8 @@ public final class PodcastBackupRestoreModel {
     /// iCloud Sync is on and could not finish, so restoring now might overwrite newer progress
     /// from another device that has not arrived yet.
     case syncNotReady
+    /// As `syncNotReady`, because iCloud has no room for this device's unsent changes.
+    case iCloudStorageFull
     case couldNotRestore
   }
 
@@ -217,8 +219,8 @@ public final class PodcastBackupRestoreModel {
     }
   }
 
-  /// With sync on, a sync runs first and must reach up to date: restore then writes against
-  /// everything the other devices have sent.
+  /// With sync on, a fetch must complete first, so restore writes against everything the other
+  /// devices have sent.
   public func confirm() async {
     guard case .preview(let document, _) = phase else { return }
     let current = generation.advance()
@@ -227,12 +229,9 @@ public final class PodcastBackupRestoreModel {
     smartListsFailed = false
     listeningOutcome = nil
     listeningFailed = false
-    if let sync, await sync.status() != .off {
-      do { try await sync.syncNow() } catch {}
-      guard await sync.status() == .upToDate else {
-        if generation.isCurrent(current) { phase = .failed(.syncNotReady) }
-        return
-      }
+    if let sync, await sync.status() != .off, let failure = await Self.fetchFailure(on: sync) {
+      if generation.isCurrent(current) { phase = .failed(failure) }
+      return
     }
     do {
       let outcome = try await service.restore(document)
@@ -256,14 +255,28 @@ public final class PodcastBackupRestoreModel {
       phase = .finished(outcome)
       if outcome.learnedAdsAdded > 0 || outcome.learnedAdsChanged > 0 { await learnedAdsRestored() }
       if (listeningOutcome?.changedDays ?? 0) > 0 { await listeningHistoryRestored() }
-      if outcome.addedFeedIDs.isEmpty == false {
-        let feeds = outcome.addedFeedIDs
+      let feeds = outcome.addedFeedIDs + outcome.unrefreshedFeedIDs
+      if feeds.isEmpty == false {
         let refresh = refreshFeeds
         Task { await refresh(feeds) }
       }
     } catch {
       guard generation.isCurrent(current) else { return }
       phase = .failed(.couldNotRestore)
+    }
+  }
+
+  /// Why a sync run now did not fetch what the other devices sent, or nil when it did. The status
+  /// alone cannot say: being offline leaves it at up to date. Nor can the error: a failed zone fetch
+  /// does not throw, and a send that fails after a good fetch does. Only a completed fetch moves the
+  /// date.
+  private static func fetchFailure(on sync: any PodcastCloudSyncControlling) async -> Failure? {
+    let previous = await sync.lastSuccessfulSync()
+    do { try await sync.syncNow() } catch {}
+    switch await sync.status() {
+    case .upToDate: return await sync.lastSuccessfulSync() != previous ? nil : .syncNotReady
+    case .quotaExceeded: return .iCloudStorageFull
+    default: return .syncNotReady
     }
   }
 

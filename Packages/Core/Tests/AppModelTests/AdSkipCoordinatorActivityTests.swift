@@ -386,4 +386,150 @@ import Testing
     #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
     #expect(await harness.coordinator.grantedPriority == nil)
   }
+
+  // MARK: - What stops a running unit
+
+  @Test func theOvernightExpiryStopsCheckNowOnBattery() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let a = harness.episode("a", transcript: Tests.withAd("a"))
+    await harness.coordinator.setPriorityConditionsAllowed(true)
+    await harness.run([a], allowed: false)
+    harness.transcriber.hold(a.fileURL)
+    await harness.coordinator.checkNow(for: Tests.request(a))
+    #expect(await waitUntil("a is held") { harness.transcriber.holding })
+
+    // Analysis is already held, so only the expiry itself can stop the unit.
+    await harness.coordinator.suspendForExpiry()
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
+    #expect(await harness.coordinator.grantedPriority == nil)
+  }
+
+  @Test func turningTheSettingOffStopsCheckNow() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let a = harness.episode("a", transcript: Tests.withAd("a"))
+    await harness.coordinator.setPriorityConditionsAllowed(true)
+    await harness.run([a], allowed: false)
+    harness.transcriber.hold(a.fileURL)
+    await harness.coordinator.checkNow(for: Tests.request(a))
+    #expect(await waitUntil("a is held") { harness.transcriber.holding })
+
+    await harness.coordinator.setEnabled(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
+    #expect(await harness.coordinator.grantedPriority == nil)
+    #expect(await harness.coordinator.analysisActivity == nil)
+  }
+
+  @Test func lowPowerModeAloneLeavesAnAllowedUnitRunning() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let a = harness.episode("a", transcript: Tests.withAd("a"))
+    await harness.coordinator.setPriorityConditionsAllowed(true)
+    harness.transcriber.hold(a.fileURL)
+    await start(harness, [a])
+    #expect(await waitUntil("a is held") { harness.transcriber.holding })
+
+    await harness.coordinator.setPriorityConditionsAllowed(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .analysed)
+  }
+
+  @Test func aMoveToBatteryStopsABacklogUnitThenCheckNowRuns() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let a = harness.episode("a", transcript: Tests.withAd("a"))
+    let b = harness.episode("b", transcript: Tests.withAd("b"))
+    await harness.coordinator.setPriorityConditionsAllowed(true)
+    harness.transcriber.hold(b.fileURL)
+    await harness.coordinator.prioritize(b.identity)
+    await start(harness, [a, b])
+    #expect(await waitUntil("b is held") { harness.transcriber.holding })
+
+    // Check Now names a, so b, still running, is not the granted unit.
+    await harness.coordinator.checkNow(for: Tests.request(a))
+    await harness.coordinator.setAllowed(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: b.identity)?.state == .decoded)
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .analysed)
+  }
+
+  /// Check Now on battery for a, its unit held mid-transcription, b present but not yet decoded.
+  private func checkNowRunning(_ harness: Harness) async -> (AdSkipLocalEpisode, AdSkipLocalEpisode) {
+    let a = harness.episode("a", transcript: Tests.withAd("a"))
+    let b = harness.episode("b", transcript: Tests.withAd("b"))
+    await harness.coordinator.setPriorityConditionsAllowed(true)
+    await harness.run([a, b], allowed: false)
+    harness.transcriber.hold(a.fileURL)
+    await harness.coordinator.checkNow(for: Tests.request(a))
+    #expect(await waitUntil("a is held") { harness.transcriber.holding })
+    return (a, b)
+  }
+
+  @Test func loadingAnotherEpisodeLetsTheRunningCheckNowUnitFinishAndSettle() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let (a, b) = await checkNowRunning(harness)
+
+    // The grant ends, but the unit already running finishes and the recompute that settles it
+    // runs, as Check Now promised. Nothing of b's starts.
+    await harness.coordinator.prioritize(b.identity)
+    #expect(await harness.coordinator.grantedPriority == nil)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .analysed)
+    #expect(try await harness.episodes.episode(for: b.identity) == nil)
+
+    // Nothing of Check Now outlives that unit: a later recompute waits for power.
+    await harness.coordinator.forceRecompute()
+    await harness.coordinator.waitUntilIdle()
+    #expect(await harness.coordinator.isRecomputePending)
+  }
+
+  @Test func aPlugAndUnplugAfterAnotherEpisodeLoadsLeavesTheCheckNowUnitRunning() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let (a, b) = await checkNowRunning(harness)
+
+    await harness.coordinator.prioritize(b.identity)
+    await harness.coordinator.setAllowed(true)
+    await harness.coordinator.setAllowed(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .analysed)
+    #expect(try await harness.episodes.episode(for: b.identity) == nil)
+  }
+
+  @Test func lowPowerModeStopsTheCheckNowUnitAfterAnotherEpisodeLoads() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let (a, b) = await checkNowRunning(harness)
+
+    await harness.coordinator.prioritize(b.identity)
+    await harness.coordinator.setPriorityConditionsAllowed(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
+  }
+
+  @Test func theOvernightExpiryStopsTheCheckNowUnitAfterAnotherEpisodeLoads() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let (a, b) = await checkNowRunning(harness)
+
+    await harness.coordinator.prioritize(b.identity)
+    await harness.coordinator.suspendForExpiry()
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
+  }
+
+  @Test func turningTheSettingOffStopsTheCheckNowUnitAfterAnotherEpisodeLoads() async throws {
+    let harness = try await harness(wholeFiles: true)
+    let (a, b) = await checkNowRunning(harness)
+
+    await harness.coordinator.prioritize(b.identity)
+    await harness.coordinator.setEnabled(false)
+    harness.transcriber.release()
+    await harness.coordinator.waitUntilIdle()
+    #expect(try await harness.episodes.episode(for: a.identity)?.state == .decoded)
+  }
 }

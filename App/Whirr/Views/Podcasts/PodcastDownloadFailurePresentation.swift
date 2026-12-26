@@ -27,9 +27,8 @@ nonisolated enum PodcastDownloadFailurePresentation {
     let category: DownloadErrorCategory
     /// True when every failed file has an automatic retry scheduled; the message then promises it.
     var retryScheduled = false
-    /// The action Try Again dispatches, as `PodcastShowPresentation.primaryDeviceAction` answers
-    /// it for a failed row.
-    let retryAction: AppModel.MediaItemAction
+    /// A stale size needs removal and a new plan. Other failures can retry the same row.
+    let recoveryAction: AppModel.MediaItemAction
 
     var id: String { episodeID }
     var message: String { ItemDownloadCopy.failureReason(category: category, retryScheduled: retryScheduled) }
@@ -37,6 +36,7 @@ nonisolated enum PodcastDownloadFailurePresentation {
 
   enum Choice: Equatable {
     case tryAgain
+    case remove
     case cancel
   }
 
@@ -44,11 +44,11 @@ nonisolated enum PodcastDownloadFailurePresentation {
   /// through to its ordinary status-derived action. The id has no `MediaItemAction` behind
   /// it because the tap presents rather than performs.
   static func control(for status: ItemDownloadStatus) -> MediaContextAction? {
-    guard case .failed = status else { return nil }
+    guard case .failed(let category, _) = status else { return nil }
     return MediaContextAction(
       id: PodcastEpisodeViewAction.explainDownloadFailure.rawValue,
       label: controlLabel,
-      hint: controlHint,
+      hint: category == .sizeMismatch ? "Shows why this download failed and how to remove it." : controlHint,
       systemImage: "exclamationmark.circle")
   }
 
@@ -57,18 +57,19 @@ nonisolated enum PodcastDownloadFailurePresentation {
     for status: ItemDownloadStatus, episodeID: String, isAvailableOnServer: Bool
   ) -> Alert? {
     guard case .failed(let category, let retryScheduled) = status,
-      let retryAction = PodcastShowPresentation.primaryDeviceAction(
+      let recoveryAction = PodcastShowPresentation.primaryDeviceAction(
         status: status, isAvailableOnServer: isAvailableOnServer)
     else { return nil }
     return Alert(
       episodeID: episodeID, category: category, retryScheduled: retryScheduled,
-      retryAction: retryAction)
+      recoveryAction: recoveryAction)
   }
 
-  /// What one alert button dispatches: Try Again the one retry, Cancel nothing.
+  /// Only dispatch the recovery choice offered for this failure.
   static func actions(for choice: Choice, alert: Alert) -> [AppModel.MediaItemAction] {
     switch choice {
-    case .tryAgain: [alert.retryAction]
+    case .tryAgain: alert.recoveryAction == .resumeDownload ? [.resumeDownload] : []
+    case .remove: alert.recoveryAction == .removeDownload ? [.removeDownload] : []
     case .cancel: []
     }
   }
@@ -76,7 +77,7 @@ nonisolated enum PodcastDownloadFailurePresentation {
 
 extension View {
   /// Presents `PodcastDownloadFailurePresentation`'s alert for whichever episode's control was
-  /// tapped, dispatching Try Again's retry through `perform` together with the alert it came from
+  /// tapped, dispatching the chosen recovery through `perform` together with the alert it came from
   /// (a list host needs its episode id). Applied by every surface that draws the failed control, so
   /// the alert's title, message and buttons are spelled once.
   func podcastDownloadFailureAlert(
@@ -90,9 +91,17 @@ extension View {
         set: { if $0 == false { alert.wrappedValue = nil } }),
       presenting: alert.wrappedValue
     ) { presented in
-      Button(PodcastDownloadFailurePresentation.tryAgainLabel) {
-        for action in PodcastDownloadFailurePresentation.actions(for: .tryAgain, alert: presented) {
-          perform(presented, action)
+      if presented.recoveryAction == .removeDownload {
+        Button(MediaActionCopy.removeDownload.title, role: .destructive) {
+          for action in PodcastDownloadFailurePresentation.actions(for: .remove, alert: presented) {
+            perform(presented, action)
+          }
+        }
+      } else {
+        Button(PodcastDownloadFailurePresentation.tryAgainLabel) {
+          for action in PodcastDownloadFailurePresentation.actions(for: .tryAgain, alert: presented) {
+            perform(presented, action)
+          }
         }
       }
       Button(PodcastDownloadFailurePresentation.cancelLabel, role: .cancel) {

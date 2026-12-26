@@ -16,7 +16,7 @@ struct RouteTitleModeTests {
   /// fails to compile here until it is added to both.
   static let everyRoute: [Route] = [
     .itemDetail(itemID: "i"), .podcastShow(itemID: "p"), .podcastShows, .nativePodcastShows,
-    .homeMore(section: .newEpisodes, filter: .podcasts),
+    .podcastGenre("History"), .homeMore(section: .newEpisodes, filter: .podcasts),
     .homeMore(section: .savedForLater, filter: .all), .storage, .resolutionCenter,
     .author(id: "a"), .authorName(name: "a"), .series(id: "s"), .seriesName(name: "s"),
     .narrator(name: "n"), .podcastSettings, .playbackSettings, .podcastShowSettings(itemID: "p"),
@@ -29,6 +29,7 @@ struct RouteTitleModeTests {
     switch route {
     case .itemDetail: ["ItemDetailView.swift"]
     case .podcastShow: ["PodcastShowView.swift", "PodcastShowContentView.swift"]
+    case .podcastGenre: ["PodcastDirectoryHost.swift"]
     case .podcastShows, .nativePodcastShows:
       ["PodcastShowsHostView.swift", "PodcastShowsView.swift", "NativePodcastShowsView.swift"]
     case .homeMore(let section, _):

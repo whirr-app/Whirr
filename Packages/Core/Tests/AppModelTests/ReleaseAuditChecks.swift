@@ -234,6 +234,7 @@ enum ReleaseAudit {
         "com.remoteconcern.whirr.podcast-refresh", "com.remoteconcern.whirr.adskip-analysis",
         // Continued processing: a wildcard, each submit adding its own suffix.
         "com.remoteconcern.whirr.transcript.*",
+        "com.remoteconcern.whirr.spotlight-fill",
       ])
     {
       findings.append(Finding(rule: .backgroundMode, path: "App/Whirr/Info.plist"))

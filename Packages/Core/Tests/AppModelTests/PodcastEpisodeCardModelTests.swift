@@ -24,6 +24,18 @@ import Testing
     #expect(model.state == .loaded(PodcastEpisodeCardPresentation(context: context)))
   }
 
+  /// The show's whole episode list can be slow to arrive; the card needs only its own episode.
+  @MainActor
+  @Test func loadsBeforeTheShowsEpisodeListArrives() async {
+    let reading = FakePodcastReading()
+    let context = Self.context(episodeID: "episode-1")
+    reading.setEpisode(context, itemID: "show-1", episodeID: "episode-1")
+    let model = PodcastEpisodeCardModel(
+      itemID: "show-1", episodeID: "episode-1", reading: reading)
+
+    #expect(await waitUntil { model.state == .loaded(PodcastEpisodeCardPresentation(context: context)) })
+  }
+
   @MainActor
   @Test func isSavedIsNilWithoutAStoreOrBeforeItsFirstEmission() {
     let reading = FakePodcastReading()
@@ -91,6 +103,21 @@ import Testing
 
     await model.performAction(.addToUpNext)
     #expect(model.queueFeedbackMessage == ListeningQueueCopy.addedToUpNext)
+
+    model.dismissQueueFeedback()
+    #expect(model.queueFeedbackMessage == nil)
+  }
+
+  @MainActor
+  @Test func aRepeatAddSaysTheEpisodeIsAlreadyInUpNext() async {
+    let intents = FakePodcastEpisodeIntents()
+    intents.stubAppendOutcome(.alreadyQueued)
+    let model = PodcastEpisodeCardModel(
+      itemID: "show-1", episodeID: "episode-1", reading: FakePodcastReading(),
+      episodeIntents: intents)
+
+    await model.performAction(.addToUpNext)
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.alreadyInUpNext)
 
     model.dismissQueueFeedback()
     #expect(model.queueFeedbackMessage == nil)
@@ -464,7 +491,8 @@ import Testing
       itemID: "show-1", episodeID: "episode-1", reading: reading)
 
     reading.tick(itemID: "show-1")
-    await waitUntil { model.state != .loading }
+    // One read on opening, one for the list's first value.
+    await waitUntil { model.state != .loading && reading.episodeReadCount == 2 }
     let readsAfterLoad = reading.episodeReadCount
 
     // A neighbour's progress, and a repeat of this episode's own bucket, must not re-read.
@@ -517,19 +545,20 @@ import Testing
     if case .loaded(let presentation) = model.state {
       #expect(presentation.notes == "The episode.")
     }
-    #expect(reading.descriptionReadCount == 1)
+    // One read on opening, one for the list's first value.
+    await waitUntil { reading.descriptionReadCount == 2 && reading.episodeReadCount == 2 }
 
     let readsBefore = reading.episodeReadCount
     reading.pushDownloadProgress(["episode-1": 0.5], itemID: "show-1")
     await waitUntil { reading.episodeReadCount == readsBefore + 1 }
     await awaitQuiescence("the progress reload to settle", of: { "\(model.state)" })
-    #expect(reading.descriptionReadCount == 1)
+    #expect(reading.descriptionReadCount == 2)
     if case .loaded(let presentation) = model.state {
       #expect(presentation.supplementaryNotes == Self.plug)
     }
 
     reading.tick(itemID: "show-1")
-    await waitUntil { reading.descriptionReadCount == 2 }
+    await waitUntil { reading.descriptionReadCount == 3 }
   }
 
   @MainActor

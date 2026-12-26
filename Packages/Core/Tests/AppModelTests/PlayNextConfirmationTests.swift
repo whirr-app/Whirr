@@ -73,7 +73,8 @@ struct PlayNextConfirmationTests {
     let model = ItemActionsModel(
       downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: NoOpDownloadIntents(), progressIntents: NoOpItemProgressIntents(),
-      extrasAccess: NoOpItemDetailExtrasAccess(), activeSmartListName: { name.value })
+      extrasAccess: NoOpItemDetailExtrasAccess(), episodeIntents: NoOpPodcastEpisodeIntents(),
+      activeSmartListName: { name.value })
     await model.playNext(itemID: "book-1", episodeID: nil)
     #expect(model.queueFeedbackMessage == "Plays after Commute")
 

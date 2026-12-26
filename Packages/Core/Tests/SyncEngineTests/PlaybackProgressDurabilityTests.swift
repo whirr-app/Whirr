@@ -59,6 +59,7 @@ struct PlaybackProgressDurabilityTests {
     await h.coordinator.notifyPlaybackPhase(.paused)
     await h.stubOK(path: ProgressDurabilityHarness.syncPath)
     await h.coordinator.notifyImmediateSyncTrigger(.paused)
+    await h.coordinator.waitForDrainCompletion()
     await h.stubOK(path: ProgressDurabilityHarness.closePath)
     await h.coordinator.handleAppBackgrounded()
 
@@ -122,6 +123,116 @@ struct PlaybackProgressDurabilityTests {
       "no session and no cached target must still leave the resume position correct")
   }
 
+  /// Opening a replacement resets the cadence for the session change. Audio never stopped, so the
+  /// player sends no new phase, and only the recovery can put it back. Left at `.idle` the rest of
+  /// the listen is never sent, and the next backgrounding closes the session under live audio.
+  @Test(
+    "replacing a gone session keeps the playback phase, whether or not the replacement opens",
+    arguments: [PlaybackCadencePhase.playing, .buffering], [true, false])
+  func recoveryKeepsThePlaybackPhase(phase: PlaybackCadencePhase, replacementOpens: Bool) async throws {
+    let h = try await ProgressDurabilityHarness()
+    try await h.startPlayingSession()
+    await h.tick(currentTime: 100, delta: 100)
+    await h.coordinator.notifyPlaybackPhase(phase)
+    try h.markActiveSessionGone()
+    if replacementOpens { await h.enqueuePlayResponse(serverSessionID: "server-session-2") }
+
+    await h.coordinator.recoverFromSessionGone(
+      itemID: ProgressDurabilityHarness.itemID, episodeID: nil)
+
+    #expect((try h.sessionStore.fetchActiveSession(accountId: h.accountId) != nil) == replacementOpens)
+    #expect(await h.coordinator.cadencePhase == phase)
+    #expect((h.scheduler.pendingInterval != nil) == (phase == .playing))
+  }
+
+  /// A session forgotten while paused gets no replacement until someone listens again. The resume
+  /// must open it before the first tick: a tick can still be written to the gone session, and its
+  /// listening is discarded with that session's next 404.
+  @Test("resuming after the session went while paused opens a new one before anything is heard")
+  func resumeAfterASessionGoneWhilePausedOpensAReplacement() async throws {
+    let h = try await ProgressDurabilityHarness()
+    try await h.startPlayingSession()
+    await h.tick(currentTime: 100, delta: 100)
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    await h.tick(currentTime: 100, delta: 0)
+    try h.markActiveSessionGone()
+    await h.coordinator.recoverFromSessionGone(
+      itemID: ProgressDurabilityHarness.itemID, episodeID: nil)
+    #expect(try h.sessionStore.fetchActiveSession(accountId: h.accountId) == nil)
+
+    await h.enqueuePlayResponse(serverSessionID: "server-session-2")
+    await h.coordinator.notifyPlaybackPhase(.playing)
+    await h.tick(currentTime: 110, delta: 10)
+
+    let replacement = try #require(try h.sessionStore.fetchActiveSession(accountId: h.accountId))
+    #expect(replacement.serverSessionId == "server-session-2")
+    #expect(replacement.listenedDeltaSeconds == 10)
+    #expect(await h.coordinator.cadencePhase == .playing)
+    #expect(h.scheduler.pendingInterval != nil)
+  }
+
+  /// The paused player can still be moved after its session has gone.
+  @Test("a seek while paused after the session went is still saved")
+  func pausedSeekAfterASessionGoneIsSaved() async throws {
+    let h = try await ProgressDurabilityHarness()
+    try await h.startPlayingSession()
+    await h.tick(currentTime: 100, delta: 100)
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    await h.tick(currentTime: 100, delta: 0)
+    try h.markActiveSessionGone()
+    await h.coordinator.recoverFromSessionGone(
+      itemID: ProgressDurabilityHarness.itemID, episodeID: nil)
+
+    await h.tick(currentTime: 500, delta: 0, isSeek: true)
+
+    #expect(try h.currentProgress()?.currentTime == 500)
+    #expect(await h.coordinator.cadencePhase == .paused)
+  }
+
+  /// The player has not moved since another device moved the place on, whatever became of its session.
+  @Test("a paused player keeps a pulled place after its session went", arguments: [true, false])
+  func pausedPlayerKeepsAPulledPlaceAfterItsSessionWent(replacementOpens: Bool) async throws {
+    let h = try await ProgressDurabilityHarness()
+    try await h.startPlayingSession()
+    await h.tick(currentTime: 100, delta: 100)
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    try h.markActiveSessionGone()
+    if replacementOpens { await h.enqueuePlayResponse(serverSessionID: "server-session-2") }
+    await h.coordinator.notifyPlaybackPhase(.playing)
+    #expect((try h.sessionStore.fetchActiveSession(accountId: h.accountId) != nil) == replacementOpens)
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    try await h.database.writeAsync { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: 900.0))
+    }
+
+    await h.tick(currentTime: 100, delta: 0)
+    #expect(try h.currentProgress()?.currentTime == 900)
+    #expect(
+      (try h.sessionStore.fetchActiveSession(accountId: h.accountId) != nil) == replacementOpens,
+      "a paused player opens no session")
+
+    await h.tick(currentTime: 400, delta: 0, isSeek: true)
+    #expect(try h.currentProgress()?.currentTime == 400)
+
+    try await h.database.writeAsync { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: 950.0))
+    }
+    h.clock.advance(by: 60)
+    await h.tick(currentTime: 400, delta: 0)
+    #expect(try h.currentProgress()?.currentTime == 950, "the place it was moved to is now where it stands")
+  }
+
+  /// An ordinary resume has its session, so it must not start another.
+  @Test("resuming with a session open starts no other")
+  func resumeWithASessionOpenStartsNoOther() async throws {
+    let h = try await ProgressDurabilityHarness()
+    try await h.startPlayingSession()
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    await h.coordinator.notifyPlaybackPhase(.playing)
+
+    #expect(await h.http.requestCount(forPath: ProgressDurabilityHarness.playPath) == 1)
+  }
+
   /// The limit on the safety net: a straggler tick for an item this device is no longer playing
   /// (PlayerCore emitting one last observation as a switch displaces it, or after a deliberate
   /// stop) must be ignored, or the net resurrects positions never listened to.
@@ -134,6 +245,7 @@ struct PlaybackProgressDurabilityTests {
     await h.stubOK(path: ProgressDurabilityHarness.syncPath)
     await h.stubOK(path: ProgressDurabilityHarness.closePath)
     try await h.coordinator.stopSession()
+    await h.coordinator.waitForDrainCompletion()
 
     h.clock.advance(by: 15)
     await h.tick(currentTime: 999, delta: 15)
@@ -273,6 +385,11 @@ private final class ProgressDurabilityHarness: @unchecked Sendable {
     await coordinator.recordProgressTick(
       itemID: Self.itemID, episodeID: nil, currentTime: currentTime, listenedDelta: delta,
       isFinished: isFinished, isSeek: isSeek)
+  }
+
+  func markActiveSessionGone() throws {
+    let sessionId = try #require(try sessionStore.fetchActiveSession(accountId: accountId)?.id)
+    _ = try sessionStore.markSessionGone(sessionId: sessionId, now: clock.now())
   }
 
   func currentProgress() throws -> MediaProgressRecord? {

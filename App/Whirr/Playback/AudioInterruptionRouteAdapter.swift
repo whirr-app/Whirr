@@ -12,22 +12,25 @@ import PlayerCore
 final class AudioInterruptionRouteAdapter {
   private let player: any PlaybackControlling
   private let notificationCenter: NotificationCenter
+  private let playbackAvailability: (any PlaybackAvailabilityProviding)?
   private var interruptionPolicy = PlaybackInterruptionPolicy()
   private var routePolicy = RouteChangePolicy()
   private var interruptionObserver: NSObjectProtocol?
   private var routeChangeObserver: NSObjectProtocol?
 
-  /// `queue: nil` requests synchronous delivery on the posting thread. AVAudioSession's
-  /// interruption/route-change notifications are documented to post on the main thread, so
-  /// `MainActor.assumeIsolated` below bridges that invariant the same way `PlayerController`
-  /// does, keeping this adapter synchronous rather than opening an async gap between a real
-  /// interruption and the pause it must produce.
-  init(player: any PlaybackControlling, notificationCenter: NotificationCenter = .default) {
+  /// Route changes can arrive off main. Both observers deliver on main, synchronously for
+  /// main-thread posts and on a main-queue turn otherwise. Avoid an extra task hop that
+  /// could reorder a pause and a subsequent resume.
+  init(
+    player: any PlaybackControlling, notificationCenter: NotificationCenter = .default,
+    playbackAvailability: (any PlaybackAvailabilityProviding)? = nil
+  ) {
     self.player = player
     self.notificationCenter = notificationCenter
+    self.playbackAvailability = playbackAvailability
 
     interruptionObserver = notificationCenter.addObserver(
-      forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
     ) { [weak self] notification in
       let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
       let optionsValue = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
@@ -39,7 +42,7 @@ final class AudioInterruptionRouteAdapter {
     }
 
     routeChangeObserver = notificationCenter.addObserver(
-      forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+      forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
     ) { [weak self] notification in
       let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
       guard let self else { return }
@@ -82,7 +85,9 @@ final class AudioInterruptionRouteAdapter {
       return
     }
 
-    apply(interruptionPolicy.handle(event, phase: player.state.phase, itemId: player.state.item?.id))
+    apply(
+      interruptionPolicy.handle(
+        event, phase: player.state.phase, itemId: player.state.item?.id, isPlaybackIntended: player.isPlaybackIntended))
     if event == .began, reasonValue.flatMap(AVAudioSession.InterruptionReason.init(rawValue:)) == .routeDisconnected {
       interruptionPolicy.outputRouteWasLost()
     }
@@ -108,13 +113,16 @@ final class AudioInterruptionRouteAdapter {
       event = .other
     }
 
-    apply(routePolicy.handle(event, phase: player.state.phase))
+    apply(routePolicy.handle(event, phase: player.state.phase, isPlaybackIntended: player.isPlaybackIntended))
   }
 
   private func apply(_ action: PlaybackInterruptionPolicy.Action) {
     switch action {
     case .pause: player.send(.pause)
-    case .resume: player.send(.play)
+    case .resume:
+      // A stream paused mid-wait may be dead; the model restarts it through a fresh session.
+      if playbackAvailability?.resumeAfterInterruptionThroughFreshSessionIfNeeded() == true { return }
+      player.send(.play)
     case .none: break
     }
   }

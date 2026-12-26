@@ -50,6 +50,33 @@ struct RecentlyFinishedTests {
     #expect(try date() == earlier)
   }
 
+  /// A stored server time differs from the one the next pull decodes by up to a rounding step.
+  @Test(arguments: [-1, 0, 1]) func aRepeatedPullFillsAMissingFinishDate(roundingSteps: Int) async throws {
+    let db = try AppDatabase.inMemory()
+    let (account, library) = try await HomeReadingFixtures.seedAccountAndLibrary(db, serverLibraryId: "books")
+    let item = try await PersistenceFixtures.insertItem(db, accountId: account, libraryId: library)
+    let dao = MediaProgressDAO(database: db)
+    let finished = Date(timeIntervalSince1970: 1_700_000_000)
+    func pull(_ finish: MediaProgressResolution, finishedAt: Date?, stamp: Date) async throws {
+      try await dao.applyPulledCompositeProgressAsync(
+        accountId: account,
+        resolutions: [
+          .init(
+            identity: .item(itemId: item), currentTime: 100, isFinished: true, ebookProgress: nil,
+            ebookLocation: nil, hideFromContinueListening: false, finishedAt: finishedAt,
+            serverUpdatedAt: stamp, serverProgressId: "row",
+            resolution: .init(
+              audioPosition: .keepLocal, ebookPosition: .keepLocal, sharedFinish: finish,
+              continueListeningVisibility: .applyServer))
+        ], conflicts: [])
+    }
+    try await pull(.applyServer, finishedAt: nil, stamp: finished)
+    let stored = try #require(try db.read { try MediaProgressRecord.fetchOne($0)?.serverUpdatedAt })
+    let ulp = stored.timeIntervalSinceReferenceDate.ulp
+    try await pull(.keepLocal, finishedAt: finished, stamp: stored.addingTimeInterval(Double(roundingSteps) * ulp))
+    #expect(try db.read { try MediaProgressRecord.fetchOne($0)?.finishedAt } == finished)
+  }
+
   @Test func balanceBeforeLimitingAndRespectVisibility() async throws {
     let db = try AppDatabase.inMemory()
     let (account, library) = try await HomeReadingFixtures.seedAccountAndLibrary(db, serverLibraryId: "library")

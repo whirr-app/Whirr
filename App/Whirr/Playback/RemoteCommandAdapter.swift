@@ -73,7 +73,8 @@ final class RemoteCommandAdapter {
     center.setPlayHandler { [weak self] in self?.forward(.play) ?? .commandFailed }
     center.setPauseHandler { [weak self] in self?.forward(.pause) ?? .commandFailed }
     center.setTogglePlayPauseHandler { [weak self] in self?.forward(.toggle) ?? .commandFailed }
-    center.setStopHandler { [weak self] in self?.forward(.stop) ?? .commandFailed }
+    // Keep the model and player on the same book so either surface can resume it.
+    center.setStopHandler { [weak self] in self?.forward(.pause) ?? .commandFailed }
     center.setSkipForwardHandler(intervalSeconds: forwardSkipIntervalSeconds) { [weak self] in
       self.map { $0.skip(by: $0.forwardSkipIntervalSeconds) } ?? .commandFailed
     }
@@ -168,8 +169,7 @@ final class RemoteCommandAdapter {
   private func skip(by delta: TimeInterval) -> MPRemoteCommandHandlerStatus {
     guard hasLoadedItem else { return .commandFailed }
     guard isTerminalRemotePlaybackFailure == false else { return .commandFailed }
-    controller.send(.skip(by: delta))
-    return .success
+    return move(.skip(by: delta))
   }
 
   /// `position` is expressed in whatever timeline `NowPlayingMetadataAdapter` last published, so a
@@ -179,7 +179,12 @@ final class RemoteCommandAdapter {
     guard hasLoadedItem else { return .commandFailed }
     guard isTerminalRemotePlaybackFailure == false else { return .commandFailed }
     let chapterStart = NowPlayingChapterWindow.chapter(for: controller.state)?.start ?? 0
-    controller.send(.seek(toGlobalOffset: chapterStart + position))
+    return move(.seek(toGlobalOffset: chapterStart + position))
+  }
+
+  /// The player refuses to move a stream that is being opened again, so the model keeps the move.
+  private func move(_ intent: PlayerIntent) -> MPRemoteCommandHandlerStatus {
+    if playbackAvailability?.keepMoveWhileReopening(intent) != true { controller.send(intent) }
     return .success
   }
 

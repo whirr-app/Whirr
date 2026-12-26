@@ -425,7 +425,7 @@ struct SyncEngineOutboxDrainTests {
     _ = try harness.store.enqueueProgress(
       accountId: harness.accountId, entityKey: DrainHarness.itemServerID, podcastEpisodeId: nil,
       coalescingKey: "item-level", localSequence: 2,
-      payload: OutboxProgressPayload(currentTime: 7, isFinished: true, accumulatedDeltaSeconds: 0))
+      payload: OutboxProgressPayload(currentTime: 7, isFinished: nil, accumulatedDeltaSeconds: 0))
 
     await harness.engine.drainOutbox(now: Date())
 
@@ -451,7 +451,6 @@ struct SyncEngineOutboxDrainTests {
     // could never pass. The sibling assertions escape this only because `120.5`/`640.25` already
     // force the operands to `Double`.
     #expect(itemBody["progress"] as? Double == 7.0 / 1_000)
-    #expect(itemBody["isFinished"] as? Bool == true)
 
     let remaining = try harness.store.fetchQueued(
       accountId: harness.accountId, entityKey: DrainHarness.itemServerID)
@@ -492,6 +491,36 @@ struct SyncEngineOutboxDrainTests {
     let itemBody = try #require(
       JSONSerialization.jsonObject(with: itemRequest.body ?? Data()) as? [String: Any])
     #expect(NSDictionary(dictionary: itemBody) == ["hideFromContinueListening": false])
+  }
+
+  /// The server un-finishes a row whose length it does not know, or whose end is 10 s or more past
+  /// the position sent. The conformance fixture's finish scenarios measured each of these.
+  @Test(
+    "a finish carries the length that makes it stick",
+    arguments: [
+      (episode: false, position: 1_000.0, duration: 1_000.0), (episode: false, position: 995.0, duration: 1_000.0),
+      (episode: false, position: 900.0, duration: 900.0), (episode: false, position: 0.0, duration: nil),
+      (episode: true, position: 795.0, duration: 800.0), (episode: true, position: 700.0, duration: 700.0),
+    ])
+  func finishCarriesItsLength(episode: Bool, position: Double, duration: Double?) async throws {
+    let harness = try await makeHarness()
+    let path =
+      "/api/me/progress/\(DrainHarness.itemServerID)" + (episode ? "/\(DrainHarness.episodeServerID)" : "")
+    await harness.http.stub(path: path, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
+    _ = try harness.store.enqueueProgress(
+      accountId: harness.accountId, entityKey: DrainHarness.itemServerID,
+      podcastEpisodeId: episode ? harness.episodeRowId : nil,
+      coalescingKey: "finish", localSequence: 1,
+      payload: OutboxProgressPayload(currentTime: position, isFinished: true, accumulatedDeltaSeconds: 0))
+
+    await harness.engine.drainOutbox(now: Date())
+
+    let request = try #require(await harness.http.requests(forPath: path).first)
+    let body = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+    #expect(body["isFinished"] as? Bool == true)
+    #expect(body["duration"] as? Double == duration)
+    #expect(body["currentTime"] as? Double == duration.map { _ in position })
+    #expect(body["progress"] as? Double == duration.map { position / $0 })
   }
 
   @Test("a position-only progress row omits isFinished entirely, so it can never un-finish a server row")

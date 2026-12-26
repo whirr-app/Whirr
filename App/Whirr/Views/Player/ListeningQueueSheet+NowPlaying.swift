@@ -20,13 +20,13 @@ extension ListeningQueueSheet {
   }
 
   /// The leading section, or nothing. Its rows are not queue rows: no move, swipe or removal.
-  @ViewBuilder func leadingSection() -> some View {
-    if hasLeadingSection {
+  @ViewBuilder func leadingSection(split: Bool) -> some View {
+    if split ? handOffLine != nil : hasLeadingSection {
       Section {
-        if showsHeaderRow, let headerSummary {
+        if !split, showsHeaderRow, let headerSummary {
           headerRow(headerSummary)
         }
-        if showsNowPlayingCard, let card = nowPlayingCard {
+        if !split, showsNowPlayingCard, let card = nowPlayingCard {
           nowPlayingRow(card)
         }
         if let handOffLine {
@@ -50,22 +50,33 @@ extension ListeningQueueSheet {
   }
 
   private func nowPlayingRow(_ card: ListeningQueueSheetPresentation.NowPlayingCard) -> some View {
+    nowPlayingButton(card)
+      .editorialCardListRow(anchorWash ?? .neutral, horizontalInset: WhirrSpacing.small)
+      .listRowSeparator(.hidden)
+      .moveDisabled(true)
+  }
+
+  func nowPlayingButton(
+    _ card: ListeningQueueSheetPresentation.NowPlayingCard, artworkSize: CGFloat? = nil
+  ) -> some View {
+    let large = artworkSize != nil
+    let request = Self.coverRequest(large: large)
     let source = followedShowArtworkSources?.source(for: card.itemID)
     return Button {
       if let onOpenNowPlaying { onOpenNowPlaying() } else { onDismiss() }
     } label: {
       ListeningQueueNowPlayingCardContent(
-        card: card, playback: playback,
+        card: card, playback: playback, artworkSize: artworkSize,
         cover: CoverImageView(
           itemID: card.itemID, title: card.title,
-          displaySize: ListeningQueueSheetPresentation.leadCoverSize, client: coverClient,
-          source: source, author: card.subtitle, role: .libraryThumbnail, revision: .unversioned))
+          displaySize: request.size,
+          client: coverClient, source: source, author: card.subtitle,
+          role: request.role,
+          cornerRadius: large ? InlineUpNextPresentation.pageArtworkCornerRadius : WhirrSpacing.xxSmall,
+          revision: .unversioned))
     }
     .buttonStyle(.plain)
     .accessibilityHint(ListeningQueueSheetPresentation.nowPlayingHint)
-    .editorialCardListRow(anchorWash ?? .neutral, horizontalInset: WhirrSpacing.small)
-    .listRowSeparator(.hidden)
-    .moveDisabled(true)
   }
 }
 
@@ -73,31 +84,36 @@ extension ListeningQueueSheet {
 private struct ListeningQueueNowPlayingCardContent<Cover: View>: View {
   let card: ListeningQueueSheetPresentation.NowPlayingCard
   let playback: PlaybackModel
+  let artworkSize: CGFloat?
   let cover: Cover
 
-  private static var coverSize: CGFloat { ListeningQueueSheetPresentation.leadCoverSize }
-
   var body: some View {
-    HStack(alignment: .center, spacing: WhirrSpacing.small) {
+    let large = artworkSize != nil
+    let coverSize = artworkSize ?? ListeningQueueSheetPresentation.leadCoverSize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.large))
+      : AnyLayout(HStackLayout(spacing: WhirrSpacing.small))
+    layout {
       cover
-        .frame(width: Self.coverSize, height: Self.coverSize)
+        .frame(width: coverSize, height: coverSize)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
         Text(ListeningQueueSheetPresentation.nowPlayingHeader)
           .font(WhirrTypeToken.caption.font.weight(.semibold))
           .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
         Text(card.title)
-          .font(WhirrTypeToken.headline.font)
+          .font(large ? WhirrTypeToken.display.font : WhirrTypeToken.headline.font)
           .lineLimit(2)
         if card.subtitle.isEmpty == false {
           Text(card.subtitle)
-            .font(WhirrTypeToken.caption.font)
+            .font(large ? WhirrTypeToken.subheadline.font : WhirrTypeToken.caption.font)
             .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
             .lineLimit(1)
         }
         NowPlayingTimeLeft(card: card, playback: playback)
       }
-      Spacer(minLength: 0)
+      if !large { Spacer(minLength: 0) }
     }
     .frame(minHeight: WhirrMetric.minimumTouchTarget)
     .contentShape(Rectangle())

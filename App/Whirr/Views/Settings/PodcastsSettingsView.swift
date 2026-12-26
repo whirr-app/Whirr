@@ -24,6 +24,7 @@ struct PodcastsSettingsView: View {
 
   private var preferences: PodcastsRootSectionPreferences { store.preferences }
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     #if DEBUG
       let _ = renderProbe?.count("PodcastsSettingsView")
@@ -41,7 +42,7 @@ struct PodcastsSettingsView: View {
         }
         .onMove(perform: move)
       } header: {
-        Text(SettingsCopy.homeSectionsHeader)
+        Text(SettingsCopy.homeSectionsHeader).foregroundStyle(AppChrome.promptInk)
       }
     }
     .listStyle(.insetGrouped)
@@ -56,7 +57,11 @@ struct PodcastsSettingsView: View {
     return Button {
       store.save(preferences.setting(section, isVisible: isVisible == false))
     } label: {
-      HStack(spacing: WhirrSpacing.small) {
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.xxSmall))
+        : AnyLayout(HStackLayout(spacing: WhirrSpacing.small))
+      layout {
         // No label: the row's `isSelected` trait says it. Palette rendering as `HomeSettingsView`.
         Image(systemName: isVisible ? "checkmark.circle.fill" : "circle")
           .symbolRenderingMode(.palette)
@@ -65,10 +70,11 @@ struct PodcastsSettingsView: View {
             AppChrome.brandTint
           )
           .imageScale(.large)
+          .dynamicTypeSize(...DynamicTypeSize.xLarge)
           .accessibilityHidden(true)
         Text(PodcastsViewPresentation.rootSectionTitle(section))
           .foregroundStyle(WhirrColorToken.textPrimary.color)
-        Spacer(minLength: 0)
+        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
       }
       .contentShape(Rectangle())
     }

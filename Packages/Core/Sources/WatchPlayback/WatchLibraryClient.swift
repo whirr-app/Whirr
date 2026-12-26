@@ -161,7 +161,7 @@ public actor WatchLibraryClient {
         isFinished: row.isFinished, lastUpdate: row.lastUpdate)
       return item.isResumableAudio ? item : nil
     }
-    return WatchServerProgress(rows: progress.progress, continued: continued)
+    return WatchServerProgress(rows: progress.progress, continued: continued, isComplete: progress.isComplete)
   }
 
   func authenticatedAccount() throws -> TokenAccount {

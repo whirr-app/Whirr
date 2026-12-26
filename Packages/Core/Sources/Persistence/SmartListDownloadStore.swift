@@ -89,13 +89,17 @@ public struct SmartListDownloadStore: Sendable {
   }
 
   /// What the reconciler may do with a wanted episode at request time, in one read: a hand
-  /// removal declined it, something already downloads it, or it may be requested. A decline wins
-  /// over a row, so a declined episode is neither requested nor claimed by sharing.
+  /// removal or an archive declined it, something already downloads it, or it may be requested. A
+  /// decline wins over a row, so a declined episode is neither requested nor claimed by sharing.
   public func requestState(itemID: String, episodeID: String, accountID: Int64?) async throws
     -> SmartListRequestState
   {
     try await database.readAsync { db in
-      if try Self.isDeclined(db, itemID: itemID, episodeID: episodeID) { return .declined }
+      if try Self.isDeclined(db, itemID: itemID, episodeID: episodeID)
+        || Self.isArchived(db, itemID: itemID, episodeID: episodeID)
+      {
+        return .declined
+      }
       return try Self.hasDownloadRow(db, itemID: itemID, episodeID: episodeID, accountID: accountID)
         ? .hasDownloadRow : .requestable
     }
@@ -180,15 +184,15 @@ public struct SmartListDownloadStore: Sendable {
   @discardableResult
   public func declineWanted(
     itemID: String?, episodeID: String?, accountID: Int64?, at date: Date
-  ) async throws -> [SmartListEpisodeIdentity] {
+  ) async throws -> [EpisodeDownloadKey] {
     let nativeEnabled = await nativeEnabled()
     let now = now()
     return try await database.writeAsync { db in
-      var declined: [SmartListEpisodeIdentity] = []
+      var declined: [EpisodeDownloadKey] = []
       for episode in try SmartListEpisodesReading.wanted(db, nativeEnabled: nativeEnabled, now: now) {
         if let itemID, episode.itemID != itemID { continue }
         if let episodeID, episode.episodeID != episodeID { continue }
-        let identity = SmartListEpisodeIdentity(itemID: episode.itemID, episodeID: episode.episodeID)
+        let identity = EpisodeDownloadKey(itemID: episode.itemID, episodeID: episode.episodeID)
         guard declined.contains(identity) == false else { continue }
         let account = episode.source == .native ? nil : accountID
         if episode.source == .server, account == nil { continue }
@@ -205,7 +209,7 @@ public struct SmartListDownloadStore: Sendable {
   }
 
   /// Drops every list's claim on these episodes, once their files are gone.
-  public func dropClaims(episodes: [SmartListEpisodeIdentity]) async throws {
+  public func dropClaims(episodes: [EpisodeDownloadKey]) async throws {
     guard episodes.isEmpty == false else { return }
     try await database.writeAsync { db in
       for episode in episodes {
@@ -261,6 +265,18 @@ public struct SmartListDownloadStore: Sendable {
       arguments: [itemID, episodeID]) ?? false
   }
 
+  private static func isArchived(_ db: Database, itemID: String, episodeID: String) throws -> Bool {
+    guard let feedID = PodcastSourceIdentity(itemId: itemID)?.rssFeedId else { return false }
+    return try Bool.fetchOne(
+      db,
+      sql: """
+        SELECT EXISTS(SELECT 1 FROM rssEpisode AS episode
+          WHERE episode.feedId = ? AND episode.identityKey = ?
+            AND \(SmartListQuery.archivedSQL(episode: "episode")))
+        """,
+      arguments: [feedID, episodeID]) ?? false
+  }
+
   // MARK: - Finished or gone
 
   /// The distinct episodes in `table` (keyed by `itemID`, `episodeID`) that are finished or no
@@ -297,18 +313,6 @@ public struct SmartListDownloadStore: Sendable {
           END
         """
     ).map { (itemID: $0["itemID"] as String, episodeID: $0["episodeID"] as String) }
-  }
-}
-
-/// A smart-list episode as claims and declines name it: a server item and episode id, or
-/// `rss:<feedId>` and the native `identityKey`.
-public struct SmartListEpisodeIdentity: Sendable, Hashable {
-  public let itemID: String
-  public let episodeID: String
-
-  public init(itemID: String, episodeID: String) {
-    self.itemID = itemID
-    self.episodeID = episodeID
   }
 }
 

@@ -128,9 +128,42 @@ import Testing
     _ = try downloadStore.transition(downloadId: download.id!, to: .deleting)
     try downloadStore.finalizeDeletion(downloadId: download.id!)
 
-    let candidates = try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20)
+    #expect(try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20).isEmpty)
 
-    #expect(candidates.isEmpty)
+    // The server still lists the episode, so the next refresh re-sends the same id.
+    try await Self.refreshEpisode(database, fixture: fixture, serverEpisodeId: "ep-1")
+    try await store.repairDecidedStamps()
+
+    #expect(try await store.fetchCandidates(maxPerShow: 5, maxPerPass: 20).isEmpty)
+  }
+
+  @Test func refreshKeepsTheDecidedStampWithoutRepair() async throws {
+    let database = try AppDatabase.inMemory()
+    let fixture = try await Self.seed(database)
+    let episodeRowId = try await Self.addEpisode(
+      database, fixture: fixture, serverEpisodeId: "ep-1",
+      publishedAt: Date(timeIntervalSince1970: 2_000))
+    let store = PodcastAutoDownloadSelectionStore(database: database, accountId: fixture.accountId)
+    _ = try DownloadStore(database: database).enqueue(
+      accountId: fixture.accountId, itemId: fixture.itemId, podcastEpisodeId: episodeRowId,
+      serverFileIno: "ino-1", orderIndex: 0, destinationRelativePath: "path",
+      expectedBytes: 100, expectedMimeType: "audio/mpeg", fileDurationSeconds: 10,
+      origin: .automatic)
+    try await store.markDecided(itemID: fixture.serverItemID, episodeID: "ep-1")
+    let stamp = try #require(try await Self.decidedStamp(database, episodeRowId: episodeRowId))
+
+    try await Self.refreshEpisode(database, fixture: fixture, serverEpisodeId: "ep-1")
+    #expect(try await Self.decidedStamp(database, episodeRowId: episodeRowId) == stamp)
+
+    let incoming = Self.refreshedEpisode(fixture: fixture, serverEpisodeId: "ep-1")
+    try await database.writeAsync { db in
+      try PodcastRefreshStore.applyRemovalReconciliation(
+        database: database, accountId: fixture.accountId, serverItemId: fixture.serverItemID,
+        episodes: [incoming], refreshedAt: nil, in: db)
+    }
+    #expect(
+      try await Self.decidedStamp(database, episodeRowId: episodeRowId) == stamp,
+      "removal reconciliation writes through the same path")
   }
 
   // MARK: - Other exclusions
@@ -481,6 +514,37 @@ import Testing
         try progress.insert(db)
       }
       return episodeRowId
+    }
+  }
+
+  /// The record a refresh maps from the server: no row id and no local decision stamp.
+  private static func refreshedEpisode(
+    fixture: Fixture, serverEpisodeId: String
+  ) -> PodcastEpisodeRecord {
+    PodcastEpisodeRecord(
+      accountId: fixture.accountId, itemId: fixture.itemId, serverEpisodeId: serverEpisodeId,
+      title: "Episode \(serverEpisodeId)", durationSeconds: 600,
+      publishedAt: Date(timeIntervalSince1970: 2_000), storedAudioIno: "ino",
+      storedAudioExpectedSize: 4_096, storedAudioMimeType: "audio/mpeg",
+      storedAudioDurationSeconds: 600, lastSeenGeneration: 0)
+  }
+
+  private static func refreshEpisode(
+    _ database: AppDatabase, fixture: Fixture, serverEpisodeId: String
+  ) async throws {
+    try await PodcastRefreshStore(database: database).applyAsync(
+      PodcastRefreshApplication(
+        accountId: fixture.accountId, itemId: fixture.itemId,
+        episodes: [refreshedEpisode(fixture: fixture, serverEpisodeId: serverEpisodeId)],
+        responseIsComplete: true)
+    ) { _ in .keepLocal }
+  }
+
+  private static func decidedStamp(
+    _ database: AppDatabase, episodeRowId: Int64
+  ) async throws -> Date? {
+    try await database.readAsync { db in
+      try PodcastEpisodeRecord.fetchOne(db, key: episodeRowId)?.autoDownloadDecidedAt
     }
   }
 }

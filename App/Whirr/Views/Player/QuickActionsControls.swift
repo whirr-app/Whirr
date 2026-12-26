@@ -9,6 +9,7 @@ import SwiftUI
 /// Equatable on the visible menu presentation only, so playback position ticks do not rebuild
 /// this subtree. The live sleep-timer text is isolated in `SleepTimerQuickActionLabel`.
 struct QuickActionsControls: View, Equatable {
+  @Environment(\.dynamicTypeSize) private var speedTypeSize
   #if DEBUG
     @Environment(\.renderProbe) private var renderProbe
   #endif
@@ -108,15 +109,14 @@ struct QuickActionsControls: View, Equatable {
 
       playbackRateMenu(rate: rate)
         .accessibilityLabel("Playback speed")
-        .accessibilityValue(ExpandedPlayerView.displayRate(rate))
+        .accessibilityValue(PlaybackRatePresetConfiguration.spokenRate(rate))
         .accessibilityIdentifier(PlayerAccessibilityID.expandedRate)
 
       AudioRouteQuickAction()
         .accessibilityIdentifier(PlayerAccessibilityID.expandedAudioRoute)
 
       // Shown for both media types. Shows the queue without navigating or collapsing the player:
-      // in place on a portrait phone, where this is also its close control, and as a sheet
-      // elsewhere (`InlineUpNextPresentation.placement`).
+      // inline when the page has room, otherwise in a sheet.
       Button {
         InlineUpNextPresentation.toggle(&isShowingUpNext)
       } label: {
@@ -165,7 +165,7 @@ struct QuickActionsControls: View, Equatable {
         },
         showItemID: episodeID == nil ? nil : itemID
       )
-      .presentationCompactAdaptation(.popover)
+      .presentationCompactAdaptation(speedTypeSize >= .xxLarge ? .sheet : .popover)
       // The alert waits until the card has gone: presenting it while the popover is still
       // dismissing is dropped by UIKit, so Custom Speed would close the card and open nothing.
       .onDisappear {
@@ -466,6 +466,7 @@ private struct QuickActionLabel: View {
     }
     .frame(maxWidth: .infinity, minHeight: layoutValues.minimumHeight)
     .padding(.horizontal, WhirrSpacing.xSmall)
+    .contentShape(Rectangle())
     // Scoped to this label. Each slot's glyph and readout are fixed-height lines, so a speed
     // change, a ticking countdown, a new route, or the Up Next plate never resizes the chrome.
     .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: title)

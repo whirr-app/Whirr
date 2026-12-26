@@ -198,6 +198,31 @@ import Testing
     #expect(emitter.intents.count == 2)
   }
 
+  @Test func closeSavesReturnToBaselineDuringHeldWrite() async throws {
+    let clock = ManualReadingClock(now: 0)
+    let emitter = RecordingIntentEmitter(holdsEmissions: true)
+    let baseline = position(totalProgression: 0.2)
+    let away = position(totalProgression: 0.6)
+    let tracker = ReadingSessionTracker(
+      restoreTargetProvider: RecordingRestoreTargetProvider(target: baseline),
+      intentEmitter: emitter, finishOfferer: RecordingFinishOfferer(), clock: clock)
+    let stream = AsyncStream.makeStream(of: ReadingPosition.self)
+    // Cancellation of the stream confirms close has started before the held write completes.
+    stream.continuation.onTermination = { _ in Task { await emitter.releaseAll() } }
+    await tracker.open(positions: stream.stream)
+    stream.continuation.yield(away)
+    try #require(await waitUntil { clock.pendingSleepCount > 0 })
+    clock.advance(by: syncInterval)
+    try #require(await waitUntil { emitter.intents.count == 1 })
+    stream.continuation.yield(baseline)
+    try #require(await waitUntil { await tracker.latestPosition == baseline })
+    let close = Task { await tracker.close() }
+    #expect(await waitUntil { emitter.intents.count == 2 })
+    await emitter.releaseAll()
+    await close.value
+    #expect(emitter.intents.map(\.position) == [away, baseline])
+  }
+
   @Test func closeFlushesTheLatestPositionAfterAHeldEmissionBeforeReturning() async {
     let clock = ManualReadingClock(now: 0)
     let emitter = RecordingIntentEmitter(holdsEmissions: true)

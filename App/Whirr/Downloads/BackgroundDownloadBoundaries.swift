@@ -12,6 +12,7 @@ import Foundation
 /// (`taskDescription` carries the `downloadId`, `DownloadDestinationToken`'s identity), and
 /// the three intents `BackgroundTransferring` exposes (pause/resume/cancel).
 protocol BackgroundDownloadTaskHandle: AnyObject {
+  nonisolated var originalRequest: URLRequest? { get }
   nonisolated var taskDescription: String? { get set }
   nonisolated var countOfBytesClientExpectsToReceive: Int64 { get set }
   nonisolated func resume()

@@ -579,26 +579,9 @@ final class SessionDrainHarness: @unchecked Sendable {
   func orphanTheSessionRow(_ sessionId: Int64) async throws {
     try await database.writeAsync { db in
       try db.execute(sql: "ALTER TABLE playbackSession RENAME TO playbackSession_missing")
+      // Copied rather than listed, so a query that reads a newer column still finds no row, not an error.
       try db.execute(
-        sql: """
-          CREATE TABLE playbackSession (
-            id INTEGER PRIMARY KEY,
-            accountId INTEGER NOT NULL,
-            clientSessionId TEXT NOT NULL,
-            serverSessionId TEXT,
-            itemId INTEGER NOT NULL,
-            podcastEpisodeId INTEGER,
-            startedAt DATETIME NOT NULL,
-            updatedAt DATETIME NOT NULL,
-            listenedDeltaSeconds DOUBLE NOT NULL DEFAULT 0,
-            closePending BOOLEAN NOT NULL DEFAULT 0,
-            isOffline BOOLEAN NOT NULL DEFAULT 0,
-            globalPosition DOUBLE NOT NULL DEFAULT 0,
-            duration DOUBLE,
-            state TEXT NOT NULL DEFAULT 'active',
-            lastLocalSequence INTEGER NOT NULL DEFAULT 0
-          )
-          """)
+        sql: "CREATE TABLE playbackSession AS SELECT * FROM playbackSession_missing WHERE 0")
       db.clearSchemaCache()
     }
   }

@@ -11,6 +11,9 @@ public enum RSSEpisodeStateStoreError: Error, Equatable, Sendable {
 public enum RSSTickOutcome: Equatable, Sendable {
   case applied(localSequence: Int64)
   case suppressedNearZeroReset(retainedPosition: Double)
+  case retainedFinish
+  /// A paused session reported the place already stored. The row keeps the date it was heard.
+  case retainedPlace
 }
 
 /// Outcome of applying a listen the Watch reported. A rejection is not an error: the
@@ -58,7 +61,7 @@ public struct RSSEpisodeStateStore: Sendable {
     position: Double,
     finished: Bool,
     capturedSequence: Int64,
-    now: Date, heardAt: Date? = nil
+    now: Date, heardAt: Date? = nil, isPaused: Bool = false
   ) async throws -> RSSTickOutcome {
     let savedIntent = self.savedIntent
     return try await database.writeAsync { db in
@@ -71,6 +74,14 @@ public struct RSSEpisodeStateStore: Sendable {
         guard capturedSequence >= existing.localSequence else {
           throw RSSEpisodeStateStoreError.staleLocalSequence(
             captured: capturedSequence, current: existing.localSequence)
+        }
+        // The session can adopt a newer sequence after a stale tick. Repeated paused
+        // callbacks still cannot clear a finish that arrived from another device.
+        if isPaused, existing.finished, !finished { return .retainedFinish }
+        // Closing a paused session hears nothing. A new date would beat a Watch listen made since
+        // the pause, both here and on the Watch, which is sent this place.
+        if isPaused, existing.finished == finished, abs(existing.position - position) < 1 {
+          return .retainedPlace
         }
         if Self.nearZeroResetGuardFires(
           storedPosition: existing.position, incomingPosition: position, duration: episode.duration)
@@ -95,9 +106,11 @@ public struct RSSEpisodeStateStore: Sendable {
   /// It writes through `commit`, the same path a local tick takes, so the Saved-shelf resolver runs
   /// and the cloud dirty-log triggers queue the change for the iPad. `updatedAt` is the chosen
   /// listen time, not the wall clock: that is what the merge across devices compares.
+  /// `replacing` is the row an earlier Watch listen wrote: while the row is still that one, a later
+  /// Watch listen replaces it whichever position is further. `RSSPeerListenWriter` keeps it.
   public func applyPeerListen(
     episodeId: Int64, position: Double, finished: Bool, listenedAt: Date,
-    duration: Double?, now: Date
+    duration: Double?, now: Date, replacing ownSequence: Int64? = nil
   ) async throws -> RSSPeerListenOutcome {
     let savedIntent = self.savedIntent
     return try await database.writeAsync { db in
@@ -110,7 +123,8 @@ public struct RSSEpisodeStateStore: Sendable {
         phone: existing.map {
           (position: $0.position, finished: $0.finished, updatedAt: $0.updatedAt)
         },
-        duration: duration ?? episode.duration, now: now)
+        duration: duration ?? episode.duration, now: now,
+        replacesOwnListen: ownSequence != nil && existing?.localSequence == ownSequence)
 
       let updatedAt: Date
       switch outcome {
@@ -198,9 +212,14 @@ public struct RSSEpisodeStateStore: Sendable {
   /// Writes a remote device's episode state, inside the cloud admission transaction.
   ///
   /// The sequence advances like any write, so a session holding the previous one has its next tick
-  /// refused as stale: a tick captured before a newer remote action must not undo it. No
+  /// refused as stale: a tick captured before a newer remote action must not undo it. The session
+  /// adopts the new sequence, and a seek, which the listener made after, retries at it. No
   /// Saved-shelf consequence runs: the finishing device resolved its own shelf, and that removal
   /// arrives as its own register.
+  ///
+  /// A newly finished episode is dated by `updatedAt`, the finishing device's write, so a finish
+  /// made elsewhere or restored from a backup reaches Recently Finished; a finish already held
+  /// here keeps its earlier date.
   public static func applyRemote(
     episodeId: Int64, position: Double, finished: Bool, hideFromContinueListening: Bool,
     updatedAt: Date, in db: Database
@@ -213,7 +232,9 @@ public struct RSSEpisodeStateStore: Sendable {
       episodeId: episodeId, position: position, finished: finished,
       hideFromContinueListening: hideFromContinueListening,
       localSequence: (existing?.localSequence ?? 0) + 1, updatedAt: updatedAt)
-    record.finishedAt = finished && existing?.finished == true ? existing?.finishedAt : nil
+    if finished {
+      record.finishedAt = existing?.finished == true ? existing?.finishedAt : updatedAt
+    }
     if existing == nil {
       try record.insert(db)
     } else {
@@ -259,6 +280,10 @@ public struct RSSEpisodeStateStore: Sendable {
     } else {
       try record.update(db)
     }
+    // The trigger marks the new state for publication. An undrained backup marker
+    // belongs to the previous value, even if the device clock has since moved back.
+    try PodcastCloudDirtyLog.clear(
+      PodcastCloudDirtyEntry(kind: .restoredEpisodeState, key: String(record.episodeId)), in: db)
     try savedIntent.resolveNativeSavedIntent(
       in: db, acceptedState: record, previousState: previous)
   }

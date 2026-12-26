@@ -56,6 +56,8 @@ public enum PodcastBackupPresentation {
     case .newerVersion: "This backup was made by a newer version of Whirr. Update Whirr to restore it."
     case .syncNotReady:
       "iCloud Sync couldn’t finish, so nothing was restored. Try again when you’re online and sync is up to date."
+    case .iCloudStorageFull:
+      "iCloud storage is full, so nothing was restored. Free up space in iCloud, then try again."
     case .couldNotRestore: "Whirr couldn’t restore this backup. Nothing on this device was changed."
     }
   }

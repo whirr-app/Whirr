@@ -40,6 +40,22 @@ struct PlaybackRateSpeedCard: View {
   private let gridSpacing = WhirrSpacing.xSmall
 
   var body: some View {
+    if dynamicTypeSize >= .xxLarge {
+      NavigationStack {
+        ScrollView { controls }
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button("Done") { dismiss() }
+            }
+          }
+      }
+      .presentationDetents([.large])
+    } else {
+      controls
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
     let options = PlaybackRateMenuPresentation.options(
       encodedPresets: encodedPresets, currentRate: rate)
     let columnCount = PlaybackRateMenuPresentation.gridColumnCount(
@@ -99,18 +115,19 @@ struct PlaybackRateSpeedCard: View {
       }
     }
     .padding(WhirrSpacing.medium)
-    .frame(width: max(gridWidth, minimumCardContentWidth) + WhirrSpacing.medium * 2)
+    .frame(width: dynamicTypeSize >= .xxLarge ? nil : max(gridWidth, minimumCardContentWidth) + WhirrSpacing.medium * 2)
     .accessibilityIdentifier(PlayerAccessibilityID.rateCard)
   }
 
   private func speedButton(_ option: PlaybackRateMenuPresentation.Option) -> some View {
     PresetCapsule(
       title: PlaybackRatePresetConfiguration.display(option.rate), isSelected: option.isSelected,
-      width: buttonWidth
+      width: dynamicTypeSize >= .xxLarge ? nil : buttonWidth
     ) {
       onSelectRate(option.rate)
       dismiss()
     }
+    .accessibilityLabel(PlaybackRatePresetConfiguration.spokenRate(option.rate))
   }
 
   private func actionRow(

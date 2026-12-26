@@ -32,6 +32,10 @@ struct MulticastBackgroundTransferring: BackgroundTransferring {
     await BackgroundDownloadHardware.adapter.cancel(identity: identity)
   }
 
+  func retireIncompatibleTasks(allowCellular: Bool) async -> Set<TransferIdentity> {
+    await BackgroundDownloadHardware.adapter.retireIncompatibleTasks(allowCellular: allowCellular)
+  }
+
   func currentTasks() async -> [BackgroundTransferSnapshot] {
     await BackgroundDownloadHardware.adapter.currentTasks()
   }

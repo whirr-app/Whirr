@@ -129,6 +129,29 @@ struct EbookProgressPullTests {
     #expect(progress.readingPositionJSON == "{\"href\":\"Text/local.xhtml\"}")
   }
 
+  @Test func keepingANewerLocalFractionOmitsAnOldServerLocation() async throws {
+    let h = try await makePullHarness()
+    h.enqueuePull(progressRows: [Self.ebookRow(progress: 0.2, lastUpdateMilliseconds: 1_700_000_000_000)])
+    await h.engine.refresh()
+    let local = try await h.dao.writeEbookPositionAndEnqueueAsync(
+      accountId: h.accountId, identity: .item(itemId: h.itemRowID),
+      entityKey: PullHarness.serverItemID, readingPositionJSON: #"{"href":"chapter-6.xhtml"}"#,
+      ebookProgress: 0.6, ebookLocation: nil, originKey: "fixture-client")
+    try await h.dao.acknowledgeEbookOutboxOperationAsync(
+      operationId: try #require(local.operation.id), acknowledgedAt: Date(timeIntervalSince1970: 1_700_000_100))
+    h.enqueuePull(progressRows: [Self.ebookRow(progress: 0, lastUpdateMilliseconds: 1_700_000_200_000)])
+    await h.engine.refresh()
+    let id = try #require(try h.conflicts().first?.id)
+    let chosenAt = Date(timeIntervalSince1970: 1_700_000_300)
+    try await h.dao.resolveConflictKeepingLocalAsync(
+      conflictId: id, entityKey: PullHarness.serverItemID, now: chosenAt)
+    let queued = try OutboxStore(database: h.database).fetchQueued(
+      accountId: h.accountId, entityKey: PullHarness.serverItemID)
+    #expect(queued.first?.payloadEbookProgress == 0.6)
+    #expect(queued.first?.payloadEbookLocation == nil)
+    #expect(queued.first?.reachedAt == chosenAt)
+  }
+
   @Test("ebook zero-overwrite guard records a resolution row")
   func ebookZeroOverwriteGuardRecordsNeedsResolution() async throws {
     let harness = try await makePullHarness()
@@ -165,6 +188,12 @@ struct EbookProgressPullTests {
     let progress = try #require(await harness.fetchProgress())
     #expect(progress.ebookProgress == 0.7)
     #expect(progress.readingPositionJSON == "{\"href\":\"Text/local.xhtml\"}")
+    harness.enqueuePull(
+      progressRows: [Self.ebookRow(progress: 0.5, lastUpdateMilliseconds: 1_710_000_000_000)])
+    await harness.engine.refresh()
+    let second = try #require(await harness.fetchProgress())
+    #expect(second.ebookProgress == 0.7)
+    #expect(second.readingPositionJSON == progress.readingPositionJSON)
   }
 
   @Test("duplicate server rows reduce deterministically regardless of response order")

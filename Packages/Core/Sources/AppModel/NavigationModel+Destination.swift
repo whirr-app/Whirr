@@ -1,5 +1,6 @@
 import Foundation
 import Persistence
+import PodcastFeeds
 
 extension NavigationModel {
   /// A deep-linkable place in the shell: which section, and how deep into it. Round-trips
@@ -58,6 +59,12 @@ extension NavigationModel {
         case Route.nativePodcastShowsToken:
           path.append(.nativePodcastShows)
           components.removeFirst(1)
+        case Route.podcastGenrePrefix:
+          guard components.count >= 2, let genre = components[1].removingPercentEncoding,
+            PodcastDirectoryGenre.names.contains(genre)
+          else { return nil }
+          path.append(.podcastGenre(genre))
+          components.removeFirst(2)
         case Route.homeMorePrefix:
           guard
             components.count >= 3,

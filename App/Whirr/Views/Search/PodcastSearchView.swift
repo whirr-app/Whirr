@@ -12,6 +12,7 @@ struct PodcastSearchView: View {
   let discovery: AddFeedModel
   let paletteService: CoverPaletteService
   let coverClient: any ArtworkServing
+  let onSelectGenre: (String) -> Void
   let onSelectShow: (ItemSummary) -> Void
   /// The show's `rss:<feedId>` identity and the episode's identity key.
   let onSelectEpisode: (String, String) -> Void
@@ -49,7 +50,7 @@ struct PodcastSearchView: View {
             }
             .pickerStyle(.segmented)
           }
-          if discovery.directoryGenre != nil || (directorySelected && discovery.directoryTerm != nil) {
+          if directorySelected && discovery.directoryTerm != nil {
             directory
           } else {
             localContent
@@ -96,7 +97,10 @@ struct PodcastSearchView: View {
   @ViewBuilder private var localContent: some View {
     switch PodcastSearchInput(queryText) {
     case .empty:
-      PodcastDiscoveryIdle(model: discovery) { searchIsFocused = false }
+      PodcastDiscoveryIdle(showsHeading: true) { genre in
+        navigatingAway { onSelectGenre(genre) }
+      }
+      .disabled(discovery.isCommitting)
     case .link:
       Button("Preview podcast", action: submit)
     case .invalidLink:

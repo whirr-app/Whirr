@@ -106,7 +106,6 @@ struct ProblemReportView: View {
           .foregroundStyle(.secondary)
       }
     }
-    .frame(minHeight: 56)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }

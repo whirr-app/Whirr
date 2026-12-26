@@ -9,7 +9,8 @@ extension MediaProgressDAO {
     date: Date?, stamp: Date?, serverID: String?
   ) throws {
     guard record.isFinished, record.finishedAt == nil, record.origin == .server,
-      let date, let stamp, record.serverUpdatedAt == stamp, record.serverProgressId == serverID,
+      let date, let stamp, record.serverUpdatedAt?.epochMilliseconds == stamp.epochMilliseconds,
+      record.serverProgressId == serverID,
       try ProgressConflictRecord.filter(Column("accountId") == record.accountId)
         .filter(Column("itemId") == record.itemId)
         .filter(Column("podcastEpisodeId") == record.podcastEpisodeId).isEmpty(db)

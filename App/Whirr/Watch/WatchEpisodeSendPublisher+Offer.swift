@@ -17,7 +17,7 @@ extension WatchEpisodeSendPublisher {
     let feeds = RSSFeedStore(database: database)
     let states = RSSEpisodeStateStore(database: database)
     let chapterCache = RSSEpisodeChapterStore(database: database)
-    let downloads = try? RSSDownloadStore(database: database)
+    let downloads = RSSDownloadStore(readingFrom: database)
 
     let reader = Reader(
       facts: { episodeId in
@@ -29,7 +29,7 @@ extension WatchEpisodeSendPublisher {
         // Chapters ride the offer now that no file arrives with them attached. The cache
         // holds the chapters of a previous parse, so an episode never played sends none.
         let chapters = (try? await chapterCache.cache(episodeId: episodeId))?.chapters ?? []
-        let download = try? await downloads?.fetchAsync(episodeId: episodeId)
+        let download = try? await downloads.fetchAsync(episodeId: episodeId)
         let titles = offerTitles(
           episodeTitle: episode.title, storedNumber: episode.episodeNumber, feedTitle: feed?.title)
         return WatchEpisodeOfferFacts(

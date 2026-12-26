@@ -13,8 +13,8 @@ public enum DownloadActivityControl: Sendable, Equatable {
 }
 
 extension DownloadIntents {
-  /// Routes a control to the spine the entry lives on: a book as a whole item (every medium, as
-  /// the item page's control does), an episode on its own.
+  /// Routes a control to the spine the entry lives on: a book cancellation preserves a finished
+  /// ebook at the deletion boundary. Episodes are always scoped to one episode.
   public func perform(_ control: DownloadActivityControl, on entry: DownloadActivityEntry)
     async throws
   {
@@ -32,7 +32,7 @@ extension DownloadIntents {
       case .resume: try await resumeItemDownload(itemID: entry.itemID)
       case .cancel:
         try await purgeItemDownload(
-          itemID: entry.itemID, source: DownloadActivityControl.cancelSource)
+          itemID: entry.itemID, source: .activityCancel)
       }
     }
   }

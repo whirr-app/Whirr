@@ -188,7 +188,8 @@ struct WatchDownloadFileVault: Sendable {
   }
 
   private static func excludeFromBackup(_ url: URL) {
-    #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
+    // Not on a Mac, where only tests run: each mark wakes several system processes.
+    #if os(iOS) || os(tvOS) || os(watchOS)
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       var mutableURL = url

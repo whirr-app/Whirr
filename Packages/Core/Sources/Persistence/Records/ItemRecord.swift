@@ -63,6 +63,9 @@ public struct ItemRecord: Codable, Equatable, Sendable, FetchableRecord, Mutable
   /// `true`/`false` only when the server explicitly supplied a cover signal. `nil` keeps older or
   /// trimmed payloads eligible for a probe instead of incorrectly declaring that they have no art.
   public var hasServerArtwork: Bool?
+  /// The server's last scan did not find this item's files. A payload without the flag keeps the
+  /// stored value; that is the sync layer's job.
+  public var isMissing: Bool
   public var softDeleted: Bool
 
   public init(
@@ -96,6 +99,7 @@ public struct ItemRecord: Codable, Equatable, Sendable, FetchableRecord, Mutable
     podcastFeedFingerprint: String? = nil,
     podcastLanguage: String? = nil,
     hasServerArtwork: Bool? = nil,
+    isMissing: Bool = false,
     softDeleted: Bool = false
   ) {
     self.id = id
@@ -128,6 +132,7 @@ public struct ItemRecord: Codable, Equatable, Sendable, FetchableRecord, Mutable
     self.podcastFeedFingerprint = podcastFeedFingerprint
     self.podcastLanguage = podcastLanguage
     self.hasServerArtwork = hasServerArtwork
+    self.isMissing = isMissing
     self.softDeleted = softDeleted
   }
 

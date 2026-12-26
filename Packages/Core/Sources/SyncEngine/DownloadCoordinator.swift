@@ -74,10 +74,13 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
 
   private var subscriptionTasks: [Task<Void, Never>] = []
 
-  /// Downloads that have used their one renewal for the current `.downloading` attempt, so a
-  /// second consecutive `.authChallenge` durably pauses instead of renewing again. Cleared when
-  /// the row leaves `.downloading`, so a fresh attempt starts clean.
-  var authRetriedDownloadIds: Set<Int64> = []
+  /// When each `.downloading` attempt last renewed its sign-in. An `.authChallenge` within
+  /// `authRenewalInterval` of that durably pauses instead of renewing again. Cleared when the row
+  /// leaves `.downloading`, so a fresh attempt starts clean.
+  var authRenewedAt: [Int64: Date] = [:]
+  /// A server that refuses every token refuses the renewed one at once. A later refusal means that
+  /// the token expired during a long transfer.
+  static let authRenewalInterval: TimeInterval = 5 * 60
 
   /// Rows pending in the store whose live adapter task is suspended (network-held work or a
   /// user-requested resume), as opposed to never-started work that is enqueued when a slot opens.
@@ -102,6 +105,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
   /// Low-disk queue pause: sticky until a transfer actually starts again (proof the disk
   /// condition has cleared), not recomputed on every `schedule()` pass.
   var queuePauseReason: DownloadQueuePauseReason?
+  var appliedCellularPreference: Bool?
 
   var subscriptionsTornDown = false
 
@@ -145,7 +149,12 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
     return try await work.value
   }
 
-  static let maxConcurrentTransfers = 2
+  #if DEBUG && targetEnvironment(simulator)
+    // The loopback test scopes a different cap to its own coordinator and event tasks.
+    @TaskLocal public static var maxConcurrentTransfers = 2
+  #else
+    static let maxConcurrentTransfers = 2
+  #endif
 
   /// The clock for automatic-retry deadlines, injected so tests drive time without sleeping.
   let now: @Sendable () -> Date
@@ -184,6 +193,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
     self.feedCredentialStore = feedCredentialStore
     self.backgroundTransferring = backgroundTransferring
     self.downloadPreferences = downloadPreferences
+    appliedCellularPreference = downloadPreferences.allowCellular
     self.networkConditions = networkConditions
     self.diagnostics = diagnostics
     self.freeSpaceReporting = freeSpaceReporting
@@ -235,7 +245,7 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
     let preferenceTask = Task { [weak coordinator] in
       for await _ in preferenceChanges {
         guard let coordinator else { return }
-        await coordinator.scheduleFromSubscription()
+        await coordinator.scheduleFromSubscription(preferenceChanged: true)
       }
     }
     // Installed back onto the actor rather than a `nonisolated` box, so the handles are guarded
@@ -383,14 +393,17 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
 
     let rows = (try? await downloadStore.fetchAllAsync()) ?? []
     let rssRows = (try? await rssDownloadStore?.fetchAllAsync()) ?? []
-    let liveTasks = await backgroundTransferring.currentTasks()
+    let snapshot = await backgroundTransferring.currentTasks()
+    // The adapter has now loaded the system tasks, including legacy permissive requests.
+    let retired = await reconcileTransferPolicy(onLaunch: true)
+    let liveTasks = snapshot.filter { !retired.contains($0.identity) }
     let liveTaskIdentities = Set(liveTasks.map(\.identity))
     // A transfer that finished while the process was gone has left `currentTasks()` but not yet
     // been delivered. Its `.interrupted` row is reattached like a live one so the buffered
     // `.finished` completes it. It owns no live or suspended task, so the joins below use
     // `liveTaskIdentities` alone.
-    let reattachableIdentities = liveTaskIdentities.union(
-      await backgroundTransferring.undeliveredFinishes())
+    let finishedIdentities = await backgroundTransferring.undeliveredFinishes()
+    let reattachableIdentities = liveTaskIdentities.union(finishedIdentities)
     let adopted = rows.compactMap { row -> Int64? in
       guard row.state == .pending, row.holdReason == .waitingForWiFi,
         let id = row.id, liveTaskIdentities.contains(.abs(rowID: id))
@@ -432,6 +445,11 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
       }
       if reattachableIdentities.contains(.abs(rowID: id)) {
         _ = try? await downloadStore.transitionAsync(downloadId: id, to: .downloading)
+        // A death between suspending a task and recording why leaves it suspended. Harmless for a
+        // running one, but one left beside a finished transfer would fetch the file again.
+        if finishedIdentities.contains(.abs(rowID: id)) == false {
+          await backgroundTransferring.resume(identity: .abs(rowID: id))
+        }
         reattached += 1
       } else {
         requeued += 1
@@ -445,6 +463,9 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
           rssEventFailedDownloadIds.remove(id)
           if reattachableIdentities.contains(.rss(rowID: id)) {
             _ = try? await rssDownloadStore.transitionAsync(downloadId: id, to: .downloading)
+            if finishedIdentities.contains(.rss(rowID: id)) == false {
+              await backgroundTransferring.resume(identity: .rss(rowID: id))
+            }
             reattached += 1
           } else {
             requeued += 1
@@ -475,8 +496,10 @@ public actor DownloadCoordinator: DownloadIntents, AutomaticEpisodeDownloadPlann
           orphansCancelled: orphansCancelled, heldAdopted: adopted.count)))
   }
 
-  private func scheduleFromSubscription() async {
+  private func scheduleFromSubscription(preferenceChanged: Bool = false) async {
     guard subscriptionsTornDown == false else { return }
+    // Two fast toggles can end at the prior value with a request minted in between.
+    if preferenceChanged { appliedCellularPreference = nil }
     await schedule()
   }
 

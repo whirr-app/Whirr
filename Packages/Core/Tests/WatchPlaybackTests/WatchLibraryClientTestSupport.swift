@@ -146,4 +146,7 @@ final class FakeService: StubWatchLibraryService, @unchecked Sendable {
   func syncLocalSessions(account: TokenAccount, sessions: [LocalPlaybackSession]) async throws
     -> LocalSessionSyncOutcome
   { fatalError("unused in this test") }
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    fatalError("unused in this test")
+  }
 }

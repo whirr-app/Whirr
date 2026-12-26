@@ -72,6 +72,26 @@ struct BackgroundDownloadAdapterTests {
     #expect(fakeSession.madeTasks.first?.countOfBytesClientExpectsToReceive == 123_456)
   }
 
+  @Test func policyChangeRetiresOnlyIncompatibleTasksAndDisarmsLateCallbacks() async throws {
+    let session = FakeBackgroundDownloadSessionProviding()
+    let adapter = makeAdapter(session: session)
+    let request = try await makeAuthorizedDownloadRequest(accessToken: "fixture")
+    let identity = TransferIdentity.abs(rowID: 1)
+    await adapter.enqueue(request, destination: makeDestination(identity: identity))
+    let task = try #require(session.madeTasks.first)
+    session.pendingTasksToReturn = [task]
+    let relaunched = makeAdapter(session: session)
+    _ = await relaunched.currentTasks()
+    #expect(await relaunched.retireIncompatibleTasks(allowCellular: true).isEmpty)
+    #expect(task.cancelCallCount == 0)
+    let retired = await relaunched.retireIncompatibleTasks(allowCellular: false)
+    #expect(retired == [identity])
+    #expect(task.taskDescription == nil)
+    #expect(task.cancelCallCount == 1)
+    #expect(await relaunched.currentTasks().isEmpty)
+    #expect(await relaunched.retireIncompatibleTasks(allowCellular: false).isEmpty)
+  }
+
   // MARK: - progress
 
   @Test("progress tolerates an unknown expected length")

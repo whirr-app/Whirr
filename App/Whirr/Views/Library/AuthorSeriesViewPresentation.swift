@@ -311,8 +311,7 @@ enum AuthorSeriesCopy {
     }
   }
 
-  /// A quiet line above a series destination's books: its author, by the same frequency and
-  /// earliest-seen tie-break as the Library series row. No count: the books are listed beneath it.
+  /// The series byline uses the same frequency and earliest-seen tie-break as the Library row.
   static func seriesSummary(for section: AuthorSeriesSection) -> String? {
     LibraryEntityGrouping.primaryAuthorName(among: section.rows.map(\.subtitle))
   }

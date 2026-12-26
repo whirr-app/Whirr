@@ -40,7 +40,7 @@ extension WatchCompanionRuntime {
     }
     episodeInventoryInbox = inbox
     restoreDownloadStatuses(from: copies)
-    let state = RSSEpisodeStateStore(database: database)
+    let listens = sharedPeerListenWriter(database: database)
     nativeProgressInbox = WatchNativeProgressInbox(
       activeInstallID: {
         guard let set = try? await copies.setState() else { return nil }
@@ -50,12 +50,16 @@ extension WatchCompanionRuntime {
         (try? await episodes.fetchEpisodeIDs(feedId: feedId, identityKeys: Array(identityKeys))) ?? [:]
       },
       apply: { episodeId, position, finished, listenedAt, duration, now in
-        try? await state.applyPeerListen(
+        try? await listens.apply(
           episodeId: episodeId, position: position, finished: finished, listenedAt: listenedAt,
           duration: duration, now: now)
       },
       isPlayingHere: { episodeId in
         PodcastCloudSyncComposition.activePlaybackTracker.activeEpisodeRowIDs.contains(episodeId)
+      },
+      releasePaused: { [weak self] episodeId in
+        await self?.releasePausedEpisode(
+          episodeId, onPhone: PodcastCloudSyncComposition.activePlaybackTracker.cloudPlayback)
       },
       removeFromWatch: { [weak self] episodeId in
         guard let self else { return }
@@ -63,6 +67,13 @@ extension WatchCompanionRuntime {
       })
     episodeSendPublisher = publisher
     publisher.refresh()
+  }
+
+  func sharedPeerListenWriter(database: AppDatabase) -> RSSPeerListenWriter {
+    if let peerListenWriter { return peerListenWriter }
+    let writer = RSSPeerListenWriter(store: RSSEpisodeStateStore(database: database))
+    peerListenWriter = writer
+    return writer
   }
 
   /// Restores the Watch's last download report into the copies model. The Watch cannot be woken to
@@ -92,6 +103,14 @@ extension WatchCompanionRuntime {
   func refreshEpisodeSend() {
     episodeSendPublisher?.refresh()
     absSendPublisher?.refresh()
+  }
+
+  /// The phone's place in these RSS episodes moved, so any on the Watch are offered again with it.
+  /// Static because its callers are off the main actor, where `shared` cannot be read.
+  nonisolated static func phonePlaceSettled(episodeIds: Set<Int64>) {
+    Task { @MainActor in
+      await shared.episodeSendPublisher?.placeSettled(episodeIds: episodeIds)
+    }
   }
 
   /// A played episode leaves the Watch once the phone records it finished, unless the listener

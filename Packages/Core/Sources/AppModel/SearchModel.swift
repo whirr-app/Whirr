@@ -47,6 +47,8 @@ public final class SearchModel {
     /// The local-first phase: local rows are on screen and the fan-out is still in flight. Not
     /// annotated, since the search field's own activity already says it.
     case awaitingServer
+    /// Voice input remains on this device until the listener submits the field.
+    case localOnly
     /// Every library answered. Nothing is missing that the server knows about.
     case complete
     /// The server answered, but `failedLibraries` of them did not. The rows shown are real; some
@@ -89,6 +91,7 @@ public final class SearchModel {
   /// started under an earlier generation checks this before touching `state`, so a stale
   /// response cannot overwrite newer results even if it resumes after the newer one finished.
   private var generation = GenerationFence()
+  private var requiresSubmit = false
   /// Recent history reflects deliberate submissions, not the live, debounced searches driven by
   /// field edits. These generation markers keep a submit attached to exactly the query the user
   /// submitted, including when the server response is still in flight.
@@ -156,9 +159,21 @@ public final class SearchModel {
     recentsTask?.cancel()
   }
 
+  /// A system-provided term can contain private text. Keep edits and filter reruns local
+  /// until the listener submits the field or clears it and starts a new search.
+  public func seedLocalSearch(_ text: String) {
+    let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty, !Self.isLinkShaped(term) else { return }
+    requiresSubmit = true
+    resetLocalSearchState()
+    query = term
+    rerunCurrentQuery()
+  }
+
   /// Bound directly to the search field. Cancels whatever debounce or search was in flight for the
   /// previous input, so the model never races itself.
   public func updateQuery(_ newQuery: String) {
+    if newQuery.isEmpty { requiresSubmit = false }
     query = newQuery
     searchTask?.cancel()
     let thisGeneration = generation.advance()
@@ -195,6 +210,10 @@ public final class SearchModel {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.count >= minimumQueryLength, Self.isLinkShaped(trimmed) == false else { return }
 
+    if requiresSubmit {
+      requiresSubmit = false
+      rerunCurrentQuery()
+    }
     guard let thisGeneration = generation.currentToken else { return }
     submittedGeneration = thisGeneration
     guard settledGeneration == thisGeneration else { return }
@@ -260,6 +279,7 @@ public final class SearchModel {
   /// Repopulates the field with a previously-recorded query and re-runs the search immediately,
   /// like a filter change. No debounce, since selecting a recent is a discrete action.
   public func selectRecent(_ recent: RecentSearchQuery) {
+    requiresSubmit = false
     query = recent.displayQuery
     rerunCurrentQuery()
   }
@@ -361,6 +381,10 @@ public final class SearchModel {
 
     let localRows = localItemRows + localEpisodeRows
     let visibleLocalRows = visibleRows(for: localRows)
+    if requiresSubmit {
+      await finishLocalSearch(rows: visibleLocalRows, query: query, filters: filters, generation: generation)
+      return
+    }
     if emitLocalResultsImmediately {
       state =
         visibleLocalRows.isEmpty
@@ -368,6 +392,25 @@ public final class SearchModel {
         : sectionedState(for: visibleLocalRows, query: query, completeness: .awaitingServer)
     }
 
+    await fetchServerResults(query: query, filters: filters, localRows: localRows, generation: generation)
+  }
+
+  private func finishLocalSearch(
+    rows: [SearchResultRow], query: String, filters: BrowseFilters, generation: GenerationFence.Token
+  ) async {
+    lastCompleteness = .localOnly
+    if rows.isEmpty {
+      let fallback = await closeMatchRows(query: query, filters: filters)
+      guard self.generation.isCurrent(generation) else { return }
+      state = closeMatchState(for: fallback, query: query, completeness: .localOnly) ?? .empty
+    } else {
+      state = sectionedState(for: rows, query: query, completeness: .localOnly)
+    }
+  }
+
+  private func fetchServerResults(
+    query: String, filters: BrowseFilters, localRows: [SearchResultRow], generation: GenerationFence.Token
+  ) async {
     do {
       let fanOut = try await sync.search(libraryIDs: Self.allLibraries, query: query, limit: resultLimit)
       guard self.generation.isCurrent(generation) else { return }
@@ -608,6 +651,30 @@ public final class SearchModel {
       await self.performSearch(
         query: trimmed, generation: thisGeneration, emitLocalResultsImmediately: false)
     }
+  }
+
+  /// Re-runs a searchable query after the libraries it reads have changed. Rows on screen stay
+  /// until the new local rows replace them. A submit still waiting on the server carries over.
+  func rerunForChangedLibraries() {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count >= minimumQueryLength, Self.isLinkShaped(trimmed) == false else { return }
+    searchTask?.cancel()
+    let wasSubmitted = submittedGeneration != nil && submittedGeneration == generation.currentToken
+    let thisGeneration = generation.advance()
+    if wasSubmitted, recordedRecentGeneration != submittedGeneration {
+      submittedGeneration = thisGeneration
+    }
+    searchTask = Task { [weak self] in
+      await self?.performSearch(
+        query: trimmed, generation: thisGeneration, emitLocalResultsImmediately: true)
+    }
+  }
+
+  /// Drops the signed-out account's query and filter without searching again or saving: logout
+  /// removes the stored filter itself.
+  func discardForLogout() {
+    updateQuery("")
+    filters = .unfiltered
   }
 
   private func resetLocalSearchState() {

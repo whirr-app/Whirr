@@ -5,6 +5,7 @@ public final class FakeNetworkConditions: NetworkConditions, @unchecked Sendable
   private let lock = NSLock()
   private var lowPower = false
   private var cellular = false
+  private var expensive = false
   private var subscribers: [UUID: AsyncStream<NetworkConditionsSnapshot>.Continuation] = [:]
 
   public var isLowPowerMode: Bool {
@@ -33,6 +34,27 @@ public final class FakeNetworkConditions: NetworkConditions, @unchecked Sendable
     }
   }
 
+  /// An expensive link that is neither cellular nor constrained, such as a personal hotspot.
+  /// Only `isMetered` reads it.
+  public var isExpensive: Bool {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return expensive
+    }
+    set {
+      lock.lock()
+      expensive = newValue
+      lock.unlock()
+    }
+  }
+
+  public var isMetered: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return cellular || expensive
+  }
+
   public var changes: AsyncStream<NetworkConditionsSnapshot> {
     let id = UUID()
     return AsyncStream { [weak self] continuation in
@@ -43,7 +65,8 @@ public final class FakeNetworkConditions: NetworkConditions, @unchecked Sendable
       lock.lock()
       subscribers[id] = continuation
       continuation.yield(
-        NetworkConditionsSnapshot(isLowPowerMode: lowPower, isConstrainedOrCellular: cellular))
+        NetworkConditionsSnapshot(
+          isLowPowerMode: lowPower, isConstrainedOrCellular: cellular, isMetered: cellular || expensive))
       lock.unlock()
       continuation.onTermination = { [weak self] _ in
         self?.removeNetworkSubscriber(id)
@@ -67,12 +90,15 @@ public final class FakeNetworkConditions: NetworkConditions, @unchecked Sendable
   /// Test-only: simulates a condition change reaching every subscriber. Omitted parameters
   /// keep their current value; the plain getters above are updated too, so a caller reading them
   /// synchronously afterward sees the same values the emitted snapshot carries.
-  public func simulateChange(isLowPowerMode: Bool? = nil, isConstrainedOrCellular: Bool? = nil) {
+  public func simulateChange(
+    isLowPowerMode: Bool? = nil, isConstrainedOrCellular: Bool? = nil, isExpensive: Bool? = nil
+  ) {
     lock.lock()
     if let isLowPowerMode { lowPower = isLowPowerMode }
     if let isConstrainedOrCellular { cellular = isConstrainedOrCellular }
+    if let isExpensive { expensive = isExpensive }
     let snapshot = NetworkConditionsSnapshot(
-      isLowPowerMode: lowPower, isConstrainedOrCellular: cellular)
+      isLowPowerMode: lowPower, isConstrainedOrCellular: cellular, isMetered: cellular || expensive)
     for continuation in subscribers.values {
       continuation.yield(snapshot)
     }

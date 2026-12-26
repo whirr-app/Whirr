@@ -4,7 +4,8 @@ import Foundation
 /// lookup value; a series display label may additionally carry its sequence.
 public enum ItemMetadataDestination: Sendable, Equatable, Hashable {
   case author(name: String)
-  case series(name: String)
+  /// `author` is the item's own credit, shown as the series page's byline until its books load.
+  case series(name: String, author: String? = nil)
   case narrator(name: String)
 }
 
@@ -63,11 +64,12 @@ public enum ItemMetadataLinkPresentation {
 
   /// The series link, labelled with the sequence and queried without it. A series name is one
   /// destination however many commas it contains; only people split.
-  public static func seriesLink(_ seriesName: String?) -> ItemMetadataLink? {
+  public static func seriesLink(_ seriesName: String?, author: String? = nil) -> ItemMetadataLink? {
     guard let name = trimmed(seriesName ?? "") else { return nil }
     let withoutSequence = trimmed(name.replacing(sequenceSuffix, with: ""))
     return ItemMetadataLink(
-      displayName: name, destination: .series(name: withoutSequence ?? name))
+      displayName: name,
+      destination: .series(name: withoutSequence ?? name, author: trimmed(author ?? "")))
   }
 
   // MARK: - Overflow
@@ -132,7 +134,7 @@ public enum ItemMetadataNavigationPresentation {
   public static func route(for destination: ItemMetadataDestination) -> NavigationModel.Route {
     switch destination {
     case .author(let name): .authorName(name: name)
-    case .series(let name): .seriesName(name: name)
+    case .series(let name, let author): .seriesName(name: name, authorSeed: author)
     case .narrator(let name): .narrator(name: name)
     }
   }

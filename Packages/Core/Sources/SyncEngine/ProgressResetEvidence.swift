@@ -34,7 +34,12 @@ enum ProgressResetEvidence {
       observedRowIDs.contains(storedProgressID) == false,
       let startedAt = winnerStartedAt, let storedServerUpdatedAt
     else { return false }
-    return startedAt > storedServerUpdatedAt
+    return startedAt.epochMilliseconds > storedServerUpdatedAt.epochMilliseconds
+  }
+
+  /// Whether what this device has yet to send for an episode outranks the incoming row.
+  static func protectsLocal(_ context: PodcastProgressMergeContext) -> Bool {
+    isEvidenced(context) ? context.outranksReset : context.hasUnacknowledgedLocalOperation
   }
 
   /// The episode paths decide inside a Persistence transaction, from what it read there.

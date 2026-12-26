@@ -58,6 +58,22 @@ struct RecentEpisodeStoreTests {
     #expect(try harness.liveEpisode("ep-a")?.title == "Corrected title")
   }
 
+  /// Clearing the stamp offers a removed automatic download again.
+  @Test("re-applying an episode keeps its automatic download decision")
+  func reapplyingAnEpisodeKeepsItsDownloadDecision() async throws {
+    let harness = try await Harness()
+    _ = try await harness.insertShow("show-1")
+    let episode = Self.upsert(show: "show-1", episode: "ep-a", title: "Title")
+    _ = try await harness.store.apply(accountId: harness.accountID, episodes: [episode])
+    try await PodcastAutoDownloadSelectionStore(database: harness.database, accountId: harness.accountID)
+      .markDecided(itemID: "show-1", episodeID: "ep-a")
+    let stamp = try #require(try harness.liveEpisode("ep-a")?.autoDownloadDecidedAt)
+
+    _ = try await harness.store.apply(accountId: harness.accountID, episodes: [episode])
+
+    #expect(try harness.liveEpisode("ep-a")?.autoDownloadDecidedAt == stamp)
+  }
+
   /// The sweep in `PodcastRefreshStore.apply` soft-deletes every episode of a show that a
   /// complete response did not mention. A shelf payload mentions a handful of a show's episodes,
   /// so running that rule here would delete almost the entire local catalogue.

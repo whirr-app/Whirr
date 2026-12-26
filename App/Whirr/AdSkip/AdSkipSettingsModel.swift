@@ -41,6 +41,7 @@ final class AdSkipSettingsModel {
 
   private(set) var asset: Asset = .checking
   private(set) var isEnabled: Bool
+  private(set) var isSoundEnabled: Bool
   /// The download consent prompt is up; the toggle reads as on while it is.
   var isConfirmingDownload = false
   var isConfirmingForget = false
@@ -54,8 +55,6 @@ final class AdSkipSettingsModel {
   private(set) var isTranscribingOvernight: Bool
   /// How many downloads have full transcripts, read with each progress update.
   private(set) var transcribed: TranscribedDownloads?
-  /// Whether iPhone is on external power, read with each progress update.
-  private(set) var isCharging = true
 
   private let installer: any SpeechAssetInstalling
   private let network: any UnmeteredNetworkWaiting
@@ -64,7 +63,7 @@ final class AdSkipSettingsModel {
   private let progressUpdates: @MainActor () -> AsyncStream<AdSkipProgress?>
   private let currentPauseReason: @MainActor () -> AdSkipPauseReason?
   private let currentTranscribed: @MainActor () async -> TranscribedDownloads?
-  private let currentIsCharging: @MainActor () -> Bool
+  private let previewSound: @MainActor () -> Void
   private let onInstalled: @MainActor () -> Void
   private let onForget: @MainActor () -> Void
   @ObservationIgnored private var download: Task<Void, Never>?
@@ -80,7 +79,7 @@ final class AdSkipSettingsModel {
     },
     pauseReason: @escaping @MainActor () -> AdSkipPauseReason? = { nil },
     transcribed: @escaping @MainActor () async -> TranscribedDownloads? = { nil },
-    isCharging: @escaping @MainActor () -> Bool = { true },
+    previewSound: @escaping @MainActor () -> Void = {},
     onInstalled: @escaping @MainActor () -> Void, onForget: @escaping @MainActor () -> Void
   ) {
     self.installer = installer
@@ -90,12 +89,23 @@ final class AdSkipSettingsModel {
     self.progressUpdates = progressUpdates
     currentPauseReason = pauseReason
     currentTranscribed = transcribed
-    currentIsCharging = isCharging
+    self.previewSound = previewSound
     self.onInstalled = onInstalled
     self.onForget = onForget
     isEnabled = AdSkipPreference.isEnabled(in: defaults)
+    isSoundEnabled = AdSkipPreference.isSoundEnabled(in: defaults)
     isOnlyWhileCharging = AdSkipPreference.isOnlyWhileCharging(in: defaults)
     isTranscribingOvernight = TranscribeOvernightPreference.isEnabled(in: defaults)
+  }
+
+  var analysisStatus: AdSkipProgressCopy.Status? {
+    guard isEnabled, asset == .installed, let progress else { return nil }
+    return AdSkipProgressCopy.status(for: progress, pauseReason: pauseReason)
+  }
+
+  var transcriptionStatus: String? {
+    guard isEnabled, isTranscribingOvernight, asset == .installed else { return nil }
+    return AdSkipProgressCopy.transcription(transcribed)
   }
 
   var isVisible: Bool {
@@ -112,6 +122,7 @@ final class AdSkipSettingsModel {
   /// the defaults change underneath it.
   func refresh() async {
     isEnabled = AdSkipPreference.isEnabled(in: defaults)
+    isSoundEnabled = AdSkipPreference.isSoundEnabled(in: defaults)
     isOnlyWhileCharging = AdSkipPreference.isOnlyWhileCharging(in: defaults)
     isTranscribingOvernight = TranscribeOvernightPreference.isEnabled(in: defaults)
     guard download == nil else { return }
@@ -125,6 +136,13 @@ final class AdSkipSettingsModel {
     }
   }
 
+  func setSoundEnabled(_ on: Bool) {
+    guard isSoundEnabled != on else { return }
+    isSoundEnabled = on
+    defaults.set(on, forKey: AdSkipPreference.soundKey)
+    if on { previewSound() }
+  }
+
   func setToggle(_ on: Bool) {
     guard on else {
       download?.cancel()
@@ -133,6 +151,8 @@ final class AdSkipSettingsModel {
       // A download stopped part way is offered again from the start next time.
       if isVisible, asset != .installed { asset = .notInstalled }
       isConfirmingDownload = false
+      progress = nil
+      transcribed = nil
       write(false)
       return
     }
@@ -186,7 +206,6 @@ final class AdSkipSettingsModel {
       // Every change of condition reaches the coordinator first, so its update is the moment
       // the reason can have changed.
       pauseReason = currentPauseReason()
-      isCharging = currentIsCharging()
       progress = update
       transcribed = await currentTranscribed()
     }
@@ -297,7 +316,7 @@ extension AdSkipSettingsModel {
       },
       pauseReason: { AdSkipAnalysisConditions.currentPauseReason() },
       transcribed: { await TranscriptComposition.coordinator?.transcribedDownloads() },
-      isCharging: { AdSkipAnalysisConditions.current().isOnExternalPower },
+      previewSound: { PlaybackHardware.shared.adSkipSound.preview() },
       onInstalled: {
         // Analysis deferred for want of the model resumes now rather than at the next activation.
         let allowed = AdSkipAnalysisConditions.isAllowed()

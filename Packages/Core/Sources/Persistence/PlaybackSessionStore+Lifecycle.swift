@@ -86,64 +86,43 @@ extension PlaybackSessionStore {
   /// this check, so a pull landing mid-session (even between a tick's persistence and its
   /// acknowledgement) is protected: `ProgressMergePolicy.resolve` rejects the incoming observation
   /// while true, then reverts to its timestamp/tie-break comparison.
+  /// A closed session whose tail upload is still queued counts too.
   public func hasUnacknowledgedSessionWrite(accountId: Int64, itemId: Int64) throws -> Bool {
     try database.read { db in
-      guard
-        let session =
-          try PlaybackSessionRecord
-          .filter(Column("accountId") == accountId)
-          .filter(Column("itemId") == itemId)
-          .filter(Column("isOffline") == false)
-          .filter(Column("state") == PlaybackSessionState.active.rawValue)
-          .fetchOne(db),
-        let sessionId = session.id
-      else { return false }
-
-      let states: [String] = [
-        OutboxOperationState.pending.rawValue,
-        OutboxOperationState.sending.rawValue,
-        OutboxOperationState.retryWaiting.rawValue,
-        OutboxOperationState.needsResolution.rawValue,
-      ]
-      return
-        try OutboxOperationRecord
-        .filter(Column("playbackSessionId") == sessionId)
-        .filter(states.contains(Column("state")))
-        .fetchCount(db) > 0
+      try Self.hasUnacknowledgedSessionWrite(db, accountId: accountId, itemId: itemId)
     }
   }
 
   public func hasUnacknowledgedSessionWriteAsync(accountId: Int64, itemId: Int64) async throws -> Bool {
     try await database.readAsync { db in
-      guard
-        let session =
-          try PlaybackSessionRecord
-          .filter(Column("accountId") == accountId)
-          .filter(Column("itemId") == itemId)
-          .filter(Column("isOffline") == false)
-          .filter(Column("state") == PlaybackSessionState.active.rawValue)
-          .fetchOne(db),
-        let sessionId = session.id
-      else { return false }
-
-      let states: [String] = [
-        OutboxOperationState.pending.rawValue,
-        OutboxOperationState.sending.rawValue,
-        OutboxOperationState.retryWaiting.rawValue,
-        OutboxOperationState.needsResolution.rawValue,
-      ]
-      return
-        try OutboxOperationRecord
-        .filter(Column("playbackSessionId") == sessionId)
-        .filter(states.contains(Column("state")))
-        .fetchCount(db) > 0
+      try Self.hasUnacknowledgedSessionWrite(db, accountId: accountId, itemId: itemId)
     }
   }
 
+  private static func hasUnacknowledgedSessionWrite(
+    _ db: Database, accountId: Int64, itemId: Int64
+  ) throws -> Bool {
+    let states = [PlaybackSessionState.active, .closedAwaitingUpload].map(\.rawValue)
+    let sessionIds =
+      try PlaybackSessionRecord
+      .filter(Column("accountId") == accountId)
+      .filter(Column("itemId") == itemId)
+      .filter(Column("isOffline") == false)
+      .filter(states.contains(Column("state")))
+      .select(Column("id"), as: Int64.self)
+      .fetchAll(db)
+    return
+      try OutboxOperationRecord
+      .filter(sessionIds.contains(Column("playbackSessionId")))
+      .filter(MediaProgressDAO.unacknowledgedStates.contains(Column("state")))
+      .fetchCount(db) > 0
+  }
+
   /// The account/device's single locally-active offline session, if any. The local-session
-  /// analogue of `fetchActiveSession`, used to resume a still-open local session across a relaunch
-  /// (nothing server-side to reconcile, so the row's presence is the recovery) and to find the
-  /// local session a switch to a different item must freeze and close first.
+  /// analogue of `fetchActiveSession`, used to resume a local session with unsent listening
+  /// across a relaunch (nothing server-side to reconcile, so the row's presence is the recovery; one the
+  /// server has all of is closed at launch) and to find the local session a switch to a different item
+  /// must freeze and close first.
   public func fetchActiveOfflineSession(accountId: Int64) throws -> PlaybackSessionRecord? {
     try database.read { db in try Self.fetchActiveOfflineSession(db, accountId: accountId) }
   }
@@ -153,7 +132,7 @@ extension PlaybackSessionStore {
   }
 
   /// True while `itemId` has a local (offline) session whose position the server has not yet
-  /// acknowledged: one still open, or one closed whose `local-all` upload is still queued (held
+  /// acknowledged: one open with activity, or one closed whose `local-all` upload is still queued (held
   /// for skew confirmation, or retrying). Its in-progress and close uploads sit under session
   /// entity keys, so `hasUnacknowledgedSessionWrite` and the item-keyed check cannot see them, and
   /// a foreground library pull must not overwrite the position meanwhile (PSW.2).
@@ -177,7 +156,7 @@ extension PlaybackSessionStore {
           SELECT 1 FROM playbackSession
           WHERE accountId = ? AND itemId = ? AND isOffline = 1
             AND (
-              state = ?
+              (state = ? AND \(hadActivitySQL))
               OR (state = ? AND EXISTS (
                 SELECT 1 FROM outboxOperation
                 WHERE outboxOperation.playbackSessionId = playbackSession.id
@@ -331,6 +310,8 @@ extension PlaybackSessionStore {
       throw PlaybackSessionStoreError.sessionNotFound(sessionId)
     }
     session.startPosition = startPosition
+    // An untouched session resumes where it began, not at the row's default of 0.
+    if session.lastActivityAt == nil { session.globalPosition = startPosition }
     try session.update(db)
     return session
   }

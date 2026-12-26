@@ -55,7 +55,8 @@ enum PodcastBackgroundRefreshHardware {
       accountDAO: AccountDAO(database: database),
       accountEndpointDAO: AccountEndpointDAO(database: database),
       accountRemover: AccountRemover(database: database),
-      customHeaderStore: customHeaderStore)
+      customHeaderStore: customHeaderStore,
+      clearSearchIndex: AppEnvironment.clearSearchIndex)
   }
 
   /// With no database (a wake before the first unlock) the request is kept: an earlier process

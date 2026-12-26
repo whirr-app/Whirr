@@ -172,9 +172,12 @@ public enum PodcastShowPresentation {
     FeedHTML.plainText(html)
   }
 
+  /// `isNativeFeed`: the show is device-owned, where `isAvailableOnServer` only means the latest
+  /// feed refresh still lists the episode, so the availability copy must not name a server.
   public static func episode(
     _ episode: PodcastEpisodeSummary,
     surface: PodcastMenuSurface,
+    isNativeFeed: Bool = false,
     isSaved: Bool? = nil,
     serverSave: NativeEpisodeServerSaveAvailability = .hidden,
     serverRemove: NativeEpisodeServerSaveAvailability = .hidden,
@@ -198,9 +201,8 @@ public enum PodcastShowPresentation {
       synopsis: episode.synopsisLine
         ?? synopsis(from: episode.subtitle) ?? synopsis(from: episode.episodeDescription),
       serverAvailability: availability,
-      serverAvailabilityText: episode.isAvailableOnServer
-        ? PodcastCopy.availableOnServer
-        : PodcastCopy.unavailableOnServer,
+      serverAvailabilityText: availabilityText(
+        isAvailable: episode.isAvailableOnServer, isNativeFeed: isNativeFeed),
       deviceDownloadStatus: episode.downloadStatus,
       isDownloadSizeKnown: episode.isDownloadSizeKnown,
       deviceDownloadText: ItemDownloadCopy.text(
@@ -209,6 +211,12 @@ public enum PodcastShowPresentation {
       primaryDeviceAction: primaryDeviceAction(
         status: episode.downloadStatus,
         isAvailableOnServer: episode.isAvailableOnServer))
+  }
+
+  /// Empty for a listed native episode: being in the feed is not worth saying.
+  private static func availabilityText(isAvailable: Bool, isNativeFeed: Bool) -> String {
+    if isNativeFeed { return isAvailable ? "" : PodcastCopy.noLongerInFeed }
+    return isAvailable ? PodcastCopy.availableOnServer : PodcastCopy.unavailableOnServer
   }
 
   /// The single action the row's trailing download control performs on tap, always drawn from
@@ -225,6 +233,7 @@ public enum PodcastShowPresentation {
     case .notDownloaded: isAvailableOnServer ? .download : nil
     case .waitingForWiFi, .queued: .removeDownload
     case .downloading: .pauseDownload
+    case .failed(.sizeMismatch, _): .removeDownload
     case .paused, .interrupted, .failed: .resumeDownload
     case .pausedAuth, .deleting, .completed: nil
     }
@@ -356,6 +365,7 @@ public enum PodcastShowPresentation {
       return [.removeDownload]
     case .downloading:
       return [.pauseDownload, .removeDownload]
+    case .failed(.sizeMismatch, _): return [.removeDownload]
     case .paused, .interrupted, .failed:
       return [.resumeDownload, .removeDownload]
     case .pausedAuth:

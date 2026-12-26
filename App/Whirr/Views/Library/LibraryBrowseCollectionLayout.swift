@@ -52,8 +52,7 @@ nonisolated struct LibraryBrowseCollectionMetrics: Equatable {
   }
 }
 
-/// The compositional layout for the regular-width Library. One flat layout, one section per
-/// letter, so nothing above a tile is created or discarded a letter at a time.
+/// The compositional layout for the regular-width Library.
 @MainActor
 enum LibraryBrowseCollectionLayout {
   static let letterHeaderKind = "library-letter-header"

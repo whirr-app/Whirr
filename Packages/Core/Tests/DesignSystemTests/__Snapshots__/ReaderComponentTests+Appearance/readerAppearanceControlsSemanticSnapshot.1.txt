@@ -1,4 +1,4 @@
-▿ 89 key/value pairs
+▿ 90 key/value pairs
   ▿ (2 elements)
     - key: "alignment"
     - value: ReaderTextAlignment.left
@@ -20,6 +20,9 @@
         - accessibilityLabel: "Justify"
         - alignment: ReaderTextAlignment.justify
         - title: "Justify"
+  ▿ (2 elements)
+    - key: "autoTheme"
+    - value: Optional<ReaderAutoThemeControl>.none
   ▿ (2 elements)
     - key: "brightness"
     - value: Optional<Binding<Double>>.none

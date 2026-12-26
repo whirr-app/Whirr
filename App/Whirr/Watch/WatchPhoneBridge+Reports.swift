@@ -36,9 +36,8 @@ extension WatchPhoneBridge {
     }
   }
 
-  /// The Watch publishes its status in the same application context, with no reply of its own. A
-  /// report for another account, a signed-out one and one that cannot decode are dropped; the
-  /// record ignores anything older than the confirmation it already holds.
+  /// Setup needs the signed-out and different-account facts even when the report cannot
+  /// update this account's confirmation.
   func receiveStatusReport(_ data: Data) {
     ensureBootstrapped()
     guard didBootstrap else { return }
@@ -52,14 +51,12 @@ extension WatchPhoneBridge {
     acceptStatusReport(data)
   }
 
-  /// The capabilities are kept from any report, before the account check: they describe the Watch
-  /// app, which serves received copies with or without an account (ADR 0022).
+  /// Device capabilities apply independently of setup's account check (ADR 0022).
   func acceptStatusReport(_ data: Data) {
     guard data.count <= WatchStatusReport.maxWireBytes,
       let report = try? WatchWireCodec.decode(WatchStatusReport.self, from: data)
     else { return }
     storeCapabilities(report)
-    guard let stamp = authenticatedStamp(), report.accountStamp == stamp else { return }
     storeStatusReport(report)
   }
 

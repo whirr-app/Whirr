@@ -366,6 +366,35 @@ import Testing
     #expect(model.items.isEmpty)
   }
 
+  // MARK: - Held reset
+
+  @Test func heldResetActionsOfferPutBackOnlyWithASavedPlace() {
+    #expect(
+      ResolutionCenterCopy.actions(for: .heldReset(operationId: 1, hasSavedPlace: true)) == [
+        .takeServerAfterReset, .restoreSavedPlace,
+      ])
+    #expect(
+      ResolutionCenterCopy.actions(for: .heldReset(operationId: 1, hasSavedPlace: false)) == [
+        .takeServerAfterReset
+      ])
+  }
+
+  @Test func heldResetActionsForwardExactlyOnceAndRefresh() async {
+    let (model, access) = makeModel()
+    access.openItems = [
+      ResolutionOpenItem(kind: .heldReset(operationId: 40, hasSavedPlace: true), itemTitle: "Book", detectedAt: nil),
+      ResolutionOpenItem(kind: .heldReset(operationId: 41, hasSavedPlace: true), itemTitle: "Book", detectedAt: nil),
+    ]
+    await model.refresh()
+
+    await model.takeServerAfterReset(operationId: 40)
+    await model.restoreSavedPlace(operationId: 41)
+
+    #expect(access.calls.filter { $0 == .takeServerAfterReset(operationId: 40) }.count == 1)
+    #expect(access.calls.filter { $0 == .restoreSavedPlace(operationId: 41) }.count == 1)
+    #expect(model.items.isEmpty)
+  }
+
   // MARK: - Dead letter
 
   @Test func deadLetterActionsAreDiscardAndRefreshMetadata() {
@@ -452,3 +481,14 @@ import Testing
 /// Delegates to a wrapped `FakeResolutionCenterAccess` except
 /// `takeServerForAllProgressConflicts()`, which returns a canned result. The fake's stub applies
 /// to every call alike, so this is the seam for a partial bulk failure.
+
+extension ResolutionCenterModelTests {
+  @Test func quickChoiceDistinguishesAResetFromShortProgress() {
+    #expect(ResolutionCenterCopy.elapsed(0) == "Beginning")
+    #expect(ResolutionCenterCopy.elapsed(2) != ResolutionCenterCopy.elapsed(0))
+    #expect(ResolutionCenterCopy.elapsed(.infinity) == ResolutionCenterCopy.unavailable)
+    #expect(ResolutionCenterCopy.difference(device: 2, server: 2) == nil)
+    #expect(ResolutionCenterCopy.difference(device: 600, server: 2)?.hasPrefix("This device") == true)
+    #expect(ResolutionCenterCopy.difference(device: 0, server: 2)?.hasPrefix("The server") == true)
+  }
+}

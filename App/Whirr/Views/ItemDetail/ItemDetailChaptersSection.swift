@@ -33,10 +33,6 @@ struct ItemDetailChaptersSection: View {
 
   @State private var currentChapterIndex: Int?
 
-  private func readPosition() -> Double {
-    playback.displayedPositionSeconds(itemID: itemID, episodeID: nil, persisted: persistedPositionSeconds)
-  }
-
   private func readListPosition() -> Double {
     playback.listPositionSeconds(itemID: itemID, episodeID: nil, persisted: persistedPositionSeconds)
   }
@@ -89,7 +85,8 @@ struct ItemDetailChaptersSection: View {
           // without loading it, and its chapters are still where the listener left them.
           ChapterSelectorPresentation.currentIndex(
             in: extras.chapters.map { PlaybackChapter(title: $0.title, start: $0.start, end: $0.end) },
-            at: readPosition())
+            displayed: playback.displayedPositionSeconds(itemID: itemID, episodeID: nil),
+            persisted: persistedPositionSeconds)
         }
       }
     }

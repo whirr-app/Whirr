@@ -70,14 +70,19 @@ public protocol PodcastEpisodeIntents: Sendable {
   func play(itemID: String, episodeID: String) async throws
   /// Front of the queue. `addToUpNext` is the far end.
   func playNext(itemID: String, episodeID: String) async throws
-  func addToUpNext(itemID: String, episodeID: String) async throws
+  /// Reports what the queue did, so a repeat add can say so rather than claim a mutation.
+  @discardableResult
+  func addToUpNext(itemID: String, episodeID: String) async throws -> ListeningQueueAppendOutcome
   @discardableResult
   func saveForLater(itemID: String, episodeID: String) async throws -> SavedShelfSaveOutcome
   func removeFromSaved(itemID: String, episodeID: String) async throws
   func download(itemID: String, episodeID: String) async throws
   func pauseDownload(itemID: String, episodeID: String) async throws
   func resumeDownload(itemID: String, episodeID: String) async throws
-  func removeDownload(itemID: String, episodeID: String) async throws
+  /// `source` is the surface the removal came from, for the purge's own rules and trace.
+  func removeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws
   /// `duration` is the completed position to record, resolved by the caller from the episode's own
   /// cached row, never the show's (which is the sum of every episode).
   func markAsFinished(itemID: String, episodeID: String, duration: Double?) async throws
@@ -90,15 +95,16 @@ public protocol PodcastEpisodeIntents: Sendable {
   ) async throws
 }
 
-extension PodcastEpisodeIntents {
-  public func removeFromContinueListening(itemID: String, episodeID: String) async throws {}
-}
-
 public struct NoOpPodcastEpisodeIntents: PodcastEpisodeIntents, Sendable {
   public init() {}
   public func play(itemID: String, episodeID: String) async throws {}
   public func playNext(itemID: String, episodeID: String) async throws {}
-  public func addToUpNext(itemID: String, episodeID: String) async throws {}
+  @discardableResult
+  public func addToUpNext(
+    itemID: String, episodeID: String
+  ) async throws -> ListeningQueueAppendOutcome {
+    .appended
+  }
   @discardableResult
   public func saveForLater(
     itemID: String, episodeID: String
@@ -109,9 +115,12 @@ public struct NoOpPodcastEpisodeIntents: PodcastEpisodeIntents, Sendable {
   public func download(itemID: String, episodeID: String) async throws {}
   public func pauseDownload(itemID: String, episodeID: String) async throws {}
   public func resumeDownload(itemID: String, episodeID: String) async throws {}
-  public func removeDownload(itemID: String, episodeID: String) async throws {}
+  public func removeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws {}
   public func markAsFinished(itemID: String, episodeID: String, duration: Double?) async throws {}
   public func resetProgress(itemID: String, episodeID: String) async throws {}
+  public func removeFromContinueListening(itemID: String, episodeID: String) async throws {}
   public func markAll(
     itemID: String, episodes: [EpisodeProgressChange], isFinished: Bool
   ) async throws {}

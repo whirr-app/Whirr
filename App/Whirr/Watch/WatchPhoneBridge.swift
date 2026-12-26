@@ -72,7 +72,7 @@ final class WatchPhoneBridge: NSObject, WCSessionDelegate {
   var authenticatedStamp: @MainActor () -> WatchAccountStamp? = { nil }
   /// Receives the Watch's latest playing report once it has passed the account check.
   var storePlayingReport: @MainActor (WatchPlayingReport) -> Void = { _ in }
-  /// Receives the Watch's latest status report once it has passed the account check.
+  /// Passes each decoded status to setup, which owns the account check.
   var storeStatusReport: @MainActor (WatchStatusReport) -> Void = { _ in }
   /// Receives a playing report from a Watch with no account, stamped for its install. The runtime
   /// checks the stamp against the install its copies are for.

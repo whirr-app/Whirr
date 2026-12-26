@@ -64,19 +64,19 @@ public actor SyncEngine: SyncCoordinating {
   /// skipped.
   var pendingRefreshReason: RefreshReason?
 
-  /// When each library's last completed traversal finished, for the foreground minimum interval.
+  /// Start of the foreground interval, including walks with shortfalls or dropped identities.
   /// Engine memory rather than a `syncRun` read (see `pullLibrary` for why the persisted state is
   /// the wrong source). Lost on relaunch, so a cold start traverses.
   var lastCompletedTraversalAtByLibraryRowId: [Int64: Date] = [:]
 
-  /// How long a completed traversal satisfies a foreground refresh for. Foreground delivery is
+  /// How long to defer another foreground walk. Foreground delivery is
   /// frequent and uncorrelated with server change: E47 measured 140 of 196 consecutive foreground
   /// intervals under a minute, with a 11.9s minimum. Explicit refresh is never gated by it.
   static let minimumForegroundTraversalInterval: TimeInterval = 60
   private var lifecycleSubscriptionTask: Task<Void, Never>?
   private var launchDrainTask: Task<Void, Never>?
   var isShutdown = false
-  /// Exponential-with-jitter pacing for a library whose traversal ended `incomplete` or
+  /// Exponential-with-jitter pacing for a failed or unstable walk, including total drift and
   /// `unstablePagination` (API-CONVENTIONS.md rule 14).
   var backoffByLibraryRowId: [Int64: ABSApi.BackoffPolicy] = [:]
   var nextAttemptAllowedAtByLibraryRowId: [Int64: Date] = [:]

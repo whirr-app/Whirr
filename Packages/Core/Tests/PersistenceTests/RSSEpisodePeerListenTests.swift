@@ -215,6 +215,58 @@ import Testing
     #expect(entries.contains(.init(kind: .episodeState, key: "\(fixture.episodeID)")))
   }
 
+  // MARK: - The Watch's own earlier listen
+
+  @Test func skippingBackOnTheWatchReplacesItsOwnEarlierListen() async throws {
+    let fixture = try await Fixture()
+    let writer = RSSPeerListenWriter(store: RSSEpisodeStateStore(database: fixture.database))
+    _ = try await writer.apply(
+      episodeId: fixture.episodeID, position: 800, finished: false, listenedAt: Self.at(900),
+      duration: 3_600, now: Self.now)
+
+    let outcome = try await writer.apply(
+      episodeId: fixture.episodeID, position: 300, finished: false, listenedAt: Self.at(920),
+      duration: 3_600, now: Self.now)
+
+    #expect(outcome == .applied(localSequence: 2))
+    let state = try #require(try await fixture.state(fixture.episodeID))
+    #expect(state.position == 300)
+    #expect(state.updatedAt == Self.at(920))
+  }
+
+  @Test func theTieRuleReturnsOnceThePhoneHasWrittenTheRow() async throws {
+    let fixture = try await Fixture()
+    let store = RSSEpisodeStateStore(database: fixture.database)
+    let writer = RSSPeerListenWriter(store: store)
+    _ = try await writer.apply(
+      episodeId: fixture.episodeID, position: 800, finished: false, listenedAt: Self.at(900),
+      duration: 3_600, now: Self.now)
+    _ = try await store.recordTick(
+      episodeId: fixture.episodeID, position: 830, finished: false, capturedSequence: 1,
+      now: Self.at(910))
+
+    let outcome = try await writer.apply(
+      episodeId: fixture.episodeID, position: 300, finished: false, listenedAt: Self.at(920),
+      duration: 3_600, now: Self.now)
+
+    #expect(outcome == .rejected(.phoneFurther))
+    #expect(try await fixture.state(fixture.episodeID)?.position == 830)
+  }
+
+  @Test func anOlderWatchListenDeliveredLateDoesNotReplaceItsNewerOne() async throws {
+    let fixture = try await Fixture()
+    let writer = RSSPeerListenWriter(store: RSSEpisodeStateStore(database: fixture.database))
+    _ = try await writer.apply(
+      episodeId: fixture.episodeID, position: 800, finished: false, listenedAt: Self.at(900),
+      duration: 3_600, now: Self.now)
+
+    let outcome = try await writer.apply(
+      episodeId: fixture.episodeID, position: 300, finished: false, listenedAt: Self.at(880),
+      duration: 3_600, now: Self.now)
+
+    #expect(outcome == .rejected(.phoneFurther))
+  }
+
   // MARK: - Fixture
 
   private struct Fixture {

@@ -242,6 +242,22 @@ public enum PersistenceFixtures {
     return item.id!
   }
 
+  /// Inserts `item` with only the columns the store has, so a migration test can seed a schema older
+  /// than today's record. A field the older schema lacks is dropped.
+  @discardableResult
+  public static func insertItem(_ item: ItemRecord, inOlderSchema db: Database) throws -> Int64 {
+    let stored = Set(try db.columns(in: ItemRecord.databaseTableName).map(\.name))
+    let values = try item.databaseDictionary.filter { stored.contains($0.key) }
+    let names = values.keys.sorted()
+    try db.execute(
+      sql: """
+        INSERT INTO item (\(names.map { "\"\($0)\"" }.joined(separator: ", ")))
+        VALUES (\(names.map { _ in "?" }.joined(separator: ", ")))
+        """,
+      arguments: StatementArguments(names.map { values[$0]! }))
+    return db.lastInsertedRowID
+  }
+
   @discardableResult
   public static func insertEpisode(
     _ database: AppDatabase,

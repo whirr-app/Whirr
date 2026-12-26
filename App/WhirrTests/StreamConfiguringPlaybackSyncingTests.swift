@@ -43,6 +43,9 @@ struct StreamConfiguringPlaybackSyncingTests {
     underlying.holdStartSession()
     let pending = Task { try await sut.startSession(itemID: "old", episodeID: nil) }
     await underlying.waitForCalls { $0.contains(.startSession(itemID: "old", episodeID: nil)) }
+    // The fake records the call before it parks. Releasing between those two steps would
+    // take the unstubbed path instead of returning the prepared session after retirement.
+    await underlying.startSessionGate.waitUntilParked()
     sut.retire()
     underlying.releaseStartSession(with: .success(PlaybackFixture.prepared(itemID: "old")))
     await #expect(throws: CancellationError.self) { try await pending.value }

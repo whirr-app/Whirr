@@ -69,17 +69,29 @@ extension PlaybackModel {
     itemID: String, episodeID: String?, fromStart: Bool, origin: PlaybackStartFailure.Origin,
     forceFreshSession: Bool, expectedGeneration: Int?, playAfterStart: Bool = true,
     initialPosition: Double? = nil, run: RunIntent? = nil, extent: QueueStartExtent? = nil,
-    displacing displaced: ListeningIdentity? = nil
+    displacing displaced: ListeningIdentity? = nil, supersedingWaitingStarts: Bool = true
   ) async {
     guard isQuiescedForLogout == false else { return }
     if let expectedGeneration, playbackGeneration != expectedGeneration { return }
     // Before anything below: a refusal must leave the current session and relaunch reconciliation
     // exactly as they were.
-    if refuseStartIfUnplayableOffline(
-      itemID: itemID, episodeID: episodeID, origin: origin, forceFreshSession: forceFreshSession)
-    {
-      return
+    // Read again after authorization: the stream may recover, or starve, while the start waits.
+    var recoverStream: Bool {
+      playAfterStart && origin == .requested && !fromStart && extent == nil
+        && needsStreamRecovery(itemID: itemID, episodeID: episodeID, explicitResume: true)
     }
+    let recoversStreamAtGate = recoverStream
+    guard
+      !refuseStartIfUnplayableOffline(
+        itemID: itemID, episodeID: episodeID, origin: origin,
+        forceFreshSession: forceFreshSession || recoversStreamAtGate, run: run, extent: extent)
+    else { return }
+    // Only a Play the listener chose supersedes earlier waiting starts. A paused load, an
+    // automatic continuation or a system resume yields to any newer choice but cancels none.
+    if supersedingWaitingStarts, playAfterStart, origin == .requested { startRequest += 1 }
+    let request = startRequest
+    startsUnderWay += 1
+    defer { startsUnderWay -= 1 }
     let startsEpisode = episodeID != nil && playAfterStart
     if startsEpisode { pendingEpisodeStarts[itemID, default: 0] += 1 }
     defer {
@@ -89,83 +101,104 @@ extension PlaybackModel {
     }
     // Anything this process starts itself supersedes the relaunch reconciliation below: from here
     // on, a row is consumed by the start that actually happened, never by the retained projection.
-    hasReconciledRetainedIdentity = true
+    queue.hasReconciledRetainedIdentity = true
     await recoveryTask?.value
     // Recovery is awaited, so logout can begin while this caller is parked at the gate. Its
     // preflight is permanent for this model; rechecking here stops that old caller reopening
     // playback after quiescence has completed.
-    guard startIsStillWanted(expectedGeneration: expectedGeneration) else { return }
-    await endRunForStartIfNeeded(itemID: itemID, episodeID: episodeID, origin: origin, run: run)
-    guard startIsStillWanted(expectedGeneration: expectedGeneration) else { return }
+    guard startIsStillWanted(request: request, expectedGeneration: expectedGeneration) else { return }
+    await queue.endRunForStartIfNeeded(itemID: itemID, episodeID: episodeID, origin: origin, run: run)
+    guard startIsStillWanted(request: request, expectedGeneration: expectedGeneration) else { return }
 
     guard
       let authorization = await authorizedStart(
         itemID: itemID, episodeID: episodeID, fromStart: fromStart,
-        initialPosition: initialPosition, origin: origin, expectedGeneration: expectedGeneration)
+        initialPosition: initialPosition, origin: origin, request: request, expectedGeneration: expectedGeneration)
     else { return }
 
     discardFreshSessionRequest(itemID: itemID, episodeID: episodeID)
 
     let isActiveIdentity = activeItemID == itemID && activeEpisodeID == episodeID
+    let needsRecovery = recoverStream
+    // The gate above passed this start as an in-place resume. A recovery that became necessary
+    // since then retires the session, so it must face the offline refusal too.
+    if needsRecovery, !recoversStreamAtGate,
+      refuseStartIfUnplayableOffline(
+        itemID: itemID, episodeID: episodeID, origin: origin, forceFreshSession: true, run: run,
+        extent: extent)
+    {
+      return
+    }
     let shouldRetireActiveSession =
-      isActiveIdentity && isStreamingSource && Self.isDeadSessionPhase(phase)
-    let shouldStartFreshLocalSession =
-      freshLocalSessionOnNextPlay?.itemID == itemID
-      && freshLocalSessionOnNextPlay?.episodeID == episodeID
+      needsRecovery || (isActiveIdentity && isStreamingSource && Self.isDeadSessionPhase(phase))
+    let needsFreshSession =
+      forceFreshSession || needsRecovery
+      || nextPlayStartsFresh(itemID: itemID, episodeID: episodeID)
 
-    setStartFailure(nil)
-    failedStartIdentity = nil
-    failedStartRun = nil
-    failedStartExtent = nil
-    if let extent, forceFreshSession == false, shouldStartFreshLocalSession == false,
-      playAfterStart, isActiveIdentity, Self.isResumable(phase),
+    dismissStartFailure()
+    let canResume = !needsFreshSession && playAfterStart && isActiveIdentity && Self.isResumable(phase)
+    if let extent, canResume,
       loadedItemID == itemID, loadedEpisodeID == episodeID
     {
       await startQueueRowInLoadedItem(itemID: itemID, episodeID: episodeID, extent: extent)
       return
     }
-    if forceFreshSession == false, shouldStartFreshLocalSession == false,
-      playAfterStart,
-      isActiveIdentity, Self.isResumable(phase),
+    if canResume,
       fromStart == false || (episodeID == nil && loadedItemID == itemID && loadedEpisodeID == episodeID)
     {
       await resumeActiveSession(
         itemID: itemID, episodeID: episodeID, fromStart: fromStart, origin: origin, run: run,
-        peerPosition: authorization.peerPosition)
+        peerPosition: authorization.peerPosition, request: request, expectedGeneration: expectedGeneration)
       return
     }
 
     await beginFreshSession(
       itemID: itemID, episodeID: episodeID, fromStart: fromStart, origin: origin,
       retireActiveSession: shouldRetireActiveSession, playAfterStart: playAfterStart,
-      initialPosition: authorization.initialPosition, listenerChosePosition: initialPosition != nil,
+      startPosition: StartPosition(
+        initial: authorization.initialPosition, ifDownloaded: authorization.positionIfDownloaded,
+        listenerChose: initialPosition != nil),
       run: run, extent: extent, displacing: displaced)
+  }
+
+  /// Where a fresh session starts, short of a queued chapter or a start from the beginning.
+  struct StartPosition {
+    /// The place the caller chose or a peer handed over.
+    var initial: Double?
+    /// A peer's place that only a complete download uses: a stream has the server's answer.
+    var ifDownloaded: Double?
+    var listenerChose = false
+
+    func resolved(_ prepared: PreparedPlayback) -> Double {
+      initial ?? (prepared.source == .local ? ifDownloaded : nil) ?? prepared.startPosition
+    }
   }
 
   /// The gate a start crosses again after each await: logout and a displaced generation both stop
   /// it, and a cancelled task stops it too.
-  private func startIsStillWanted(expectedGeneration: Int?) -> Bool {
-    guard isQuiescedForLogout == false, Task.isCancelled == false else { return false }
+  private func startIsStillWanted(request: Int, expectedGeneration: Int?) -> Bool {
+    guard request == startRequest, !isQuiescedForLogout, !Task.isCancelled else { return false }
     if let expectedGeneration, playbackGeneration != expectedGeneration { return false }
     return true
   }
 
   /// The start's authorized position, or nil when it was refused, in which case the failure is
-  /// already installed. `peerPosition` is the peer's position when it supplied one.
+  /// already installed. `peerPosition` is the peer's position when it supplied one, and
+  /// `positionIfDownloaded` the one only a complete download may use.
   private func authorizedStart(
     itemID: String, episodeID: String?, fromStart: Bool, initialPosition: Double?,
-    origin: PlaybackStartFailure.Origin, expectedGeneration: Int?
-  ) async -> (initialPosition: Double?, peerPosition: Double?)? {
-    guard let authorizePlaybackStart else { return (initialPosition, nil) }
+    origin: PlaybackStartFailure.Origin, request: Int, expectedGeneration: Int?
+  ) async -> (initialPosition: Double?, peerPosition: Double?, positionIfDownloaded: Double?)? {
+    guard let authorizePlaybackStart else { return (initialPosition, nil, nil) }
     let authorization = await authorizePlaybackStart(itemID, episodeID)
-    guard !isQuiescedForLogout, !Task.isCancelled else { return nil }
-    if let expectedGeneration, playbackGeneration != expectedGeneration { return nil }
+    guard startIsStillWanted(request: request, expectedGeneration: expectedGeneration) else { return nil }
     switch authorization {
-    case .allowed(let position):
-      guard !fromStart, let position, position.isFinite, position >= 0 else {
-        return (initialPosition, nil)
+    case .allowed(let position, let positionIfDownloaded):
+      func usable(_ value: Double?) -> Double? {
+        value.flatMap { !fromStart && $0.isFinite && $0 >= 0 ? $0 : nil }
       }
-      return (episodeID == nil ? position : initialPosition ?? position, position)
+      let peerPosition = usable(position)
+      return (initialPosition ?? peerPosition, peerPosition, usable(positionIfDownloaded))
     case .denied(let message):
       setStartFailure(PlaybackStartFailure(message: message, origin: origin))
       return nil
@@ -185,7 +218,7 @@ extension PlaybackModel {
   /// player seeks where the request asks, and the run records the start.
   private func resumeActiveSession(
     itemID: String, episodeID: String?, fromStart: Bool, origin: PlaybackStartFailure.Origin,
-    run: RunIntent?, peerPosition: Double?
+    run: RunIntent?, peerPosition: Double?, request: Int, expectedGeneration: Int?
   ) async {
     // The play intent must reach the cadence before a backgrounding can read a stale closable
     // phase (a bedtime resume-then-lock could close the fresh session one tick in). `.playing`
@@ -195,6 +228,7 @@ extension PlaybackModel {
     case .playing: break
     default: await sync.notifyPlaybackPhase(.buffering)
     }
+    guard startIsStillWanted(request: request, expectedGeneration: expectedGeneration) else { return }
     if fromStart {
       seek(itemID: itemID, toGlobalOffset: 0)
     } else if let peerPosition, abs(player.state.globalPosition - peerPosition) > 1 {
@@ -203,18 +237,22 @@ extension PlaybackModel {
       seek(itemID: itemID, toGlobalOffset: peerPosition)
     }
     player.send(.play)
-    await recordRunStart(
+    await queue.recordRunStart(
       itemID: itemID, episodeID: episodeID, origin: origin, run: run,
-      generation: playbackGeneration)
+      ownsGeneration: ownsGeneration(playbackGeneration))
   }
 
   /// Opens a new generation-owned session behind the start operation tail.
   private func beginFreshSession(
     itemID: String, episodeID: String?, fromStart: Bool, origin: PlaybackStartFailure.Origin,
-    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?,
-    listenerChosePosition: Bool, run: RunIntent?, extent: QueueStartExtent?,
+    retireActiveSession: Bool, playAfterStart: Bool, startPosition: StartPosition,
+    run: RunIntent?, extent: QueueStartExtent?,
     displacing displaced: ListeningIdentity?
   ) async {
+    // A start that names its own place wins over a move made before it.
+    if !fromStart, !startPosition.listenerChose, extent == nil {
+      carryMovesToNextStart(itemID: itemID, episodeID: episodeID)
+    }
     playbackGeneration += 1
     let requestedGeneration = playbackGeneration
     setActive(itemID: itemID, episodeID: episodeID)
@@ -232,8 +270,8 @@ extension PlaybackModel {
       await self.performStart(
         itemID: itemID, episodeID: episodeID, generation: requestedGeneration, fromStart: fromStart,
         origin: origin, retireActiveSession: retireActiveSession,
-        playAfterStart: playAfterStart, initialPosition: initialPosition,
-        listenerChosePosition: listenerChosePosition, run: run, extent: extent, displacing: displaced)
+        playAfterStart: playAfterStart, startPosition: startPosition, run: run, extent: extent,
+        displacing: displaced)
     }
     startOperationTail = operation
     await withTaskCancellationHandler {
@@ -250,8 +288,8 @@ extension PlaybackModel {
   private func performStart(
     itemID: String, episodeID: String?, generation: Int, fromStart: Bool,
     origin: PlaybackStartFailure.Origin,
-    retireActiveSession: Bool, playAfterStart: Bool, initialPosition: Double?,
-    listenerChosePosition: Bool, run: RunIntent?, extent: QueueStartExtent?,
+    retireActiveSession: Bool, playAfterStart: Bool, startPosition: StartPosition,
+    run: RunIntent?, extent: QueueStartExtent?,
     displacing displaced: ListeningIdentity?
   ) async {
     guard ownsGeneration(generation) else { return }
@@ -283,11 +321,11 @@ extension PlaybackModel {
     guard
       await loadPreparedSession(
         prepared, item: item, itemID: itemID, episodeID: episodeID, generation: generation,
-        fromStart: fromStart, playAfterStart: playAfterStart, initialPosition: initialPosition,
-        listenerChosePosition: listenerChosePosition, extent: extent)
+        fromStart: fromStart, playAfterStart: playAfterStart, startPosition: startPosition, extent: extent)
     else { return }
 
     seekPendingStart(itemID: itemID, episodeID: episodeID, generation: generation)
+    replayMovesWhileReopening(generation: generation)
     await recordStartCompletion(
       itemID: itemID, episodeID: episodeID, generation: generation, origin: origin, run: run,
       extent: extent, displacing: displaced)
@@ -357,8 +395,8 @@ extension PlaybackModel {
   /// and the presentation a load publishes. False when ownership was lost and the session closed.
   private func loadPreparedSession(
     _ prepared: PreparedPlayback, item: PlayerItem, itemID: String, episodeID: String?,
-    generation: Int, fromStart: Bool, playAfterStart: Bool, initialPosition: Double?,
-    listenerChosePosition: Bool, extent: QueueStartExtent?
+    generation: Int, fromStart: Bool, playAfterStart: Bool, startPosition: StartPosition,
+    extent: QueueStartExtent?
   ) async -> Bool {
     // A technical restart of this episode keeps its original pair and never repeats the intro.
     var item = item
@@ -370,12 +408,12 @@ extension PlaybackModel {
     {
       item.podcastCuts = PodcastCuts(
         intro: settings.intro, outro: settings.outro,
-        automaticStart: !listenerChosePosition && extent?.chapter == nil)
+        automaticStart: !startPosition.listenerChose && extent?.chapter == nil)
     } else if recovering {
       item.podcastCuts = player.state.item?.podcastCuts.resuming ?? PodcastCuts()
     }
     // Both settings and the budgeted trim preparation can lose ownership.
-    let pendingTrim = await prepareTrimBeforeLoad(for: prepared)
+    let pendingTrim = await enhancements.prepareTrimBeforeLoad(for: prepared)
     guard ownsGeneration(generation) else {
       pendingTrim?.task.cancel()
       try? await sync.stopSession()
@@ -388,7 +426,7 @@ extension PlaybackModel {
     // A queued chapter starts where the chapter does, whatever the book's saved or authorized
     // position: the listener asked for that chapter.
     var loadPosition =
-      extent?.chapter?.start ?? (fromStart ? 0 : (initialPosition ?? prepared.startPosition))
+      extent?.chapter?.start ?? (fromStart ? 0 : startPosition.resolved(prepared))
     // A listener may have picked a timestamp during any of the preparation awaits.
     if let episodeID, let pending = pendingStartSeek, pending.itemID == itemID,
       pending.episodeID == episodeID, pending.generation == generation
@@ -411,13 +449,13 @@ extension PlaybackModel {
     // readers keyed to `loadedItemID` leave the persisted progress when the load is published, so
     // seeding later leaves them on a zero playhead until the first tick, which withdrew the item
     // detail progress bar and bounced the play capsule on the first, cold tap.
-    setCurrentTime(loadPosition, settlesListPlayhead: true)
+    presentation.setCurrentTime(loadPosition, phase: phase, settlesListPlayhead: true)
     setLoaded(
       itemID: itemID, episodeID: episodeID, isStreaming: prepared.source == .streaming,
       generation: generation)
-    loadSkipRanges(for: prepared, generation: generation)
+    enhancements.loadSkipRanges(for: prepared, generation: generation)
     loadLookBack(for: prepared)
-    adoptTrim(pendingTrim, generation: generation)
+    enhancements.adoptTrim(pendingTrim, generation: generation)
     if freshLocalSessionOnNextPlay?.itemID == itemID,
       freshLocalSessionOnNextPlay?.episodeID == episodeID
     {
@@ -429,10 +467,10 @@ extension PlaybackModel {
     // chapter stop across a reload of the same title and drops it for any other. Sent before
     // play, so the stop is armed for the first second played.
     if let extent {
-      playingQueueChapter = extent.chapter
+      queue.playingQueueChapter = extent.chapter
       sendSegment(for: extent)
     }
-    sendQueuedChapterStopAfterLoad()
+    queue.sendQueuedChapterStopAfterLoad()
     if playAfterStart {
       player.send(.play)
     }
@@ -467,21 +505,13 @@ extension PlaybackModel {
     guard isQuiescedForLogout == false else { return }
 
     // The list's own start begins or advances its run only now that the start has taken.
-    await recordRunStart(
-      itemID: itemID, episodeID: episodeID, origin: origin, run: run, generation: generation)
+    await queue.recordRunStart(
+      itemID: itemID, episodeID: episodeID, origin: origin, run: run, ownsGeneration: ownsGeneration(generation))
 
     // Every successful ABS or RSS start consumes the title's whole-book or episode row, wherever
     // it sat, and a chapter row's start its own row. The book's other chapter rows stay. A swap's
     // displaced title returns to the front in the same write.
-    guard let identity = ListeningIdentity.resolving(itemID: itemID, episodeID: episodeID) else {
-      return
-    }
-    if let displaced, displaced != identity {
-      _ = try? await listeningQueue.acknowledgeStarted(
-        identity: identity, rowID: extent?.rowID, returning: displaced)
-    } else {
-      try? await listeningQueue.acknowledgeStarted(identity: identity, rowID: extent?.rowID)
-    }
+    await queue.acknowledge(itemID: itemID, episodeID: episodeID, rowID: extent?.rowID, displacing: displaced)
   }
 
   /// A queue row whose title is already loaded and resumable: no new session, since the open one
@@ -499,12 +529,10 @@ extension PlaybackModel {
     if let chapter = extent.chapter {
       seek(itemID: itemID, toGlobalOffset: chapter.start)
     }
-    playingQueueChapter = extent.chapter
+    queue.playingQueueChapter = extent.chapter
     sendSegment(for: extent)
     player.send(.play)
-    if let identity = ListeningIdentity.resolving(itemID: itemID, episodeID: episodeID) {
-      try? await listeningQueue.acknowledgeStarted(identity: identity, rowID: extent.rowID)
-    }
+    await queue.acknowledge(itemID: itemID, episodeID: episodeID, rowID: extent.rowID)
   }
 
   private func sendSegment(for extent: QueueStartExtent) {

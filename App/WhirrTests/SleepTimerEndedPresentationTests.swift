@@ -15,20 +15,31 @@ struct SleepTimerEndedPresentationTests {
     #expect(SleepTimerEndedPresentation.secondsLeft(of: ending, continuousNow: 1_300, window: 300) == nil)
   }
 
-  @Test("Resume names the timer it starts again")
-  func resumeTitles() {
-    let cases: [(SleepTimerDuration, Bool, String)] = [
-      (.thirtyMinutes, false, "Resume · 30 min"),
-      (.custom(seconds: 1_200), false, "Resume · 20 min"),
-      (.untilClockTime(secondsFromNow: 2_700), false, "Resume · 45 min"),
-      (.endOfChapter, false, "Resume · End of Chapter"),
-      (.endOfChapters(count: 3), false, "Resume · 3 Chapters"),
-      (.endOfItem, true, "Resume · End of Episode"),
-      (.endOfItem, false, "Resume · End of Book"),
+  @Test("the detail line names the timer Resume starts again, so the button stays one word")
+  func timerDetails() {
+    let cases: [(SleepTimerDuration, Bool, String?)] = [
+      (.off, false, nil),
+      (.thirtyMinutes, false, "30 min"),
+      (.custom(seconds: 1_200), false, "20 min"),
+      (.custom(seconds: 10), false, nil),
+      (.untilClockTime(secondsFromNow: 2_700), false, "45 min"),
+      (.endOfChapter, false, "End of Chapter"),
+      (.endOfChapters(count: 1), false, "End of Chapter"),
+      (.endOfChapters(count: 3), false, "3 Chapters"),
+      (.endOfItem, true, "End of Episode"),
+      (.endOfItem, false, "End of Book"),
     ]
-    for (choice, isEpisode, title) in cases {
-      #expect(SleepTimerEndedPresentation.resumeTitle(for: choice, isEpisode: isEpisode) == title)
+    for (choice, isEpisode, detail) in cases {
+      #expect(SleepTimerEndedPresentation.timerDetail(for: choice, isEpisode: isEpisode) == detail)
     }
+  }
+
+  @Test("VoiceOver hears which timer Resume starts")
+  func resumeAccessibilityLabel() {
+    let label = SleepTimerEndedPresentation.resumeAccessibilityLabel(
+      for: .endOfChapters(count: 2), isEpisode: false)
+    #expect(label == "Resume, sleep timer 2 Chapters")
+    #expect(SleepTimerEndedPresentation.resumeAccessibilityLabel(for: .off, isEpisode: false) == "Resume")
   }
 
   @Test("+15 min is the one extension amount")

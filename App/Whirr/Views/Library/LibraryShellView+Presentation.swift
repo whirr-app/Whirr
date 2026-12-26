@@ -315,78 +315,66 @@ extension LibraryShellView {
       _ = await ArtworkImagePipeline.shared.image(
         for: key, priority: .visible, client: dependencies.coverClient)
     }
+    let paletteKey: ArtworkKey?
     switch LibraryShellPresentation.selectionNavigationScheduling(for: item.category) {
     case .afterCurrentTransaction:
-      selectionTask = Task {
-        var navigated = false
-        defer {
-          if let transitionKey { bookZoomRegistry.dropPreparation(transitionKey) }
-          if let pendingSource, navigated == false {
-            activeBookZoomSources.remove(pendingSource)
-          }
-        }
-        if let pendingSource {
-          await bookZoomRelay.waitForAttachment(
-            of: pendingSource, timeout: Self.bookZoomAttachmentTimeout)
-        }
-        await Task.yield()
-        guard Task.isCancelled == false else { return }
-        if let transitionKey {
-          guard
-            navigation.section == capturedSection,
-            navigation[pathFor: capturedSection] == capturedPath
-          else { return }
-          bookZoomRegistry.activate(transitionKey)
-        }
-        navigation.navigate(to: route)
-        navigated = true
-        if transitionKey != nil {
-          bookZoomRegistry.reconcile(
-            section: capturedSection, path: navigation[pathFor: capturedSection])
-        }
-      }
-
+      paletteKey = nil
     case .afterPalettePreparation:
-      let key = CoverPaletteService.artworkKey(
+      paletteKey = CoverPaletteService.artworkKey(
         itemID: item.serverItemId,
         coverClient: dependencies.coverClient,
         displaySize: displaySize,
         displayScale: displayScale,
         role: artworkRole,
         revision: item.artworkRevision)
-      selectionTask = Task {
-        var navigated = false
-        defer {
-          if let transitionKey { bookZoomRegistry.dropPreparation(transitionKey) }
-          if let pendingSource, navigated == false {
-            activeBookZoomSources.remove(pendingSource)
-          }
+    }
+    scheduleSelection(
+      route, section: capturedSection, path: capturedPath, transitionKey: transitionKey,
+      pendingSource: pendingSource, paletteKey: paletteKey)
+  }
+
+  private func scheduleSelection(
+    _ route: NavigationModel.Route, section capturedSection: NavigationModel.Section,
+    path capturedPath: [NavigationModel.Route], transitionKey: BookZoomTransitionRegistry.Key?,
+    pendingSource: BookZoomTransitionSource?, paletteKey: ArtworkKey?
+  ) {
+    selectionTask = Task {
+      var navigated = false
+      defer {
+        if let transitionKey { bookZoomRegistry.dropPreparation(transitionKey) }
+        if let pendingSource, navigated == false {
+          activeBookZoomSources.remove(pendingSource)
         }
+      }
+      if let key = paletteKey {
         await dependencies.paletteService.prepare(
           CoverPaletteRequest(
             identity: CoverPaletteIdentity(key),
             bytes: .paletteSource(displayed: key, coverClient: dependencies.coverClient)))
         guard Task.isCancelled == false else { return }
-        if let pendingSource {
-          await bookZoomRelay.waitForAttachment(
-            of: pendingSource, timeout: Self.bookZoomAttachmentTimeout)
-          // One more turn so the attached source has been laid out before the push resolves it.
-          await Task.yield()
-          guard Task.isCancelled == false else { return }
-        }
-        if let transitionKey {
-          guard
-            navigation.section == capturedSection,
-            navigation[pathFor: capturedSection] == capturedPath
-          else { return }
-          bookZoomRegistry.activate(transitionKey)
-        }
-        navigation.navigate(to: route)
-        navigated = true
-        if transitionKey != nil {
-          bookZoomRegistry.reconcile(
-            section: capturedSection, path: navigation[pathFor: capturedSection])
-        }
+      }
+      if let pendingSource {
+        await bookZoomRelay.waitForAttachment(
+          of: pendingSource, timeout: Self.bookZoomAttachmentTimeout)
+      }
+      if paletteKey == nil || pendingSource != nil {
+        // One more turn before the push: after the current transaction when there is no palette
+        // to prepare, and so an attached source has been laid out before the push resolves it.
+        await Task.yield()
+        guard Task.isCancelled == false else { return }
+      }
+      if let transitionKey {
+        guard
+          navigation.section == capturedSection,
+          navigation[pathFor: capturedSection] == capturedPath
+        else { return }
+        bookZoomRegistry.activate(transitionKey)
+      }
+      navigation.navigate(to: route)
+      navigated = true
+      if transitionKey != nil {
+        bookZoomRegistry.reconcile(
+          section: capturedSection, path: navigation[pathFor: capturedSection])
       }
     }
   }

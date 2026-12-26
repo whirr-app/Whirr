@@ -183,9 +183,9 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   private let backgroundTime: any PodcastCloudBackgroundTimeGranting
   private let debounce: Duration
   private let now: @Sendable () -> Date
-  /// The local row ids playing right now. SyncEngine cannot import AppModel, so the runtime is
+  /// The loaded episode and whether it is playing. SyncEngine cannot import AppModel, so the runtime is
   /// where the real `RSSActivePlaybackTracker` reaches the coordinator.
-  private let activeEpisodeRowIDs: @Sendable () -> Set<Int64>
+  private let cloudPlayback: @Sendable () -> PodcastCloudPlayback
   private static let log = CoreLogging.logger(category: "PodcastCloudSync")
   /// Coming back to the app within this long of a completed fetch sends without fetching again,
   /// so switching between apps does not repeat the request.
@@ -194,7 +194,7 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   private var wanted = false
   private var starting = false
   /// An account change that arrived while a start was reading the old account.
-  private var restartAfterStart = false
+  private var recheckAfterStart = false
   private var session: Session?
   /// Why the last start ended without a session. Launch swallows these, so this is the only place
   /// they surface; without it a consented device that never started would read as "Off".
@@ -202,6 +202,8 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   /// The consent value `run()` most recently finished reconciling. Lets a test prove a consent
   /// change was acted on before asserting that nothing started.
   private(set) var lastReconciledConsent: Bool?
+  /// How many consent values `run()` has finished with, for a test that must outwait the last one.
+  private(set) var reconciledConsentCount = 0
 
   public init(
     database: AppDatabase,
@@ -216,7 +218,7 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
     backgroundTime: any PodcastCloudBackgroundTimeGranting = PodcastCloudNoBackgroundTime(),
     debounce: Duration = PodcastCloudLocalChangePump.defaultDebounce,
     now: @escaping @Sendable () -> Date = Date.init,
-    activeEpisodeRowIDs: @escaping @Sendable () -> Set<Int64> = { [] },
+    cloudPlayback: @escaping @Sendable () -> PodcastCloudPlayback = { .idle },
     makeKeyringStore: @escaping @Sendable () -> (any PodcastCloudKeyringStore)?,
     makeEngine: @escaping @Sendable (PodcastCloudSyncCoordinator) async -> any PodcastCloudSyncing
   ) {
@@ -232,7 +234,7 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
     self.backgroundTime = backgroundTime
     self.debounce = debounce
     self.now = now
-    self.activeEpisodeRowIDs = activeEpisodeRowIDs
+    self.cloudPlayback = cloudPlayback
     self.makeKeyringStore = makeKeyringStore
     self.makeEngine = makeEngine
   }
@@ -241,20 +243,42 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   /// database is open.
   public func run() async {
     for await consented in consent.observeConsent() {
-      wanted = consented && destinationReady
+      // A value can wait here through a long start, and be withdrawn meanwhile: a different account
+      // revokes consent given for the old one. So it counts only if it still stands.
+      wanted = consented && destinationReady && consent.hasConsent()
       await reconcile()
       lastReconciledConsent = consented
+      reconciledConsentCount += 1
     }
     await stopSession()
   }
 
-  /// The platform reported an account change. The running namespace is finished with either way:
-  /// a sign-out quarantines it, and a return or a switch needs a new one.
+  /// The platform posted an account change, which it also does when the account is the same one.
+  /// Only a sign-out or a different account ends the namespace: opening a new one downloads
+  /// everything again, and sends nothing until it has. An account that cannot be read may be a
+  /// different one, so the session stops, and the same account then resumes it where it was.
   public func accountDidChange() async {
+    guard wanted else { return }
+    // The start under way has yet to read the account, or its session is already being replaced.
+    if starting, session == nil {
+      recheckAfterStart = true
+      return
+    }
+    let current = await account.currentAccount()
+    let signedOut = await session?.coordinator.isSignedOut ?? false
     var stored = epochs.load()
-    stored.bumpPending = true
-    epochs.save(stored)
-    if starting { restartAfterStart = true }
+    if case .available(let user) = current, let session, session.enableFailed == false, signedOut == false,
+      stored.bumpPending == false, stored.lastUserRecordID == user
+    {
+      // A start that goes on to fail is tried again; one that succeeds is left alone.
+      if starting { recheckAfterStart = true }
+      return
+    }
+    if current == .noAccount || signedOut {
+      stored.bumpPending = true
+      epochs.save(stored)
+    }
+    if starting { recheckAfterStart = true }
     await stopSession()
     await reconcile()
   }
@@ -263,8 +287,14 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   /// session: silent pushes are not guaranteed to arrive, and a send the engine had scheduled may
   /// not have run before the app was suspended.
   public func sceneDidBecomeActive() async {
+    if session?.enableFailed == true { await stopSession() }
     await reconcile()
     guard let coordinator = runningCoordinator else { return }
+    if await coordinator.isSignedOut {
+      if case .available = await account.currentAccount() { await accountDidChange() }
+      return
+    }
+    await coordinator.resumeStalledBootstrap()
     do {
       try await coordinator.catchUp(skippingFetchWithin: Self.foregroundFetchInterval)
     } catch {
@@ -281,7 +311,7 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
 
   /// A pause or close has made the final position durable. Returns at once: the playback bridge
   /// awaits its triggers in order, and a send must not hold up the next event.
-  public nonisolated func playbackPositionSettled() {
+  public nonisolated func playbackPositionSettled(episodeId _: Int64?) {
     Task { await self.sendPendingChanges() }
   }
 
@@ -313,10 +343,9 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
     starting = true
     await startSession()
     starting = false
-    if restartAfterStart {
-      restartAfterStart = false
-      await stopSession()
-      await reconcile()
+    if recheckAfterStart {
+      recheckAfterStart = false
+      await accountDidChange()
     }
   }
 
@@ -342,6 +371,9 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
       startFailure = .waiting(until: nil)
       return
     case .accountSwitched:
+      // Now, not when the consent loop hears of it: the epoch record no longer names the previous
+      // account, so any start before then would take this one for the first.
+      wanted = false
       lastSync.save(nil)
       consent.revoke()
       return
@@ -354,8 +386,11 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
         database: database,
         applier: PodcastCloudProjectingApplier(recordNameKeys: keys, now: now),
         keyringStore: makeKeyringStore(), recordNameKeys: keys, now: now,
-        activeEpisodeRowIDs: activeEpisodeRowIDs)
-      await coordinator.attach(await makeEngine(coordinator))
+        cloudPlayback: cloudPlayback)
+      let engine = await makeEngine(coordinator)
+      await coordinator.attach(engine)
+      // It can also be withdrawn while the engine is made, when there is no session yet to stop.
+      guard wanted else { return }
       let pump = Task { [database, debounce] in
         await PodcastCloudLocalChangePump.run(
           database: database, coordinator: coordinator, debounce: debounce)
@@ -392,12 +427,13 @@ public actor PodcastCloudSyncRuntime: PodcastCloudSyncControlling, PodcastPlayba
   }
 
   /// The session's latest successful fetch, or the one a previous launch stored. Refreshing the
-  /// screen is never counted: only a completed fetch sets it.
+  /// screen is never counted: only a completed fetch sets it. This session's fetch is the later
+  /// one even when its date is earlier, which a clock set back since then makes it.
   public func lastSuccessfulSync() async -> Date? {
     let stored = lastSync.load()
     guard let fetched = await session?.coordinator.lastSuccessfulFetch else { return stored }
-    if stored.map({ fetched > $0 }) ?? true { lastSync.save(fetched) }
-    return max(fetched, stored ?? fetched)
+    if fetched != stored { lastSync.save(fetched) }
+    return fetched
   }
 
   /// Publishes what the dirty log holds first, so Try Again sends the edit made a moment ago

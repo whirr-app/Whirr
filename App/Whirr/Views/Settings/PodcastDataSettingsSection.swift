@@ -65,6 +65,7 @@ extension PodcastDataSettingsSection {
     Button(PodcastDataSettingsCopy.clearListeningRowTitle, role: .destructive) {
       isConfirmingClearListening = true
     }
+    .foregroundStyle(AppChrome.destructiveInk)
     .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.clearListening)
     .confirmationDialog(
       PodcastDataSettingsCopy.clearListeningConfirmTitle,
@@ -348,6 +349,7 @@ private struct ICloudPodcastDataDeletionSection: View {
           }
         }
       }
+      .foregroundStyle(AppChrome.destructiveInk)
       .disabled(controls.deletion == .deleting)
       .accessibilityIdentifier(PodcastDataSettingsAccessibilityID.deleteCloudData)
     } footer: {

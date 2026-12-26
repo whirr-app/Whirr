@@ -66,7 +66,7 @@ extension AdSkipCoordinator {
       let stored = try? dependencies.transcripts.read(fileName: name)
     else {
       // The recompute finds the transcript unreadable and has the episode analysed again.
-      isRecomputePending = true
+      oweRecompute()
       return UndoOutcome(waiting: undo)
     }
     // From the index view: a tombstone must name only shingles the library can match. A sting

@@ -241,7 +241,10 @@ extension SyncEngine {
     // library would never be revisited and its items would stay soft-deleted.
     let localLibraries =
       (try? await libraryDAO.fetchAccessibleAsync(accountId: accountId, includingRemoved: true)) ?? []
-    let serverLibraryIds = Set(libraries.map(\.id))
+    // A repeated descriptor cannot prove another library disappeared. Reconcile and
+    // traverse its first occurrence only, including when the library is new to this device.
+    var serverLibraryIds = Set<String>()
+    let uniqueLibraries = libraries.filter { serverLibraryIds.insert($0.id).inserted }
 
     // All selection-sensitive row changes share this one commit: existing flags survive a
     // descriptor refresh/revival, while a newly visible library follows the account policy.
@@ -249,7 +252,7 @@ extension SyncEngine {
       let reconciliation = try? await LibraryReconciliationStore(
         database: database, accountID: accountId
       ).reconcile(
-        libraries.map {
+        uniqueLibraries.map {
           LibraryReconciliationDescriptor(
             serverLibraryID: $0.id, name: $0.name, mediaType: $0.mediaType ?? "book",
             onlyShowLaterBooksInContinueSeries: $0.onlyShowLaterBooksInContinueSeries)
@@ -260,7 +263,7 @@ extension SyncEngine {
     // follows the same two-pass/tombstone rule as a missing item. A lossily decoded list is not
     // evidence of removal (a dropped element looks like an absent one), so any decode diagnostic
     // disqualifies this pass from inferring removal.
-    if libraryListDiagnostics.entries.isEmpty {
+    if libraryListDiagnostics.entries.isEmpty && uniqueLibraries.count == libraries.count {
       for local in localLibraries where serverLibraryIds.contains(local.serverLibraryId) == false {
         await handleMissingLibrary(local, accountId: accountId)
       }
@@ -280,7 +283,7 @@ extension SyncEngine {
     let includedRows = (try? await libraryDAO.fetchIncludedAsync(accountId: accountId)) ?? []
     let includedRowIDsByServerID = Dictionary(
       uniqueKeysWithValues: includedRows.compactMap { row in row.id.map { (row.serverLibraryId, $0) } })
-    let includedLibraries = libraries.filter {
+    let includedLibraries = uniqueLibraries.filter {
       includedServerLibraryIDs.contains($0.id) && includedRowIDsByServerID[$0.id] != nil
     }
 

@@ -49,8 +49,8 @@ struct CoverPageEvidence: Sendable, Equatable {
 /// Everything a page needs after appearance resolution. The canvas carries concrete sRGB alongside
 /// SwiftUI colors so contrast tests and the view render the exact same design decision.
 ///
-/// There is no scrim and no gradient. The page is one flat colour; contrast is bought by where
-/// that colour's lightness sits, not by anything composited on top of it.
+/// The base colour sets the contrast floor. The light player can safely lighten it behind
+/// the cover because its ink is black.
 struct AmbientCanvas: Equatable {
   let mode: AmbientAppearanceMode
   let background: Color

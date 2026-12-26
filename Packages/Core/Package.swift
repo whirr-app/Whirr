@@ -119,6 +119,8 @@ let package = Package(
       // PersistenceTests already use (LayeringTests only governs the production-target table).
       dependencies: [
         "SyncEngine", "TestSupport", "ABSApi", "Persistence",
+        // The sync simulator runs a Watch beside the phones.
+        "WatchPlayback", "WatchProtocol",
         .product(name: "GRDB", package: "GRDB.swift"),
       ]
     ),

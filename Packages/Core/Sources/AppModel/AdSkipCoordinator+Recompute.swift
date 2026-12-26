@@ -114,8 +114,7 @@ extension AdSkipCoordinator {
       rows: rows, unreadable: unreadable, settled: scored.settled, pending: pending,
       rangesByRow: scored.rangesByRow, surviving: storeIds.surviving, successors: storeIds.successors)
     Self.logTallies(scored.phraseTally, scored.edgeTally)
-    isRecomputePending = false
-    isListenerRecomputeOwed = false
+    pendingRecompute = .notOwed
     plans.hasPlannedStageTwo = true
     analysesSinceRecompute = 0
     rangeChanges.signal()

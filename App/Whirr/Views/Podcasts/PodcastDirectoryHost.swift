@@ -9,6 +9,7 @@ struct PodcastDirectoryHost<Content: View>: View {
   let model: AddFeedModel
   let artworkClient: any ArtworkServing
   let paletteService: CoverPaletteService
+  var genrePage = false
   /// Opens a followed show by its item ID. Without it a followed page offers no way onward.
   var openShow: ((String) -> Void)? = nil
   @ViewBuilder let content: (PodcastDirectorySections) -> Content
@@ -26,7 +27,7 @@ struct PodcastDirectoryHost<Content: View>: View {
     ScrollViewReader { proxy in
       content(
         PodcastDirectorySections(
-          model: model, artworkClient: artworkClient,
+          model: model, artworkClient: artworkClient, genrePalette: genrePage ? paletteService : nil,
           presentedDetail: $presentedDetail, detailZoom: detailZoom, usesDetailZoom: usesDetailZoom,
           jump: { proxy.scrollTo(PodcastDirectorySections.episodeAnchor, anchor: .top) },
           scrollTo: { proxy.scrollTo($0, anchor: .top) }))
@@ -81,6 +82,8 @@ struct PodcastDirectorySections: View {
   static let episodeAnchor = "podcast.directory.episodes"
   let model: AddFeedModel
   let artworkClient: any ArtworkServing
+  let genrePalette: CoverPaletteService?
+  private var genrePage: Bool { genrePalette != nil }
   @Binding var presentedDetail: DirectoryPodcastDisplay?
   let detailZoom: Namespace.ID
   let usesDetailZoom: Bool
@@ -89,7 +92,7 @@ struct PodcastDirectorySections: View {
   var scrollTo: (String) -> Void = { _ in }
 
   @ViewBuilder var body: some View {
-    if let genre = model.directoryGenre {
+    if !genrePage, let genre = model.directoryGenre {
       Button("Clear " + genre) { model.clearQuery() }.disabled(model.isCommitting)
     }
     if let failure = model.directoryFailure {
@@ -136,7 +139,7 @@ struct PodcastDirectorySections: View {
             directoryRow(result)
           }
         } header: {
-          Text(model.directoryShowsTitle)
+          if !genrePage { Text(model.directoryShowsTitle) }
         }
       }
       if episodes.isEmpty == false {
@@ -167,29 +170,13 @@ struct PodcastDirectorySections: View {
         Button {
           presentedDetail = model.directoryPreview(for: result)
         } label: {
-          HStack(spacing: WhirrSpacing.small) {
-            directoryArtwork(
-              title: result.title, feedURL: result.feedURL, artworkURL: result.artworkURL)
-            VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-              Text(result.title).font(.headline)
-              if let author = result.author {
-                Text(author).font(.subheadline)
-                  .foregroundStyle(WhirrColorToken.textSecondary.color)
-              }
-              if let metadata = result.metadataText {
-                Text(metadata)
-                  .font(.caption)
-                  .foregroundStyle(WhirrColorToken.textSecondary.color)
-              }
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-          }
-          .contentShape(Rectangle())
+          DirectoryShowLabel(result: result, client: artworkClient, genrePalette: genrePalette)
         }
         .buttonStyle(.plain)
         .accessibilityHint(AddFeedSheetPresentation.detailRowAccessibilityHint)
-        .directoryDetailZoomSource(id: result.feedURL, in: detailZoom, isEnabled: usesDetailZoom)
+        .directoryDetailZoomSource(
+          id: result.feedURL, in: detailZoom, isEnabled: usesDetailZoom,
+          background: genrePage ? .clear : Color(uiColor: .secondarySystemGroupedBackground))
         directoryFollowControl(result)
       }
       if let error = model.directoryFollowErrors[result.feedURL] {
@@ -290,15 +277,92 @@ struct PodcastDirectorySections: View {
   }
 }
 
+private struct DirectoryShowLabel: View {
+  let result: DirectoryPodcastDisplay
+  let client: any ArtworkServing
+  let genrePalette: CoverPaletteService?
+  @Environment(\.displayScale) private var displayScale
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  @State private var loaded = false
+  @State private var wash: CoverWash?
+
+  private var publisherColor: Color {
+    let secondary = WhirrColorToken.textSecondary.color
+    guard let accent = wash?.accentColor(on: .page, minimumRatio: 4.5) else { return secondary }
+    return scheme == .dark && contrast != .increased ? accent.mix(with: secondary, by: 0.4) : accent
+  }
+
+  var body: some View {
+    HStack(spacing: WhirrSpacing.small) {
+      artwork
+      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+        Text(result.title).font(.headline)
+        if let author = result.author {
+          Text(author).font(.subheadline)
+            .foregroundStyle(publisherColor)
+        }
+        if let metadata = genrePalette == nil ? result.metadataText : result.episodeCountText {
+          Text(metadata)
+            .font(.caption)
+            .foregroundStyle(WhirrColorToken.textSecondary.color)
+        }
+      }
+      .multilineTextAlignment(.leading)
+      Spacer(minLength: 0)
+    }
+    .contentShape(Rectangle())
+  }
+
+  @ViewBuilder private var artwork: some View {
+    let id = result.feedURL.absoluteString
+    let size = genrePalette == nil ? WhirrMetric.thumbnailCoverSize : 64
+    if let url = result.artworkURL,
+      let source = RSSArtworkSource(feedIdentity: "directory:" + id, artworkURL: url)
+    {
+      CoverImageView(
+        itemID: id, title: result.title, displaySize: WhirrMetric.thumbnailCoverSize, client: client,
+        source: .rss(source), cornerRadius: genrePalette == nil ? WhirrSpacing.xxSmall : WhirrSpacing.xSmall,
+        revision: .unversioned, onArtworkChange: { image in loaded = image != nil }
+      )
+      .frame(width: size, height: size)
+      .task(id: loaded ? url : nil) {
+        // Only read cached bytes after the row loads. Browsing must not save directory palettes.
+        guard loaded, let genrePalette, wash == nil else { return }
+        let key = CoverImageView.artworkKey(
+          itemID: id, client: client, source: .rss(source), displaySize: WhirrMetric.thumbnailCoverSize,
+          displayScale: displayScale, role: .libraryThumbnail, revision: .unversioned)
+        guard let data = await client.data(for: key), !Task.isCancelled,
+          let accent = await genrePalette.unsavedPalette(from: data)?.rawAccentHSB, !Task.isCancelled
+        else { return }
+        wash = CoverWash.from(hue: accent.hue, saturation: accent.saturation, brightness: accent.brightness)
+      }
+    } else {
+      RoundedRectangle(cornerRadius: WhirrSpacing.xSmall)
+        .fill(WhirrColorToken.groupedSurface.color)
+        .overlay { Image(systemName: "antenna.radiowaves.left.and.right") }
+        .frame(width: size, height: size)
+    }
+  }
+}
+
 struct PodcastDiscoveryIdle: View {
-  let model: AddFeedModel
-  let onBrowse: () -> Void
+  var showsHeading = false
+  let onBrowse: (String) -> Void
 
   var body: some View {
     Section {
-      Text(AddFeedSheetPresentation.directoryDisclosure)
-        .font(.footnote)
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
+      VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+        if showsHeading {
+          Text("Browse by Genre")
+            .font(.title.bold())
+            .accessibilityAddTraits(.isHeader)
+        }
+        Text(AddFeedSheetPresentation.directoryDisclosure)
+          .font(.footnote)
+          .foregroundStyle(WhirrColorToken.textSecondary.color)
+      }
+      .listRowSeparator(.hidden)
       genreChips
     }
     .listRowBackground(Color.clear)
@@ -307,27 +371,108 @@ struct PodcastDiscoveryIdle: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   private var genreChips: some View {
-    let minimum: CGFloat = typeSize.isAccessibilitySize ? 300 : 138
+    let minimum: CGFloat = typeSize >= .xxLarge ? 290 : 148
     return LazyVGrid(
-      columns: [GridItem(.adaptive(minimum: minimum), spacing: WhirrSpacing.small)], spacing: WhirrSpacing.small
+      columns: [GridItem(.adaptive(minimum: minimum), spacing: WhirrSpacing.xSmall)], spacing: WhirrSpacing.xSmall
     ) {
       ForEach(AddFeedModel.browseGenres, id: \.self) { genre in
         Button {
-          onBrowse()
-          model.startGenre(genre)
+          onBrowse(genre)
         } label: {
-          Text(genre)
-            .font(.subheadline.weight(.medium))
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
-            .background(.quaternary, in: Capsule())
-            .contentShape(Capsule())
+          PodcastGenreChip(genre: genre)
         }
         .buttonStyle(.plain)
       }
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(AddFeedSheetPresentation.genrePickerLabel)
+  }
+}
+
+/// Genre browsing has its own navigation title and no search field. Only the Add Podcast
+/// sheet needs an inline heading and a Clear button.
+struct PodcastGenreView: View {
+  let genre: String
+  let model: AddFeedModel
+  let artworkClient: any ArtworkServing
+  let paletteService: CoverPaletteService
+  let openShow: (String) -> Void
+  @State private var collapsed = false
+  @State private var headerHeight: CGFloat = 84
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    PodcastDirectoryHost(
+      model: model, artworkClient: artworkClient, paletteService: paletteService,
+      genrePage: true, openShow: openShow
+    ) { directory in
+      List {
+        header
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            headerHeight = $0
+          }
+          .plainListRow()
+        directory.listRowBackground(Color.clear)
+      }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .background {
+        WhirrColorToken.editorialBackground.color
+          .overlay(alignment: .top) {
+            LinearGradient(
+              colors: [PodcastGenreStyle(genre).tint.opacity(scheme == .dark ? 0.22 : 0.16), .clear],
+              startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 210)
+            .opacity(collapsed ? 0 : 1)
+            .animation(.easeInOut(duration: 0.2), value: collapsed)
+          }
+          .ignoresSafeArea()
+      }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > headerHeight * 0.6
+      } action: { _, isPastTitle in
+        collapsed = isPastTitle
+      }
+      .primaryScrollEdgeEffect()
+    }
+    .navigationTitle(genre)
+    .toolbar {
+      ToolbarItem(placement: .principal) {
+        Text(genre)
+          .font(.headline)
+          .lineLimit(1)
+          .opacity(collapsed ? 1 : 0)
+          .accessibilityHidden(!collapsed)
+          .animation(.easeInOut(duration: 0.2), value: collapsed)
+      }
+    }
+    .task(id: genre) {
+      guard model.directoryGenre != genre else { return }
+      model.startGenre(genre)
+    }
+  }
+
+  private var header: some View {
+    let style = PodcastGenreStyle(genre)
+    return Text(genre)
+      .font(.largeTitle.bold())
+      .accessibilityAddTraits(.isHeader)
+      .padding(.leading, WhirrSpacing.medium)
+      .padding(.trailing, 100)
+      .padding(.vertical, WhirrSpacing.small)
+      .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+      .background(alignment: .trailing) {
+        Image(systemName: style.symbol)
+          .resizable()
+          .scaledToFit()
+          .frame(width: 108, height: 84)
+          .foregroundStyle(style.tint.opacity(scheme == .dark ? 0.32 : 0.44))
+          .offset(x: 16)
+          .accessibilityHidden(true)
+      }
+      .clipped()
   }
 }

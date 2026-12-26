@@ -27,7 +27,7 @@ import Testing
     return clock.state
   }
 
-  @Test func aRebuiltClockAdvancesByElapsedTimeAndIgnoresAWallClockJump() throws {
+  @Test func aRebuiltClockAdvancesByElapsedTimeWhenTheDevicesClockIsBehind() throws {
     let time = Locked<Int64>(50)
     let source = source(time)
     let state = try anchored(by: source)
@@ -35,24 +35,23 @@ import Testing
     time.value = 60_050
     var clock = source.clock(state)
     let stamp = try clock.generate(
-      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: source.nowMilliseconds())
+      wallClockMilliseconds: 500, monotonicMilliseconds: source.nowMilliseconds())
     #expect(stamp.physicalMilliseconds == 61_000)
     #expect(stamp.logicalCounter == 0)
 
-    // A wall clock set backwards changes nothing either.
     time.value = 120_050
     clock = source.clock(clock.state)
     let later = try clock.generate(wallClockMilliseconds: 0, monotonicMilliseconds: source.nowMilliseconds())
     #expect(later.physicalMilliseconds == 121_000)
   }
 
-  @Test func aNewProcessHoldsItsPhysicalTimeUntilItObservesANewerAnchor() throws {
+  @Test func aNewProcessHoldsItsPhysicalTimeWhileTheDevicesClockIsBehind() throws {
     let state = try anchored(by: source(Locked(50)))
 
     let relaunched = source(Locked(900_000))
     var clock = relaunched.clock(state)
     let stamp = try clock.generate(
-      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: relaunched.nowMilliseconds())
+      wallClockMilliseconds: 500, monotonicMilliseconds: relaunched.nowMilliseconds())
     #expect(stamp.physicalMilliseconds == 1_000)
     #expect(stamp.logicalCounter == 1)
   }
@@ -68,7 +67,7 @@ import Testing
     time.value = 60_050
     var clock = source.clock(committed)
     let stamp = try clock.generate(
-      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: source.nowMilliseconds())
+      wallClockMilliseconds: 500, monotonicMilliseconds: source.nowMilliseconds())
     #expect(stamp.physicalMilliseconds == 1_000)
   }
 }

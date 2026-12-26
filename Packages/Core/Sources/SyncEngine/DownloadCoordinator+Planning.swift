@@ -92,6 +92,12 @@ extension DownloadCoordinator {
       throw DownloadPlanningError.metadataValidationFailed
     }
 
+    // A cut after chapter replacement leaves no audio guard, so a retry can still replan.
+    try await itemChapterStore.replaceAsync(
+      accountId: accountId,
+      itemId: itemRowId,
+      chapters: storedItemChapters(from: book.chapters, duration: book.duration))
+
     // Sorted by index before insertion: `schedule()`'s FIFO ordering comes from row-insertion
     // order (`DownloadRecord.id`), so this keeps file order within an item.
     try await enqueueDownloads(
@@ -109,12 +115,7 @@ extension DownloadCoordinator {
           expectedMimeType: file.mimeType,
           fileDurationSeconds: file.duration)
       },
-      // Chapters are persisted before scheduling.
       scheduleAfterEnqueue: false)
-    try await itemChapterStore.replaceAsync(
-      accountId: accountId,
-      itemId: itemRowId,
-      chapters: storedItemChapters(from: book.chapters, duration: book.duration))
     await enqueueSupplements(
       book.supplements, detail: detail, accountId: accountId, itemRowId: itemRowId, itemID: itemID)
     await schedule()
@@ -463,7 +464,7 @@ extension DownloadCoordinator {
     requests: [DownloadEnqueueRequest],
     scheduleAfterEnqueue: Bool = true
   ) async throws {
-    for request in requests {
+    let files = requests.map { request in
       let relativePath = DownloadFileStore.destinationRelativePath(
         accountId: accountId,
         itemId: itemId,
@@ -471,7 +472,7 @@ extension DownloadCoordinator {
         orderIndex: request.orderIndex,
         serverFileIno: request.serverFileIno,
         mimeType: request.expectedMimeType)
-      _ = try await downloadStore.enqueueAsync(
+      return DownloadRecord(
         accountId: accountId,
         itemId: itemId,
         podcastEpisodeId: podcastEpisodeId,
@@ -485,6 +486,7 @@ extension DownloadCoordinator {
         mediaKind: mediaKind,
         requestSource: requestSource)
     }
+    try await downloadStore.enqueuePlanAsync(files)
     if scheduleAfterEnqueue {
       await schedule()
     }

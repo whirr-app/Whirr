@@ -8,9 +8,9 @@ import SwiftUI
 /// hand-off line above, an active smart list run (ADR 0016), or the Next in Series suggestion below. The queue's non-row states sit in
 /// its own section as a single row, so neither neighbour is hidden by them.
 extension ListeningQueueSheet {
-  func sectionedList(_ layout: ListeningQueueSheetPresentation.Layout) -> some View {
+  func sectionedList(_ layout: ListeningQueueSheetPresentation.Layout, split: Bool = false) -> some View {
     List {
-      leadingSection()
+      leadingSection(split: split)
       if let run = layout.runSection {
         runSection(run)
       }

@@ -16,6 +16,27 @@ import Testing
 @Suite("Library removal: tombstoned, not deleted, and never fanned out to again")
 struct LibraryRemovalTests {
 
+  @Test(arguments: [true, false])
+  func duplicateLibraryDoesNotRemoveSibling(alreadyKnown: Bool) async throws {
+    let h = try await Harness()
+    if alreadyKnown { _ = try await h.seedLibrary(serverLibraryId: "kept") }
+    let other = try await h.seedLibrary(serverLibraryId: "other")
+    let row = try #require(other.id)
+    try await h.seedItem(libraryRowId: row, serverItemId: "book", generation: 1)
+    h.enqueueLibraries([("kept", "Books", "book"), ("kept", "Duplicate", "book")])
+    h.enqueueEmptyProgress()
+    h.enqueuePage(items: [("new", "New", nil)], total: 1, limit: 100, page: 0)
+    await h.engine.refresh()
+
+    #expect(try h.fetchLibrary(serverLibraryId: "other") != nil)
+    #expect(try h.fetchItem(libraryRowId: row, serverItemId: "book")?.softDeleted == false)
+    #expect(h.http.requests.filter { $0.routeTemplate == "/api/libraries/:id/items" }.count == 1)
+    #expect(h.diagnostics.recorded.contains { $0.category == .decodeDiagnostic })
+    h.enqueueLibraries([("kept", "Books", "book")])
+    _ = await h.engine.refreshLibraryDiscovery()
+    #expect(try h.fetchLibrary(serverLibraryId: "other") == nil)
+  }
+
   @Test("a library the server stops listing is tombstoned, and disappears from the fan-out source")
   func missingLibraryIsTombstoned() async throws {
     let h = try await Harness()

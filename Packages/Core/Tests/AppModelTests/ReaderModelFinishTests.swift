@@ -12,6 +12,27 @@ import Testing
 extension ReaderModelTests {
   // MARK: - Finish offers
 
+  @Test func failedFinishLeavesTheDownloadedBookOpenForRetry() async {
+    let state = TestReaderStateReading()
+    let progress = TestReaderProgressAccess()
+    await progress.failFinishOnce()
+    let renderer = FakeEPUBRendering()
+    let model = makeModel(stateReading: state, progress: progress, renderer: renderer)
+    await open(model, stateReading: state)
+    renderer.emit(position(total: 1, href: "end"))
+    await waitUntil { model.isFinishOfferVisible }
+    await model.markFinished()
+    #expect(model.finishFailed)
+    #expect(!model.canRetryDownload)
+    #expect(model.state == .reading)
+    #expect(model.isFinishOfferVisible)
+    await model.markFinished()
+    #expect(await progress.finishedItemIDs == ["book-1"])
+    #expect(!model.finishFailed)
+    #expect(!model.isFinishOfferVisible)
+    await model.close()
+  }
+
   @Test("the finish offer is inert without a handler and reads one installed after construction")
   func finishOffererLateBindingIsInertAndReadsTheInstalledHandler() async {
     let offerer = ReaderFinishOfferer()

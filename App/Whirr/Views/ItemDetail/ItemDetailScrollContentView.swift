@@ -159,6 +159,7 @@ private struct ItemDetailBlurbView: View {
   let extrasModel: ItemDetailExtrasModel
 
   @State private var isExpanded = false
+  @State private var isTruncated = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var description: String? {
@@ -174,43 +175,63 @@ private struct ItemDetailBlurbView: View {
   @ViewBuilder
   var body: some View {
     if let description {
-      // The whole blurb is the control, not just the word under it: a paragraph the reader is
-      // already looking at is a far better target than a caption-sized label, and reaching for
-      // that label is the one interaction on this page that asks for precision. The word stays,
-      // because without it nothing says the paragraph can be opened at all.
-      Button {
-        withAnimation(ItemDetailBlurbPresentation.motion(reduceMotion: reduceMotion)) {
-          isExpanded.toggle()
+      VStack(alignment: .leading, spacing: 0) {
+        if isTruncated {
+          disclosure(description)
+        } else {
+          blurb(description)
+            .accessibilityIdentifier(ItemDetailDetailsAccessibilityID.description)
         }
-      } label: {
-        VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-          Text(description)
-            .font(WhirrTypeToken.body.font)
-            .foregroundStyle(WhirrMetadataProminence.secondary.adaptiveStyle)
-            .lineLimit(ItemDetailBlurbPresentation.lineLimit(isExpanded: isExpanded))
-            .fixedSize(horizontal: false, vertical: true)
-            // Top-anchored and clipped so the paragraph is wiped in and out by the growing box
-            // instead of sliding within it: the text is laid out at its final position on the
-            // first frame, and only how much of it is visible changes.
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .clipped()
-
-          Text(ItemDetailBlurbPresentation.toggleLabel(isExpanded: isExpanded))
-            .font(WhirrTypeToken.caption.font.weight(.semibold))
-            // The screen's tint, read through the environment rather than named, so the word keeps
-            // the accent the plain button style would otherwise drop.
-            .foregroundStyle(.tint)
-            .contentTransition(.opacity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // The gap between the paragraph and the word has no background of its own, so without this
-        // the target would be the two texts and a dead strip between them.
-        .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier(ItemDetailDetailsAccessibilityID.description)
-      .accessibilityHint(ItemDetailBlurbPresentation.toggleHint(isExpanded: isExpanded))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      // Outside the branch, so switching it does not restart the measurement.
+      .measuringTruncation(
+        of: description, font: WhirrTypeToken.body.font,
+        lineLimit: ItemDetailBlurbPresentation.collapsedLineLimit, isTruncated: $isTruncated)
     }
+  }
+
+  /// The whole blurb is the control, not just the word under it: a paragraph the reader is already
+  /// looking at is a far better target than a caption-sized label, and reaching for that label is
+  /// the one interaction on this page that asks for precision. The word stays, because without it
+  /// nothing says the paragraph can be opened at all.
+  private func disclosure(_ description: String) -> some View {
+    Button {
+      withAnimation(ItemDetailBlurbPresentation.motion(reduceMotion: reduceMotion)) {
+        isExpanded.toggle()
+      }
+    } label: {
+      VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+        blurb(description)
+
+        Text(ItemDetailBlurbPresentation.toggleLabel(isExpanded: isExpanded))
+          .font(WhirrTypeToken.caption.font.weight(.semibold))
+          // The screen's tint, read through the environment rather than named, so the word keeps
+          // the accent the plain button style would otherwise drop.
+          .foregroundStyle(.tint)
+          .contentTransition(.opacity)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      // The gap between the paragraph and the word has no background of its own, so without this
+      // the target would be the two texts and a dead strip between them.
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(ItemDetailDetailsAccessibilityID.description)
+    .accessibilityHint(ItemDetailBlurbPresentation.toggleHint(isExpanded: isExpanded))
+  }
+
+  private func blurb(_ description: String) -> some View {
+    Text(description)
+      .font(WhirrTypeToken.body.font)
+      .foregroundStyle(WhirrMetadataProminence.secondary.adaptiveStyle)
+      .lineLimit(ItemDetailBlurbPresentation.lineLimit(isExpanded: isExpanded))
+      .fixedSize(horizontal: false, vertical: true)
+      // Top-anchored and clipped so the paragraph is wiped in and out by the growing box instead
+      // of sliding within it: the text is laid out at its final position on the first frame, and
+      // only how much of it is visible changes.
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+      .clipped()
   }
 }
 

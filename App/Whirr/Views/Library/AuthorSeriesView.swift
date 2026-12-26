@@ -48,8 +48,7 @@ final class AuthorSeriesWashSourceStore {
 }
 
 /// A bounded push onto one author's or series's item list, the destination an author/series search
-/// hit lands on. The screen keeps the existing navigation and context-menu dependencies, but
-/// presents the model's ordered sections as solid editorial cards.
+/// hit lands on. Authors and series use rows. Narrators keep their filtered groups of cards.
 struct AuthorSeriesView: View {
   /// The grid tile's request rung, reused for the detail-artwork preflight `LibraryShellView` fires
   /// on selection. Equals the 140-point `.homeCard` pair Home warms, not the tile's drawn width,
@@ -61,10 +60,14 @@ struct AuthorSeriesView: View {
   @State private var washSources: AuthorSeriesWashSourceStore
   @State private var bookZoomOccurrenceID = UUID()
 
+  @State private var windowWidth: CGFloat = 0
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   let makeModel: () -> AuthorSeriesModel
+  /// The series byline to show until the books load and state their own.
+  let authorSeed: String?
   let coverClient: any ArtworkServing
   let paletteService: CoverPaletteService
   let finishedStatus: FinishedStatusStore
@@ -77,11 +80,12 @@ struct AuthorSeriesView: View {
   /// `onSelect`'s push, threaded from `LibraryShellView` the same way.
   let onPresentReader: (String, String, ItemMediaCategory) -> Void
   let onSearch: (String) -> Void
-  /// Pushes a series an author's page lists as a row.
-  let onOpenSeries: (NavigationModel.Route) -> Void
+  /// Opens a series from an author row or the author from a series byline.
+  let onOpenCreator: (NavigationModel.Route) -> Void
 
   init(
     makeModel: @escaping () -> AuthorSeriesModel,
+    authorSeed: String? = nil,
     coverClient: any ArtworkServing,
     paletteService: CoverPaletteService,
     finishedStatus: FinishedStatusStore,
@@ -90,9 +94,10 @@ struct AuthorSeriesView: View {
     onSelectItem: @escaping (ItemSummary, CoverImageView.Role, CGFloat) -> Void,
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void,
     onSearch: @escaping (String) -> Void,
-    onOpenSeries: @escaping (NavigationModel.Route) -> Void
+    onOpenCreator: @escaping (NavigationModel.Route) -> Void
   ) {
     self.makeModel = makeModel
+    self.authorSeed = authorSeed
     self.coverClient = coverClient
     self.paletteService = paletteService
     self.finishedStatus = finishedStatus
@@ -101,7 +106,7 @@ struct AuthorSeriesView: View {
     self.onSelectItem = onSelectItem
     self.onPresentReader = onPresentReader
     self.onSearch = onSearch
-    self.onOpenSeries = onOpenSeries
+    self.onOpenCreator = onOpenCreator
     _homeWashProvider = State(
       initialValue: HomeWashProvider(
         service: paletteService,
@@ -115,16 +120,30 @@ struct AuthorSeriesView: View {
     deferredModel.resolve(makeModel)
   }
 
+  private var title: String {
+    model.entity?.name ?? model.target.fallbackTitle
+  }
+
   var body: some View {
     content
       .environment(
         \.bookZoomTransitionOccurrencePrefix,
         "author-series-\(bookZoomOccurrenceID.uuidString)"
       )
+      .libraryOpenMilestones(
+        .creator(model.target), isTitled: model.entity != nil, isPopulated: !model.sections.isEmpty
+      )
       .onDisappear { homeWashProvider.retireAllScrollSources() }
       .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
-      .navigationTitle(model.entity?.name ?? model.target.fallbackTitle)
+      .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        // Present from the first frame: the bar holds an item added mid-push until the push ends.
+        // `content` keeps it there.
+        if model.target.isSeriesDestination {
+          ToolbarItem(placement: .principal) { seriesHeader }
+        }
+      }
       .onChange(of: model.sections) { _, sections in
         washSources.reconcile(sections)
       }
@@ -133,11 +152,19 @@ struct AuthorSeriesView: View {
       }
   }
 
-  @ViewBuilder
+  /// The list stays mounted in every state and the placeholders draw over it: replacing the page's
+  /// root view mid-push makes the bar drop its principal item until the push ends.
   private var content: some View {
+    list
+      .scrollDisabled(model.state != .loaded)
+      .overlay { placeholder }
+  }
+
+  @ViewBuilder
+  private var placeholder: some View {
     switch model.state {
     case .loading:
-      LoadingStateView(message: AuthorSeriesCopy.loadingMessage)
+      DelayedLoadingView(message: AuthorSeriesCopy.loadingMessage)
     case .empty:
       EmptyStateView(
         title: AuthorSeriesCopy.emptyTitle,
@@ -149,7 +176,7 @@ struct AuthorSeriesView: View {
         message: AuthorSeriesCopy.filteredEmptyMessage(for: model.target),
         systemImage: AuthorSeriesCopy.emptySystemImage)
     case .loaded:
-      list
+      EmptyView()
     }
   }
 
@@ -158,15 +185,6 @@ struct AuthorSeriesView: View {
       // Rows draw their own hairlines and vertical padding, so they stack with no gap; cards keep
       // the gap between them.
       LazyVStack(alignment: .leading, spacing: drawsRows ? 0 : WhirrSpacing.xSmall) {
-        if let summary = seriesSummary {
-          Text(summary)
-            .font(WhirrTypeToken.caption.font)
-            .foregroundStyle(WhirrColorToken.textSecondary.color)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, drawsRows ? 0 : WhirrSpacing.xSmall)
-        }
-
         if drawsRows {
           rowsContent
         } else {
@@ -178,19 +196,28 @@ struct AuthorSeriesView: View {
           }
         }
 
-        if model.hasMore {
+        // More pages can be known while a filter still waits on the local snapshot; the placeholder
+        // is showing then.
+        if model.state == .loaded, model.hasMore {
           ProgressView()
             .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
             .accessibilityLabel(AuthorSeriesCopy.loadingMoreLabel)
             .onAppear { Task { await model.loadMore() } }
         }
       }
+      .frame(maxWidth: rowMeasure)
+      .frame(maxWidth: .infinity)
       // The vertical inset is the ends of the rhythm the inter-card spacing sets: without it the
       // first and last cards butt against the scroll edges while every interior gap stays even.
       .padding(.horizontal, WhirrSpacing.medium)
       .padding(.vertical, WhirrSpacing.xSmall)
     }
     .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      windowWidth = $0
+    }
     .primaryScrollEdgeEffect(role: .titled)
     .onScrollPhaseChange { _, phase in
       homeWashProvider.setScrollInteractionActive(
@@ -205,11 +232,22 @@ struct AuthorSeriesView: View {
   }
 
   private var drawsRows: Bool {
-    AuthorSeriesRowsPresentation.drawsRows(target: model.target, sizeClass: horizontalSizeClass)
+    AuthorSeriesRowsPresentation.drawsRows(target: model.target)
+  }
+
+  private var directoryColumns: Int {
+    guard horizontalSizeClass == .regular, !model.target.isSeriesDestination else { return 1 }
+    return AuthorSeriesRowsPresentation.authorColumns(width: windowWidth, typeSize: typeSize)
+  }
+
+  private var rowMeasure: CGFloat {
+    guard drawsRows, horizontalSizeClass == .regular else { return .infinity }
+    return directoryColumns == 2 ? 2 * AdaptiveLayoutPresentation.readingMeasure + WhirrSpacing.medium : 760
   }
 
   private var rowsContent: some View {
     AuthorSeriesRowsContent(
+      columns: directoryColumns, regular: horizontalSizeClass == .regular,
       layout: AuthorSeriesRowsPresentation.layout(for: model.sections, target: model.target),
       target: model.target,
       hasMore: model.hasMore,
@@ -219,16 +257,18 @@ struct AuthorSeriesView: View {
       playback: playback,
       actions: actions,
       onSelectItem: {
-        onSelectItem(
-          $0, AuthorSeriesRowsPresentation.artworkRole,
-          AuthorSeriesRowsPresentation.artworkDisplaySize)
+        if horizontalSizeClass == .regular {
+          selectHomeCardItem($0)
+        } else {
+          onSelectItem($0, AuthorSeriesRowsPresentation.artworkRole, AuthorSeriesRowsPresentation.artworkDisplaySize)
+        }
       },
       onPresentReader: onPresentReader,
       onSearch: onSearch,
-      onOpenSeries: onOpenSeries)
+      onOpenSeries: onOpenCreator)
   }
 
-  private func selectGridItem(_ item: ItemSummary) {
+  private func selectHomeCardItem(_ item: ItemSummary) {
     onSelectItem(item, .homeCard, Self.artworkDisplaySize)
   }
 
@@ -252,7 +292,7 @@ struct AuthorSeriesView: View {
         finishedStatus: finishedStatus,
         playback: playback,
         actions: actions,
-        onSelectItem: selectGridItem,
+        onSelectItem: selectHomeCardItem,
         onPresentReader: onPresentReader,
         onSearch: onSearch,
         onRequestWash: requestWash)
@@ -268,7 +308,7 @@ struct AuthorSeriesView: View {
         finishedStatus: finishedStatus,
         playback: playback,
         actions: actions,
-        onSelectItem: selectGridItem,
+        onSelectItem: selectHomeCardItem,
         onPresentReader: onPresentReader,
         onSearch: onSearch,
         onRequestWash: requestWash)
@@ -292,12 +332,48 @@ struct AuthorSeriesView: View {
     AuthorSeriesCopy.standaloneHeaderSectionID(for: model.sections, target: model.target)
   }
 
-  /// A series destination's one quiet line above its books: the author, which the navigation title
-  /// (the series) does not carry. An author destination gets nil: the author is the title of the
-  /// screen.
-  private var seriesSummary: String? {
-    guard model.target.isSeriesDestination, let section = model.sections.first else { return nil }
-    return AuthorSeriesCopy.seriesSummary(for: section)
+  // The two lines share a single touch target in the compact navigation bar.
+  @ViewBuilder
+  private var seriesHeader: some View {
+    if let author = seriesAuthor {
+      Button {
+        onOpenCreator(.authorName(name: author))
+      } label: {
+        seriesHeaderLabel(author: author)
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint("Opens the author’s library")
+    } else {
+      seriesHeaderLabel(author: nil)
+    }
+  }
+
+  /// Holds the byline's line while loading, so the title does not move when the author arrives.
+  private func seriesHeaderLabel(author: String?) -> some View {
+    VStack(spacing: 0) {
+      Text(title)
+        .font(.headline)
+        .foregroundStyle(WhirrColorToken.textPrimary.color)
+      if author != nil || model.state == .loading {
+        HStack(spacing: WhirrSpacing.xxSmall) {
+          Text(author ?? " ")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(WhirrColorToken.textSecondary.color)
+          Image(systemName: "chevron.forward")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+        }
+        .opacity(author == nil ? 0 : 1)
+      }
+    }
+    .lineLimit(1)
+    .frame(minHeight: WhirrMetric.minimumTouchTarget)
+    .contentShape(Rectangle())
+  }
+
+  private var seriesAuthor: String? {
+    model.sections.first.flatMap { AuthorSeriesCopy.seriesSummary(for: $0) } ?? authorSeed
   }
 
   /// Author and series cards are server items by construction, so their subjects carry no

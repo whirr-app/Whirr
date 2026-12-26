@@ -46,6 +46,7 @@ struct SessionRecoveryJourneyTests {
     await second.http.stub(path: "/api/session/orphan-session/close", responses: [RecoveryJourneyEnvironment.ok()])
 
     await second.coordinator.recoverOpenSessions()
+    await second.coordinator.onlineRecovery?.value
     #expect(await second.http.requestCount(forPath: "/api/session/orphan-session/close") == 1)
 
     // A second recovery pass finds nothing left to do, so no repeat close. The orphan sweep is
@@ -55,6 +56,7 @@ struct SessionRecoveryJourneyTests {
     await third.http.stub(
       path: "/api/sessions/open", responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
     await third.coordinator.recoverOpenSessions()
+    await third.coordinator.onlineRecovery?.value
     #expect(await third.http.requestCount(forPath: "/api/session/orphan-session/close") == 0, "no repeat close")
   }
 
@@ -119,6 +121,10 @@ struct SessionRecoveryJourneyTests {
       try second.outbox.fetchQueued(accountId: env.accountId, entityKey: RecoveryJourneyEnvironment.fixedEntityKey)
         .first?.state == .pending, "a fresh launch reverts the stranded `sending` row to `pending`")
 
+    // The abandoned request never reached the server, so its ledger still reads zero.
+    await second.http.stub(
+      path: RecoveryJourneyEnvironment.getSessionPath,
+      responses: [RecoveryJourneyEnvironment.openSessionResponse(timeListening: 0)])
     await second.http.stub(path: RecoveryJourneyEnvironment.syncPath, responses: [RecoveryJourneyEnvironment.ok()])
     await second.drainer.drainOutbox(now: Date(timeIntervalSince1970: 1_700_000_030))
 
@@ -383,11 +389,13 @@ struct SessionRecoveryJourneyTests {
     await second.http.stub(
       path: RecoveryJourneyEnvironment.getSessionPath, responses: [RecoveryJourneyEnvironment.openSessionResponse()])
     await second.coordinator.recoverOpenSessions()
+    await second.coordinator.onlineRecovery?.value
     #expect(try second.sessionStore.fetchSession(id: sessionId)?.state == .active)
 
     await second.http.stub(
       path: RecoveryJourneyEnvironment.getSessionPath, responses: [RecoveryJourneyEnvironment.openSessionResponse()])
     await second.coordinator.recoverOpenSessions()
+    await second.coordinator.onlineRecovery?.value
     #expect(
       try second.sessionStore.fetchSession(id: sessionId)?.state == .active, "a second recovery pass is idempotent")
     #expect(await second.http.requestCount(forPath: RecoveryJourneyEnvironment.closePath) == 0)
@@ -407,10 +415,12 @@ struct SessionRecoveryJourneyTests {
       path: RecoveryJourneyEnvironment.getSessionPath,
       responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
     await second.coordinator.recoverOpenSessions()
+    await second.coordinator.onlineRecovery?.value
     #expect(try second.sessionStore.fetchSession(id: sessionId)?.state == .gone)
 
     // A second pass has nothing local left to reconcile against, so no repeat GET/close.
     await second.coordinator.recoverOpenSessions()
+    await second.coordinator.onlineRecovery?.value
     #expect(await second.http.requestCount(forPath: RecoveryJourneyEnvironment.getSessionPath) == 1)
   }
 
@@ -827,15 +837,16 @@ private final class RecoveryJourneyEnvironment: @unchecked Sendable {
     return jsonResponse(object: object)
   }
 
-  static func openSessionResponse() -> HTTPResponse {
-    jsonResponse(
-      object: [
-        "id": serverSessionId, "libraryItemId": itemID, "mediaType": "book",
-        "audioTracks": [
-          ["index": 1, "startOffset": 0, "duration": 100, "contentUrl": "/api/items/\(itemID)/file/101"]
-        ],
-        "chapters": [] as [Any],
-      ])
+  static func openSessionResponse(timeListening: Double? = nil) -> HTTPResponse {
+    var object: [String: Any] = [
+      "id": serverSessionId, "libraryItemId": itemID, "mediaType": "book",
+      "audioTracks": [
+        ["index": 1, "startOffset": 0, "duration": 100, "contentUrl": "/api/items/\(itemID)/file/101"]
+      ],
+      "chapters": [] as [Any],
+    ]
+    object["timeListening"] = timeListening
+    return jsonResponse(object: object)
   }
 
   static func openSessionsListResponse(orphanDeviceID: String) -> HTTPResponse {

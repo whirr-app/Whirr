@@ -208,6 +208,13 @@ struct WatchEpisodeInventoryPlanTests {
     #expect(kept.entries.allSatisfy { $0.state == .ready })
   }
 
+  @Test func aFullRSSInventoryCanOmitAReadyBookWithoutResettingTheLedger() throws {
+    let rss = try (0..<100).map { try received($0, state: .ready) }
+    let inventory = try make(rss, abs: absHalf([absEntry(0, state: .ready)]))
+    #expect(inventory.absEntries == [])
+    #expect(inventory.absAcknowledgedGeneration == 6)
+  }
+
   @Test("more entries than the wire allows are bounded before encoding")
   func boundsTheEntryCount() throws {
     let entries = try (0..<110).map { try received($0, state: .ready, idLength: 8) }

@@ -12,8 +12,13 @@ public struct PodcastCloudDirtyEntry: Sendable, Hashable {
     case globals
     /// `key` is `rssEpisode.id`.
     case episodeState = "state"
+    /// `key` is `rssEpisode.id`. An episode state a backup restore wrote, which the reconciler
+    /// must not publish over a newer value the cloud already accepted. Taken in place of
+    /// `episodeState` for that row, and not marked by any trigger.
+    case restoredEpisodeState = "restoredState"
     /// `key` is `rssEpisode.id`.
     case saved
+    case archive
     /// `key` is empty.
     case bookmark
   }
@@ -35,12 +40,22 @@ public struct PodcastCloudDirtyEntry: Sendable, Hashable {
 public enum PodcastCloudDirtyLog {
   public static func entries(in db: Database, limit: Int = .max) throws -> [PodcastCloudDirtyEntry] {
     try Row.fetchAll(
-      db, sql: "SELECT kind, key FROM podcastCloudDirty ORDER BY kind, key LIMIT ?",
+      db, sql: "SELECT kind, key FROM podcastCloudDirty ORDER BY kind != 'sub', kind, key LIMIT ?",
       arguments: [limit]
     ).compactMap { row in
       guard let kind = PodcastCloudDirtyEntry.Kind(rawValue: row["kind"]) else { return nil }
       return PodcastCloudDirtyEntry(kind: kind, key: row["key"])
     }
+  }
+
+  /// Replaces the row's plain episode-state entry with the restore marker.
+  public static func markRestoredEpisodeState(episodeID: Int64, in db: Database) throws {
+    try db.execute(
+      sql: "DELETE FROM podcastCloudDirty WHERE kind = ? AND key = ?",
+      arguments: [PodcastCloudDirtyEntry.Kind.episodeState.rawValue, String(episodeID)])
+    try db.execute(
+      sql: "INSERT OR IGNORE INTO podcastCloudDirty (kind, key) VALUES (?, ?)",
+      arguments: [PodcastCloudDirtyEntry.Kind.restoredEpisodeState.rawValue, String(episodeID)])
   }
 
   public static func isEmpty(in db: Database) throws -> Bool {
@@ -66,6 +81,7 @@ public enum PodcastCloudDirtyLog {
           UNION SELECT 'globals', ''
           UNION SELECT 'state', CAST(episodeId AS TEXT) FROM rssEpisodeState
           UNION SELECT 'saved', CAST(rssEpisodeId AS TEXT) FROM rssSavedShelfEntry
+          UNION SELECT 'archive', CAST(episodeId AS TEXT) FROM rssEpisodeArchive WHERE archivedAt IS NOT NULL
           UNION SELECT 'bookmark', '' FROM rssPlaybackBookmark
         """)
   }

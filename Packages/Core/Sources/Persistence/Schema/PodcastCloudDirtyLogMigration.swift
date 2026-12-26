@@ -70,7 +70,7 @@ enum PodcastCloudDirtyLogMigration {
   /// The body is a guarded plain insert rather than `INSERT OR IGNORE`: a trigger's conflict
   /// clause yields to the conflict resolution of the statement that fired it, so under a caller's
   /// `INSERT ... ON CONFLICT DO UPDATE` an `OR IGNORE` here would still abort on a duplicate.
-  private static func trigger(
+  static func trigger(
     _ name: String, _ event: String, _ kind: String, _ key: String, _ db: Database
   ) throws {
     try db.execute(

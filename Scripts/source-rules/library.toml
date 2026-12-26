@@ -143,3 +143,13 @@ files = ["App/Whirr/**/*.swift"]
 forbid = '\.showDownloaded\(\)'
 allow = ["App/Whirr/Views/Library/LibraryOfflinePrompt.swift"]
 example = 'root.offlinePrompt.showDownloaded()'
+
+[[rule]]
+id = "library-compact-list-has-one-index"
+why = """\
+The compact List's native A to Z rail is its only letter index. A jump menu beside the mode chips \
+duplicates the rail and crowds the chip row on iPhone; `LibraryBrowseAlphabetJumpMenu` belongs to \
+the regular-width grid, which has no rail."""
+files = ["App/Whirr/**/LibraryBrowseView.swift"]
+forbid = 'LibraryBrowseAlphabetJumpMenu\(|CompactAlphabetNavigation'
+example = 'LibraryBrowseAlphabetJumpMenu(availableSectionIDs: letters, isQueryEffective: false, onSelect: jump)'

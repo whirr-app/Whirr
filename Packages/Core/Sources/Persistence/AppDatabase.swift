@@ -13,6 +13,8 @@ import Synchronization
 /// first create a sidecar) until every artifact exists.
 public final class AppDatabase: Sendable {
   public let dbWriter: any DatabaseWriter
+  /// Standalone catalogue writes have no completed sync run to observe.
+  let catalogueListeners = Mutex<[UUID: AsyncStream<Int64>.Continuation]>([:])
   private let fileAttributes: FileAttributeApplying?
   private let databaseURL: URL?
   /// Set once every artifact exists (see `protectArtifactsIfNeeded`).
@@ -113,6 +115,28 @@ public final class AppDatabase: Sendable {
     _ value: @Sendable (Database) throws -> T
   ) async throws -> T {
     try await dbWriter.read(value)
+  }
+
+  /// Rebuilds the file when most of it is space that deleted rows left behind, which SQLite would
+  /// otherwise keep for ever. It holds the writer while it copies the live rows, so it runs only
+  /// when at least `minimumFreeBytes`, and half the file, would be given back.
+  @discardableResult
+  public func compactIfMostlyFree(minimumFreeBytes: Int = 16 * 1_024 * 1_024) async throws -> Bool {
+    let isWorthwhile = try await readAsync { db in
+      let free = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+      let total = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+      let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
+      return free * pageSize >= minimumFreeBytes && free * 2 >= total
+    }
+    guard isWorthwhile else { return false }
+    try await dbWriter.writeWithoutTransaction { db in
+      try db.execute(sql: "VACUUM")
+      // The file shrinks at the checkpoint. If a reader is in the way, a later automatic one does
+      // it, and the limit makes that one shrink the write-ahead log too.
+      try db.execute(sql: "PRAGMA journal_size_limit = 1048576")
+      _ = try? db.checkpoint(.truncate)
+    }
+    return true
   }
 
   /// A post-write pass can only discover a sidecar that did not exist yet: `protectDirectory`

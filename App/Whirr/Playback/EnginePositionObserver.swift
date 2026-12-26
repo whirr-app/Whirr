@@ -13,11 +13,13 @@ final class EnginePositionObserver {
     let isPlaybackRequested: () -> Bool
     /// Whether an item is loaded.
     let hasCurrentItem: () -> Bool
-    /// The generation whose load-time positioning seek has not yet been confirmed.
+    /// The generation whose seek has not yet been confirmed.
     let pendingPositioningGeneration: () -> Int?
     let currentGeneration: () -> Int
     /// The item-clock time that wait's seek is heading for.
     let pendingPositioningTarget: () -> Double?
+    /// The item-clock time that seek is leaving, or `nil` in a fresh item.
+    let pendingPositioningOrigin: () -> Double?
     /// Ends the wait for `generation` because a tick has read at its target.
     let positioningLanded: (Int) -> Void
     /// The map the current item's composition was cut by. Item clocks run in played time, and
@@ -39,6 +41,9 @@ final class EnginePositionObserver {
   /// scene-phase source because `PlayerCore` has no notion of scene phase and this adapter has no
   /// SwiftUI: `PlaybackHardware.handleScenePhase` pushes changes in.
   private(set) var cadence: AVQueuePlayerAudioEngine.PositionCadence = .foreground
+  /// The item-clock time the current item was last known to be at: its last reported tick, or
+  /// where its last seek landed.
+  private(set) var lastKnownClock: Double?
 
   init(
     queuePlayer: AudioQueuePlayerControlling,
@@ -111,6 +116,14 @@ final class EnginePositionObserver {
   /// How far a tick may read from a positioning target and still count as its landing: a little
   /// before (the seek's own rounding), and up to a slow foreground or background cadence after.
   static let positioningLandingWindow: ClosedRange<Double> = -0.5...15
+  /// How far past the place a move back is leaving a tick may read and still be the old audio.
+  /// Bounded, because a completion that never arrives must not freeze the playhead.
+  static let departingAudioWindow = 5.0
+
+  /// A fresh item's clock has nothing to do with the last one's.
+  func forgetClock() { lastKnownClock = nil }
+
+  func seekLanded(at clock: Double) { lastKnownClock = clock }
 
   private func handlePeriodicTime(_ time: CMTime) {
     guard time.isValid, !time.isIndefinite else { return }
@@ -119,6 +132,7 @@ final class EnginePositionObserver {
       return
     }
     noteReported()
+    lastKnownClock = time.seconds
     let sourceOffset = context.trim()?.sourceTime(forPlayed: time.seconds) ?? time.seconds
     context.emit(
       .positionUpdated(generation: context.currentGeneration(), localOffset: sourceOffset))
@@ -138,6 +152,14 @@ final class EnginePositionObserver {
     guard let target = context.pendingPositioningTarget(),
       Self.positioningLandingWindow.contains(time.seconds - target)
     else { return .positioning }
+    // A skip back of a few seconds leaves the old clock inside the window. Taken as the landing, it
+    // would put the playhead back, and a second skip would start from there.
+    if let origin = context.pendingPositioningOrigin(), origin > target,
+      // A clock can read a hair short of the place a seek landed.
+      (origin - min(0.5, (origin - target) / 2)..<origin + Self.departingAudioWindow).contains(time.seconds)
+    {
+      return .positioning
+    }
     PlaybackEngineLog.positioningLanded(generation: context.currentGeneration(), playerTime: time.seconds)
     context.positioningLanded(context.currentGeneration())
     return nil

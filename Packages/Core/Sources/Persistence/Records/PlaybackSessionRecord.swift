@@ -16,7 +16,8 @@ public enum PlaybackSessionState: String, Codable, Sendable, DatabaseValueConver
   /// outbox row (API-CONVENTIONS rule 10) but not yet deleted, since nothing server-side has seen
   /// it. The row is removed once the `local-all` batch upload is acknowledged. Excluded from every
   /// active-session lookup (like `quarantined`/`gone`), which frees the account's single active
-  /// offline session slot for a fresh local session.
+  /// offline session slot for a fresh local session. An online session also takes this state when
+  /// the server no longer has it open but its `sessionTailUpload` row is still queued.
   case closedAwaitingUpload
 }
 
@@ -67,8 +68,9 @@ public struct PlaybackSessionRecord: Codable, Equatable, Sendable, FetchableReco
   /// every write this session makes. `nil` until the session has had activity, and on rows opened
   /// before the column existed.
   public var lastActivityAt: Date?
-  /// v113: the `lastActivityAt` the last acknowledged `/sync` carried. A close sends a body only
-  /// when `lastActivityAt` is later.
+  /// v113: the `lastActivityAt` the last acknowledged `/sync`, or a local session's in-progress
+  /// upload, carried. An online close sends a body only when `lastActivityAt` is later. `nil` on a
+  /// local session means the server has not answered for it yet.
   public var acknowledgedActivityAt: Date?
 
   public init(

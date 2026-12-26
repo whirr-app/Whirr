@@ -199,14 +199,11 @@ final class AppEnvironment {
     let clearCachedArtwork = artwork.clearCachedArtwork
     self.artworkClient = artworkClient
     paletteService = artwork.paletteService
-    let setupAccountLifecycle = AccountLifecycleService(
-      tokenStore: tokenStore,
-      accountDAO: accountDAO,
-      accountEndpointDAO: AccountEndpointDAO(database: database),
-      accountRemover: accountRemover,
-      customHeaderStore: customHeaderStore,
-      clearCachedArtwork: clearCachedArtwork
-    )
+    let setupAccountLifecycle = Self.makeSetupAccountLifecycle(
+      database: database, accountDAO: accountDAO, tokenStore: tokenStore,
+      customHeaderStore: customHeaderStore, accountRemover: accountRemover,
+      applicationSupportDirectory: applicationSupportDirectory,
+      diagnosticsRootURL: diagnosticsRootURL, clearCachedArtwork: clearCachedArtwork)
 
     // A launch graph takes the flag the bootstrap already read; a rebuilt graph reads it here.
     // `launchComposition` decides how it combines with the account and the removal journal. The
@@ -226,54 +223,21 @@ final class AppEnvironment {
       selectionMode: account?.librarySelectionMode,
       podcastsOnlyModeEnabled: podcastsOnlyModeEnabled)
 
+    composition = launchComposition
+    let graph: RuntimeGraph
     if launchComposition == .setup || launchComposition == .removalPending {
       continuing?.retire()
       runtimePlayback = nil
       // Neither graph has a runtime, so both leave every runtime-only service inert. The
       // podcasts-only mode takes the runtime path below with no Audiobookshelf context.
-      self.coverImageClient = coverImageClient
-      authRecoveryModel = nil
-      connectivityModel = nil
-      endpointSwitchCoordinator = nil
-      downloadCoordinator = nil
-      serverAddressesModel = nil
-      readerStateReading = NoOpReaderStateReading()
-      supplementReading = NoOpItemSupplementReading()
-      readerTableOfContents = NoOpEPUBTableOfContentsReading()
-      readerContentsAccess = NoOpEbookTableOfContentsAccess()
-      readerText = NoOpEPUBTextReading()
-      readerProgress = NoOpReaderProgressAccess()
-      readerPreferencesStore = NoOpReaderPreferencesStore()
-      requestLocalSessionUploadDrain = {}
-      smartListServices = nil
-      syncEngine = nil
-      downloadAutomationTasks = []
-      nativeEpisodeServerSaveRecoveryTask = nil
-      outboxReachabilityDrainTask = nil
-      queueAutoDownloadReconciler = nil
-      storageCeilingCoordinator = nil
-      storageCeilingSummaryReading = NoOpStorageCeilingSummaryStore()
-      trimSilencesShowSettings = nil
-      podcastCutStore = nil
-      voiceBoostShowSettings = nil
-      libraryCacheLifecycleTask = nil
-
-      composition = launchComposition
+      let dependencies: AppDependencies
       if launchComposition == .removalPending {
         // Removal-journal invariant: while a confirmed removal is durable, this launch may only
         // compose the coordinator and inert boundaries needed to finish it. No authenticated
         // client, sync subscription, download scheduler, podcast service, or account-owned-data
         // mutation is started until the journal has been cleared and RootView rebuilds normally.
         dependencies = Self.makeRemovalDependencies(
-          account: Self.makePendingRemovalAccountLifecycle(
-            database: database,
-            accountDAO: accountDAO,
-            tokenStore: tokenStore,
-            customHeaderStore: customHeaderStore,
-            accountRemover: accountRemover,
-            applicationSupportDirectory: applicationSupportDirectory,
-            diagnosticsRootURL: diagnosticsRootURL,
-            clearCachedArtwork: clearCachedArtwork),
+          account: setupAccountLifecycle,
           database: database,
           hardware: hardware,
           lifecycle: lifecycle,
@@ -296,38 +260,46 @@ final class AppEnvironment {
           podcastsOnlyModeEnabled: podcastsOnlyModeEnabled
         )
       }
-      return
-    }
-    composition = launchComposition
-    let identity = launchComposition == .podcastsOnly ? nil : account.flatMap(AccountIdentity.init(record:))
-    let playback: RuntimePlayback
-    if let continuing, continuing.canContinue(hardware: hardware, identity: identity) {
-      playback = continuing
+      graph = .inert(dependencies: dependencies, coverImageClient: coverImageClient)
+      podcastCutStore = nil
     } else {
-      continuing?.retire()
-      playback = RuntimePlayback(hardware: hardware, identity: identity)
+      let identity = launchComposition == .podcastsOnly ? nil : account.flatMap(AccountIdentity.init(record:))
+      let playback: RuntimePlayback
+      if let continuing, continuing.canContinue(hardware: hardware, identity: identity) {
+        playback = continuing
+      } else {
+        continuing?.retire()
+        playback = RuntimePlayback(hardware: hardware, identity: identity)
+      }
+      runtimePlayback = playback
+      graph = Self.makeRuntimeGraph(
+        playbackOwner: playback,
+        hardware: hardware,
+        database: database,
+        accountDAO: accountDAO,
+        lifecycle: lifecycle,
+        diagnostics: diagnosticsStore,
+        diagnosticsRootURL: diagnosticsRootURL,
+        owner: launchComposition == .podcastsOnly ? .podcastsOnly : .audiobookshelf(account),
+        artwork: artwork,
+        fallbackAccountLifecycle: Self.makeRuntimeFallbackAccountLifecycle(
+          database: database, accountDAO: accountDAO, tokenStore: tokenStore,
+          customHeaderStore: customHeaderStore, accountRemover: accountRemover,
+          clearCachedArtwork: clearCachedArtwork),
+        podcastsOnlyModeEnabled: podcastsOnlyModeEnabled,
+        removalIsPending: removalIsPending,
+        tokenStore: tokenStore,
+        customHeaderStore: customHeaderStore,
+        feedCredentialStore: feedCredentialStore,
+        accountRemover: accountRemover,
+        serverConfigFactory: serverConfigFactory,
+        applicationSupportDirectory: applicationSupportDirectory,
+        defaults: defaults)
+      podcastCutStore = PodcastCutStore(
+        database: database, accountID: launchComposition == .podcastsOnly ? nil : account?.id)
     }
-    runtimePlayback = playback
-    let graph = Self.makeRuntimeGraph(
-      playbackOwner: playback,
-      hardware: hardware,
-      database: database,
-      accountDAO: accountDAO,
-      lifecycle: lifecycle,
-      diagnostics: diagnosticsStore,
-      diagnosticsRootURL: diagnosticsRootURL,
-      owner: launchComposition == .podcastsOnly ? .podcastsOnly : .audiobookshelf(account),
-      artwork: artwork,
-      setupAccountLifecycle: setupAccountLifecycle,
-      podcastsOnlyModeEnabled: podcastsOnlyModeEnabled,
-      removalIsPending: removalIsPending,
-      tokenStore: tokenStore,
-      customHeaderStore: customHeaderStore,
-      feedCredentialStore: feedCredentialStore,
-      accountRemover: accountRemover,
-      serverConfigFactory: serverConfigFactory,
-      applicationSupportDirectory: applicationSupportDirectory,
-      defaults: defaults)
+    // Both branches unpack the same value; a runtime-only service is added to `RuntimeGraph`, its
+    // `inert` value and `makeRuntimeGraph`, and unpacked here once.
     self.coverImageClient = graph.coverImageClient
     self.smartListServices = graph.smartListServices
     self.followedShowArtworkWarmPass = graph.followedShowArtworkWarmPass
@@ -354,8 +326,6 @@ final class AppEnvironment {
     requestLocalSessionUploadDrain = graph.requestLocalSessionUploadDrain
     storageCeilingSummaryReading = graph.storageCeilingSummaryReading
     trimSilencesShowSettings = graph.trimSilencesShowSettings
-    podcastCutStore = PodcastCutStore(
-      database: database, accountID: launchComposition == .podcastsOnly ? nil : account?.id)
     voiceBoostShowSettings = graph.voiceBoostShowSettings
     dependencies = graph.dependencies
   }
@@ -397,6 +367,13 @@ final class AppEnvironment {
 extension AppEnvironment {
   /// A fresh archive model per window: each window owns its own Undo opportunity.
   func makeEpisodeArchive() -> EpisodeArchiveModel {
-    EpisodeArchiveModel(store: EpisodeArchiveStore(database: database))
+    EpisodeArchiveModel(
+      store: EpisodeArchiveStore(database: database),
+      removeDownload: { [downloadCoordinator, runtimePlayback] id in
+        guard let episodeID = id.episodeID else { return }
+        await runtimePlayback?.model?.stopForDownloadRemoval(.episode(itemID: id.itemID, episodeID: episodeID))
+        try await downloadCoordinator?.purgeEpisodeDownload(
+          itemID: id.itemID, episodeID: episodeID, source: .podcastEpisodeRemoval)
+      })
   }
 }

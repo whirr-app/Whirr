@@ -18,7 +18,6 @@ struct ReaderView: View {
     @Environment(\.renderProbe) private var renderProbe
   #endif
   @Environment(\.accessibilityReduceMotion) var reduceMotion
-  @Environment(\.colorScheme) var systemColorScheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @State var model: ReaderModel
@@ -40,6 +39,8 @@ struct ReaderView: View {
   @State var isShowingSearch = false
   @State var pendingSearchHitID: String?
   @State var draftTheme: DesignSystem.ReaderTheme = .light
+  @State var draftAutoTheme = false
+  @State var draftAutoDayTheme: DesignSystem.ReaderTheme = .light
   @State var draftFontFamily: DesignSystem.ReaderFontFamily = .publisher
   @State var draftAlignment: DesignSystem.ReaderTextAlignment = .publisherDefault
   @State var draftFontSize = 0.0
@@ -53,8 +54,11 @@ struct ReaderView: View {
   @State var draftScrollMode = false
 
   let title: String
-  let renderer: any EPUBRendering
+  @State var renderer: any EPUBRendering
   let onThemeChange: (DesignSystem.ReaderTheme?) -> Void
+  /// The app's effective appearance, which Auto follows. Not the environment's scheme: the reader
+  /// sets its own window's scheme from its theme, so that would read back the reader's choice.
+  let appColorScheme: ColorScheme
   let injectedTOC: [TOCEntry]
   let initialPanel: ReaderPanel?
   /// Where the reader lands on this opening, when it was raised from a contents entry.
@@ -86,6 +90,7 @@ struct ReaderView: View {
     appLifecycle: any AppLifecycle,
     playback: PlaybackModel? = nil,
     onThemeChange: @escaping (DesignSystem.ReaderTheme?) -> Void = { _ in },
+    appColorScheme: ColorScheme = .light,
     injectedTOC: [TOCEntry] = [],
     initialPanel: ReaderPanel? = nil,
     initialTarget: ReaderRestoreTarget? = nil,
@@ -104,8 +109,12 @@ struct ReaderView: View {
     self.goesToAudio = goesToAudio && pickUpRequest == nil
     self.initialTarget = initialTarget
     self.pickUpRequest = pickUpRequest
-    self.renderer = renderer
+    // A dismissed book can still be saving its last anchor. Keep its Readium
+    // navigator and position stream separate from the next cover, even on reopen.
+    let renderer: any EPUBRendering = renderer is ReadiumEPUBRenderer ? ReadiumEPUBRenderer() : renderer
+    _renderer = State(initialValue: renderer)
     self.onThemeChange = onThemeChange
+    self.appColorScheme = appColorScheme
     self.injectedTOC = injectedTOC
     self.initialPanel = initialPanel
     let playbackInterlock: any ReaderPlaybackInterlock
@@ -131,11 +140,14 @@ struct ReaderView: View {
   }
 
   var theme: DesignSystem.ReaderTheme {
-    ReaderPresentation.designTheme(
-      for: model.preferences.theme, systemScheme: systemColorScheme)
+    ReaderPresentation.designTheme(for: model.preferences, appScheme: appColorScheme)
   }
 
   var palette: ReaderThemePalette { theme.palette }
+
+  var windowTheme: DesignSystem.ReaderTheme? {
+    ReaderPresentation.windowTheme(for: model.preferences, appScheme: appColorScheme)
+  }
 
   private var isReading: Bool {
     if case .reading = model.state { return true }
@@ -155,6 +167,102 @@ struct ReaderView: View {
     #if DEBUG
       let _ = renderProbe?.count("ReaderView")
     #endif
+    interactiveReader
+      .onChange(of: scenePhase) { _, newPhase in
+        guard let brightnessController else { return }
+        switch newPhase {
+        case .active:
+          brightnessController.didBecomeActive()
+        case .inactive, .background:
+          brightnessController.willResignActive()
+        @unknown default:
+          break
+        }
+      }
+      .onDisappear {
+        onThemeChange(nil)
+        // The back button restores through `ReaderPresentation.dismiss`, early enough that the
+        // library is never revealed at the borrowed level. This is the backstop for every other way
+        // the cover can go away: a logout or an environment rebuild tears the reader down without
+        // ever calling `close()`, and launch recovery would not run again until the next launch.
+        // `leaveReader()` is idempotent, so the ordinary path still restores once.
+        brightnessController?.leaveReader()
+        Task { await model.close() }
+      }
+      .alert(ReaderCopy.finishFailed, isPresented: $model.finishFailed) {
+        Button("Try Again") { Task { await model.markFinished() } }
+        Button("Cancel", role: .cancel) {}
+      }
+      .sheet(isPresented: $isShowingAppearance) {
+        appearanceSheet
+          .accessibilityIdentifier(ReaderAccessibilityID.appearanceSheet)
+          // A half-height glass sheet leaves the page visible above it, so each change is seen as
+          // it is made. Customise grows it to full height.
+          .presentationDetents([.medium, .large], selection: $appearanceDetent)
+          // Without this the system dims the page at every detent, hiding the change being made.
+          .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+          .modifier(TrailingSheetPlacement())
+      }
+      .sheet(isPresented: $isShowingTOC) {
+        tocSheet
+          .accessibilityIdentifier(ReaderAccessibilityID.tocSheet)
+          .presentationDetents([.large])
+      }
+      .sheet(isPresented: $isShowingSearch, onDismiss: navigateToPendingSearchHit) {
+        searchSheet
+          .accessibilityIdentifier(ReaderAccessibilityID.searchSheet)
+          .presentationDetents([.large])
+      }
+  }
+
+  private var interactiveReader: some View {
+    readerSurface
+      .task { await openReader() }
+      .task(id: isReading) {
+        guard isReading, let readium = renderer as? ReadiumEPUBRenderer else { return }
+        readium.hostViewController.onPageSwipe = { [model] in model.pageSwiped() }
+        defer { readium.hostViewController.onPageSwipe = nil }
+        for await zone in readium.tapEvents {
+          guard isReading else { return }
+          handle(ReaderPresentation.intent(for: zone))
+        }
+      }
+      .onChange(of: model.progressDisplay) {
+        if isScrubSettling {
+          isScrubSettling = false
+          scrubPreview = nil
+        }
+      }
+      // A seek that never reports back must not leave the readout on its preview.
+      .task(id: isScrubSettling) {
+        guard isScrubSettling else { return }
+        try? await Task.sleep(for: .seconds(3))
+        if Task.isCancelled == false {
+          isScrubSettling = false
+          scrubPreview = nil
+        }
+      }
+      // Listen from here has started the audio: the listener is going back to it.
+      .onChange(of: model.didStartListening) { _, started in
+        if started { close() }
+      }
+      .onChange(of: model.preferences) { _, preferences in
+        syncAppearanceDraft(with: preferences)
+        onThemeChange(ReaderPresentation.windowTheme(for: preferences, appScheme: appColorScheme))
+      }
+      .onChange(of: appColorScheme) { _, scheme in appColorSchemeChanged(to: scheme) }
+      .onChange(of: scenePhase, initial: true) { _, phase in
+        (renderer as? ReadiumEPUBRenderer)?.setSceneActive(phase == .active)
+      }
+      .modifier(
+        ReaderReadAlongChromeModifier(
+          model: model, renderer: renderer, playback: playback,
+          isPresentingSheet: isShowingAppearance || isShowingTOC || isShowingSearch,
+          interaction: readAlongInteraction)
+      )
+  }
+
+  private var readerSurface: some View {
     NavigationStack {
       readerPage
         .toolbar { readerToolbar }
@@ -194,110 +302,33 @@ struct ReaderView: View {
     // Give the screen its own container so its identifier cannot replace the page/control IDs.
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(ReaderAccessibilityID.screen)
-    .task {
-      if let screen = SystemScreenBrightness() {
-        let controller = ReaderBrightnessController(
-          screen: screen,
-          store: DefaultsReaderBrightnessStore()
-        )
-        brightnessLevel = screen.brightness
-        controller.enterReader()
-        brightnessController = controller
-      }
-      onThemeChange(theme)
-      await model.open(
-        initialTarget: initialTarget, mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio,
-        followsAudio: followsAudio, readsFromAudio: readsFromAudio)
-      if let pickUpRequest { model.readFromHere(pickUpRequest) }
-      syncAppearanceDraft(with: model.preferences)
-      onThemeChange(theme)
-      switch initialPanel {
-      case .appearance: isShowingAppearance = true
-      case .toc: isShowingTOC = true
-      case .search:
-        if isSearchable { isShowingSearch = true }
-      case nil: break
-      }
+  }
+
+  private func openReader() async {
+    if let screen = SystemScreenBrightness() {
+      let controller = ReaderBrightnessController(
+        screen: screen,
+        store: DefaultsReaderBrightnessStore()
+      )
+      brightnessLevel = screen.brightness
+      controller.enterReader()
+      brightnessController = controller
     }
-    .task(id: isReading) {
-      guard isReading, let readium = renderer as? ReadiumEPUBRenderer else { return }
-      readium.hostViewController.onPageSwipe = { [model] in model.pageSwiped() }
-      defer { readium.hostViewController.onPageSwipe = nil }
-      for await zone in readium.tapEvents {
-        guard isReading else { return }
-        handle(ReaderPresentation.intent(for: zone))
-      }
-    }
-    .onChange(of: model.progressDisplay) {
-      if isScrubSettling {
-        isScrubSettling = false
-        scrubPreview = nil
-      }
-    }
-    // A seek that never reports back must not leave the readout on its preview.
-    .task(id: isScrubSettling) {
-      guard isScrubSettling else { return }
-      try? await Task.sleep(for: .seconds(3))
-      if Task.isCancelled == false {
-        isScrubSettling = false
-        scrubPreview = nil
-      }
-    }
-    // Listen from here has started the audio: the listener is going back to it.
-    .onChange(of: model.didStartListening) { _, started in
-      if started { close() }
-    }
-    .onChange(of: model.preferences) { _, preferences in
-      syncAppearanceDraft(with: preferences)
-      onThemeChange(
-        ReaderPresentation.designTheme(for: preferences.theme, systemScheme: systemColorScheme))
-    }
-    .modifier(
-      ReaderReadAlongChromeModifier(
-        model: model, renderer: renderer, playback: playback,
-        isPresentingSheet: isShowingAppearance || isShowingTOC || isShowingSearch,
-        interaction: readAlongInteraction)
-    )
-    .onChange(of: scenePhase) { _, newPhase in
-      guard let brightnessController else { return }
-      switch newPhase {
-      case .active:
-        brightnessController.didBecomeActive()
-      case .inactive, .background:
-        brightnessController.willResignActive()
-      @unknown default:
-        break
-      }
-    }
-    .onDisappear {
-      onThemeChange(nil)
-      // The back button restores through `ReaderPresentation.dismiss`, early enough that the
-      // library is never revealed at the borrowed level. This is the backstop for every other way
-      // the cover can go away: a logout or an environment rebuild tears the reader down without
-      // ever calling `close()`, and launch recovery would not run again until the next launch.
-      // `leaveReader()` is idempotent, so the ordinary path still restores once.
-      brightnessController?.leaveReader()
-      Task { await model.close() }
-    }
-    .sheet(isPresented: $isShowingAppearance) {
-      appearanceSheet
-        .accessibilityIdentifier(ReaderAccessibilityID.appearanceSheet)
-        // A half-height glass sheet leaves the page visible above it, so each change is seen as
-        // it is made. Customise grows it to full height.
-        .presentationDetents([.medium, .large], selection: $appearanceDetent)
-        // Without this the system dims the page at every detent, hiding the change being made.
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-        .modifier(TrailingSheetPlacement())
-    }
-    .sheet(isPresented: $isShowingTOC) {
-      tocSheet
-        .accessibilityIdentifier(ReaderAccessibilityID.tocSheet)
-        .presentationDetents([.large])
-    }
-    .sheet(isPresented: $isShowingSearch, onDismiss: navigateToPendingSearchHit) {
-      searchSheet
-        .accessibilityIdentifier(ReaderAccessibilityID.searchSheet)
-        .presentationDetents([.large])
+    // Before the open: the renderer resolves Auto when it builds the navigator.
+    (renderer as? ReadiumEPUBRenderer)?.setAppIsDark(appColorScheme == .dark)
+    onThemeChange(windowTheme)
+    await model.open(
+      initialTarget: initialTarget, mayOfferPickUp: mayOfferPickUp, goesToAudio: goesToAudio,
+      followsAudio: followsAudio, readsFromAudio: readsFromAudio)
+    if let pickUpRequest { model.readFromHere(pickUpRequest) }
+    syncAppearanceDraft(with: model.preferences)
+    onThemeChange(windowTheme)
+    switch initialPanel {
+    case .appearance: isShowingAppearance = true
+    case .toc: isShowingTOC = true
+    case .search:
+      if isSearchable { isShowingSearch = true }
+    case nil: break
     }
   }
 

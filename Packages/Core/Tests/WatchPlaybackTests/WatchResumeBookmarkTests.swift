@@ -24,10 +24,13 @@ import WatchProtocol
   }
 
   @Test func anAudiobookshelfBookmarkRoundTrips() throws {
-    let bookmark = try WatchResumeBookmark(accountStamp: stamp, selection: book, position: 7)
+    let listenedAt = Date(timeIntervalSince1970: 9_000)
+    let bookmark = try WatchResumeBookmark(
+      accountStamp: stamp, selection: book, position: 7, listenedAt: listenedAt)
     let decoded = try roundTrip(bookmark)
     #expect(decoded.selection == book)
     #expect(decoded.position == 7)
+    #expect(decoded.listenedAt == listenedAt)
   }
 
   /// The shape written before native feeds were accepted still decodes.
@@ -42,6 +45,7 @@ import WatchProtocol
     #expect(decoded.accountStamp == stamp)
     #expect(decoded.selection == book)
     #expect(decoded.position == 12.5)
+    #expect(decoded.listenedAt == nil)
   }
 
   @Test func anUnsafeSelectionIsRejected() {

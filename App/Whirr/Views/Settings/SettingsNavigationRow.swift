@@ -20,11 +20,20 @@ struct SettingsNavigationRow: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
-    HStack(spacing: WhirrSpacing.small) {
-      Image(systemName: systemImage)
-        .font(.body.weight(.medium))
-        .foregroundStyle(.secondary)
-        .frame(width: 24, height: 24)
+    let large = dynamicTypeSize.isAccessibilitySize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.xxSmall))
+      : AnyLayout(HStackLayout(spacing: WhirrSpacing.small))
+    layout {
+      if !large {
+        Image(systemName: systemImage)
+          .font(.body.weight(.medium))
+          .foregroundStyle(.secondary)
+          .dynamicTypeSize(...DynamicTypeSize.xLarge)
+          .frame(width: 24, height: 24)
+          .accessibilityHidden(true)
+      }
 
       VStack(alignment: .leading, spacing: 2) {
         Text(title)
@@ -35,7 +44,7 @@ struct SettingsNavigationRow: View {
           .lineLimit(SettingsMotion.detailLineLimit(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
       }
 
-      Spacer()
+      if !large { Spacer() }
 
       if let slotValue = trailingValue ?? trailingValuePlaceholder {
         Text(slotValue)
@@ -56,7 +65,6 @@ struct SettingsNavigationRow: View {
           .accessibilityLabel("\(badgeCount) items need attention")
       }
     }
-    .frame(minHeight: 56)
     .accessibilityElement(children: .combine)
   }
 }

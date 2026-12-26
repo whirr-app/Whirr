@@ -145,7 +145,7 @@ import Testing
       episode: homeEpisode(progress: 1_380, isFinished: false), playbackRate: 1.5)
 
     #expect(presentation.timeText == PodcastCopy.remaining(seconds: 2_220, playbackRate: 1.5))
-    #expect(presentation.timeText == "24m left at 1.5×")
+    #expect(presentation.timeText == "25m left at 1.5×")
   }
 
   @Test("a finished episode's time line says played")

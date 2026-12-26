@@ -10,17 +10,15 @@ extension ExpandedPlayerView {
     "\(itemID)|\(identity.rowID)"
   }
 
-  /// The palette the canvas may use for `identity`: its own, when resolved. A provisional identity
-  /// (the item has not loaded) may show whatever the item's surfaces last asked for, so the page
-  /// opens on the mini-player's colour. A resolved identity never borrows another identity of the
-  /// same item: the first body after an auto-advance still sees the previous episode's image
-  /// shown for the item, and adopting that colour is the bug this key exists to prevent.
+  /// Before its item loads the player can reuse the mini-player's colour for this image.
+  /// Another episode can share the item ID but draw a different cover. Borrowing its colour
+  /// would commit the wrong answer to the latch even after the correct palette arrives.
   @MainActor
   static func canvasPalette(
     for identity: CoverPaletteIdentity, in service: CoverPaletteService
   ) -> CoverPalette? {
     if let palette = service.palette(for: identity) { return palette }
     guard identity.isProvisional else { return nil }
-    return service.palette(forItem: identity.itemID)
+    return service.palette(forItem: identity.itemID, matchingRowID: identity.rowID)
   }
 }

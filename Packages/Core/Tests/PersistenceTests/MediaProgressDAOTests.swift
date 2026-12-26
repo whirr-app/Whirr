@@ -446,8 +446,8 @@ import Testing
     let before = try #require(
       await dao.fetchCurrentAsync(accountId: accountId, identity: identity))
 
-    _ = try await dao.markEbookAsFinishedAsync(
-      accountId: accountId, identity: identity, originKey: "device")
+    _ = try await dao.markEbookAsFinishedAndEnqueueAsync(
+      accountId: accountId, identity: identity, entityKey: "item-\(itemId)", originKey: "device")
 
     let after = try #require(
       await dao.fetchCurrentAsync(accountId: accountId, identity: identity))
@@ -635,6 +635,42 @@ import Testing
       await dao.fetchCurrentAsync(accountId: accountId, identity: .item(itemId: itemId)))
     #expect(stored.currentTime == 240)
     #expect(stored.hideFromContinueListening)
+  }
+
+  @Test("an unfinished reset of either format protects both positions from a pull")
+  func anUnfinishedResetProtectsBothPositions() async throws {
+    let database = try AppDatabase.inMemory()
+    let (accountId, libraryId) = try await Self.insertAccountAndLibrary(database)
+    let (itemId, serverItemId) = try await Self.insertItem(
+      database, accountId: accountId, libraryId: libraryId)
+    let dao = MediaProgressDAO(database: database)
+    _ = try await dao.writeLocalAsync(
+      accountId: accountId, identity: .item(itemId: itemId),
+      field: .audio(currentTime: 120, isFinished: false), originKey: "device")
+    try await ItemProgressIntentStore(database: database).resetProgressAsync(
+      itemID: serverItemId, originKey: "device")
+    try await database.writeAsync { db in
+      try OutboxOperationRecord
+        .filter(Column("operationKind") != OutboxOperationKind.progressReset.rawValue)
+        .deleteAll(db)
+    }
+
+    for field in [MediaProgressPendingField.audioPosition, .ebookPosition] {
+      #expect(
+        try dao.hasUnacknowledgedLocalOperation(
+          accountId: accountId, identity: .item(itemId: itemId), field: field),
+        "the restore will put the ebook place back after the DELETE's gap")
+    }
+
+    // Held for review, the reset still protects both until the user resolves it.
+    let resetId = try #require(
+      try await database.readAsync { db in try OutboxOperationRecord.fetchOne(db)?.id })
+    _ = try OutboxStore(database: database).transition(operationId: resetId, to: .needsResolution)
+    for field in [MediaProgressPendingField.audioPosition, .ebookPosition] {
+      #expect(
+        try dao.hasUnacknowledgedLocalOperation(
+          accountId: accountId, identity: .item(itemId: itemId), field: field))
+    }
   }
 
   @Test("an unacknowledged visibility operation keeps the local book flag during a pull")

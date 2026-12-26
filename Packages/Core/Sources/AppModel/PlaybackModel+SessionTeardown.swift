@@ -9,8 +9,16 @@ import SyncEngine
 /// the final RSS progress a stop carries, and the bounded model-level logout preflight.
 extension PlaybackModel {
 
-  /// Stops whatever is active, locally and on the server.
+  /// Stops whatever is active, locally and on the server. Its callers write progress for the same
+  /// title next, so it waits for the close: arriving late, that would overwrite their write.
   public func stop() async {
+    startRequest += 1
+    await stopActiveSession()
+    await sync.notifyImmediateSyncTrigger(.catchUp)
+  }
+
+  /// `stop()` without superseding waiting starts, for a teardown that already did so on entry.
+  private func stopActiveSession() async {
     let finalRSSProgress = currentRSSProgressForTeardown()
     cancelStalledRecovery()
     playbackGeneration += 1
@@ -31,6 +39,7 @@ extension PlaybackModel {
   /// The mini player's Close Player: forgets the retained bookmark as well as stopping, so the
   /// bar has nothing left to fall back to. Local to this device; iCloud keeps its last bookmark.
   public func close() async {
+    startRequest += 1
     // Claimed before the clear, so a start the listener makes while it is suspended owns what
     // follows and is neither hidden nor stopped. The claim also fails a start still preparing,
     // which then writes no bookmark and consumes no queue row.
@@ -46,13 +55,43 @@ extension PlaybackModel {
     guard ownsGeneration(closeGeneration) else { return }
     // Set directly: `refreshDisplayedBookmarkProjection()` does nothing until the
     // native-subscriptions preference has loaded. `bookmarkTask` keeps running for the next start.
-    latestBookmark = nil
-    setDisplayedItem(nil)
+    presentation.latestBookmark = nil
+    presentation.setDisplayedItem(nil)
     refreshNowPlayingIdentity()
     // `stop()` has no idle guard; from a retained-only bar it would still close the session.
     if activeItemID != nil || loadedItemID != nil {
-      await stop()
+      await stopActiveSession()
     }
+  }
+
+  /// Closes the loaded title before a hand removal deletes the files it plays from. The bookmark
+  /// stays, so the bar still shows the place; a title already streaming plays on.
+  public func stopForDownloadRemoval(_ removal: DownloadRemoval) async {
+    // A start or a promotion in flight decides which title is loaded and whether it is local, so
+    // it finishes first.
+    while isLoadedOrStarting(removal), let pending = startOperationTail {
+      await pending.value
+      if pending == startOperationTail { break }
+    }
+    guard !isQuiescedForLogout, let loadedItemID,
+      removal.includes(itemID: loadedItemID, episodeID: loadedEpisodeID)
+    else { return }
+    // A swap that is only waiting for a seek has already moved the session and the engine's
+    // addresses to the files, so the next track would open one that is gone.
+    guard isStreamingSource == false || promotion.preparedCopy != nil else {
+      // The stream plays on, and a completion still waiting must not switch to the removed files.
+      promotion.forgetPreparedCopy()
+      return
+    }
+    // Not `stop()`: that would also cancel another title's start that is still waiting.
+    await stopActiveSession()
+    await sync.notifyImmediateSyncTrigger(.catchUp)
+  }
+
+  private func isLoadedOrStarting(_ removal: DownloadRemoval) -> Bool {
+    if let loadedItemID, removal.includes(itemID: loadedItemID, episodeID: loadedEpisodeID) { return true }
+    guard let activeItemID else { return false }
+    return removal.includes(itemID: activeItemID, episodeID: activeEpisodeID)
   }
 
   /// Stops an active device-owned RSS episode for the native-subscriptions switch. The final
@@ -74,7 +113,7 @@ extension PlaybackModel {
     // Native disable is the explicit exception to the normal retained-bookmark stop behavior:
     // the feed remains subscribed and its episode state remains durable, but the mini-player must
     // disappear and re-enabling must not start anything automatically.
-    setDisplayedItem(nil)
+    presentation.setDisplayedItem(nil)
     refreshNowPlayingIdentity()
   }
 
@@ -204,9 +243,8 @@ extension PlaybackModel {
     // The retained item is account-scoped like the bookmark row it projects, so it is cleared
     // here and the observation cancelled outright. A bookmark emission already in flight when
     // `logout()` was called then cannot land afterwards and resurrect it.
-    bookmarkTask?.cancel()
-    nativeSubscriptionsTask?.cancel()
-    setDisplayedItem(nil)
+    presentation.stopObserving()
+    presentation.setDisplayedItem(nil)
     refreshNowPlayingIdentity()
   }
 

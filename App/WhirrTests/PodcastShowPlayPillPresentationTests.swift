@@ -88,6 +88,15 @@ struct PodcastShowPlayPillPresentationTests {
     #expect(pill.tap == cell.tap)
   }
 
+  @Test(arguments: [1.0, 59, 60, 89, 90, 119, 120, 3599, 3600])
+  func unplayedDurationMatchesEpisodeDetails(seconds: Double) {
+    let pill = Presentation.playPill(
+      status: .unplayed, control: .start, positionSeconds: 0,
+      durationSeconds: seconds, progressFraction: 0)
+    #expect(pill.state.text == PodcastCopy.duration(seconds: seconds))
+    if seconds < 120 { #expect(pill.state.accessibilityLabel == "Play, 1 minute") }
+  }
+
   /// The bar draws only for an episode in flight with a known length, at the listened fraction.
   @Test func theBarFollowsTheListenedFraction() {
     let inFlight = Presentation.playPill(

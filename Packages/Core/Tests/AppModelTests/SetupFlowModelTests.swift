@@ -10,6 +10,10 @@ import Testing
 /// `FakeAccountLifecycle`, so no ABSApi/wire type appears here (ARCHITECTURE.md).
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct SetupFlowModelTests {
+  @Test("the credentials step is titled for a first sign-in too")
+  func credentialsStepTitle() {
+    #expect(SetupFlowCopy.credentialsTitle == "Sign in")
+  }
 
   private func makeValidatedServer(isPlainHTTP: Bool = false) -> ValidatedServer {
     ValidatedServer(
@@ -903,13 +907,18 @@ import Testing
 
   // MARK: - Leaving for podcasts-only
 
-  @Test("a token-less account row is removed before setup leaves for podcasts-only")
-  func staleAccountIsClearedForPodcastsOnly() async {
+  @Test("restored data requires confirmation for the same account")
+  func restoredAccountNeedsConfirmation() async throws {
     let account = FakeAccountLifecycle()
     account.storedServerDisplayString = "abs.example.com"
     let model = SetupFlowModel(accountLifecycle: account)
 
-    #expect(await model.clearStaleAccountForPodcastsOnly())
+    let accountChoice = try #require(try model.podcastsOnlyAccount())
+    #expect(accountChoice.server == "abs.example.com")
+    #expect(await model.clearStaleAccountForPodcastsOnly() == false)
+    #expect(await model.clearStaleAccountForPodcastsOnly(confirming: "another-client") == false)
+    #expect(account.logoutCallCount == 0)
+    #expect(await model.clearStaleAccountForPodcastsOnly(confirming: accountChoice.clientUUID))
     #expect(account.logoutCallCount == 1)
   }
 
@@ -940,7 +949,8 @@ import Testing
     account.stubLogout(throwing: AccountRemovalError.deletionFailed)
     let model = SetupFlowModel(accountLifecycle: account)
 
-    #expect(await model.clearStaleAccountForPodcastsOnly() == false)
+    #expect(await model.clearStaleAccountForPodcastsOnly(confirming: "restored-client") == false)
+    #expect(account.logoutCallCount == 1)
     #expect(model.isSigningOut == false)
   }
 

@@ -58,8 +58,8 @@ nonisolated enum PlayerOverflowMenuPresentation {
   }
 
   enum Action: Sendable, Equatable, Hashable {
-    /// Saves an Audiobookshelf bookmark at the playhead. First, in a group of its own: a listener
-    /// reaches for it mid-sentence, and it is the only entry that acts on the position.
+    /// Saves an Audiobookshelf bookmark at the playhead. First, in the playhead group: a listener
+    /// reaches for it mid-sentence.
     case addBookmark
     /// The item's own detail page: blurb, series, narrator, chapter list, and file details. A
     /// Continue Listening tap starts playback without visiting it, so the player needs its own
@@ -69,8 +69,9 @@ nonisolated enum PlayerOverflowMenuPresentation {
     /// transcript coordinator reports eligible: downloaded, of an English show.
     case transcript
     /// Look Back: the minutes before the playhead of an audiobook as text, to find a lost place.
-    /// Offered for every audiobook, last in the text section; the sheet explains when the book is
-    /// not downloaded. Never beside Transcript, which is episodes-only.
+    /// Offered for every audiobook, after Add Bookmark in the playhead group, since both act on
+    /// where the listener is; the sheet explains when the book is not downloaded. Never beside
+    /// Transcript, which is episodes-only.
     case lookBack
     /// Read from here: opens the book's ebook at the audio's place and pauses the audio.
     /// Offered for any book with a readable ebook, downloaded or
@@ -93,17 +94,15 @@ nonisolated enum PlayerOverflowMenuPresentation {
     case resetProgress
   }
 
-  /// Which family an action belongs to, and therefore where the menu's separators fall: the
-  /// item's text at the playhead, a surface about the item, the download this device holds, the
-  /// progress the server records, and the removal, which sits last as it does in every item menu.
-  /// The text entries are a section of their own because three of them sound alike and differ in
-  /// what they do to the audio; grouped and subtitled, they read as alternatives.
+  /// Which family an action belongs to, and therefore where the menu's separators fall: what acts
+  /// at the playhead, the ways into the item's text, what is about the item (its pages and the
+  /// progress the server records, as the book page keeps History beside Progress), the download
+  /// this device holds, and the removal, which sits last as it does in every item menu.
   enum Group: Sendable, Equatable {
-    case bookmark
+    case playhead
     case text
     case surface
     case storage
-    case progress
     case destructive
   }
 
@@ -139,7 +138,8 @@ nonisolated enum PlayerOverflowMenuPresentation {
       case .unavailable: [.deletingDownload]
       }
     // The entries that change nothing lead and the removal comes last, keeping the destructive
-    // end of the menu away from the finger that just opened it. Details precedes History because History is one tab of the
+    // end of the menu away from the finger that just opened it. Progress follows the surfaces it
+    // shares a section with, ahead of the download. Details precedes History because History is one tab of the
     // page Details opens, so the narrower entry cannot sit above the one that contains it.
     // Removing the item from Continue Listening is absent on the player surface: being on this
     // screen signals an active listening context, even while playback is paused.
@@ -152,28 +152,29 @@ nonisolated enum PlayerOverflowMenuPresentation {
       case .removeFromContinueListening: nil
       }
     }
+    let playhead: [Action] =
+      (includesAddBookmark ? [.addBookmark] : []) + (includesLookBack ? [.lookBack] : [])
     let text: [Action] =
       (includesReadAlong ? [.readAlong] : []) + (includesReadFromHere ? [.readFromHere] : [])
-      + (includesTranscript ? [.transcript] : []) + (includesLookBack ? [.lookBack] : [])
-    return (includesAddBookmark ? [.addBookmark] : []) + text + [.viewDetails]
-      + (includesHistory ? [.history] : [])
-      + (supplementCount > 0 ? [.viewSupplement] : []) + download + progress + removal
+      + (includesTranscript ? [.transcript] : [])
+    return playhead + text + [.viewDetails] + (includesHistory ? [.history] : [])
+      + (supplementCount > 0 ? [.viewSupplement] : []) + progress + download + removal
   }
 
   static func group(_ action: Action) -> Group {
     switch action {
-    case .addBookmark: return .bookmark
-    case .transcript, .lookBack, .readFromHere, .readAlong: return .text
-    case .viewDetails, .history, .viewSupplement: return .surface
+    case .addBookmark, .lookBack: return .playhead
+    case .transcript, .readFromHere, .readAlong: return .text
+    case .viewDetails, .history, .viewSupplement, .markAsFinished, .resetProgress: return .surface
     case .download: return .storage
-    case .markAsFinished, .resetProgress: return .progress
     case .deleteDownload, .deletingDownload: return .destructive
     }
   }
 
   /// The line under a text entry's title, saying what it does to the audio, short enough for one
-  /// line of a phone-width menu (about 21 characters). The other entries name themselves plainly
-  /// enough; Transcript stands alone in an episode's text section.
+  /// line of a phone-width menu (about 21 characters). Read Along, Read from Here and Look Back
+  /// sound alike, so each says what it does even now Look Back sits apart; the other entries name
+  /// themselves plainly enough, and Transcript stands alone in an episode's text section.
   static func subtitle(_ action: Action) -> String? {
     switch action {
     case .readAlong: "Highlight as it plays"
@@ -184,7 +185,8 @@ nonisolated enum PlayerOverflowMenuPresentation {
   }
 
   /// The menu as drawn: one array per group, with the progress pair folded into the shared
-  /// submenu by the same rule every item menu follows.
+  /// submenu by the same rule every item menu follows. The fold is keyed on the action, not the
+  /// group, since the progress pair shares its group with Details and History.
   static func sections(_ actions: [Action]) -> [[Entry]] {
     var groups: [[Action]] = []
     for action in actions {
@@ -198,7 +200,8 @@ nonisolated enum PlayerOverflowMenuPresentation {
       MediaItemMenuLayout.fold(
         members.map(Entry.action),
         key: { entry -> MediaItemMenuLayout.Submenu? in
-          guard case .action(let action) = entry, group(action) == .progress else { return nil }
+          guard case .action(let action) = entry, action == .markAsFinished || action == .resetProgress
+          else { return nil }
           return .progress
         },
         make: { submenu, entries in
@@ -376,7 +379,7 @@ nonisolated enum SleepTimerMenuPresentation {
   }
 
   /// The chapter an End of Chapter timer set at `position` stops at the end of: the one playing,
-  /// or the next when the one playing has under a minute left (`PlaybackChapterMap`).
+  /// however little of it is left (`PlaybackChapterMap.sleepBoundary`).
   static func stoppingChapter(in chapters: PlaybackChapterMap, at position: Double) -> PlaybackChapter? {
     guard let end = chapters.sleepBoundary(chapters: 1, from: position) else { return nil }
     return chapters.chapters.last { $0.end == end }

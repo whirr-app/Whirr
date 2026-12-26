@@ -275,9 +275,9 @@ struct AdSkipSettingsModelTests {
         for: AdSkipProgress(
           analysed: analysed, unanalysable: unanalysable, total: total, activity: activity))
     }
-    #expect(copy(0, 0, 0, .idle) == .init(title: "No downloaded episodes to analyse", detail: nil))
+    #expect(copy(0, 0, 0, .idle) == .init(title: "Download an English episode to get started.", detail: nil))
     #expect(copy(12, 0, 14, .analysing) == .init(title: "12 of 14 episodes analysed", detail: "Analysing…"))
-    #expect(copy(1, 0, 1, .idle) == .init(title: "1 of 1 episode analysed", detail: nil))
+    #expect(copy(1, 0, 1, .idle) == .init(title: "1 episode checked", detail: nil, isComplete: true))
     #expect(copy(2, 0, 3, .paused) == .init(title: "2 of 3 episodes analysed", detail: "Paused"))
     // Every episode counts, but windows remain on some: the work is still shown.
     #expect(
@@ -298,22 +298,48 @@ struct AdSkipSettingsModelTests {
           detail: "2 will be tried again later\n1 couldn’t be analysed"))
   }
 
-  @Test("Transcribe Overnight's line counts downloads, waits for charging and says when done")
+  @Test("Finished ad checks stay complete while overnight transcription is pending")
+  func independentProgress() async throws {
+    let prefs = try defaults()
+    prefs.set(true, forKey: AdSkipPreference.key)
+    prefs.set(true, forKey: TranscribeOvernightPreference.key)
+    let model = AdSkipSettingsModel(
+      installer: Installer(.installed), network: Network(), defaults: prefs,
+      progressUpdates: {
+        AsyncStream { stream in
+          stream.yield(AdSkipProgress(analysed: 9, unanalysable: 0, total: 9, activity: .idle))
+          stream.finish()
+        }
+      },
+      transcribed: { TranscribedDownloads(transcribed: 3, total: 9) },
+      onInstalled: {}, onForget: {})
+    await model.refresh()
+    #expect(model.analysisStatus == nil)
+    await model.followProgress()
+    let complete = AdSkipProgressCopy.Status(title: "All 9 episodes checked", detail: nil, isComplete: true)
+    #expect(model.analysisStatus == complete)
+    #expect(model.transcriptionStatus == "3 of 9 episodes transcribed")
+    model.setTranscribeOvernight(false)
+    #expect(model.transcriptionStatus == nil)
+    #expect(model.analysisStatus == complete)
+    model.setToggle(false)
+    #expect(model.analysisStatus == nil)
+  }
+
+  @Test("About shows transcript counts only for eligible downloads")
   func transcriptionLine() {
     let line = AdSkipProgressCopy.transcription
-    #expect(line(nil, true) == nil)
-    #expect(line(TranscribedDownloads(transcribed: 0, total: 0), true) == nil)
-    #expect(line(TranscribedDownloads(transcribed: 3, total: 7), true) == "3 of 7 transcribed")
-    #expect(
-      line(TranscribedDownloads(transcribed: 3, total: 7), false) == "Waiting for iPhone to charge")
-    #expect(line(TranscribedDownloads(transcribed: 7, total: 7), false) == "All downloads transcribed")
+    #expect(line(nil) == nil)
+    #expect(line(TranscribedDownloads(transcribed: 0, total: 0)) == nil)
+    #expect(line(TranscribedDownloads(transcribed: 0, total: 1)) == "0 of 1 episode transcribed")
+    #expect(line(TranscribedDownloads(transcribed: 7, total: 7)) == "7 of 7 episodes transcribed")
   }
 
   @Test("the Reduce Ads rows use no dot separators")
   func rowsUseNoDotSeparators() {
     let rows =
       AdSkipSettingsCopy.limitRows + AdSkipSettingsCopy.howItWorksRows
-      + AdSkipSettingsCopy.whenItGetsItWrongRows
+      + AdSkipSettingsCopy.correctionRows
     for row in rows {
       #expect(row.title.contains("·") == false)
       #expect(row.detail?.contains("·") != true)
@@ -426,6 +452,23 @@ struct AdSkipSettingsModelTests {
 @MainActor
 @Suite("Ad skip receipt")
 struct AdSkipReceiptTests {
+  @Test("Light Undo follows the selected artwork and clears text contrast on the player")
+  func lightUndoInk() throws {
+    for rgb in [CoverRGBA(red: 0.15, green: 0.7, blue: 0.4), CoverRGBA(red: 0.1, green: 0.3, blue: 0.8)] {
+      let palette = CoverAmbientPalette.palette(from: .init(average: rgb, dominant: [rgb]))
+      let raw = try #require(palette.rawAccentHSB)
+      for canvas in [palette.ambientAppearance.light, palette.ambientAppearance.lightIncreasedContrast] {
+        let artwork = AdSkipUndoArtwork(accent: raw, background: canvas.backgroundRGB)
+        let ink = try #require(artwork.lightInk)
+        #expect(contrastRatio(ink, canvas.backgroundRGB) >= 4.5)
+        #expect((ink.green > ink.blue) == (rgb.green > rgb.blue))
+        #expect(canvas.coverMark == nil)
+      }
+    }
+    let grey = CoverAccentHSB(hue: 0, saturation: 0, brightness: 0.5)
+    #expect(AdSkipUndoArtwork(accent: grey, background: .init(1, 1, 1)).lightInk == nil)
+  }
+
   private func receipt(_ start: Double, _ end: Double, endsItem: Bool = false, sequence: Int = 1)
     -> PlaybackSkipReceipt
   {
@@ -541,27 +584,19 @@ struct AdSkipReceiptTests {
     #expect(AdSkipReceiptPresentation.shown(after: nil, showing: nil) == nil)
   }
 
-  /// The page adds a detail to each of the limits the setup sheet states.
-  @Test func everyLimitRowCarriesADetail() {
-    for row in AdSkipSettingsCopy.limitRows {
+  @Test func everyExplanationRowHasDetail() {
+    let rows =
+      AdSkipSettingsCopy.limitRows + AdSkipSettingsCopy.correctionRows
+      + AdSkipSettingsCopy.howItWorksRows
+    for row in rows {
       #expect(row.detail?.isEmpty == false)
     }
   }
 
-  /// A host-read miss is answered by the rows beneath it: transcribing, then marking oneself.
-  @Test func theHostReadRowIsFollowedByHowToFixIt() throws {
-    let row = try #require(
-      AdSkipSettingsCopy.whenItGetsItWrongRows.first { $0.title == AdSkipSettingsCopy.hostReadTitle })
-    #expect(
-      row.detail
-        == "Most aren’t caught. Transcribing the episode, or turning on Transcribe Overnight, "
-        + "finds more, usually where the host reads out a web address.")
-    #expect(
-      AdSkipSettingsCopy.whenItGetsItWrongRows.map(\.title) == [
-        "New ads",
-        "Host-read sponsor messages",
-        "Mark ads yourself",
-        "Repeated intros, credits and promos",
-      ])
+  @Test func aboutKeepsBothWaysToCorrectASkip() {
+    let rows = AdSkipSettingsCopy.correctionRows
+    #expect(rows.map(\.title) == ["Missed an ad?", "Skipped part of the show?"])
+    #expect(rows.last?.detail?.contains("Undo") == true)
+    #expect(rows.last?.detail?.contains("Not an ad") == true)
   }
 }

@@ -164,7 +164,7 @@ struct DownloadSettingsView<
       .tint(AppChrome.brandTint)
       .accessibilityIdentifier(ScreenAccessibilityID.settingsDeleteWhenFinishedToggle)
     } header: {
-      Text(SettingsCopy.automaticDownloadsSectionTitle)
+      Text(SettingsCopy.automaticDownloadsSectionTitle).foregroundStyle(AppChrome.promptInk)
     }
   }
 

@@ -46,7 +46,11 @@ extension OnAppleWatchPresentation {
     switch row.state {
     case .delivered: return .onWatch
     case .declined(let reason): return declined(reason)
-    case .failed(let reason): return failed(reason)
+    case .failed(let reason):
+      if reason == .network, let group = row.group, group.state == .failed, group.trackCount > 0 {
+        return .couldNotDownload
+      }
+      return failed(reason)
     case .wanted, .waitingForWatch: return notYetAcknowledged(readiness)
     case .sending: return groupStatus(row.group, readiness: readiness)
     case .removed: return .couldNotDownload
@@ -84,8 +88,7 @@ extension OnAppleWatchPresentation {
     }
   }
 
-  /// The Watch retries a network failure by itself when the network returns, so the row
-  /// says what it is waiting for rather than offering Try Again.
+  /// Preflight failures retry on network recovery. Keep that status until a failed group is known.
   private static func failed(_ reason: WatchCopyState.FailureReason?) -> OnAppleWatchStatus {
     switch reason {
     case .notOnServer: .notOnServer

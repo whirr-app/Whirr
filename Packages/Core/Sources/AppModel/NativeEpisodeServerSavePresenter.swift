@@ -92,6 +92,26 @@ final class NativeEpisodeServerSavePresenter {
     apply(outcome, episodeID: episodeID, phase: .save, sink: sink)
   }
 
+  /// The listener's retry of an uncertain save. Unlike a first save, an outcome that is still
+  /// unknown is reported: the status it leaves is the one they just acted on, so without a message
+  /// the tap would appear to do nothing.
+  func retry(
+    episodeID: String,
+    attemptID: Int64,
+    sink: any NativeEpisodeServerSaveSink
+  ) async {
+    let generation = sink.serverSaveGeneration
+    sink.beginServerSaveMutation(for: episodeID, clearingRemoval: true)
+    sink.setServerSaveStatus(.preparing, for: episodeID)
+    let outcome = await saving.retry(attemptID: attemptID)
+    guard generation == sink.serverSaveGeneration else { return }
+    sink.endServerSaveMutation(for: episodeID)
+    apply(outcome, episodeID: episodeID, phase: .save, sink: sink)
+    if case .uncertain = outcome {
+      sink.reportServerSaveError(NativeEpisodeServerSaveCopy.retryStillUncertain)
+    }
+  }
+
   func remove(
     episodeID: String,
     attemptID: Int64,
@@ -137,11 +157,12 @@ final class NativeEpisodeServerSavePresenter {
       if status == .removed || status == .saved {
         sink.raiseServerSaveBanner(NativeEpisodeServerSaveCopy.text(for: status))
       }
-    case .uncertain(let attemptID, _, let category):
+    case .uncertain(let attemptID, let state, let category):
       sink.setServerSaveAttemptID(attemptID, for: episodeID)
       // Preserve the phase-specific uncertainty in status presentation. It stays out of the
       // error channel: unknown is neither a success nor a failure.
-      sink.setServerSaveStatus(.uncertain(category, phase: phase), for: episodeID)
+      let stalledPhase = state == .createUncertain ? .create : phase
+      sink.setServerSaveStatus(.uncertain(category, phase: stalledPhase), for: episodeID)
       sink.reportServerSaveError(nil)
     case .failed(let attemptID, _, let category):
       applyFailure(

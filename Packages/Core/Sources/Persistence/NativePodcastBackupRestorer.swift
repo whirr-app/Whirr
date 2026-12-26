@@ -17,6 +17,9 @@ public struct NativePodcastRestoreOutcome: Sendable, Equatable {
   public var globalSettingsApplied = false
   /// Feed IDs of the shows this restore followed, which need a refresh to fill their catalogue.
   public var addedFeedIDs: [Int64] = []
+  /// Feed IDs of the backup's shows that were already followed but have never refreshed, as an
+  /// interrupted restore leaves them. Those never tried come before those that failed.
+  public var unrefreshedFeedIDs: [Int64] = []
   /// Learned ads and undone skips the device did not have.
   public var learnedAdsAdded = 0
   /// Learned ads the device already had that gained a teacher or an audio print. Not shown: it
@@ -30,7 +33,7 @@ public struct NativePodcastRestoreOutcome: Sendable, Equatable {
 ///
 /// Nothing local is deleted and no save is removed. Every write goes through the ordinary native
 /// tables in one transaction, so when sync is on the dirty log publishes the restored values as
-/// fresh local edits. Device-only archive membership has no CloudKit dirty trigger.
+/// fresh local edits.
 public struct NativePodcastBackupRestorer: Sendable {
   private let database: AppDatabase
 
@@ -47,6 +50,7 @@ public struct NativePodcastBackupRestorer: Sendable {
         return .rollback
       }
       outcome.addedFeedIDs = []
+      outcome.unrefreshedFeedIDs = []
       return outcome
     }
   }
@@ -174,6 +178,10 @@ public struct NativePodcastBackupRestorer: Sendable {
       outcome.showsAdded += 1
       outcome.addedFeedIDs.append(feedID)
     }
+    let inBackup = Set(result.values).subtracting(outcome.addedFeedIDs)
+    outcome.unrefreshedFeedIDs = try Int64.fetchAll(
+      db, sql: "SELECT id FROM rssFeed WHERE lastRefreshedAt IS NULL ORDER BY lastRefreshAttemptAt, id"
+    ).filter(inBackup.contains)
     return result
   }
 
@@ -243,6 +251,7 @@ public struct NativePodcastBackupRestorer: Sendable {
     try RSSEpisodeStateStore.applyRemote(
       episodeId: episodeID, position: state.position, finished: state.finished,
       hideFromContinueListening: state.dismissed, updatedAt: state.updatedAt, in: db)
+    try PodcastCloudDirtyLog.markRestoredEpisodeState(episodeID: episodeID, in: db)
     outcome.statesApplied += 1
   }
 

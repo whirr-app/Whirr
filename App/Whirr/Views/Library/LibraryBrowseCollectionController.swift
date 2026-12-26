@@ -360,7 +360,8 @@ final class LibraryBrowseCollectionController: UIViewController, UICollectionVie
       else { return }
       cell.backgroundConfiguration = .clear()
       cell.contentConfiguration = UIHostingConfiguration {
-        LibraryBrowseCollectionLetterHeader(sectionID: sectionID)
+        LibraryBrowseLetterHeader(sectionID: sectionID)
+          .padding(.bottom, WhirrSpacing.small)
       }
       .margins(.all, 0)
     }
@@ -467,12 +468,7 @@ final class LibraryBrowseCollectionController: UIViewController, UICollectionVie
   }
 
   func jump(to targetID: String, animated: Bool) {
-    guard isViewLoaded, let current,
-      let section = current.section(forTargetID: targetID),
-      let sectionIndex = dataSource.snapshot().indexOfSection(section)
-    else { return }
-    collectionView.layoutIfNeeded()
-    guard let offset = headerOffset(inSection: sectionIndex) else { return }
+    guard let offset = jumpOffset(targetID) else { return }
     pendingJumpTargetID = animated ? targetID : nil
     scroll(to: offset, animated: animated)
     if animated == false { settle(targetID: targetID) }
@@ -487,10 +483,15 @@ final class LibraryBrowseCollectionController: UIViewController, UICollectionVie
       CGPoint(x: collectionView.contentOffset.x, y: target), animated: animated && moves)
   }
 
-  private func headerOffset(inSection section: Int) -> CGFloat? {
-    collectionView.layoutAttributesForSupplementaryElement(
+  private func jumpOffset(_ targetID: String) -> CGFloat? {
+    guard isViewLoaded, let current,
+      let first = current.firstItem(forTargetID: targetID),
+      let path = dataSource.indexPath(for: first)
+    else { return nil }
+    collectionView.layoutIfNeeded()
+    return collectionView.layoutAttributesForSupplementaryElement(
       ofKind: LibraryBrowseCollectionLayout.letterHeaderKind,
-      at: IndexPath(item: 0, section: section)
+      at: path
     ).map { $0.frame.minY + topOffset }
   }
 
@@ -503,11 +504,7 @@ final class LibraryBrowseCollectionController: UIViewController, UICollectionVie
   }
 
   private func settle(targetID: String) {
-    guard let current, let section = current.section(forTargetID: targetID),
-      let sectionIndex = dataSource.snapshot().indexOfSection(section)
-    else { return }
-    collectionView.layoutIfNeeded()
-    guard let offset = headerOffset(inSection: sectionIndex) else { return }
+    guard let offset = jumpOffset(targetID) else { return }
     let target = min(max(offset, topOffset), maximumOffset)
     if abs(collectionView.contentOffset.y - target) > 1 {
       collectionView.setContentOffset(
@@ -522,20 +519,6 @@ final class LibraryBrowseCollectionController: UIViewController, UICollectionVie
       await onRefresh()
       self?.collectionView.refreshControl?.endRefreshing()
     }
-  }
-}
-
-private struct LibraryBrowseCollectionLetterHeader: View {
-  let sectionID: String
-
-  var body: some View {
-    Text(sectionID)
-      .font(WhirrTypeToken.caption.font.weight(.semibold))
-      .foregroundStyle(WhirrColorToken.textSecondary.color)
-      .accessibilityAddTraits(.isHeader)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      // Header-to-grid spacing.
-      .padding(.bottom, WhirrSpacing.small)
   }
 }
 

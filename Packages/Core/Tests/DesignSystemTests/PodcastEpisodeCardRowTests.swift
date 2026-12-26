@@ -231,6 +231,15 @@ struct PodcastEpisodeCardRowTests {
     #expect(row.metadataText == "12 July 2026 · 42 minutes")
   }
 
+  @Test("only a plain row with a resolved show colour accents its metadata name")
+  func plainShowNameAccent() {
+    let wash = CoverWash.from(hue: 0.4, saturation: 0.8, brightness: 0.6)
+    #expect(makeRow(wash: wash, style: .plain).showNameAccent != nil)
+    #expect(makeRow(wash: .drainedNeutral, style: .plain).showNameAccent == nil)
+    #expect(makeRow(style: .plain).showNameAccent == nil)
+    #expect(makeRow(wash: wash, style: .card).showNameAccent == nil)
+  }
+
   @Test("the plain style paints no card and sits flush with the page column")
   func plainStyleSitsFlushWithThePageColumn() {
     let insets = makeRow(style: .plain).contentInsets
@@ -280,12 +289,23 @@ struct PodcastEpisodeCardRowTests {
     #expect(row.showsPlayControl == false)
   }
 
+  @Test func roomyPlainRowsKeepTheirControlsAndMetadata() {
+    let row = makeRow(isRoomy: true, style: .plain)
+    #expect(row.contentInsets.top == 16)
+    #expect(row.contentInsets.bottom == 16)
+    #expect(row.playTargetSize >= 44)
+    #expect(!row.showsShowTitleAsEyebrow)
+    #expect(row.visibleText == makeRow(style: .plain).visibleText)
+    #expect(makeRow(isRoomy: true).contentInsets == makeRow().contentInsets)
+  }
+
   private func makeRow(
     title: String = "The Mystery of the Missing Hit",
     showTitle: String = "Decoder Ring",
     dateText: String? = "12 July 2026",
     wash: CoverWash? = nil,
     isPlaying: Bool = false,
+    isRoomy: Bool = false,
     isSelecting: Bool = false,
     progressText: String? = nil,
     progressFraction: Double? = nil,
@@ -303,6 +323,7 @@ struct PodcastEpisodeCardRowTests {
       coverSize: 72,
       wash: wash,
       isPlaying: isPlaying,
+      isRoomy: isRoomy,
       isSelecting: isSelecting,
       progressText: progressText,
       progressFraction: progressFraction,

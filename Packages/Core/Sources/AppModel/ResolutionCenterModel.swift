@@ -21,6 +21,7 @@ public final class ResolutionCenterModel {
 
   public private(set) var state: State = .loading
   public private(set) var items: [ResolutionOpenItem] = []
+  public private(set) var comparisons: [Int64: ProgressComparison] = [:]
   public private(set) var openCount: Int = 0
   public private(set) var actionErrorMessage: String?
 
@@ -45,10 +46,18 @@ public final class ResolutionCenterModel {
 
     do {
       let fetchedItems = try await access.fetchOpenItems()
+      var details: [Int64: ProgressComparison] = [:]
+      for item in fetchedItems {
+        try Task.checkCancellation()
+        if case .progressConflict(let id) = item.kind {
+          details[id] = try? await access.progressComparison(conflictId: id)
+        }
+      }
       guard Task.isCancelled == false else {
         state = previousState
         return
       }
+      comparisons = details
       items = fetchedItems
       openCount = fetchedItems.count
       state = fetchedItems.isEmpty ? .empty : .loaded
@@ -161,6 +170,20 @@ public final class ResolutionCenterModel {
   public func refreshMetadataDeadLetter(operationId: Int64) async {
     await perform {
       try await access.refreshMetadataDeadLetter(operationId: operationId)
+    }
+  }
+
+  // MARK: - Held resets
+
+  public func takeServerAfterReset(operationId: Int64) async {
+    await perform {
+      try await access.takeServerAfterReset(operationId: operationId)
+    }
+  }
+
+  public func restoreSavedPlace(operationId: Int64) async {
+    await perform {
+      try await access.restoreSavedPlace(operationId: operationId)
     }
   }
 

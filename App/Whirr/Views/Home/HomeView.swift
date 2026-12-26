@@ -25,6 +25,7 @@ struct HomeView: View {
   let actions: ItemActionsModel
   /// The listening queue's rows and sheet, shared with the Podcasts tab. `nil` leaves Up Next out.
   let upNext: PodcastsUpNext?
+  @State private var presentedQueueRows: [ListeningQueueViewPresentation.Row]?
   private let paletteService: CoverPaletteService
   /// Resolves a server title to its catalogue row, for the stats split's book/podcast sides.
   let catalogued: (String) -> ItemSummary?
@@ -132,7 +133,6 @@ struct HomeView: View {
     #endif
     CleanRoomPerformanceSignposts.withInterval("HomeView.body") {
       content.itemActionErrorAlert(actions)
-        .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
         #if PERF_INVESTIGATION
           .modifier(MicrostutterHomeGeometryAblation())
         #endif
@@ -283,6 +283,7 @@ struct HomeView: View {
       PodcastsUpNextSectionView(
         upNext: upNext,
         rows: upNextRows,
+        presentedRows: $presentedQueueRows,
         coverClient: coverClient,
         playback: playback,
         paletteService: paletteService,
@@ -322,7 +323,8 @@ struct HomeView: View {
   /// The Podcasts tab's preview of the queue: its first few live rows.
   private var upNextRows: [ListeningQueueViewPresentation.Row] {
     guard let upNext else { return [] }
-    return PodcastsViewPresentation.upNextPreview(upNext.model.items)
+    return PodcastsViewPresentation.upNextPreview(
+      upNext.model.items, presentedRows: presentedQueueRows)
   }
 
   private var smartListCount: Int {

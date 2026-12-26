@@ -216,6 +216,22 @@ extension PodcastShowModelTests {
   }
 
   @MainActor
+  @Test("a repeat or changed Add to Up Next says what the queue did, as the item menus do")
+  func addToUpNextReportsTheQueueOutcome() async {
+    let intents = FakePodcastEpisodeIntents()
+    let model = PodcastShowModel(
+      itemID: "show-1", reading: FakePodcastReading(), episodeIntents: intents)
+
+    intents.stubAppendOutcome(.alreadyQueued)
+    await model.addToUpNext("episode-1")
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.alreadyInUpNext)
+
+    intents.stubAppendOutcome(.replaced)
+    await model.addToUpNext("episode-1")
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.upNextUpdated)
+  }
+
+  @MainActor
   @Test("a successful non-queue action clears stale queue feedback")
   func successfulNonQueueActionClearsQueueFeedback() async {
     let model = PodcastShowModel(

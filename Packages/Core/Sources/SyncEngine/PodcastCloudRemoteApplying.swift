@@ -65,11 +65,17 @@ public protocol PodcastCloudRemoteApplying: Sendable {
   func applyResolvedEpisodeState(_ resolved: PodcastCloudResolvedEpisodeState, in db: Database) throws
     -> Bool
 
+  func applyResolvedArchive(recordName: String, episodeId: Int64, archivedAt: Date?, in db: Database) throws -> Bool
+
   /// The saved-register counterpart of `applyResolvedEpisodeState`, with the same contract.
   func applyResolvedSaved(_ resolved: PodcastCloudResolvedSaved, in db: Database) throws -> Bool
 }
 
 extension PodcastCloudRemoteApplying {
+  public func applyResolvedArchive(
+    recordName: String, episodeId: Int64, archivedAt: Date?, in db: Database
+  ) throws -> Bool { false }
+
   public func applyResolvedSaved(_ resolved: PodcastCloudResolvedSaved, in db: Database) throws -> Bool {
     false
   }
@@ -88,10 +94,14 @@ public struct PodcastCloudHoldingApplier: PodcastCloudRemoteApplying {
 
   public func apply(_ record: PodcastCloudAdmittedRecord, in db: Database) throws {
     guard
-      [PodcastCloudRecordLayout.episodeState.name, PodcastCloudRecordLayout.savedEpisode.name]
-        .contains(record.fields.recordType),
+      [
+        PodcastCloudRecordLayout.episodeState.name,
+        PodcastCloudRecordLayout.savedEpisode.name,
+        PodcastCloudRecordLayout.archivedEpisode.name,
+      ]
+      .contains(record.fields.recordType),
       let components = PodcastCloudKeyedRecordName(record.fields.recordName),
-      components.kind == "state" || components.kind == "saved"
+      components.kind == "state" || components.kind == "saved" || components.kind == "archive"
     else { return }
     try PodcastCloudRegistryStore.holdUnresolved(
       in: db,
@@ -120,7 +130,7 @@ public struct PodcastCloudKeyedRecordName: Sendable, Equatable {
   public init?(_ recordName: String) {
     let parts = recordName.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
     guard parts.count == 5, parts[0] == PodcastCloudIdentity.version,
-      ["state", "saved", "identity"].contains(parts[1]),
+      ["state", "saved", "archive", "identity"].contains(parts[1]),
       UUID(uuidString: parts[2]) != nil, UUID(uuidString: parts[3]) != nil,
       parts[4].utf8.count == 64
     else { return nil }

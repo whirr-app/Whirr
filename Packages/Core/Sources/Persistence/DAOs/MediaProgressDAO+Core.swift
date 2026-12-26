@@ -146,7 +146,10 @@ extension MediaProgressDAO {
       record.hideFromContinueListening = hideFromContinueListening
     }
 
-    if appliesAnyField {
+    // Visibility is accepted independently of position ordering. A losing observation
+    // must not lower the timestamp against which the next position is compared.
+    let visibilityOnly = appliesVisibility && !appliesAudio && !appliesEbook && !appliesFinish
+    if appliesAnyField && (!visibilityOnly || existing == nil) {
       record.serverUpdatedAt = serverUpdatedAt
       record.lastActivityAt = Self.laterActivity(record.lastActivityAt, serverUpdatedAt)
       record.origin = .server
@@ -317,18 +320,20 @@ extension MediaProgressDAO {
       OutboxOperationState.needsResolution.rawValue,
     ]
     let operationKinds: [String]
-    // A reset protects its own medium's position and the shared finish, which it also clears.
+    // An unfinished reset protects both positions and the shared finish. Between its DELETE and
+    // the restore PATCH the server has no row, and a pull must not read that gap as another
+    // device's reset of the medium the restore will put back.
     let resetMedia: [String]
     switch field {
     case .audioPosition:
       operationKinds = [OutboxOperationKind.progress.rawValue]
-      resetMedia = [ProgressResetMedium.audio.rawValue]
+      resetMedia = [ProgressResetMedium.audio.rawValue, ProgressResetMedium.ebook.rawValue]
     case .ebookPosition:
       operationKinds = [
         OutboxOperationKind.ebookPosition.rawValue,
         OutboxOperationKind.ebookReset.rawValue,
       ]
-      resetMedia = [ProgressResetMedium.ebook.rawValue]
+      resetMedia = [ProgressResetMedium.audio.rawValue, ProgressResetMedium.ebook.rawValue]
     case .sharedFinish:
       // Legacy audio one-shot progress rows carry their finish flag in the generic operation;
       // the dedicated ebook finish uses its own kind. Both protect only the shared flag.

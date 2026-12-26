@@ -125,8 +125,8 @@ struct LibraryBrowseTitlesView: View {
     }
   }
 
-  /// An in-list row, like `filteredEmptyState`: `modeOverlay` drops hit testing and would put
-  /// this recovery state under a live keyboard instead of beside the rows it replaces.
+  /// An in-list row, like `filteredEmptyState`, so its button stays live beside the rows it
+  /// replaces.
   private func queryEmptyState(query: String, offersClearFilters: Bool) -> some View {
     ContentUnavailableView {
       Label(
@@ -156,6 +156,7 @@ struct LibraryBrowseTitlesView: View {
     let label = ItemListRow(
       title: item.title,
       author: LibraryBrowsePresentation.subtitle(for: item),
+      notice: MissingItemCopy.notice(for: item),
       metrics: .thumbnail
     ) {
       // Fitted, not filled: a portrait ebook keeps its shape beside a square audiobook. The kind

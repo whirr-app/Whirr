@@ -3,6 +3,13 @@ import Foundation
 import GRDB
 import Persistence
 
+/// A loaded episode can be paused with its final progress update still waiting to send.
+public enum PodcastCloudPlayback: Sendable, Equatable {
+  case idle
+  case playing(Int64)
+  case paused(Int64)
+}
+
 /// The current account's record-name key, readable synchronously.
 ///
 /// `PodcastCloudSavedIntentResolver` asks for the key from inside a GRDB write transaction, where
@@ -91,6 +98,11 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   /// A zone fetch reported failure since the current explicit fetch began.
   var zoneFetchFailed = false
   var zoneIntent: PodcastCloudZoneIntent = .expectExisting
+  /// Bootstrap passes in progress. None while the phase is still `bootstrapping` means the
+  /// first download stopped short.
+  private var bootstrapPasses = 0
+  /// Clearing up after ended sessions, while this one syncs.
+  var housekeeping: Task<Void, Never>?
   var bootstrapFetchSucceeded = false
   var zoneDeletionSucceeded = false
   var quotaPaused = false
@@ -103,10 +115,8 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   var inFlight: [String: PodcastCloudPendingSend] = [:]
   /// The adaptive record ceiling. `limitExceeded` halves it; a clean batch doubles it back.
   var recordCeiling = PodcastCloudBatchLimits.standard.maximumRecords
-  /// The local row ids playing right now, from `RSSActivePlaybackTracker` by way of
-  /// `PodcastCloudSyncRuntime`. SyncEngine cannot import AppModel, so this is how a currently
-  /// playing episode's local row reaches the admission decision. Defaults to empty.
-  let activeEpisodeRowIDs: @Sendable () -> Set<Int64>
+  /// Read once before each admission transaction, including conditional save conflicts.
+  let cloudPlayback: @Sendable () -> PodcastCloudPlayback
 
   public init(
     database: AppDatabase,
@@ -114,7 +124,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
     keyringStore: (any PodcastCloudKeyringStore)? = nil,
     recordNameKeys: PodcastCloudRecordNameKeyBox = PodcastCloudRecordNameKeyBox(),
     now: @escaping @Sendable () -> Date = Date.init,
-    activeEpisodeRowIDs: @escaping @Sendable () -> Set<Int64> = { [] },
+    cloudPlayback: @escaping @Sendable () -> PodcastCloudPlayback = { .idle },
     monotonic: PodcastCloudMonotonicSource = .process
   ) {
     self.database = database
@@ -124,7 +134,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
     self.recordNameKeys = recordNameKeys
     self.now = now
     self.monotonic = monotonic
-    self.activeEpisodeRowIDs = activeEpisodeRowIDs
+    self.cloudPlayback = cloudPlayback
   }
 
   /// Binds the engine. The engine takes this coordinator as its handler at construction, so the
@@ -135,6 +145,9 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   }
 
   public var currentStatus: PodcastCloudSyncStatus { status }
+
+  /// Whether this session has no account to sync with. Only a new session leaves this state.
+  public var isSignedOut: Bool { phase == .signedOut }
 
   /// The opaque transport namespace for a fence. Deterministic, so the same fence always names the
   /// same outbox rows, and complete, so any change of container, environment, zone, user or epoch
@@ -178,19 +191,27 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
     guard let engine else { throw PodcastCloudSyncCoordinatorError.notAttached }
     switch phase {
     case .bootstrapping:
-      await continueBootstrap()
+      await resumeStalledBootstrap()
     case .running:
       if quotaPaused {
         quotaPaused = false
         await setStatus(.upToDate)
         await outboxDidChange()
       }
+      await recoverRecordNameKey()
       await retryHeldSends()
       try await fetchExplicitly(engine)
       try await engine.sendChanges()
     case .idle, .signedOut, .zoneLost:
       throw PodcastCloudSyncCoordinatorError.notEnabled
     }
+  }
+
+  /// Tries a first download again when it stopped short, offline for example. The engine does not
+  /// retry on its own before the barrier passes.
+  public func resumeStalledBootstrap() async {
+    guard phase == .bootstrapping, bootstrapPasses == 0 else { return }
+    await continueBootstrap()
   }
 
   /// Publishes the dirty log and sends now, rather than on the engine's own schedule. For the
@@ -207,6 +228,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   /// status, because being offline is not a sync fault.
   public func catchUp(skippingFetchWithin interval: TimeInterval) async throws {
     guard phase == .running, let engine else { return }
+    await recoverRecordNameKey()
     try await sendPendingChanges()
     if let lastSuccessfulFetch, now().timeIntervalSince(lastSuccessfulFetch) < interval { return }
     try await fetchExplicitly(engine)
@@ -226,6 +248,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   /// the bootstrap never completed.
   public func disable() async {
     await engine?.stop()
+    await stopHousekeeping()
     resetSession()
     status = .off
     recordNameKeys.set(nil)
@@ -326,6 +349,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
     try await transport.forgetZone(namespace: namespace)
     try await transport.quarantine(namespace: namespace)
     await engine.stop()
+    await stopHousekeeping()
     resetSession()
     status = .off
     recordNameKeys.set(nil)
@@ -335,6 +359,8 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
 
   func startBootstrap() async throws {
     guard let engine, let resolution, let fence else { return }
+    bootstrapPasses += 1
+    defer { bootstrapPasses -= 1 }
     let stored = try await transport.state()
     zoneIntent = stored.zoneEstablished ? .expectExisting : .create
     phase = .bootstrapping
@@ -359,6 +385,8 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   /// safe state: a failed or cancelled fetch keeps the barrier closed.
   func continueBootstrap() async {
     guard let engine, let namespace, phase == .bootstrapping else { return }
+    bootstrapPasses += 1
+    defer { bootstrapPasses -= 1 }
     do {
       if zoneIntent == .create, try await transport.state().zoneEstablished == false {
         try await engine.sendChanges()
@@ -420,6 +448,7 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
         await setStatus(await hasHeldRecords() ? .needsAttention : .upToDate)
       }
     }
+    clearEndedSessions()
   }
 
   private func clockRequiresRepair() async -> Bool {
@@ -430,14 +459,24 @@ public actor PodcastCloudSyncCoordinator: PodcastCloudSyncHandling {
   }
 
   /// A resumed session still needs the key for the resolver; failing to reach the keyring leaves
-  /// it `nil`, which the resolver already treats as a skip, and the next enable tries again.
+  /// it `nil`, which the resolver already treats as a skip, and `recoverRecordNameKey` tries again.
   func resolveRecordNameKey() async {
     guard let keyringStore, recordNameKeys.current == nil else { return }
     recordNameKeys.set(try? await PodcastCloudKeyringBootstrap().resolveKey(using: keyringStore))
   }
 
+  /// Fetches the key a resumed session could not reach, and publishes the edits that waited for it:
+  /// without a key a record cannot be named, so none of them could be sent.
+  private func recoverRecordNameKey() async {
+    guard keyringStore != nil, recordNameKeys.current == nil else { return }
+    await resolveRecordNameKey()
+    if recordNameKeys.current != nil { await publishLocalChanges() }
+  }
+
   func resetSession(keepingIdentity: Bool = false) {
     phase = .idle
+    housekeeping?.cancel()
+    housekeeping = nil
     inFlight = [:]
     quotaPaused = false
     drainFaulted = false

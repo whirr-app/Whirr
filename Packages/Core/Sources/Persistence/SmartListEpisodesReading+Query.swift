@@ -30,11 +30,20 @@ struct SmartListQuery {
   /// The screen's search, as canonical fragments, each of which must be in the episode or show
   /// title. Only `listStatement` reads it: the run, Play and auto-download never see a search.
   var searchFragments: [String] = []
+  /// Auto-download leaves out archived native episodes. The list and its runs keep them.
+  var skipsArchived = false
 
   /// A native episode is still in its feed's latest fetch. Dropped episodes are kept
   /// (`retained`) for history but fail this.
   static func nativeCurrentSQL(episode: String, feed: String) -> String {
     "\(episode).lastSeenGeneration = \(feed).refreshGeneration"
+  }
+
+  static func archivedSQL(episode: String) -> String {
+    """
+    EXISTS (SELECT 1 FROM rssEpisodeArchive AS archive
+      WHERE archive.episodeId = \(episode).id AND archive.archivedAt IS NOT NULL)
+    """
   }
 
   // MARK: - Statements
@@ -311,6 +320,7 @@ struct SmartListQuery {
       LEFT JOIN listShow ON listShow.source = 'native' AND listShow.showKey = feed.feedURL
       WHERE :nativeEnabled = 1
         AND \(Self.nativeCurrentSQL(episode: "episode", feed: "feed"))
+        \(skipsArchived ? "AND NOT \(Self.archivedSQL(episode: "episode"))" : "")
       """
   }
 

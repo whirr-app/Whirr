@@ -102,7 +102,8 @@ public actor WatchEpisodeInstallStore {
       at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     let data = try JSONEncoder().encode(payload)
     try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
+    // Not on a Mac, where only tests run: each mark wakes several system processes.
+    #if os(iOS) || os(tvOS) || os(watchOS)
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       var mutableURL = fileURL

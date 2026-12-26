@@ -93,6 +93,7 @@ extension ProgressMergePolicy.DuplicateServerRow {
       let finishedAt = row.finishedAt.map { String($0.timeIntervalSince1970) } ?? ""
       return (row.mediaItemID ?? "") + separator + (row.mediaItemType ?? "") + separator
         + text(row.duration) + separator + text(row.progress) + separator + finishedAt
+        + separator + (row.invalidEbookProgress ? "1" : "0")
     }
   }
 }

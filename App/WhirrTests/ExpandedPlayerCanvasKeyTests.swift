@@ -95,7 +95,7 @@ import Testing
     #expect(ExpandedPlayerView.canvasPalette(for: next, in: service) == nil)
   }
 
-  @Test func aProvisionalIdentityFallsBackToTheItemsShownPalette() async throws {
+  @Test func aProvisionalIdentityOnlyBorrowsTheSameCoversPalette() async throws {
     let service = Self.service()
     let shown = try Self.identity(Self.episodeImage("ep-a.jpg"))
     let provisional = try Self.identity(Self.episodeImage("ep-b.jpg"), isProvisional: true)
@@ -103,7 +103,9 @@ import Testing
     await Self.request(shown, byte: Self.firstImageByte, in: service)
 
     #expect(service.palette(for: provisional) == nil)
-    #expect(ExpandedPlayerView.canvasPalette(for: provisional, in: service) == Self.paletteA)
+    #expect(ExpandedPlayerView.canvasPalette(for: provisional, in: service) == nil)
+    let sameCover = try Self.identity(Self.episodeImage("ep-a.jpg"), isProvisional: true)
+    #expect(ExpandedPlayerView.canvasPalette(for: sameCover, in: service) == Self.paletteA)
   }
 
   // MARK: End to end

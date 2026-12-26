@@ -1,4 +1,5 @@
 import Persistence
+import SyncEngine
 import TestSupport
 import Testing
 
@@ -19,9 +20,14 @@ import Testing
     await assertAction(.playNext, expected: .playNext(Self.itemID, Self.episodeID))
   }
 
-  @Test("add to Up Next executes the append intent")
+  @Test("add to Up Next executes the append intent and reports what the queue did")
   func addToUpNextExecutesAppendIntent() async {
-    await assertAction(.addToUpNext, expected: .addToUpNext(Self.itemID, Self.episodeID))
+    await assertAction(
+      .addToUpNext, expected: .addToUpNext(Self.itemID, Self.episodeID),
+      expectedOutcome: .queued(.appended))
+    await assertAction(
+      .addToUpNext, expected: .addToUpNext(Self.itemID, Self.episodeID),
+      expectedOutcome: .queued(.alreadyQueued), appendOutcome: .alreadyQueued)
   }
 
   @Test("Save for Later executes the saved intent")
@@ -56,7 +62,7 @@ import Testing
 
   @Test("remove download executes the purge intent")
   func removeDownloadExecutesRemoveIntent() async {
-    await assertAction(.removeDownload, expected: .removeDownload(Self.itemID, Self.episodeID))
+    await assertAction(.removeDownload, expected: .removeDownload(Self.itemID, Self.episodeID, .podcastEpisodeRemoval))
   }
 
   @Test("mark as finished passes the episode duration")
@@ -189,9 +195,11 @@ import Testing
     duration: Double? = nil,
     expected: FakePodcastEpisodeIntents.Call,
     expectedOutcome: PodcastEpisodeActionOutcome = .completed,
-    saveOutcome: SavedShelfSaveOutcome = .saved
+    saveOutcome: SavedShelfSaveOutcome = .saved,
+    appendOutcome: ListeningQueueAppendOutcome = .appended
   ) async {
     let intents = FakePodcastEpisodeIntents(saveOutcome: saveOutcome)
+    intents.stubAppendOutcome(appendOutcome)
     let executor = PodcastEpisodeIntentExecutor(intents: intents)
     var successOutcome: PodcastEpisodeActionOutcome?
     var failure: String?

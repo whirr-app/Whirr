@@ -44,6 +44,8 @@ final class ABSWatchCopiesModel {
   private(set) var readiness: WatchABSReadiness = .unknown
   /// From the Watch's latest inventory: nil until one with an Audiobookshelf half arrives.
   private(set) var inventoryMatch: ABSWatchInventoryInbox.AccountMatch?
+  /// Whether the latest offer left out a wanted title to fit the wire's caps (ADR 0021 decision 9).
+  private(set) var offerLimited = false
   private(set) var isBound = false
 
   @ObservationIgnored private var store: ABSWatchCopyStore?
@@ -81,6 +83,7 @@ final class ABSWatchCopiesModel {
     observationTask = nil
     store = nil
     resolver = nil
+    offerLimited = false
     refreshOffer = {}
     copies = []
     groups = []
@@ -97,6 +100,10 @@ final class ABSWatchCopiesModel {
 
   func applyInventoryMatch(_ match: ABSWatchInventoryInbox.AccountMatch) {
     if match != inventoryMatch { inventoryMatch = match }
+  }
+
+  func applyOfferLimited(_ limited: Bool) {
+    if limited != offerLimited { offerLimited = limited }
   }
 
   /// Replaces the Watch's report with a newer applied inventory's.

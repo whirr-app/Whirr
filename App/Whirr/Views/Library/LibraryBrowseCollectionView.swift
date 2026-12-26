@@ -55,8 +55,7 @@ struct LibraryBrowseCollectionTileContext {
   let onLoadMore: () -> Void
 }
 
-/// The regular-width Library scroll host: one `UICollectionView`, reused cells, one flat layout
-/// with a section per letter.
+/// The regular-width Library scroll host: one `UICollectionView`, reused cells, one grid per letter.
 ///
 /// The SwiftUI environment crosses into hosted cells only as traits, so `LibraryBrowseHostedCell`
 /// forwards the three non-trait values a tile reads (app tint, two book-zoom keys).

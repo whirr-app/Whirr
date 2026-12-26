@@ -1,5 +1,11 @@
 extension PlayerReducer {
   mutating func handlePlay(now: Double) -> PlayerStepResult {
+    if state.phase.mayRecoverUnasked, state.item != nil {
+      state.isPlaybackIntended = true
+      state.pausedAt = nil
+      hasEverPlayedThisItem = true
+      return .none
+    }
     guard isLegalForPlaybackIntents else { return .none }
     state.isPlaybackIntended = true
     hasEverPlayedThisItem = true
@@ -60,6 +66,12 @@ extension PlayerReducer {
   }
 
   mutating func handlePause(now: Double) -> PlayerStepResult {
+    // The reload that follows a renewed credential asks the intent whether to play.
+    if state.phase.mayRecoverUnasked, state.isPlaybackIntended {
+      state.isPlaybackIntended = false
+      state.pausedAt = now
+      return PlayerStepResult(effects: [.pause])
+    }
     guard isLegalForPlaybackIntents else { return .none }
     let wasPlaybackIntended = state.isPlaybackIntended
     state.isPlaybackIntended = false

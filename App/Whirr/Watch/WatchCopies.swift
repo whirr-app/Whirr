@@ -27,7 +27,9 @@ struct WatchCopies {
     if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {
       return episodes.watchCopy(itemID: itemID, episodeID: episodeID)
     }
-    guard let key = Self.absKey(itemID: itemID, episodeID: episodeID) else { return nil }
+    guard isWatchAppInstalled, let key = Self.absKey(itemID: itemID, episodeID: episodeID) else {
+      return nil
+    }
     return audiobookshelf.watchCopy(key)
   }
 
@@ -39,6 +41,7 @@ struct WatchCopies {
     guard isWatchAppInstalled, let key = Self.absKey(itemID: itemID, episodeID: episodeID) else {
       return nil
     }
+    guard !asksToSetUpWatch else { return nil }
     return audiobookshelf.copyState(key)
   }
 
@@ -79,7 +82,7 @@ struct WatchCopies {
   /// What the Watch says about a book, for the detail page's status line, or nil when it holds
   /// nothing the phone can speak for.
   func bookStatus(itemID: String) -> OnAppleWatchStatus? {
-    guard isWatchAppInstalled, let key = Self.absKey(itemID: itemID, episodeID: nil),
+    guard isWatchAppInstalled, !asksToSetUpWatch, let key = Self.absKey(itemID: itemID, episodeID: nil),
       let row = audiobookshelf.row(key)
     else { return nil }
     return OnAppleWatchPresentation.status(for: row, readiness: audiobookshelf.effectiveReadiness)

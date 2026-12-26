@@ -64,12 +64,29 @@ public enum WatchResumeCandidates {
     return candidates
   }
 
+  /// Where a start begins. A title reset elsewhere has no server row left to weigh, so the bookmark would
+  /// bring its old place back: it starts from 0 instead (ADR 0011).
+  ///
+  /// - Parameters:
+  ///   - rows: the retained rows, read before `serverRows` was asked for. A row acknowledged in between
+  ///     would otherwise look like a reset.
+  ///   - hasServerAnswer: whether `serverRows` is a complete answer to this start's own question.
   public static func start(
     for selection: WatchSelection, handoff: Double?, rows: [WatchOfflineProgressSession],
-    bookmark: Bookmark?, serverRows: [MediaProgress], now: Date
+    bookmark: Bookmark?, serverRows: [MediaProgress], hasServerAnswer: Bool, now: Date
   ) -> Double {
-    WatchResumePosition.start(
+    if handoff == nil, hasServerAnswer, wasReset(selection, rows: rows, serverRows: serverRows) { return 0 }
+    return WatchResumePosition.start(
       handoff: handoff, local: local(for: selection, rows: rows, bookmark: bookmark),
       shared: shared(for: selection, in: serverRows, now: now))
+  }
+
+  /// The server has no row, and nothing waits here to make one. Listening not yet sent outlives a reset.
+  private static func wasReset(
+    _ selection: WatchSelection, rows: [WatchOfflineProgressSession], serverRows: [MediaProgress]
+  ) -> Bool {
+    guard case .audiobookshelf(let itemID, let episodeID) = selection else { return false }
+    return serverRows.contains { $0.libraryItemID == itemID && $0.episodeID == episodeID } == false
+      && rows.contains { $0.selection == selection && $0.hasProgressToSend } == false
   }
 }

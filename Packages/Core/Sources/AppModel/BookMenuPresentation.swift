@@ -87,8 +87,8 @@ public enum BookMenuPresentation {
       return switch kind {
       case .primary: [.viewDetails]
       case .navigation: state.hasCreatorOrNarratorLink ? [.moreFrom] : []
-      case .server: state.canSendToEreader ? [.sendToEreader] : []
-      case .saved, .download, .progress, .destructive: []
+      case .download: state.canSendToEreader ? [.sendToEreader] : []
+      case .saved, .progress, .server, .destructive: []
       }
     }
     switch kind {
@@ -109,7 +109,9 @@ public enum BookMenuPresentation {
       }
     case .navigation:
       return state.hasCreatorOrNarratorLink ? [.moreFrom] : []
-    // The Watch pair follows the device download, as it does for an episode.
+    // The Watch pair follows the device download, as it does for an episode. Send to E-reader
+    // closes the section: it too puts a copy on another device, and beside the Watch pair the two
+    // sends read as one family rather than sitting either side of Progress.
     case .download:
       let device: [MediaItemAction] =
         state.downloadAction == .download && state.capability.downloadFormats.isEmpty == false
@@ -117,7 +119,7 @@ public enum BookMenuPresentation {
       let watch =
         state.capability.supportsPlayback
         ? PodcastShowPresentation.watchActions(state.watchCopy) : []
-      return device + watch
+      return device + watch + (state.canSendToEreader ? [.sendToEreader] : [])
     // Never empty: `MediaProgressActionPolicy.actions` returns at least one entry for every
     // playback status.
     case .progress:
@@ -127,10 +129,10 @@ public enum BookMenuPresentation {
           isCurrentlyPlaying: state.isCurrentlyPlaying
         ).map(MediaItemAction.init),
         state)
-    // A book's server action is Send to E-reader. The server-save pair is a native RSS episode
-    // concern and never reaches a book menu.
+    // The server-save pair is a native RSS episode concern and never reaches a book menu; Send to
+    // E-reader, though the server sends it, is drawn with the download.
     case .server:
-      return state.canSendToEreader ? [.sendToEreader] : []
+      return []
     case .destructive:
       return state.downloadAction == .download ? [] : [.removeDownload]
     }

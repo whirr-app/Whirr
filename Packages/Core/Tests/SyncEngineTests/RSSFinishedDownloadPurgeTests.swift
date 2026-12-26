@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Persistence
 import TestSupport
 import Testing
@@ -72,6 +73,47 @@ import Testing
       try await RSSEpisodeStore(database: harness.database).fetchEpisode(episodeId: row.episodeId)?
         .autoDownloadDecidedAt != nil,
       "explicit RSS deletion permanently decides the episode for auto-download")
+  }
+
+  /// As for an Audiobookshelf episode: a list letting go of it is not the listener removing it.
+  @Test(arguments: [
+    (DownloadPurgeSource.podcastEpisodeRemoval, true), (.contextMenu, true), (.smartListRelease, false),
+    (.pinnedListRelease, false), (.finishedDownloadAutoDelete, false),
+  ])
+  func onlyRemovingAnEpisodeByHandStopsItsShowDownloadingIt(source: DownloadPurgeSource, stops: Bool) async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let row = try await harness.seedRSSDownload(bytes: 50)
+    let id = try #require(row.id)
+    try await Self.markCompleted(harness)
+    let identity = try await Self.identity(of: row, in: harness)
+
+    try await harness.coordinator.purgeEpisodeDownload(
+      itemID: identity.itemID, episodeID: identity.episodeID, source: source)
+
+    #expect(try harness.rssDownloadStore.fetch(downloadId: id) == nil)
+    #expect(try await Self.isDecided(row, in: harness) == stops)
+  }
+
+  @Test func deletingEveryDownloadInStorageStopsShowsDownloadingThem() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let row = try await harness.seedRSSDownload(bytes: 50)
+    try await Self.markCompleted(harness)
+
+    try await harness.coordinator.purgeAllDownloads(source: .storage)
+
+    #expect(try harness.rssDownloadStore.fetch(downloadId: try #require(row.id)) == nil)
+    #expect(try await Self.isDecided(row, in: harness))
+  }
+
+  private static func markCompleted(_ harness: DownloadCoordinatorHarness) async throws {
+    try await harness.database.writeAsync { db in
+      try db.execute(sql: "UPDATE rssDownload SET state = ?", arguments: [DownloadState.completed.rawValue])
+    }
+  }
+
+  private static func isDecided(_ row: RSSDownloadRecord, in harness: DownloadCoordinatorHarness) async throws -> Bool {
+    try await RSSEpisodeStore(database: harness.database).fetchEpisode(episodeId: row.episodeId)?
+      .autoDownloadDecidedAt != nil
   }
 
   private static func identity(

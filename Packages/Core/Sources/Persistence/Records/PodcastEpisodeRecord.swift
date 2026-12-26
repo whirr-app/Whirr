@@ -25,10 +25,10 @@ public struct PodcastEpisodeRecord: Codable, Equatable, Sendable, FetchableRecor
   public var storedAudioExpectedSize: Int?
   public var storedAudioMimeType: String?
   public var storedAudioDurationSeconds: Double?
-  /// Stamped only when the automatic pass creates a download row for this episode, never by a
-  /// manual request. Non-nil means "decided, do not reconsider", which stops a manually deleted
-  /// automatic download being re-downloaded when it again satisfies every other candidate
-  /// condition.
+  /// Stamped when the automatic pass creates a download row for this episode, and when the listener
+  /// removes any download of it, never by a manual request. Non-nil means "decided, do not
+  /// reconsider", which stops a manually deleted download being re-downloaded when it again
+  /// satisfies every other candidate condition.
   public var autoDownloadDecidedAt: Date?
   public var lastSeenGeneration: Int
   public var softDeleted: Bool

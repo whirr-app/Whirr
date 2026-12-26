@@ -1,34 +1,42 @@
 import AppModel
-import SwiftUI
+import UIKit
 
 /// Copy for the Reduce Ads setting. It sets expectations from the evidence: fewer ads, not none,
 /// and never a promise that only ads are skipped.
 enum AdSkipSettingsCopy {
+  private static let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
   static let title = "Reduce Ads"
   static let on = "On"
   static let off = "Off"
   static let rowSummary = "Skips ads in downloaded episodes"
+  static let playSound = "Play Sound When Skipping"
+  static let soundHint = "Play a short chime when Whirr skips an ad break."
   static let onlyWhileCharging = "Only While Charging"
   static let transcribeOvernight = "Transcribe Overnight"
 
+  static let introduction =
+    "Whirr automatically skips ads it recognises in downloaded English episodes."
+  static let backgroundChecks = "Background Checks"
+  static let chargingHint = "Save battery by delaying ad checks."
+  static let overnightHint = "Find more host-read ads while your \(device) is plugged in."
+  static let privacy = "All analysis happens on this \(device)."
+  static let about = "About Reduce Ads"
+  static let undoTip = "Skipped something you wanted to hear? Tap Undo in the player."
+
+  // First-time setup keeps its own consent and switch explanations.
   static let onlyWhileChargingDetail = "Saves battery; ads are found later."
   static let transcribeOvernightDetail = "Also catches host-read sponsors."
-  /// The setup sheet's footnote and the setting section's footer: the consent to the speech
-  /// model's download, and the privacy claim.
   static let privacyFootnote =
-    "Uses Apple’s English speech model, downloaded on Wi-Fi. Everything runs on this iPhone."
+    "Uses Apple’s English speech model, downloaded on Wi-Fi. Everything runs on this \(device)."
 
   static let whatToExpect = "What to Expect"
   static let fewerAdsTitle = "Fewer ads, not none"
-  static let fewerAdsDetail =
-    "Whirr skips an ad once it has heard the same audio in another episode. New ads and most "
-    + "host-read sponsors still play."
+  static let fewerAdsDetail = "Whirr skips familiar ads. New ads and host-read messages may still play."
   static let learnsTitle = "Learns with every download"
-  static let learnsDetail =
-    "The more of a show Whirr has heard, the more it can skip. Download New Episodes, in "
-    + "Settings › Podcasts, keeps it learning."
+  static let learnsDetail = "Whirr learns to recognise ads that repeat across episodes of a show."
   static let downloadedOnlyTitle = "Downloaded English episodes only"
-  static let downloadedOnlyDetail = "Streamed episodes aren’t analysed, nor are other languages."
+  static let downloadedOnlyDetail =
+    "Streams aren’t checked. Turn on Download New Episodes in Settings › Podcasts."
   /// The limits both the setup sheet and the Reduce Ads page state, in this order. The sheet
   /// shows the titles only.
   static let limitRows: [(title: String, detail: String?, systemImage: String)] = [
@@ -38,55 +46,32 @@ enum AdSkipSettingsCopy {
   ]
 
   static let howItWorks = "How It Works"
-  static let repeatsTitle = "Finds what repeats"
-  static let repeatsDetail =
-    "Whirr takes an audio print of each downloaded episode and looks for stretches that also turn "
-    + "up in other episodes."
-  static let transcribesTitle = "Transcribes those parts"
-  static let transcribesDetail = "Apple’s speech model transcribes only the stretches that repeat."
-  static let decidesTitle = "Decides what’s an ad"
-  static let decidesDetail =
-    "An on-device text classifier scores each transcript as ad or show. Ads are remembered and "
-    + "skipped wherever they turn up next."
-  static let wholeEpisodesTitle = "Transcribes whole episodes"
-  static let wholeEpisodesDetail =
-    "Downloaded episodes are transcribed in full overnight, up to about six hours of audio a "
-    + "night, so host reads and ads you mark work in them."
-  /// In-context copy for the How It Works rows, which live behind a disclosure.
   static let howItWorksRows: [(title: String, detail: String?, systemImage: String)] = [
-    (repeatsTitle, repeatsDetail, "waveform"),
-    (transcribesTitle, transcribesDetail, "text.quote"),
-    (decidesTitle, decidesDetail, "checklist"),
-    (wholeEpisodesTitle, wholeEpisodesDetail, "doc.text"),
+    (
+      "Recognising ads",
+      "Whirr compares audio across episodes. Apple’s speech model helps identify ads in repeated sections on this \(device).",
+      "waveform"
+    ),
+    (
+      transcribeOvernight,
+      "Full transcripts help find host-read ads. While plugged in, Whirr can transcribe about six hours of audio a night.",
+      "moon"
+    ),
   ]
 
-  static let whenItGetsItWrong = "When It Gets It Wrong"
-  static let newAdsTitle = "New ads"
-  static let newAdsDetail = "Whirr can only skip an ad it has heard in another episode."
-  static let hostReadTitle = "Host-read sponsor messages"
-  static let hostReadDetail =
-    "Most aren’t caught. Transcribing the episode, or turning on Transcribe Overnight, finds "
-    + "more, usually where the host reads out a web address."
-  static let markAdsTitle = "Mark ads yourself"
-  static let markAdsDetail =
-    "In its transcript, mark a stretch as an ad, or tap Not an ad on one Whirr skipped. A "
-    + "marked ad can be remembered for other episodes."
-  static let repeatedTitle = "Repeated intros, credits and promos"
-  static let repeatedDetail =
-    "Tap Undo in the player, or Not an ad in the transcript, and that stretch won’t be skipped "
-    + "again."
-  /// Missed ads first, with the host-read miss answered by the two rows beneath it, then the
-  /// over-skips that Undo takes back.
-  static let whenItGetsItWrongRows: [(title: String, detail: String?, systemImage: String)] = [
-    (newAdsTitle, newAdsDetail, "plus.circle"),
-    (hostReadTitle, hostReadDetail, "person.wave.2"),
-    (markAdsTitle, markAdsDetail, "megaphone"),
-    (repeatedTitle, repeatedDetail, "arrow.uturn.backward"),
+  static let correctASkip = "Correct a Skip"
+  static let correctionRows: [(title: String, detail: String?, systemImage: String)] = [
+    ("Missed an ad?", "Mark the section as an ad in the episode transcript.", "megaphone"),
+    (
+      "Skipped part of the show?",
+      "Tap Undo in the player or Not an ad in the transcript. Whirr will remember your correction.",
+      "arrow.uturn.backward"
+    ),
   ]
 
   static let downloadTitle = "Download the English speech model?"
   static let downloadMessage =
-    "Reduce Ads transcribes episodes on this iPhone with Apple’s speech model. Nothing else is "
+    "Reduce Ads transcribes episodes on this \(device) with Apple’s speech model. Nothing else is "
     + "sent or received."
   static let downloadOnWiFi = "Download on Wi-Fi"
   static let downloadNow = "Download Now"
@@ -108,13 +93,20 @@ enum AdSkipProgressCopy {
   struct Status: Equatable {
     var title: String
     var detail: String?
+    var isComplete = false
   }
 
   nonisolated static func status(
     for progress: AdSkipProgress, pauseReason: AdSkipPauseReason? = nil
   ) -> Status {
     guard progress.total > 0 else {
-      return Status(title: "No downloaded episodes to analyse", detail: nil)
+      return Status(title: "Download an English episode to get started.", detail: nil)
+    }
+    if progress.activity == .idle, progress.analysed == progress.total,
+      progress.retrying == 0, progress.unanalysable == 0
+    {
+      let title = progress.total == 1 ? "1 episode checked" : "All \(progress.total) episodes checked"
+      return Status(title: title, detail: nil, isComplete: true)
     }
     let noun = progress.total == 1 ? "episode" : "episodes"
     var details: [String] = []
@@ -134,14 +126,10 @@ enum AdSkipProgressCopy {
       detail: details.isEmpty ? nil : details.joined(separator: "\n"))
   }
 
-  /// Transcribe Overnight's line in the same progress row; nil with no analysable downloads.
-  nonisolated static func transcription(
-    _ downloads: TranscribedDownloads?, isCharging: Bool
-  ) -> String? {
+  nonisolated static func transcription(_ downloads: TranscribedDownloads?) -> String? {
     guard let downloads, downloads.total > 0 else { return nil }
-    if downloads.transcribed >= downloads.total { return "All downloads transcribed" }
-    if isCharging == false { return "Waiting for iPhone to charge" }
-    return "\(downloads.transcribed) of \(downloads.total) transcribed"
+    let noun = downloads.total == 1 ? "episode" : "episodes"
+    return "\(downloads.transcribed) of \(downloads.total) \(noun) transcribed"
   }
 }
 
@@ -175,7 +163,7 @@ extension AdSkipSettingsCopy {
     case .checking, .unavailable, .installed: break
     }
     guard let progress else { return rowSummary }
-    guard progress.total > 0 else { return AdSkipProgressCopy.status(for: progress).title }
+    guard progress.total > 0 else { return "No downloaded episodes to analyse" }
     let count = "\(progress.analysed) of \(progress.total) episodes"
     switch progress.activity {
     case .analysing:
@@ -184,7 +172,8 @@ extension AdSkipSettingsCopy {
       if let pauseReason { return AdSkipProgressCopy.pausedDetail(pauseReason) }
       return "Paused after \(count)"
     case .idle:
-      return AdSkipProgressCopy.status(for: progress).title
+      let noun = progress.total == 1 ? "episode" : "episodes"
+      return "\(progress.analysed) of \(progress.total) \(noun) analysed"
     }
   }
 }

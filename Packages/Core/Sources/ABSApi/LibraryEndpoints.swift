@@ -73,6 +73,9 @@ public struct LibraryItemSummary: Sendable, Equatable, CustomReflectable {
   /// not carry a trustworthy signal (for example an older/trimmed server), which downstream code
   /// must treat as unknown rather than as "no artwork".
   public let hasServerArtwork: Bool?
+  /// Item-level `isMissing`: the server's last scan did not find this item's files. `nil` means the
+  /// payload carried no usable flag, which is not evidence that the files are there.
+  public let isMissing: Bool?
   /// Podcast-only source feed metadata. The state distinguishes an omitted field (which lets
   /// SyncEngine preserve a previous identity) from explicit null/wrong-type/over-bound data
   /// (which clears it).
@@ -94,6 +97,7 @@ public struct LibraryItemSummary: Sendable, Equatable, CustomReflectable {
     updatedAt: Date? = nil,
     podcastEpisodeCount: Int? = nil,
     hasServerArtwork: Bool? = nil,
+    isMissing: Bool? = nil,
     feedURLState: PodcastFeedURLState = .absent,
     podcastLanguageState: PodcastLanguageState = .absent
   ) {
@@ -110,6 +114,7 @@ public struct LibraryItemSummary: Sendable, Equatable, CustomReflectable {
     self.updatedAt = updatedAt
     self.podcastEpisodeCount = podcastEpisodeCount
     self.hasServerArtwork = hasServerArtwork
+    self.isMissing = isMissing
     self.feedURLState = feedURLState
     self.podcastLanguageState = podcastLanguageState
   }
@@ -128,7 +133,11 @@ public struct LibraryItemsPage: Sendable, Equatable {
   public let limit: Int
   public let page: Int
 
-  public init(items: [LibraryItemSummary], total: Int, limit: Int, page: Int) {
+  /// Wire entries lost during decoding or required identity validation.
+  public let droppedCount: Int
+
+  public init(items: [LibraryItemSummary], total: Int, limit: Int, page: Int, droppedCount: Int = 0) {
+    self.droppedCount = droppedCount
     self.items = items
     self.total = total
     self.limit = limit
@@ -282,11 +291,13 @@ extension ABSClient {
         updatedAt: dto.updatedAt,
         podcastEpisodeCount: dto.podcastEpisodeCount,
         hasServerArtwork: dto.hasServerArtwork,
+        isMissing: dto.isMissing,
         feedURLState: dto.feedURLState,
         podcastLanguageState: dto.podcastLanguageState
       )
     }
-    return LibraryItemsPage(items: items, total: wire.total, limit: wire.limit, page: wire.page)
+    return LibraryItemsPage(
+      items: items, total: wire.total, limit: wire.limit, page: wire.page, droppedCount: wire.droppedCount)
   }
 
   private func boundedLimit(_ requested: Int) -> Int {
@@ -384,6 +395,7 @@ private struct LibrarySettingsDTO: Decodable {
 
 private struct LibraryItemsPageDTO: Decodable {
   let results: [LibraryItemDTO]
+  let droppedCount: Int
   let total: Int
   let limit: Int
   let page: Int
@@ -394,7 +406,7 @@ private struct LibraryItemsPageDTO: Decodable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     // Required-id skip (ARCHITECTURE.md §7): a missing/null/wrong-type `id` never surfaces as a
     // `LibraryItemSummary`, but the page still decodes.
-    results = try container.decodeLossyArray(
+    (results, droppedCount) = try container.decodeLossyArrayCountingDropped(
       forKey: .results,
       validating: { $0.id != nil },
       requiredKey: "id"
@@ -426,10 +438,11 @@ private struct LibraryItemDTO: Decodable {
   let updatedAt: Date?
   let podcastEpisodeCount: Int?
   let hasServerArtwork: Bool?
+  let isMissing: Bool?
   let feedURLState: PodcastFeedURLState
   let podcastLanguageState: PodcastLanguageState
 
-  private enum CodingKeys: String, CodingKey { case id, libraryId, mediaType, media, addedAt, updatedAt }
+  private enum CodingKeys: String, CodingKey { case id, libraryId, mediaType, media, addedAt, updatedAt, isMissing }
   private enum MediaCodingKeys: String, CodingKey {
     case metadata, duration, numAudioFiles, ebookFormat, numEpisodes, coverPath
   }
@@ -447,6 +460,7 @@ private struct LibraryItemDTO: Decodable {
     mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
     addedAt = try container.decodeEpochMillisDate(forKey: .addedAt)
     updatedAt = try container.decodeEpochMillisDate(forKey: .updatedAt)
+    isMissing = try container.decode(LossyOptional<Bool>.self, forKey: .isMissing).wrappedValue
     let hasMedia = container.contains(.media)
     let mediaContainer: KeyedDecodingContainer<MediaCodingKeys>?
     if hasMedia {

@@ -168,6 +168,29 @@ struct UpNextAfterChapterPlaybackTests {
     #expect(await world.queue.returned.isEmpty)
   }
 
+  /// The chapter's end can wait behind a slow server while the finished download takes over.
+  @MainActor
+  @Test("the chapter's end still hands off when the files take over before it is handled")
+  func chapterEndHandsOffAcrossASwitchToTheFiles() async throws {
+    let downloads = FakeDownloadReading()
+    let (world, reading) = Self.makeWorld(downloads: downloads)
+    try await Self.playBook(world)
+    await Self.queue([Self.row(1, Self.episode("a"))], in: world, reading)
+    world.model.setUpNextAfterChapter(true)
+    world.sync.stubPromoteStreamingSessionToLocalDownload(Self.prepared("book-1", source: .local))
+
+    world.sync.holdRecordProgressTicks()
+    world.player.pushProgress(Self.progress(at: 2_000, segmentEnd: .reached))
+    await waitUntil("the chapter's end is shown") { world.model.phase == .paused }
+    downloads.pushStatus(.completed, itemId: "book-1")
+    await waitUntil("the files take over") { world.model.isStreamingSource == false }
+    world.sync.stubStartSession(.success(Self.prepared("show", "a")))
+    world.sync.releaseRecordProgressTicks()
+    await waitUntil("the row starts") { world.model.loadedEpisodeID == "a" }
+
+    #expect(world.model.loadedEpisodeID == "a")
+  }
+
   // MARK: - Turning itself off
 
   @MainActor
@@ -251,7 +274,7 @@ struct UpNextAfterChapterPlaybackTests {
   /// A world whose Up Next front is fed by `reading`, as the store's observation feeds it in the
   /// app; the choice is refused while it is empty.
   @MainActor
-  private static func makeWorld()
+  private static func makeWorld(downloads: FakeDownloadReading? = nil)
     -> (SmartListRunPlaybackModelTests.World, RootListeningQueueReading)
   {
     let reading = RootListeningQueueReading()
@@ -260,7 +283,8 @@ struct UpNextAfterChapterPlaybackTests {
     let account = FakeAccountLifecycle()
     account.isAuthenticated = true
     let playback = PlaybackModelHarness(
-      account: account, listeningQueue: queue, queueReading: reading, continuation: continuation)
+      account: account, listeningQueue: queue, queueReading: reading, downloadReading: downloads,
+      continuation: continuation)
     let world = SmartListRunPlaybackModelTests.World(
       model: playback.model, player: playback.player, sync: playback.sync, queue: queue,
       continuation: continuation, account: account)
@@ -275,7 +299,7 @@ struct UpNextAfterChapterPlaybackTests {
   ) async {
     await world.queue.configure(rows: rows)
     reading.push(rows)
-    await waitUntil("Up Next's front is read") { world.model.upNextFront == rows.first }
+    await waitUntil("Up Next's front is read") { world.model.queue.upNextFront == rows.first }
   }
 
   @MainActor
@@ -292,7 +316,7 @@ struct UpNextAfterChapterPlaybackTests {
     _ itemID: String, episodeID: String? = nil, isFinished: Bool = false,
     in world: SmartListRunPlaybackModelTests.World
   ) {
-    world.model.setDisplayedItem(
+    world.model.presentation.setDisplayedItem(
       PlaybackBookmark(
         serverItemId: itemID, episodeID: episodeID, title: itemID, author: nil,
         durationSeconds: 3_000, positionSeconds: 10, isFinished: isFinished))
@@ -320,7 +344,9 @@ struct UpNextAfterChapterPlaybackTests {
       segmentEnd: segmentEnd)
   }
 
-  private static func prepared(_ itemID: String, _ episodeID: String? = nil) -> PreparedPlayback {
+  private static func prepared(
+    _ itemID: String, _ episodeID: String? = nil, source: PreparedPlaybackSource = .streaming
+  ) -> PreparedPlayback {
     PlaybackFixture.prepared(
       itemID: itemID, episodeID: episodeID, startPosition: 0, duration: 3_000,
       tracks: [
@@ -329,7 +355,7 @@ struct UpNextAfterChapterPlaybackTests {
           url: URL(string: "https://example.test/audio.mp3")!,
           mimeType: "audio/mpeg", title: itemID)
       ],
-      chapters: [])
+      chapters: [], source: source)
   }
 
   /// A chapter row the test never configures in the fake queue, so starting it consumes nothing.

@@ -63,7 +63,7 @@ extension PlayerReducer {
     let (track, localOffset) = item.timeline.trackAndLocalOffset(atGlobalOffset: target)
     state.globalPosition = target
     outstandingSeekTarget = target
-    guard let event = checkpoint(now: now, newPhase: .seeking) else { return .none }
+    guard let event = checkpoint(now: now, newPhase: .seeking, isReload: true) else { return .none }
     // A trim reload displaces the adapter seek. Only an unfinished intro gets another
     // opportunity at the replacement asset's readiness.
     if positioningIntro { podcastPass.introPending = true }

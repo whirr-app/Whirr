@@ -364,7 +364,8 @@ private let requests: [Row] = [
   fileprivate func aStaleCompletionDoesNothing(_ start: Start) {
     let stale = Machine.Attempt(id: 999)
     let completions: [Machine.Event] = [
-      .peerAnswered(stale, position: 4), .prepared(stale), .caughtUp(stale), .renewed(stale),
+      .peerAnswered(stale, position: 4), .prepared(stale), .caughtUp(stale), .caughtUp(stale, downloadPosition: 55),
+      .renewed(stale),
       .reopened(stale), .audioStarted(stale), .seekFinished(stale), .continueAnswered(stale, .accepted),
       .failed(stale, .failed),
     ]
@@ -701,17 +702,16 @@ private let requests: [Row] = [
     #expect(machine.phase == .idle)
   }
 
-  @Test func resumingAPausedNativeTitleReopensItsRowWithoutThePhoneOrCatchUp() {
+  @Test func resumingAPausedNativeTitleCatchesUpWithoutTellingThePhone() {
     var machine = nativeMachine(playing: false)
     #expect(machine.phase == .paused(feed))
     let effects = machine.handle(.resume(.ready, bookmark: nil))
-    guard case .resuming(feed, let attempt, .localCopy) = machine.phase else {
+    guard case .resuming(feed, let attempt, .catchUp) = machine.phase else {
       Issue.record("\(machine.phase)")
       return
     }
-    #expect(effects == [.reopenRow(attempt)])
-    #expect(!effects.contains { if case .tellPeer = $0 { true } else { false } })
-    #expect(machine.handle(.reopened(attempt)) == [.playAudio(attempt)])
+    #expect(effects == [.catchUp(feed, attempt)])
+    #expect(machine.handle(.caughtUp(attempt)) == [.playAudio(attempt)])
     _ = machine.handle(.audioStarted(attempt))
     #expect(machine.phase == .playing(feed))
   }

@@ -41,6 +41,12 @@ public struct PlayerReducer: Sendable {
   /// `.buffering` between request and completion, just when the stale ticks arrive.
   var outstandingSeekTarget: Double?
 
+  /// The last move within the loaded file, and the generation it was made in.
+  var lastMove: (target: Double, at: Double, generation: Int)?
+
+  /// The generation that loaded a file again for a move its ending overtook, until the next move.
+  var moveReload: Int?
+
   /// Seeks back since the engine last reported a plausible position (`PlayerReducer+ClockGuard`).
   var consecutiveClockRecoveries = 0
 
@@ -138,6 +144,8 @@ public struct PlayerReducer: Sendable {
       return PlayerStepResult(
         effects: tick.effects + extensionResult.effects,
         progressEvents: tick.progressEvents + extensionResult.progressEvents)
+    case .endSleepTimer:
+      return handleSetSleepTimer(.off, now: now)
     case .setSkipRanges(let itemID, let episodeID, let ranges):
       return applySleepTimerTick(
         now: now, wasPlaying: wasPlaying,
@@ -173,8 +181,10 @@ public struct PlayerReducer: Sendable {
     -> PlayerStepResult
   {
     // Flush any credit still accruing under whatever was active before this load displaces it.
+    // An ended item has none, and its flush would be a second `.ended`, which reads as this load
+    // ending when it plays the same title again.
     var events: [PlaybackProgressEvent] = []
-    if let flush = checkpoint(now: now) { events.append(flush) }
+    if state.phase != .ended, let flush = checkpoint(now: now) { events.append(flush) }
 
     generation += 1
     hasEverPlayedThisItem = false
@@ -256,7 +266,9 @@ public struct PlayerReducer: Sendable {
   /// the cut seconds crossed, as wall time, in `trimmedDelta`. The reported position is
   /// `reportedPosition`, not the playhead.
   @discardableResult
-  mutating func checkpoint(now: Double, newPhase: PlayerPhase? = nil, positionUpdate: Double? = nil)
+  mutating func checkpoint(
+    now: Double, newPhase: PlayerPhase? = nil, positionUpdate: Double? = nil, isReload: Bool = false
+  )
     -> PlaybackProgressEvent?
   {
     guard let item = state.item else { return nil }
@@ -289,7 +301,7 @@ public struct PlayerReducer: Sendable {
     return PlaybackProgressEvent(
       sequence: sequence, itemId: item.id, episodeID: item.episodeID, phase: state.phase,
       currentTime: reportedPosition, listenedDelta: credited, trimmedDelta: trimmed,
-      speedSavedDelta: speedSaved(over: credited), trimmedSourceDelta: trimmedSource)
+      speedSavedDelta: speedSaved(over: credited), trimmedSourceDelta: trimmedSource, isReload: isReload)
   }
 
   /// What `credited` wall seconds at the current rate saved against 1×. `.load` adopts its rate

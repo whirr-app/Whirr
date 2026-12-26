@@ -123,5 +123,9 @@ import Testing
     #expect(
       OfflineAvailability.spokenLabel("Ocean", isUnplayable: true)
         == "Ocean, \(ItemDownloadCopy.unavailableOffline)")
+    #expect(OfflineAvailability.spokenLabel("", isUnplayable: false) == "")
+    #expect(
+      OfflineAvailability.spokenLabel("", isUnplayable: true) == ItemDownloadCopy.unavailableOffline,
+      "a listed native episode has no availability text to join to")
   }
 }

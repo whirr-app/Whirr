@@ -48,6 +48,38 @@ extension RefreshTests {
     #expect(try store.load(for: account)?.refreshToken == "new-refresh")
   }
 
+  @Test("a request that must not replay refreshes on a 401 and fails retryably without resending")
+  func nonReplayingRequestRefreshesThenFailsWithoutResending() async throws {
+    let initialTokens = TokenPair(accessToken: "old-access", refreshToken: "old-refresh")
+    let server = try makeServer()
+    let store = InMemoryTokenStore()
+    let account = try TokenAccount(server: server, userID: "user_fixture")
+    try store.save(initialTokens, for: account)
+
+    let transport = ScriptedHTTPClient()
+    await transport.stub(
+      path: "/items", responses: [HTTPResponse(statusCode: 401, headers: [:], body: Data())])
+    await transport.stub(
+      path: "/auth/refresh",
+      responses: [makeRefreshResponse(accessToken: "new-access", refreshToken: "new-refresh")]
+    )
+    let client = AuthenticatedHTTPClient(
+      transport: transport,
+      requestBuilder: RequestBuilder(server: server),
+      tokenStore: store,
+      account: account,
+      initialTokens: initialTokens
+    )
+    var request = try makeItemsRequest(server: server)
+    request.replaysAfterRefresh = false
+
+    await #expect(throws: APIError.transport) { _ = try await client.send(request) }
+
+    let requests = await transport.requests
+    #expect(requests.map(\.url.path) == ["/items", "/auth/refresh"])
+    #expect(try store.load(for: account)?.accessToken == "new-access")
+  }
+
   @Test("five concurrent 401s produce exactly one refresh")
   func concurrentRefreshesCoalesce() async throws {
     let initialTokens = TokenPair(accessToken: "old-access", refreshToken: "old-refresh")

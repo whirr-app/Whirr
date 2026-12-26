@@ -91,11 +91,14 @@ extension PodcastsView {
     let hasContent =
       isPodcastsOnly
       ? drawnRootSections(showsSectionIsReachable: showsSectionIsReachable).isEmpty == false
-      : listeningModel.continueListening.isEmpty == false
-        || latestModel.podcastEpisodes.isEmpty == false
-        || showsSectionIsReachable
-        || smartListCount > 0
-        || finishedEntries.isEmpty == false
+      : PodcastsViewPresentation.hasRootContent(
+        hasContinueListening: listeningModel.continueListening.isEmpty == false,
+        hasLatestEpisodes: latestModel.podcastEpisodes.isEmpty == false,
+        hasSmartLists: smartListCount > 0,
+        hasUpNext: upNextRows.isEmpty == false,
+        hasSavedForLater: listeningModel.savedForLater.isEmpty == false,
+        hasRecentlyFinished: finishedEntries.isEmpty == false,
+        showsSectionIsReachable: showsSectionIsReachable)
     let hasFilterContent: Bool
     switch filter {
     case .all: hasFilterContent = hasContent

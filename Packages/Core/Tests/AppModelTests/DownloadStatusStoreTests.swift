@@ -261,7 +261,13 @@ import Testing
       store.audioPresence(for: "show-1", episodeID: "ep-1") == .completed
     }
 
+    #expect(store.audioPresence(for: "show-1") == .completed)
     #expect(store.audioPresence(for: "show-1", episodeID: "ep-2") == ItemDownloadPresence.none)
+    reading.pushEpisodePresence([EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"): .partial])
+    await waitUntil("episode no longer complete") {
+      store.audioPresence(for: "show-1", episodeID: "ep-1") == .partial
+    }
+    #expect(store.audioPresence(for: "show-1") != .completed)
   }
 
   @Test("audio presence resolves only once both the audio and episode projections have emitted")

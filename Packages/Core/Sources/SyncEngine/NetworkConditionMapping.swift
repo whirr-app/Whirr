@@ -9,11 +9,13 @@ public struct PathSnapshot: Sendable, Equatable {
   public let isSatisfied: Bool
   public let isCellular: Bool
   public let isConstrained: Bool
+  public let isExpensive: Bool
 
-  public init(isSatisfied: Bool, isCellular: Bool, isConstrained: Bool) {
+  public init(isSatisfied: Bool, isCellular: Bool, isConstrained: Bool, isExpensive: Bool = false) {
     self.isSatisfied = isSatisfied
     self.isCellular = isCellular
     self.isConstrained = isConstrained
+    self.isExpensive = isExpensive
   }
 }
 
@@ -65,11 +67,13 @@ public final class NetworkConditionsReducer: NetworkConditions, @unchecked Senda
     self.power = power
     snapshot = NetworkConditionsSnapshot(
       isLowPowerMode: power.isLowPowerModeEnabled,
-      isConstrainedOrCellular: Self.isConstrainedOrCellular(path.currentPath)
+      isConstrainedOrCellular: Self.isConstrainedOrCellular(path.currentPath),
+      isMetered: Self.isMetered(path.currentPath)
     )
 
     path.startObserving { [weak self] pathSnapshot in
-      self?.apply(isConstrainedOrCellular: Self.isConstrainedOrCellular(pathSnapshot))
+      self?.apply(
+        isConstrainedOrCellular: Self.isConstrainedOrCellular(pathSnapshot), isMetered: Self.isMetered(pathSnapshot))
     }
     power.startObserving { [weak self] isLowPowerModeEnabled in
       self?.apply(isLowPowerMode: isLowPowerModeEnabled)
@@ -86,6 +90,12 @@ public final class NetworkConditionsReducer: NetworkConditions, @unchecked Senda
     lock.lock()
     defer { lock.unlock() }
     return snapshot.isConstrainedOrCellular
+  }
+
+  public var isMetered: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return snapshot.isMetered
   }
 
   public var changes: AsyncStream<NetworkConditionsSnapshot> {
@@ -117,11 +127,12 @@ public final class NetworkConditionsReducer: NetworkConditions, @unchecked Senda
     }
   }
 
-  private func apply(isLowPowerMode: Bool? = nil, isConstrainedOrCellular: Bool? = nil) {
+  private func apply(isLowPowerMode: Bool? = nil, isConstrainedOrCellular: Bool? = nil, isMetered: Bool? = nil) {
     lock.lock()
     let updated = NetworkConditionsSnapshot(
       isLowPowerMode: isLowPowerMode ?? snapshot.isLowPowerMode,
-      isConstrainedOrCellular: isConstrainedOrCellular ?? snapshot.isConstrainedOrCellular
+      isConstrainedOrCellular: isConstrainedOrCellular ?? snapshot.isConstrainedOrCellular,
+      isMetered: isMetered ?? snapshot.isMetered
     )
     guard updated != snapshot else {
       lock.unlock()
@@ -145,5 +156,10 @@ public final class NetworkConditionsReducer: NetworkConditions, @unchecked Senda
   /// an online/offline oracle and "no path at all" is not a degraded-cadence signal.
   private static func isConstrainedOrCellular(_ path: PathSnapshot) -> Bool {
     path.isSatisfied && (path.isCellular || path.isConstrained)
+  }
+
+  /// Adds expensive Wi-Fi (a personal hotspot) for download policy only.
+  private static func isMetered(_ path: PathSnapshot) -> Bool {
+    isConstrainedOrCellular(path) || (path.isSatisfied && path.isExpensive)
   }
 }

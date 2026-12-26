@@ -64,7 +64,7 @@ public protocol SeriesAutoDownloadPolicyProviding: Sendable {
 }
 
 /// Persisted device-side download behavior. `DownloadCoordinator` gates starting transfers
-/// through the cellular opt-in combined with `NetworkConditions.isConstrainedOrCellular`;
+/// through the cellular opt-in combined with `NetworkConditions.isMetered`;
 /// playback completion and explicit finished actions read `deleteWhenFinished` before removing
 /// the finished identity. Each change stream is multicast so every interested consumer observes
 /// the same user action.
@@ -311,6 +311,9 @@ public protocol BackgroundTransferring: Sendable {
   /// Every task the adapter currently believes is live. Used only for launch reconciliation,
   /// never mid-session.
   func currentTasks() async -> [BackgroundTransferSnapshot]
+  /// Retire only tasks with incompatible immutable requests. No further events may be
+  /// delivered for these attempts. The scheduler owns replacement and user pauses.
+  func retireIncompatibleTasks(allowCellular: Bool) async -> Set<TransferIdentity>
   /// Transfers whose `.finished` the adapter has yielded but no coordinator has acknowledged. A
   /// finished task is gone from `currentTasks()`, yet its file is already at the destination, so
   /// launch reconciliation must reattach its row rather than requeue it for a second transfer.

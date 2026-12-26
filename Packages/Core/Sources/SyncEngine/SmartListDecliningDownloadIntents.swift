@@ -7,8 +7,8 @@ public protocol SmartListDeclining: Sendable {
   /// Declines what auto-downloading lists want right now among the matching episodes; see
   /// `SmartListDownloadStore.declineWanted`.
   func declineWanted(itemID: String?, episodeID: String?, accountID: Int64?, at date: Date)
-    async throws -> [SmartListEpisodeIdentity]
-  func dropClaims(episodes: [SmartListEpisodeIdentity]) async throws
+    async throws -> [EpisodeDownloadKey]
+  func dropClaims(episodes: [EpisodeDownloadKey]) async throws
   func clearDecline(itemID: String, episodeID: String?) async throws
 }
 

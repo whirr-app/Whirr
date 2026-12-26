@@ -52,22 +52,24 @@ public struct RSSPodcastAutoDownloadReapStore: Sendable {
     let rows = try Row.fetchAll(
       db,
       sql: """
-        WITH episodeRank AS (
-          SELECT id AS episodeId,
+        WITH liveEpisodeRank AS (
+          SELECT episode.id AS episodeId,
                  ROW_NUMBER() OVER (
-                   PARTITION BY feedId
-                   ORDER BY publishedAt DESC, identityKey ASC
+                   PARTITION BY episode.feedId
+                   ORDER BY episode.publishedAt DESC, episode.identityKey ASC
                  ) AS rankInFeed
-          FROM rssEpisode
+          FROM rssEpisode AS episode
+          JOIN rssFeed AS feed ON feed.id = episode.feedId
+          WHERE episode.lastSeenGeneration = feed.refreshGeneration
         )
         SELECT episode.id AS episodeRowId, episode.feedId AS feedId,
                episode.identityKey AS episodeID, episode.publishedAt AS publishedAt,
-               episodeRank.rankInFeed AS rankInFeed,
+               liveEpisodeRank.rankInFeed AS rankInFeed,
                COALESCE(state.finished, 0) AS isFinished
         FROM rssDownload AS download
         JOIN rssEpisode AS episode ON episode.id = download.episodeId
         JOIN rssFeed AS feed ON feed.id = episode.feedId
-        JOIN episodeRank ON episodeRank.episodeId = episode.id
+        LEFT JOIN liveEpisodeRank ON liveEpisodeRank.episodeId = episode.id
         LEFT JOIN rssEpisodeState AS state ON state.episodeId = episode.id
         WHERE download.origin = ? AND download.state = ?
           AND NOT EXISTS (
@@ -93,11 +95,14 @@ public struct RSSPodcastAutoDownloadReapStore: Sendable {
         showKeepLatestOverride: feedSettings?.keepLatest,
         showDeleteAfterPlayedOverride: feedSettings?.deleteAfterPlayed,
         showEnabledAt: nil)
-      let rankInFeed: Int = row["rankInFeed"]
+      // Ranked exactly as `RSSPodcastAutoDownloadSelectionStore` ranks, or a pass would remove what
+      // the last one fetched. An episode the feed withdrew has no rank, so Keep Latest neither
+      // counts nor removes it: its copy may be the only one left.
+      let rankInFeed: Int? = row["rankInFeed"]
       let isFinished: Bool = row["isFinished"]
       let outsideKeepLatest =
         effective.isEnabled && effective.keepLatestCount != 0
-        && rankInFeed > effective.keepLatestCount
+        && rankInFeed.map { $0 > effective.keepLatestCount } == true
       let finishedAfterPlayed = effective.deleteAfterPlayed && isFinished
       guard outsideKeepLatest || finishedAfterPlayed else { return nil }
       let episodeID: String = row["episodeID"]

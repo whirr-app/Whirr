@@ -21,6 +21,25 @@ public struct AccountRemovalJournalStore: Sendable {
     try await database.readAsync { db in try AccountRemovalJournalRecord.fetchOne(db) }
   }
 
+  /// Snapshot the account and every address under the same writer that gates endpoint changes.
+  /// Recovery may only consume an existing journal, even if a different account has since signed in.
+  public func begin(
+    resuming: Bool, validate: @escaping @Sendable (AccountRecord) throws -> Void
+  ) async throws -> (journal: AccountRemovalJournalRecord, created: Bool)? {
+    try await database.writeAsync { db in
+      if let existing = try AccountRemovalJournalRecord.fetchOne(db) { return (existing, false) }
+      guard !resuming, let account = try AccountRecord.fetchOne(db), let id = account.id else { return nil }
+      try validate(account)
+      let endpoints = try AccountEndpointRecord.filter(Column("accountId") == id)
+        .order(Column("sortOrder"), Column("id")).fetchAll(db)
+      let record = AccountRemovalJournalRecord(
+        serverBaseURL: account.serverBaseURL, serverUserId: account.serverUserId,
+        credentialNamespace: account.credentialNamespace, endpointURLs: endpoints.map(\.normalizedURL),
+        accountRowId: id, downloadsRootRelativePath: String(id), createdAt: Date())
+      return (try Self.create(record, in: db), true)
+    }
+  }
+
   /// The first durable step of a confirmed removal, before any destructive side effect.
   /// Idempotent: if a journal already exists (a resumed removal after a crash), returns that row
   /// unchanged, so a caller need not check `fetch()` first.

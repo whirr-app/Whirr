@@ -74,6 +74,22 @@ public struct RSSWatchCopyStore: Sendable {
     }
   }
 
+  /// The phone's place in these episodes moved: a listen settled, or a reset or finish landed. The
+  /// Watch applies each generation once, so only a new one carries the place across; the revision
+  /// stays, so the Watch refreshes the place and keeps its file. Returns `false`, writing nothing,
+  /// when no offered episode is among them.
+  public func notePlaceChange(episodeIds: Set<Int64>) async throws -> Bool {
+    guard episodeIds.isEmpty == false else { return false }
+    return try await database.writeAsync { db in
+      let offered = try RSSWatchCopy.fetchAll(db).contains {
+        episodeIds.contains($0.episodeId) && $0.isOffered
+      }
+      guard offered else { return false }
+      try Self.bumpGeneration(in: db)
+      return true
+    }
+  }
+
   /// A publisher move, allowed only while the row still carries the revision the caller started
   /// with. Returns false for a stale revision, an absent row, or a move the state machine does not
   /// allow, and the caller treats all three the same: nothing happened.

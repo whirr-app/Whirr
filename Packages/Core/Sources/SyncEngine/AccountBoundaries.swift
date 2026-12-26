@@ -137,6 +137,10 @@ public enum AccountLifecycleError: Error, Sendable, Equatable {
 /// module it may see. The production conformance wraps `ABSClient`.
 public protocol AccountLifecycle: Sendable {
   var isAuthenticated: Bool { get }
+
+  /// Welcome only. Nil means no account. A live session or a failed read blocks removal.
+  func tokenlessAccountForPodcasts() throws -> (server: String, clientUUID: String)?
+  func removeTokenlessAccount(clientUUID: String) async throws
   var authenticationMode: AccountAuthenticationMode { get }
 
   /// Normalizes `url`, fetches the pre-login `/status` version, and runs the compatibility
@@ -204,6 +208,14 @@ public protocol AccountLifecycle: Sendable {
 }
 
 extension AccountLifecycle {
+  public func tokenlessAccountForPodcasts() throws -> (server: String, clientUUID: String)? {
+    throw AccountLifecycleError.localPersistenceFailed
+  }
+
+  public func removeTokenlessAccount(clientUUID: String) async throws {
+    throw AccountLifecycleError.localPersistenceFailed
+  }
+
   public var authenticationMode: AccountAuthenticationMode { .password }
 
   /// Compatibility convenience for non-setup callers that have no caller-supplied proxy fields.

@@ -45,6 +45,12 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   private var inputObserverTokens = Set<InputObservableToken>()
   let hostViewController = ReadiumEPUBRendererHostViewController()
   private(set) var currentPreferences = ReaderPreferences()
+  /// The app's effective appearance, which Auto follows. `nil` until the reader supplies it; the
+  /// host's trait is the fallback, but it reflects the reader window, which follows Auto itself.
+  private var appIsDarkOverride: Bool?
+  /// The app's appearance recorded while the scene was not active, applied once it is.
+  private var heldAppIsDark: Bool?
+  private var isSceneActive = true
 
   private var positionStream: AsyncStream<ReadingPosition>
   private var positionContinuation: AsyncStream<ReadingPosition>.Continuation?
@@ -116,17 +122,7 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   }
 
   func open(_ request: EPUBOpenRequest) async throws -> OpenedEPUBPublication {
-    guard lifecycle.state != .stopped else {
-      throw EPUBRenderingOpenFailure.serverFailure
-    }
-    if let failure = Self.localFileFailure(for: request.localFileURL) {
-      lifecycle.openFailed()
-      throw failure
-    }
-    guard let fileURL = FileURL(url: request.localFileURL) else {
-      lifecycle.openFailed()
-      throw EPUBRenderingOpenFailure.noEbook
-    }
+    let fileURL = try validatedFileURL(for: request)
 
     // Every Readium failure below is classified into the frozen four-case boundary, which discards
     // the original error, and `classifyOpenFailure` funnels anything it doesn't recognise into
@@ -139,46 +135,7 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
     var navigatorTarget = "none"
 
     do {
-      let asset: Asset
-      switch await assetRetriever.retrieve(url: fileURL) {
-      case .success(let value):
-        asset = value
-      case .failure(let error):
-        ReaderTrace.emit(
-          "readium", ["stage": "retrieve", "ms": elapsed(), "error": String(describing: error)])
-        throw Self.classifyOpenFailure(error)
-      }
-      ReaderTrace.emit(
-        "readium",
-        ["stage": "retrieved", "ms": elapsed(), "format": String(describing: asset.format)])
-      guard asset.format.conformsTo(.epub) else {
-        ReaderTrace.emit("readium", ["stage": "format", "ms": elapsed(), "error": "not-epub"])
-        throw EPUBRenderingOpenFailure.unopenable
-      }
-
-      // Expanded-resource admission, before the parser reads a single entry. A refusal is reported
-      // as `.unopenable` because the frozen boundary has no case for it; the measurement that
-      // failed is traced, so a refused book stays diagnosable without naming it.
-      if case .container(let containerAsset) = asset,
-        let refusal = await EPUBArchiveAdmissionCheck.refusal(for: containerAsset.container)
-      {
-        ReaderTrace.emit(
-          "readium",
-          ["stage": "admission", "ms": elapsed(), "refusal": String(describing: refusal)])
-        throw EPUBRenderingOpenFailure.unopenable
-      }
-
-      let newPublication: Publication
-      switch await opener.open(asset: asset, allowUserInteraction: false) {
-      case .success(let value):
-        newPublication = value
-      case .failure(let error):
-        ReaderTrace.emit(
-          "readium", ["stage": "parse", "ms": elapsed(), "error": String(describing: error)])
-        throw Self.classifyOpenFailure(error)
-      }
-      ReaderTrace.emit("readium", ["stage": "parsed", "ms": elapsed()])
-
+      let newPublication = try await retrievePublication(at: fileURL, elapsed: elapsed)
       let positions = await Self.positions(from: newPublication)
       let readingPositions = positions?.compactMap { Self.readingPosition(from: $0) }
       let positionsByResourceHref = readingPositions.map(Self.pageNumberByResourceHref) ?? [:]
@@ -199,21 +156,8 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
       )
       navigatorTarget = initialLocation.target
       let toc = await Self.tableOfContents(from: newPublication)
-      currentPreferences = request.preferences
-      let preferences = Self.epubPreferences(
-        for: request.preferences,
-        systemTheme: systemTheme
-      )
-      let navigatorConfiguration = EPUBNavigatorViewController.Configuration(
-        preferences: preferences,
-        contentInset: Self.contentInsets,
-        readiumCSSRSProperties: Self.readingSystemProperties
-      )
-      let newNavigator = try EPUBNavigatorViewController(
-        publication: newPublication,
-        initialLocation: initialLocation.locator,
-        config: navigatorConfiguration
-      )
+      let newNavigator = try makeNavigator(
+        for: newPublication, initialLocation: initialLocation.locator, preferences: request.preferences)
 
       ReaderTrace.emit(
         "readium",
@@ -223,15 +167,7 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
       newNavigator.delegate = self
       let reflowable = Self.isReflowable(newPublication)
 
-      // Do not disturb the current publication until parsing, metadata extraction, and navigator
-      // creation all succeed. This is the protocol's failed-second-open guarantee.
-      closeCurrentPublication()
-      publication = newPublication
-      navigator = newNavigator
-      lifecycle.openSucceeded()
-      beginPublicationStreams()
-      install(newNavigator)
-      installInputObserver(on: newNavigator)
+      replacePublication(with: newPublication, navigator: newNavigator)
 
       let opened = OpenedEPUBPublication(
         toc: Self.flattenTOC(
@@ -262,6 +198,97 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
       lifecycle.openFailed()
       throw Self.classifyOpenFailure(error)
     }
+  }
+
+  private func validatedFileURL(for request: EPUBOpenRequest) throws -> FileURL {
+    guard lifecycle.state != .stopped else {
+      throw EPUBRenderingOpenFailure.serverFailure
+    }
+    if let failure = Self.localFileFailure(for: request.localFileURL) {
+      lifecycle.openFailed()
+      throw failure
+    }
+    guard let fileURL = FileURL(url: request.localFileURL) else {
+      lifecycle.openFailed()
+      throw EPUBRenderingOpenFailure.noEbook
+    }
+    return fileURL
+  }
+
+  private func retrievePublication(at fileURL: FileURL, elapsed: () -> String) async throws -> Publication {
+    let asset: Asset
+    switch await assetRetriever.retrieve(url: fileURL) {
+    case .success(let value):
+      asset = value
+    case .failure(let error):
+      ReaderTrace.emit(
+        "readium", ["stage": "retrieve", "ms": elapsed(), "error": String(describing: error)])
+      throw Self.classifyOpenFailure(error)
+    }
+    ReaderTrace.emit(
+      "readium",
+      ["stage": "retrieved", "ms": elapsed(), "format": String(describing: asset.format)])
+    guard asset.format.conformsTo(.epub) else {
+      ReaderTrace.emit("readium", ["stage": "format", "ms": elapsed(), "error": "not-epub"])
+      throw EPUBRenderingOpenFailure.unopenable
+    }
+
+    // Expanded-resource admission, before the parser reads a single entry. A refusal is reported
+    // as `.unopenable` because the frozen boundary has no case for it; the measurement that
+    // failed is traced, so a refused book stays diagnosable without naming it.
+    if case .container(let containerAsset) = asset,
+      let refusal = await EPUBArchiveAdmissionCheck.refusal(for: containerAsset.container)
+    {
+      ReaderTrace.emit(
+        "readium",
+        ["stage": "admission", "ms": elapsed(), "refusal": String(describing: refusal)])
+      throw EPUBRenderingOpenFailure.unopenable
+    }
+
+    let newPublication: Publication
+    switch await opener.open(asset: asset, allowUserInteraction: false) {
+    case .success(let value):
+      newPublication = value
+    case .failure(let error):
+      ReaderTrace.emit(
+        "readium", ["stage": "parse", "ms": elapsed(), "error": String(describing: error)])
+      throw Self.classifyOpenFailure(error)
+    }
+    ReaderTrace.emit("readium", ["stage": "parsed", "ms": elapsed()])
+    return newPublication
+  }
+
+  private func makeNavigator(
+    for newPublication: Publication, initialLocation: Locator?, preferences requested: ReaderPreferences
+  ) throws -> EPUBNavigatorViewController {
+    currentPreferences = requested
+    let preferences = Self.epubPreferences(
+      for: requested,
+      appIsDark: appIsDark
+    )
+    let navigatorConfiguration = EPUBNavigatorViewController.Configuration(
+      preferences: preferences,
+      contentInset: Self.contentInsets,
+      readiumCSSRSProperties: Self.readingSystemProperties
+    )
+    return try EPUBNavigatorViewController(
+      publication: newPublication,
+      initialLocation: initialLocation,
+      config: navigatorConfiguration
+    )
+  }
+
+  private func replacePublication(with newPublication: Publication, navigator newNavigator: EPUBNavigatorViewController)
+  {
+    // Do not disturb the current publication until parsing, metadata extraction, and navigator
+    // creation all succeed. This is the protocol's failed-second-open guarantee.
+    closeCurrentPublication()
+    publication = newPublication
+    navigator = newNavigator
+    lifecycle.openSucceeded()
+    beginPublicationStreams()
+    install(newNavigator)
+    installInputObserver(on: newNavigator)
   }
 
   func close() async {
@@ -318,20 +345,50 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
     }
   }
 
-  func submit(preferences: ReaderPreferences) async throws {
+  func submit(preferences: ReaderPreferences) throws {
     guard lifecycle.state == .publicationOpen, let navigator else {
       throw ReadiumEPUBRendererError.noPublication
     }
     currentPreferences = preferences
     openMoveBracket()
     defer { closeMoveBracket(grace: ReadAlongMoveBracket.layoutGrace) }
-    let mapped = Self.epubPreferences(for: preferences, systemTheme: systemTheme)
+    let mapped = Self.epubPreferences(for: preferences, appIsDark: appIsDark)
     navigator.submitPreferences(mapped)
     setBackgroundColor(for: mapped)
   }
 
-  var systemTheme: Theme {
-    hostViewController.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+  var appIsDark: Bool {
+    appIsDarkOverride ?? (hostViewController.traitCollection.userInterfaceStyle == .dark)
+  }
+
+  /// Records the app's appearance. Call before opening; afterwards, an Auto page that changes with
+  /// it is resubmitted, and nothing else is. While the scene is not active the change is held until
+  /// it is: see `setSceneActive(_:)`.
+  func setAppIsDark(_ isDark: Bool) {
+    guard isSceneActive else {
+      heldAppIsDark = isDark
+      return
+    }
+    applyAppIsDark(isDark)
+  }
+
+  /// Backgrounding makes iOS flip the app's appearance and back to snapshot the app switcher.
+  /// Readium 3.11 runs each submit's CSS script from its own task, so two submits in quick
+  /// succession can reach the page in either order and leave it in the older scheme, while
+  /// Readium believes the newer one is applied and ignores the same settings submitted again.
+  /// Holding changes until the scene is active submits at most once, after the round trip.
+  func setSceneActive(_ isActive: Bool) {
+    isSceneActive = isActive
+    guard isActive, let held = heldAppIsDark else { return }
+    heldAppIsDark = nil
+    applyAppIsDark(held)
+  }
+
+  private func applyAppIsDark(_ isDark: Bool) {
+    guard appIsDarkOverride != isDark else { return }
+    appIsDarkOverride = isDark
+    guard currentPreferences.theme == .system, lifecycle.state == .publicationOpen else { return }
+    try? submit(preferences: currentPreferences)
   }
 
   private func closeCurrentPublication() {
@@ -375,7 +432,7 @@ final class ReadiumEPUBRenderer: EPUBRendering, EPUBNavigatorDelegate {
   }
 
   private func install(_ navigator: EPUBNavigatorViewController) {
-    let mapped = Self.epubPreferences(for: currentPreferences, systemTheme: systemTheme)
+    let mapped = Self.epubPreferences(for: currentPreferences, appIsDark: appIsDark)
     setBackgroundColor(for: mapped)
     hostViewController.install(navigator)
   }

@@ -163,3 +163,34 @@ public struct WashFill: ShapeStyle, Sendable {
       ?? Color.absSecondarySystemFill
   }
 }
+
+/// The show header overlays a blurred cover. Budget for a black pixel at the strongest
+/// point of that blur, even when Dynamic Type stacks the text below the artwork.
+public struct PodcastHeaderInk: ShapeStyle {
+  /// Leave enough luminance for secondary text even if the blurred pixel is black.
+  /// Scaling sRGB channels by k retains at least k^2.4 of the original luminance.
+  public static func lightBackdropOpacity(on wash: CoverWash?) -> Double {
+    let page = wash?.lightPage.rgbColor ?? WhirrColorToken.editorialBackground.lightRGB
+    let minimumLuminance = 0.20
+    guard page.relativeLuminance > minimumLuminance else { return 0 }
+    return 1 - pow(minimumLuminance / page.relativeLuminance, 1 / 2.4)
+  }
+
+  public init() {}
+
+  static func lightColor(on wash: CoverWash?) -> WhirrRGBColor {
+    let page = wash?.lightPage.rgbColor ?? WhirrColorToken.editorialBackground.lightRGB
+    let visible = 1 - lightBackdropOpacity(on: wash)
+    let darkest = WhirrRGBColor(page.red * visible, page.green * visible, page.blue * visible)
+    return nonTextContrastColor(
+      preferred: wash?.lightAccent?.rgbColor ?? WhirrColorToken.textSecondary.lightRGB,
+      on: darkest, minimumRatio: 4.6)
+  }
+
+  public func resolve(in environment: EnvironmentValues) -> Color {
+    guard environment.colorScheme == .light, environment.colorSchemeContrast == .standard else {
+      return WashInk.secondary.resolve(in: environment)
+    }
+    return Self.lightColor(on: environment.coverWash).color
+  }
+}

@@ -64,7 +64,7 @@ public final class PlayerController: PlaybackControlling {
   /// Outside Observation: the reducer holds the whole state machine, so tracking it would make
   /// every reader of anything derived from it depend on every mutation. The projected properties
   /// above are the observable surface, published from `perform` at their own rates.
-  @ObservationIgnored private var reducer: PlayerReducer
+  @ObservationIgnored private(set) var reducer: PlayerReducer
   // Track only intervals requested by the controls. A position tick should redraw them only
   // when the next tap changes meaning.
   @Observable fileprivate final class SkipPreview {

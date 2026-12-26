@@ -189,7 +189,7 @@ enum PodcastCloudSyncComposition {
       lastSync: UserDefaultsPodcastCloudLastSyncStore(),
       refreshRelay: refreshRelay,
       backgroundTime: PodcastCloudLifecycleBackgroundTime(lifecycle: AppEnvironment.sharedLifecycle),
-      activeEpisodeRowIDs: { activePlaybackTracker.activeEpisodeRowIDs },
+      cloudPlayback: { activePlaybackTracker.cloudPlayback },
       makeKeyringStore: {
         PodcastCloudKitKeyringStore(
           database: CKContainer(identifier: destination.container).privateCloudDatabase,

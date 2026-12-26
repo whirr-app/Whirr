@@ -310,6 +310,107 @@ extension ReaderModelTests {
     #expect(model.currentPosition == firstReported)
   }
 
+  // MARK: - Opening saves nothing
+
+  /// The saved page may be older than another device's, so sending it back would replace a newer one.
+  /// The page it lands on is rarely the very locator that was saved.
+  @Test(
+    "opening at the saved page saves nothing until the page is turned",
+    arguments: [
+      ReaderRestoreTarget.totalProgression(0.4),
+      .serverLocation(cfi: "epubcfi(/6/8!/4/2)", totalProgression: 0.4),
+      .position(ReadingPosition(href: "chapter-4", progression: 0.4, totalProgression: 0.4)),
+    ], [false, true])
+  func openingAtTheSavedPageSavesNothing(_ target: ReaderRestoreTarget, turns: Bool) async {
+    let (model, renderer, progress) = await openBook(restoringTo: target)
+    // It reports once while loading and again when it has settled.
+    await report(position(total: 0.4, href: "chapter-4", position: 40), from: renderer, to: model)
+    await report(position(total: 0.41, href: "chapter-4", position: 41), from: renderer, to: model)
+    let turned = position(total: 0.42, href: "chapter-4", position: 42)
+    if turns {
+      await model.turnPage(.right)
+      await report(turned, from: renderer, to: model)
+    }
+    await model.close()
+    #expect(await progress.writtenPositions == (turns ? [turned] : []))
+  }
+
+  /// A link in the text and VoiceOver's scroll move the page without the model hearing of it.
+  @Test("a page reported well after opening is saved")
+  func aPageReportedLaterIsSaved() async {
+    let clock = SettableReadingClock()
+    let (model, renderer, progress) = await openBook(restoringTo: .totalProgression(0.4), clock: clock)
+    await report(position(total: 0.4, href: "chapter-4", position: 40), from: renderer, to: model)
+    clock.time.withLock { $0 = 5 }
+    let linked = position(total: 0.6, href: "chapter-6", position: 60)
+    await report(linked, from: renderer, to: model)
+    await model.close()
+    #expect(await progress.writtenPositions == [linked])
+  }
+
+  @Test("opening a book with nothing saved does not save its first page")
+  func openingAnUnreadBookSavesNothing() async {
+    let (model, renderer, progress) = await openBook(restoringTo: nil)
+    await report(position(total: 0, href: "cover", position: 1), from: renderer, to: model)
+    await model.close()
+    #expect(await progress.writtenPositions.isEmpty)
+  }
+
+  @Test("a page chosen on the way in is saved, though the server has another")
+  func openingAtAChosenPageSavesIt() async {
+    let (model, renderer, progress) = await openBook(
+      restoringTo: .totalProgression(0.4), initialTarget: .totalProgression(0.7))
+    let landed = position(total: 0.7, href: "chapter-7", position: 70)
+    await report(landed, from: renderer, to: model)
+    await model.close()
+    #expect(await progress.writtenPositions == [landed])
+  }
+
+  @Test("a page the reader moved to before the first report is saved", arguments: ["turn", "swipe", "jump"])
+  func aMoveBeforeTheFirstReportIsSaved(_ move: String) async {
+    let (model, renderer, progress) = await openBook(restoringTo: .totalProgression(0.4))
+    switch move {
+    case "turn": await model.turnPage(.right)
+    case "swipe": model.pageSwiped()
+    default: await model.seek(toTotalProgression: 0.6)
+    }
+    let landed = position(total: 0.6, href: "chapter-6", position: 60)
+    await report(landed, from: renderer, to: model)
+    await model.close()
+    #expect(await progress.writtenPositions == [landed])
+  }
+
+  @Test("opening at the server's last page still offers to finish")
+  func openingAtTheServersLastPageOffersToFinish() async {
+    let (model, renderer, progress) = await openBook(restoringTo: .totalProgression(1))
+    await report(position(total: 1, href: "end", position: 100), from: renderer, to: model)
+    #expect(await waitUntil { model.isFinishOfferVisible })
+    await model.close()
+    #expect(await progress.writtenPositions.isEmpty)
+  }
+
+  private func report(
+    _ position: ReadingPosition, from renderer: FakeEPUBRendering, to model: ReaderModel
+  ) async {
+    renderer.emit(position)
+    await waitUntil { model.currentPosition == position }
+  }
+
+  private func openBook(
+    restoringTo target: ReaderRestoreTarget?, initialTarget: ReaderRestoreTarget? = nil,
+    clock: any ReadingSessionClock = SettableReadingClock()
+  ) async -> (ReaderModel, FakeEPUBRendering, TestReaderProgressAccess) {
+    let stateReading = TestReaderStateReading()
+    let progress = TestReaderProgressAccess(restoreTarget: target)
+    let renderer = FakeEPUBRendering()
+    let model = makeModel(stateReading: stateReading, progress: progress, renderer: renderer, clock: clock)
+    let openTask = Task { await model.open(initialTarget: initialTarget) }
+    await stateReading.waitUntilSubscribed()
+    stateReading.push(.downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/book.epub")))
+    await openTask.value
+    return (model, renderer, progress)
+  }
+
   // MARK: - Page turns
 
   @Test("page turns delegate left and right directions in order")
@@ -564,6 +665,24 @@ extension ReaderModelTests {
     #expect(model.preferences.fontFamily == .serif)
     #expect(model.preferences.fontSizeStep == 3)
     #expect(await store.writes.last == model.preferences)
+  }
+
+  @Test("changing only Auto's daytime page is written and submitted")
+  func autoDaytimePageChangeIsWrittenAndSubmitted() async {
+    let stateReading = TestReaderStateReading()
+    let store = TestReaderPreferencesStore()
+    let renderer = FakeEPUBRendering()
+    let model = makeModel(stateReading: stateReading, preferences: store, renderer: renderer)
+    await open(model, stateReading: stateReading)
+
+    var sepiaDay = model.preferences
+    sepiaDay.autoDayTheme = .sepia
+    await model.updatePreferences(sepiaDay)
+
+    #expect(model.preferences.theme == .system)
+    #expect(model.preferences.autoDayTheme == .sepia)
+    #expect(await store.writes.last?.autoDayTheme == .sepia)
+    #expect(renderer.submittedPreferences.last?.autoDayTheme == .sepia)
   }
 
   // MARK: - TOC and progress copy

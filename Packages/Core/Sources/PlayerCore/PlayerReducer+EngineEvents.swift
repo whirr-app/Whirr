@@ -147,7 +147,9 @@ extension PlayerReducer {
 
     case .trackFinished(let gen):
       guard isCurrent(gen), let item = state.item, let trackIndex = state.currentTrackIndex else { return .none }
-      guard isEndOfTrackStale(item: item, trackIndex: trackIndex) == false else { return .none }
+      if let target = moveOvertaken(byEndOf: trackIndex, in: item, now: now) {
+        return reload(at: target, in: item, now: now)
+      }
       if let nextIndex = nextTrackIndex(after: trackIndex, in: item.timeline),
         let nextTrack = item.timeline.tracks.first(where: { $0.index == nextIndex })
       {
@@ -213,18 +215,46 @@ extension PlayerReducer {
     return PlayerStepResult(effects: effects, progressEvents: [event])
   }
 
-  /// An end-of-track report is stale when a seek into the same track is outstanding: the engine
-  /// reached the end before being told to move. A same-track seek keeps the generation, so
-  /// `isCurrent` cannot catch it. It happens when a finished item is restarted (`load` places it at
-  /// its end) and a position is picked before the end-of-item callback arrives; completing then
-  /// would leave the reducer `.ended` and deaf to events while the engine played on. Seeks use
-  /// zero tolerance, so a target short of the end never legitimately finishes the track.
-  private func isEndOfTrackStale(item: PlayerItem, trackIndex: Int) -> Bool {
+  /// Where a move that an end-of-track report has overtaken was heading, or nil for a genuine end.
+  ///
+  /// The engine reached the end before being told to move. A same-track seek keeps the generation,
+  /// so `isCurrent` cannot catch it. It happens when the listener moves back just as the audio runs
+  /// out, or restarts a finished item (`load` places it at its end) and picks a position before the
+  /// end-of-item callback arrives; completing then would lose the move. Seeks use zero tolerance,
+  /// so a target short of the end never legitimately finishes the track.
+  ///
+  /// The seek need not still be outstanding: a tick from the next file, already running, reads as
+  /// landing at the start of this one. A move moments ago to a place the audio cannot have played
+  /// on from to the end is overtaken too.
+  private func moveOvertaken(byEndOf trackIndex: Int, in item: PlayerItem, now: Double) -> Double? {
     // `globalOffset` clamps the local offset to the track's own duration, so this is its end.
-    guard let target = outstandingSeekTarget,
-      let trackEnd = item.timeline.globalOffset(forTrackIndex: trackIndex, localOffset: .infinity)
-    else { return false }
-    return target < trackEnd - Self.itemEndBoundaryTolerance
+    guard moveReload != generation,
+      let end = item.timeline.globalOffset(forTrackIndex: trackIndex, localOffset: .infinity)
+    else { return nil }
+    if let target = outstandingSeekTarget { return target < end - Self.itemEndBoundaryTolerance ? target : nil }
+    guard let lastMove, lastMove.generation == generation else { return nil }
+    let elapsed = now - lastMove.at
+    return elapsed < 1 && (end - lastMove.target) / state.rate > elapsed + 1 ? lastMove.target : nil
+  }
+
+  /// `AVQueuePlayer` drops a file as it ends, and a seek in it is lost: a last file falls silent, and
+  /// any other is followed by the next file while the player shows the place asked for. So the file
+  /// is loaded again there. Once for each move: audio shorter than its declared length runs out
+  /// again before the place is reached, and then the file has finished.
+  private mutating func reload(at target: Double, in item: PlayerItem, now: Double) -> PlayerStepResult {
+    let (track, localOffset) = item.timeline.trackAndLocalOffset(atGlobalOffset: target)
+    generation += 1
+    moveReload = generation
+    outstandingSeekTarget = target
+    state.globalPosition = target
+    // A move that seemed to land is under way again.
+    let moving = state.phase == .playing ? checkpoint(now: now, newPhase: .seeking) : nil
+    return PlayerStepResult(
+      effects: [
+        .loadEngine(
+          track: track, localOffset: localOffset, rate: state.rate, generation: generation, trim: activeTrimMap)
+      ],
+      progressEvents: moving.map { [$0] } ?? [])
   }
 
   private func nextTrackIndex(after currentIndex: Int, in timeline: PlaybackTimeline) -> Int? {

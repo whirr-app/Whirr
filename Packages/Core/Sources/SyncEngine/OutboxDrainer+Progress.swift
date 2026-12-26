@@ -46,28 +46,45 @@ extension OutboxDrainer {
   /// ReaderCore uses for an EPUB CFI. No `currentTime`, `id`, or shared finish flag can enter this
   /// body because the operation has its own payload columns.
   func sendEbookPosition(
-    _ operation: OutboxOperationRecord
+    _ operation: OutboxOperationRecord, now: Date, acknowledgedAt: inout Date
   ) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
     guard let ebookProgress = operation.payloadEbookProgress, ebookProgress.isFinite else {
       return .decodeAmbiguous
     }
+    // An automatic position can be hours old by the time it drains, and the PATCH would overwrite
+    // the server's ebook progress unconditionally. A superseded row is deleted without applying
+    // its value locally, as an audio row is: the next pull adopts the server's place.
+    //
+    // It also stamps the row that this device's own listening shares, so later listening waiting
+    // behind it needs the same look at the server first.
+    var lastUpdate: Date?
+    var createsRow = false
+    let listenedAt = await unsentListening(for: operation)
+    let isStale = Self.isStale(operation, now: now)
+    if isStale || listenedAt != nil {
+      switch await readingDispatch(operation, isStale: isStale, listenedAt: listenedAt) {
+      case .send(let stamp, let isFirstWrite): (lastUpdate, createsRow) = (stamp, isFirstWrite)
+      case .superseded:
+        guard let operationId = operation.id,
+          (try? await outboxStore.acknowledgeAsync(operationId: operationId) { _ in }) != nil
+        else { return .decodeAmbiguous }
+        return .ordinarySuccess
+      case .failed(let outcome): return outcome
+      }
+    }
     let update = ProgressUpdate(
       ebookProgress: ebookProgress,
-      ebookLocation: Self.genuineEPUBCFI(operation.payloadEbookLocation))
-    do {
-      try await absClient.updateProgress(
-        account: account,
-        libraryItemID: operation.entityKey,
-        episodeID: nil,
-        update: update)
-      return .ordinarySuccess
-    } catch is CancellationError {
-      return .cancelled
-    } catch let apiError as APIError {
-      return .apiFailure(apiError)
-    } catch {
-      return .apiFailure(.transport)
+      ebookLocation: Self.genuineEPUBCFI(operation.payloadEbookLocation),
+      lastUpdate: lastUpdate)
+    let outcome = await outcomeOfRequests {
+      // A new row ignores `lastUpdate` and is stamped on arrival; an existing one takes it.
+      for _ in 0..<(createsRow ? 2 : 1) {
+        try await absClient.updateProgress(
+          account: account, libraryItemID: operation.entityKey, episodeID: nil, update: update)
+      }
     }
+    if case .ordinarySuccess = outcome, let lastUpdate { acknowledgedAt = lastUpdate }
+    return outcome
   }
 
   /// API-CONVENTIONS rule 11: resetting an ebook clears its ebook fraction and shared finished
@@ -76,19 +93,12 @@ extension OutboxDrainer {
     _ operation: OutboxOperationRecord
   ) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
     let update = ProgressUpdate(isFinished: false, ebookProgress: 0)
-    do {
+    return await outcomeOfRequests {
       try await absClient.updateProgress(
         account: account,
         libraryItemID: operation.entityKey,
         episodeID: nil,
         update: update)
-      return .ordinarySuccess
-    } catch is CancellationError {
-      return .cancelled
-    } catch let apiError as APIError {
-      return .apiFailure(apiError)
-    } catch {
-      return .apiFailure(.transport)
     }
   }
 
@@ -98,19 +108,12 @@ extension OutboxDrainer {
     _ operation: OutboxOperationRecord
   ) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
     let update = ProgressUpdate(isFinished: true)
-    do {
+    return await outcomeOfRequests {
       try await absClient.updateProgress(
         account: account,
         libraryItemID: operation.entityKey,
         episodeID: nil,
         update: update)
-      return .ordinarySuccess
-    } catch is CancellationError {
-      return .cancelled
-    } catch let apiError as APIError {
-      return .apiFailure(apiError)
-    } catch {
-      return .apiFailure(.transport)
     }
   }
 
@@ -132,19 +135,12 @@ extension OutboxDrainer {
       return .localReferenceGone(reason: "episodeRowMissing")
     }
 
-    do {
+    return await outcomeOfRequests {
       try await absClient.updateProgress(
         account: account,
         libraryItemID: operation.entityKey,
         episodeID: episodeServerID,
         update: ProgressUpdate(hideFromContinueListening: hideFromContinueListening))
-      return .ordinarySuccess
-    } catch is CancellationError {
-      return .cancelled
-    } catch let apiError as APIError {
-      return .apiFailure(apiError)
-    } catch {
-      return .apiFailure(.transport)
     }
   }
 
@@ -187,36 +183,48 @@ extension OutboxDrainer {
       return .localReferenceGone(reason: "episodeRowMissing")
     }
 
-    var lastUpdate: Date?
-    if Self.needsPreflight(operation, now: now) {
-      switch await preflightStaleProgress(operation, episodeServerID: episodeServerID) {
-      case .send(let stamp): lastUpdate = stamp
-      case .superseded: return .ordinarySuccess
-      case .failed(let outcome): return outcome
-      }
+    let lastUpdate: Date?
+    let createsRow: Bool
+    switch await placeDispatch(operation, episodeServerID: episodeServerID, now: now) {
+    case .send(let stamp, let creates): (lastUpdate, createsRow) = (stamp, creates)
+    case .superseded: return .ordinarySuccess
+    case .failed(let outcome): return outcome
     }
-    let update = ProgressUpdate(
-      currentTime: operation.payloadCurrentTime,
-      progress: Self.progressFraction(
-        currentTime: operation.payloadCurrentTime, duration: durationSeconds),
-      isFinished: operation.payloadIsFinished,
-      lastUpdate: lastUpdate
-    )
-    do {
+    let update = Self.progressUpdate(for: operation, duration: durationSeconds, lastUpdate: lastUpdate)
+    func send() async throws {
       try await absClient.updateProgress(
-        account: account,
-        libraryItemID: operation.entityKey,
-        episodeID: episodeServerID,
-        update: update
-      )
-      return .ordinarySuccess
-    } catch is CancellationError {
-      return .cancelled
-    } catch let apiError as APIError {
-      return .apiFailure(apiError)
-    } catch {
-      return .apiFailure(.transport)
+        account: account, libraryItemID: operation.entityKey, episodeID: episodeServerID, update: update)
     }
+    return await outcomeOfRequests {
+      if createsRow { try await patchUntilTheTimeCounts(send) } else { try await send() }
+    }
+  }
+
+  private static func progressUpdate(
+    for operation: OutboxOperationRecord, duration: Double?, lastUpdate: Date?
+  ) -> ProgressUpdate {
+    let position = operation.payloadCurrentTime
+    guard operation.payloadIsFinished == true else {
+      return ProgressUpdate(
+        currentTime: position, progress: progressFraction(currentTime: position, duration: duration),
+        isFinished: operation.payloadIsFinished, lastUpdate: lastUpdate)
+    }
+    // A finish at 0 has no known length, and any position would un-finish a row that has one.
+    guard let position, position > 0 else {
+      return ProgressUpdate(isFinished: true, lastUpdate: lastUpdate)
+    }
+    let end = finishDuration(position: position, duration: duration)
+    return ProgressUpdate(
+      currentTime: position, progress: progressFraction(currentTime: position, duration: end),
+      isFinished: true, duration: end, lastUpdate: lastUpdate)
+  }
+
+  /// The length a finish is sent with. A PATCH that moves the position un-finishes a row with no
+  /// length, or one whose end is 10 s or more away. A listed length can be longer than the audio, so
+  /// a finish that far short of it was at the real end.
+  private static func finishDuration(position: Double, duration: Double?) -> Double {
+    guard let duration, duration.isFinite, duration > 0, duration - position < 10 else { return position }
+    return duration
   }
 
   /// Audiobookshelf stores `currentTime` and `progress` independently. Its web UI reads the
@@ -228,68 +236,38 @@ extension OutboxDrainer {
     return min(max(currentTime / duration, 0), 1)
   }
 
-  // MARK: - Stale-row preflight
+  // MARK: - Requests
 
-  enum ProgressPreflight {
-    /// Send, stamped with when the write was reached.
-    case send(lastUpdate: Date?)
-    /// The server already holds a newer write: send nothing, and acknowledge so the row goes and
-    /// the next pull applies the server's value.
-    case superseded
-    case failed(OutboxAcknowledgementPolicy.AttemptOutcome)
+  enum ProgressRowFetch {
+    case success(MediaProgress?)
+    case failure(OutboxAcknowledgementPolicy.AttemptOutcome)
   }
 
-  /// Automatic rows whose position may be hours old by the time they drain. Explicit user
-  /// operations are never preflighted: a deliberate action overrides by intent.
-  static let preflightedCoalescingKeyPrefixes = [
-    OutboxStore.playbackFinishedCoalescingKeyPrefix,
-    OutboxStore.sessionlessProgressCoalescingKey,
-    OutboxStore.sessionGoneCoalescingKeyPrefix,
-    OutboxStore.resolutionCoalescingKeyPrefix,
-    OutboxStore.localSessionProgressCoalescingKey,
-  ]
-
-  /// A preflighted kind of row reached more than `staleWriteThreshold` ago on the device clock,
-  /// or at an unknown time (a row from before v113).
-  static func needsPreflight(_ operation: OutboxOperationRecord, now: Date) -> Bool {
-    guard operation.operationKind == OutboxOperationKind.progress.rawValue,
-      preflightedCoalescingKeyPrefixes.contains(where: { operation.coalescingKey.hasPrefix($0) })
-    else { return false }
-    guard let reachedAt = operation.reachedAt else { return true }
-    return now.timeIntervalSince(reachedAt) > staleWriteThreshold
-  }
-
-  /// GETs the one server row. The PATCH would overwrite it unconditionally and stamp it on
-  /// arrival, so it is sent only when the server has nothing newer than this write's clamped
-  /// reached-at. A row with no reached-at (queued before v113) is sent only where the server has
-  /// no stamped row: its age is unknown, and rewinding is the failure this guards against.
-  func preflightStaleProgress(
-    _ operation: OutboxOperationRecord, episodeServerID: String?
-  ) async -> ProgressPreflight {
-    let server: MediaProgress?
+  /// The server's row for a book or episode, `nil` when it has none.
+  func fetchProgressRow(libraryItemID: String, episodeServerID: String?) async -> ProgressRowFetch {
     do {
-      server = try await absClient.fetchMediaProgress(
-        account: account, libraryItemID: operation.entityKey, episodeID: episodeServerID)
-    } catch is CancellationError {
-      return .failed(.cancelled)
-    } catch let apiError as APIError {
-      return .failed(.apiFailure(apiError))
+      return .success(
+        try await absClient.fetchMediaProgress(
+          account: account, libraryItemID: libraryItemID, episodeID: episodeServerID))
     } catch {
-      return .failed(.apiFailure(.transport))
+      return .failure(Self.outcome(of: error))
     }
-    if operation.coalescingKey.hasPrefix(OutboxStore.playbackFinishedCoalescingKeyPrefix),
-      server?.isFinished == true
-    {
-      return .superseded
+  }
+
+  /// Runs requests whose replies carry nothing, and says how they went.
+  func outcomeOfRequests(
+    _ requests: () async throws -> Void
+  ) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
+    do {
+      try await requests()
+      return .ordinarySuccess
+    } catch {
+      return Self.outcome(of: error)
     }
-    let observedServerOffset = (try? observedServerTime.fetchOffset(accountId: accountId)) ?? nil
-    let reachedAt = operation.reachedAt.map {
-      clampSyncTimestamps(
-        startedAt: $0, updatedAt: $0, now: Date(), observedServerOffset: observedServerOffset
-      ).updatedAt
-    }
-    guard let server, let serverStamp = server.lastUpdate else { return .send(lastUpdate: reachedAt) }
-    guard let reachedAt else { return .superseded }
-    return serverStamp > reachedAt ? .superseded : .send(lastUpdate: reachedAt)
+  }
+
+  static func outcome(of error: any Error) -> OutboxAcknowledgementPolicy.AttemptOutcome {
+    if error is CancellationError { return .cancelled }
+    return .apiFailure(error as? APIError ?? .transport)
   }
 }

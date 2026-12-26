@@ -35,22 +35,34 @@ struct ListeningStatsView: View {
   @State private var hasRefreshed = false
   /// Nil until the reader picks a tab, so the screen opens on whichever side has more listening.
   @State private var selectedKind: ListeningStatsChartsPresentation.MediaKind?
-  @State private var catalogue = CatalogueLookup()
-  @State private var followedShows: [String: ItemSummary] = [:]
+  @State var catalogue = CatalogueLookup()
+  @State var followedShows: [String: ItemSummary] = [:]
 
   /// The catalogue rows for one set of title ids; `ids` says which set the rows answer for.
-  private struct CatalogueLookup {
+  struct CatalogueLookup {
     var ids: [String]? = nil
     var items: [String: ItemSummary] = [:]
   }
 
-  private typealias MediaKind = ListeningStatsChartsPresentation.MediaKind
+  typealias MediaKind = ListeningStatsChartsPresentation.MediaKind
   private typealias MediaShare = ListeningStatsChartsPresentation.MediaShare
 
   static let coverSize: CGFloat = WhirrMetric.thumbnailCoverSize
 
-  private var pageInset: CGFloat {
-    ListeningStatsScreenPresentation.pageHorizontalInset(
+  private var usesDashboard: Bool {
+    guard let summary = model.summary else { return false }
+    return chartLayout(summary) == .paired
+  }
+
+  private func chartLayout(_ summary: ListeningStatsSummary) -> ListeningStatsScreenPresentation.ChartLayout {
+    ListeningStatsScreenPresentation.chartLayout(
+      regular: horizontalSizeClass == .regular, width: listWidth, typeSize: dynamicTypeSize,
+      hasActivity: summary.totalSeconds > 0 || !summary.titles.isEmpty)
+  }
+
+  var pageInset: CGFloat {
+    if usesDashboard { return ListeningStatsScreenPresentation.dashboardInset(width: listWidth) }
+    return ListeningStatsScreenPresentation.pageHorizontalInset(
       availableWidth: listWidth, horizontalSizeClass: horizontalSizeClass,
       baseInset: WhirrSpacing.medium)
   }
@@ -77,7 +89,7 @@ struct ListeningStatsView: View {
     #endif
     content
       .navigationTitle(ListeningStatsCopy.title)
-      .navigationBarTitleDisplayMode(.inline)
+      .navigationBarTitleDisplayMode(horizontalSizeClass == .regular ? .large : .inline)
       .task {
         guard hasRefreshed == false else { return }
         hasRefreshed = true
@@ -100,7 +112,9 @@ struct ListeningStatsView: View {
   @ViewBuilder
   private var phaseContent: some View {
     if let summary = model.summary {
-      statsList(summary)
+      ScrollViewReader { proxy in
+        statsList(summary, proxy: proxy)
+      }
     } else if let empty = ListeningStatsScreenPresentation.emptyState(for: contentPhase) {
       ErrorStateView(
         title: empty.title, message: empty.message, systemImage: empty.systemImage,
@@ -111,91 +125,45 @@ struct ListeningStatsView: View {
     }
   }
 
-  private func statsList(_ summary: ListeningStatsSummary) -> some View {
+  private func statsList(_ summary: ListeningStatsSummary, proxy: ScrollViewProxy) -> some View {
     let ids = summary.titles.compactMap(\.serverItemId)
     let resolved = catalogue.ids == ids
     let items = catalogue.items
     let lookup: (String) -> ItemSummary? = { items[$0] }
-    let followed = followedShows
-    let followedShow: (String) -> ItemSummary? = { followed[$0] }
     let split =
       resolved ? ListeningStatsChartsPresentation.mediaSplit(summary.titles, catalogued: lookup) : []
     let kind = selectedKind ?? Self.defaultKind(in: split)
-    let rows =
-      resolved
-      ? ListeningStatsScreenPresentation.titleRows(
-        summary.titles, catalogued: lookup, followedShow: followedShow, kind: kind, limit: 5) : []
-
+    let layout = chartLayout(summary)
+    let emptyDashboard = layout == .empty
     return List {
-      ListeningStatsHeroCard(
-        summary: summary,
-        dots: ListeningStatsScreenPresentation.weekDots(summary, calendar: calendar),
-        isStale: model.isStale
-      )
-      .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
-      .listRowSeparator(.hidden)
-
-      if split.isEmpty == false {
-        ListeningStatsMediaSplitCard(shares: split, color: { Self.paletteColor(for: $0) })
+      if layout == .paired, !split.isEmpty {
+        cardPair {
+          hero(summary, paired: true)
+        } right: {
+          ListeningStatsMediaSplitCard(
+            shares: split, color: Self.paletteColor,
+            onShowTitles: {
+              withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("stats.topTitles", anchor: .top) }
+            })
+        }
+      } else {
+        hero(summary, paired: false)
           .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
           .listRowSeparator(.hidden)
-      }
-
-      chartCard(
-        title: ListeningStatsCopy.lastThirtyDaysTitle,
-        trailing: summary.lastThirtyDaysAverageSeconds >= 60
-          ? ListeningStatsCopy.dailyAverage(seconds: summary.lastThirtyDaysAverageSeconds) : nil
-      ) {
-        dailyChart(summary)
-      }
-      .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
-      .listRowSeparator(.hidden)
-
-      chartCard(title: ListeningStatsCopy.historyTitle, trailing: nil) {
-        ListeningStatsHeatmap(summary: summary)
-      }
-      .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
-      .listRowSeparator(.hidden)
-
-      chartCard(title: ListeningStatsCopy.weekdaysTitle, trailing: ListeningStatsCopy.weekdaysPeriod) {
-        weekdayChart(summary.weekdays)
-      }
-      .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
-      .listRowSeparator(.hidden)
-
-      if let timeSaved {
-        ListeningStatsTimeSavedCard(
-          totals: timeSaved.totals, color: { Self.timeSavedColor(for: $0) }
-        )
-        .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
-        .listRowSeparator(.hidden)
-        if let tipJar {
-          tipJarLink(tipJar)
-        }
-      }
-
-      if resolved {
-        mostListenedHeader
-        mostListenedPicker(kind: kind)
-      }
-
-      if resolved, rows.isEmpty {
-        Text(ListeningStatsCopy.noTitles(podcasts: kind == .podcasts))
-          .font(WhirrTypeToken.caption.font)
-          .foregroundStyle(WhirrColorToken.textSecondary.color)
-          .listRowInsets(
-            EdgeInsets(
-              top: WhirrSpacing.xSmall, leading: pageInset, bottom: WhirrSpacing.small,
-              trailing: pageInset)
-          )
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-      } else if resolved {
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          titleRow(row, rank: index + 1, mark: WhirrStatsPalette.tint.color)
-            .editorialCardListRow(CoverWash.neutral, contentPadding: 0, horizontalInset: pageInset)
+        if !split.isEmpty {
+          ListeningStatsMediaSplitCard(shares: split, color: Self.paletteColor)
+            .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
             .listRowSeparator(.hidden)
         }
+      }
+
+      charts(summary, layout: layout)
+
+      if timeSaved != nil, let tipJar { tipJarLink(tipJar) }
+
+      if resolved && !emptyDashboard {
+        mostListenedHeader.id("stats.topTitles")
+        rankings(summary, kind: kind, paired: layout == .paired)
       }
 
       footnotes(summary, otherShare: split.contains { $0.kind == .other })
@@ -267,7 +235,7 @@ struct ListeningStatsView: View {
     } label: {
       Text(TipJarCopy.statsLink)
         .font(WhirrTypeToken.subheadline.font)
-        .foregroundStyle(AppChrome.brandTint)
+        .foregroundStyle(AppChrome.actionInk)
     }
     .listRowInsets(EdgeInsets(top: 0, leading: pageInset, bottom: 0, trailing: pageInset))
     .listRowSeparator(.hidden)
@@ -287,7 +255,7 @@ struct ListeningStatsView: View {
       .listRowSeparator(.hidden)
   }
 
-  private func mostListenedPicker(kind: MediaKind) -> some View {
+  func mostListenedPicker(kind: MediaKind) -> some View {
     Picker(
       ListeningStatsCopy.topTitlesTitle,
       // A plain binding: the segmented control animates its own thumb, and an explicit animation
@@ -306,7 +274,114 @@ struct ListeningStatsView: View {
     .listRowSeparator(.hidden)
   }
 
+  private func hero(_ summary: ListeningStatsSummary, paired: Bool) -> some View {
+    ListeningStatsHeroCard(
+      summary: summary, dots: ListeningStatsScreenPresentation.weekDots(summary, calendar: calendar),
+      isStale: model.isStale, paired: paired)
+  }
+
+  private func cardPair(
+    @ViewBuilder left: () -> some View, @ViewBuilder right: () -> some View
+  ) -> some View {
+    HStack(spacing: WhirrSpacing.medium) {
+      left().frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .editorialCardSurface(.neutral)
+      right().frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .editorialCardSurface(.neutral)
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .listRowInsets(
+      EdgeInsets(
+        top: WhirrSpacing.xSmall, leading: pageInset, bottom: WhirrSpacing.xSmall, trailing: pageInset)
+    )
+    .listRowBackground(Color.clear)
+    .listRowSeparator(.hidden)
+  }
+
   // MARK: - Charts
+
+  @ViewBuilder
+  private func charts(
+    _ summary: ListeningStatsSummary, layout: ListeningStatsScreenPresentation.ChartLayout
+  ) -> some View {
+    switch layout {
+    case .empty:
+      Text("Start listening to see your daily activity, listening history and most played titles here.")
+        .font(WhirrTypeToken.body.font)
+        .foregroundStyle(WhirrColorToken.textSecondary.color)
+        .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
+        .listRowSeparator(.hidden)
+    case .paired:
+      cardPair {
+        dailyCard(summary)
+      } right: {
+        weekdayCard(summary)
+      }
+    case .stacked:
+      dailyCard(summary)
+        .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
+        .listRowSeparator(.hidden)
+      historyRow(summary)
+      weekdayCard(summary)
+        .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
+        .listRowSeparator(.hidden)
+    }
+    historyAndSavings(summary, layout: layout)
+  }
+
+  @ViewBuilder
+  private func historyAndSavings(_ summary: ListeningStatsSummary, layout: ListeningStatsScreenPresentation.ChartLayout)
+    -> some View
+  {
+    let contentWidth = listWidth - 2 * pageInset
+    if layout == .paired, let timeSaved,
+      let width = ListeningStatsScreenPresentation.pairedHistoryWidth(contentWidth: contentWidth)
+    {
+      cardPair {
+        historyCard(summary, width: width)
+      } right: {
+        ListeningStatsTimeSavedCard(totals: timeSaved.totals, color: Self.timeSavedColor)
+      }
+    } else {
+      if layout == .paired { historyRow(summary) }
+      if let timeSaved, layout != .empty || timeSaved.totals.total > 0 {
+        ListeningStatsTimeSavedCard(totals: timeSaved.totals, color: Self.timeSavedColor)
+          .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
+          .listRowSeparator(.hidden)
+      }
+    }
+  }
+
+  private func dailyCard(_ summary: ListeningStatsSummary) -> some View {
+    chartCard(
+      title: ListeningStatsCopy.lastThirtyDaysTitle,
+      trailing: summary.lastThirtyDaysAverageSeconds >= 60
+        ? ListeningStatsCopy.dailyAverage(seconds: summary.lastThirtyDaysAverageSeconds) : nil
+    ) {
+      dailyChart(summary)
+    }
+  }
+
+  private func historyRow(_ summary: ListeningStatsSummary) -> some View {
+    historyCard(summary, width: listWidth - 2 * pageInset)
+      .editorialCardListRow(CoverWash.neutral, horizontalInset: pageInset)
+      .listRowSeparator(.hidden)
+  }
+
+  private func historyCard(_ summary: ListeningStatsSummary, width: CGFloat) -> some View {
+    chartCard(title: ListeningStatsCopy.historyTitle, trailing: nil) {
+      let padding = EditorialCardSurfaceModifier.contentPadding + WhirrSpacing.xxSmall
+      ListeningStatsHeatmap(
+        summary: summary, scrolls: !usesDashboard,
+        dashboardWidth: usesDashboard ? width - 2 * padding : nil)
+    }
+  }
+
+  private func weekdayCard(_ summary: ListeningStatsSummary) -> some View {
+    chartCard(title: ListeningStatsCopy.weekdaysTitle, trailing: ListeningStatsCopy.weekdaysPeriod) {
+      weekdayChart(summary.weekdays)
+    }
+  }
 
   private func chartCard<ChartContent: View>(
     title: String, trailing: String?, @ViewBuilder chart: () -> ChartContent
@@ -365,7 +440,7 @@ struct ListeningStatsView: View {
     .chartYAxis { yAxis(unit) }
     .chartXAxis {
       AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-        AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+        AxisValueLabel(format: .dateTime.day().month(.abbreviated)).foregroundStyle(AppChrome.promptInk)
       }
     }
     .frame(height: chartHeight)
@@ -409,89 +484,14 @@ struct ListeningStatsView: View {
       AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
       AxisValueLabel {
         if let number = value.as(Double.self) {
-          Text(ListeningStatsScreenPresentation.chartAxisLabel(number, unit: unit))
+          Text(ListeningStatsScreenPresentation.chartAxisLabel(number, unit: unit)).foregroundStyle(AppChrome.promptInk)
         }
       }
     }
   }
 
   private var chartHeight: CGFloat {
-    dynamicTypeSize.isAccessibilitySize ? 260 : 180
-  }
-
-  // MARK: - Titles
-
-  @ViewBuilder
-  private func titleRow(_ row: ListeningStatsScreenPresentation.TitleRow, rank: Int, mark: Color)
-    -> some View
-  {
-    if let item = row.item {
-      Button {
-        onSelectItem(item)
-      } label: {
-        titleRowLabel(row, rank: rank, mark: mark)
-      }
-      .buttonStyle(.plain)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(row.accessibilityLabel)
-      .accessibilityAddTraits(.isButton)
-    } else {
-      titleRowLabel(row, rank: rank, mark: mark)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.accessibilityLabel)
-    }
-  }
-
-  /// A show no longer followed keeps its generated cover: fetching its artwork would turn
-  /// device-only listening into a request.
-  @ViewBuilder
-  private func titleCover(_ row: ListeningStatsScreenPresentation.TitleRow) -> some View {
-    if let subject = row.washSubject {
-      CoverImageView(
-        itemID: subject.itemID, title: row.name, displaySize: Self.coverSize,
-        client: coverClient, source: subject.artworkSource, revision: subject.artworkRevision)
-    } else {
-      CoverPlaceholder(title: row.name, author: row.author, state: .missing)
-        .clipShape(RoundedRectangle(cornerRadius: WhirrSpacing.xxSmall))
-    }
-  }
-
-  private func titleRowLabel(
-    _ row: ListeningStatsScreenPresentation.TitleRow, rank: Int, mark: Color
-  ) -> some View {
-    HStack(alignment: .center, spacing: WhirrSpacing.small) {
-      Text("\(rank)")
-        .font(WhirrTypeToken.title.font)
-        .foregroundStyle(WashInk.secondary)
-        .monospacedDigit()
-        .frame(minWidth: WhirrSpacing.large)
-      titleCover(row)
-        // The view takes whatever frame it is given; unframed, it fills the row.
-        .frame(width: Self.coverSize, height: Self.coverSize)
-      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        Text(row.name)
-          .font(WhirrTypeToken.headline.font)
-          .foregroundStyle(.primary)
-          .lineLimit(2)
-        if let author = row.author {
-          Text(author)
-            .font(WhirrTypeToken.caption.font)
-            .foregroundStyle(WashInk.secondary)
-            .lineLimit(1)
-        }
-        HStack(spacing: WhirrSpacing.xSmall) {
-          ListeningStatsShareBar(share: row.share, mark: mark)
-          Text(row.duration)
-            .font(WhirrTypeToken.caption.font)
-            .foregroundStyle(WashInk.secondary)
-            .monospacedDigit()
-            .fixedSize()
-        }
-      }
-    }
-    .padding(EditorialCardListRowModifier.contentPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .contentShape(Rectangle())
+    dynamicTypeSize.isAccessibilitySize ? 260 : usesDashboard ? 142 : 180
   }
 
   private func footnotes(_ summary: ListeningStatsSummary, otherShare: Bool) -> some View {

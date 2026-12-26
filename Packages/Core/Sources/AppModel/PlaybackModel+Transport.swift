@@ -13,17 +13,28 @@ extension PlaybackModel {
   /// records; a play on a stream that stalled, or was paused before it recovered from buffering,
   /// has to prepare a new session, since a bare intent would only restart the dead item. `true`
   /// means the command was taken and the fresh start is underway.
+  ///
+  /// `supersedingWaitingStarts` is false for a resume the listener did not ask for, such as the
+  /// system's after an interruption: a start the listener is still waiting on must win over it.
+  /// Only an explicit resume retries a still-intended buffer here. Toggles and system resumes
+  /// keep their existing handling of that state.
   @discardableResult
-  public func resumeThroughFreshSessionIfNeeded() -> Bool {
-    resumeThroughFreshLocalSessionIfLatched() || resumeThroughFreshStreamSessionIfDead()
+  public func resumeThroughFreshSessionIfNeeded(
+    supersedingWaitingStarts: Bool = true, explicitResume: Bool = false
+  ) -> Bool {
+    resumeThroughFreshLocalSessionIfLatched(supersedingWaitingStarts: supersedingWaitingStarts)
+      || resumeThroughFreshStreamSessionIfDead(
+        supersedingWaitingStarts: supersedingWaitingStarts, explicitResume: explicitResume)
   }
 
-  private func resumeThroughFreshLocalSessionIfLatched() -> Bool {
+  private func resumeThroughFreshLocalSessionIfLatched(supersedingWaitingStarts: Bool) -> Bool {
     guard let pending = freshLocalSessionOnNextPlay,
       isLoaded(itemID: pending.itemID, episodeID: pending.episodeID)
     else { return false }
     Task { [weak self] in
-      await self?.start(itemID: pending.itemID, episodeID: pending.episodeID)
+      await self?.start(
+        itemID: pending.itemID, episodeID: pending.episodeID, fromStart: false, origin: .requested,
+        forceFreshSession: false, expectedGeneration: nil, supersedingWaitingStarts: supersedingWaitingStarts)
     }
     return true
   }
@@ -33,17 +44,31 @@ extension PlaybackModel {
   /// paused mid-wait and may never report ready. The latch stays set until the fresh session
   /// loads (`setLoaded`), so a second play while it prepares is taken too and shares the one
   /// in-flight preparation, rather than sending a bare intent to the dead item.
-  private func resumeThroughFreshStreamSessionIfDead() -> Bool {
-    guard isStreamingSource, player.isPlaybackIntended == false,
-      let itemID = loadedItemID, activeItemID == itemID, activeEpisodeID == loadedEpisodeID
+  private func resumeThroughFreshStreamSessionIfDead(
+    supersedingWaitingStarts: Bool, explicitResume: Bool
+  ) -> Bool {
+    guard let itemID = loadedItemID,
+      needsStreamRecovery(itemID: itemID, episodeID: loadedEpisodeID, explicitResume: explicitResume)
     else { return false }
-    let wasPausedWhileStarved =
-      freshStreamSessionOnNextPlay.map {
-        isLoaded(itemID: $0.itemID, episodeID: $0.episodeID)
-      } ?? false
-    guard wasPausedWhileStarved || phase == .stalled || phase == .buffering else { return false }
-    _ = issueFreshRecovery(itemID: itemID, episodeID: loadedEpisodeID, origin: .requested)
+    _ = issueFreshRecovery(
+      itemID: itemID, episodeID: loadedEpisodeID, origin: .requested,
+      supersedingWaitingStarts: supersedingWaitingStarts)
     return true
+  }
+
+  internal func needsStreamRecovery(
+    itemID: String, episodeID: String?, explicitResume: Bool
+  ) -> Bool {
+    guard isStreamingSource, isLoaded(itemID: itemID, episodeID: episodeID) else { return false }
+    if !player.isPlaybackIntended {
+      return Self.isDeadSessionPhase(phase)
+        || (freshStreamSessionOnNextPlay?.itemID == itemID
+          && freshStreamSessionOnNextPlay?.episodeID == episodeID)
+    }
+    return explicitResume
+      && PlaybackAvailability.remotePlaybackUnavailable(
+        phase: phase, isStreamingSource: isStreamingSource, reachability: serverReachability(),
+        itemID: itemID)
   }
 
   /// Whether the next play of this loaded title goes through `start` rather than resuming in place.
@@ -85,6 +110,7 @@ extension PlaybackModel {
   }
 
   public func seek(toGlobalOffset offset: Double) {
+    if keepMoveWhileReopening(.seek(toGlobalOffset: offset)) { return }
     player.send(.seek(toGlobalOffset: offset))
   }
 
@@ -93,6 +119,7 @@ extension PlaybackModel {
     guard activeItemID == itemID, loadedItemID == itemID, activeEpisodeID == loadedEpisodeID else {
       return
     }
+    if keepMoveWhileReopening(.seek(toGlobalOffset: offset)) { return }
     player.send(.seek(toGlobalOffset: offset))
   }
 
@@ -102,6 +129,7 @@ extension PlaybackModel {
     guard activeItemID == itemID, loadedItemID == itemID, activeEpisodeID == loadedEpisodeID,
       loadedEpisodeID == episodeID
     else { return }
+    if keepMoveWhileReopening(.skip(by: delta)) { return }
     player.send(.skip(by: delta))
   }
 
@@ -118,7 +146,8 @@ extension PlaybackModel {
     fallbackChapterMap: PlaybackChapterMap
   ) async {
     if isLoaded(itemID: itemID, episodeID: episodeID) {
-      player.send(forward ? .nextChapter : .previousChapter)
+      let move: PlayerIntent = forward ? .nextChapter : .previousChapter
+      if !keepMoveWhileReopening(move) { player.send(move) }
       return
     }
 
@@ -149,7 +178,7 @@ extension PlaybackModel {
       initialPosition: target.start)
   }
 
-  private static func chapterNavigationTarget(
+  internal static func chapterNavigationTarget(
     in map: PlaybackChapterMap, position: Double, forward: Bool
   ) -> PlaybackChapter? {
     if forward { return map.nextChapter(after: position) }
@@ -214,7 +243,7 @@ extension PlaybackModel {
 
   private func issueFreshRecovery(
     itemID: String, episodeID: String?, origin: PlaybackStartFailure.Origin,
-    run: RunIntent? = nil, extent: QueueStartExtent? = nil
+    run: RunIntent? = nil, extent: QueueStartExtent? = nil, supersedingWaitingStarts: Bool = true
   ) -> Bool {
     guard stalledRecoveryTask == nil else { return false }
     let issuedGeneration = playbackGeneration
@@ -229,7 +258,8 @@ extension PlaybackModel {
       self.stalledRecoveryTask = nil
       await self.start(
         itemID: itemID, episodeID: episodeID, fromStart: false, origin: origin,
-        forceFreshSession: true, expectedGeneration: issuedGeneration, run: run, extent: extent)
+        forceFreshSession: true, expectedGeneration: issuedGeneration, run: run, extent: extent,
+        supersedingWaitingStarts: supersedingWaitingStarts)
     }
     stalledRecoveryTask = task
     return true
@@ -239,9 +269,8 @@ extension PlaybackModel {
 
   /// Resumes the retained item named by `itemID` from its saved position. An already-active
   /// retained item is resumed synchronously, with no `await` before the `.play` intent reaches
-  /// the player. An inactive one goes through `start`'s prepare-then-act path and then seeks to
-  /// the saved position, since `startSession`'s manifest position is not necessarily this
-  /// device's last-known one.
+  /// the player. An inactive one goes through `start`'s prepare-then-act path, which chooses the
+  /// place to start from.
   public func play(itemID: String) async {
     guard let item = displayedItem, item.serverItemId == itemID else { return }
     await play(itemID: itemID, episodeID: item.episodeID)
@@ -252,8 +281,8 @@ extension PlaybackModel {
       loadedItemID == itemID, loadedEpisodeID == episodeID,
       Self.isResumable(phase)
     {
-      if freshLocalSessionOnNextPlay?.itemID == itemID,
-        freshLocalSessionOnNextPlay?.episodeID == episodeID
+      if nextPlayStartsFresh(itemID: itemID, episodeID: episodeID)
+        || needsStreamRecovery(itemID: itemID, episodeID: episodeID, explicitResume: true)
       {
         await start(itemID: itemID, episodeID: episodeID)
         return
@@ -269,6 +298,109 @@ extension PlaybackModel {
     else { return }
     let savedPosition = displayedItemPositionSeconds
     await start(itemID: itemID, episodeID: episodeID)
-    seek(itemID: itemID, toGlobalOffset: savedPosition)
+    guard let place = savedPlacePastTheEnd(savedPosition, declaredEnd: item.durationSeconds) else { return }
+    seek(itemID: itemID, toGlobalOffset: place)
+  }
+
+  /// The saved place when it lies past the declared end and the start was clamped to that end. A
+  /// seek reaches it once the player has seen the audio's real length, which can happen before the
+  /// start returns; `declaredEnd` is the length before that, and a feed can give it as 0. Otherwise
+  /// nil, and the start's own place stands: it has already weighed this device's saved place against
+  /// a newer one from the server or from a Watch that was playing, so seeking back to the saved
+  /// place would undo it.
+  private func savedPlacePastTheEnd(_ saved: Double, declaredEnd: Double?) -> Double? {
+    guard let length = player.state.item?.timeline.totalDuration else { return nil }
+    let end = declaredEnd.map { $0 > 0 ? min(length, $0) : length } ?? length
+    guard saved > end, abs(player.state.globalPosition - end) < 1 else { return nil }
+    return saved
+  }
+
+  /// Skips the displayed item named by `itemID` by `delta` seconds, clamped at zero. The
+  /// already-active item is skipped synchronously against `currentTime`, with no `await` before the
+  /// `.seek` intent (like `play(itemID:)`'s fast path), bypassing the coalescer. A not-yet-active
+  /// item must first `start`; see `retainedSkipPreparationTask` for coalescing taps meanwhile.
+  ///
+  /// The in-flight-preparation check runs before the already-active check: `start` sets
+  /// `activeItemID` well before `startSession` resolves, so a tap during our own coalesced
+  /// preparation would look active and seek at once instead of folding into the accumulated offset.
+  public func skip(itemID: String, by delta: Double) async {
+    guard let item = displayedItem, item.serverItemId == itemID else { return }
+    await skip(itemID: itemID, episodeID: item.episodeID, by: delta)
+  }
+
+  /// Bounded relative movement for surfaces that are a scrub rather than a skip, such as the
+  /// scrubber's VoiceOver adjustable action. It can never finish the item: an assistive nudge along
+  /// a slider must not consume an Up Next row. The Skip Forward control remains available and does.
+  public func adjust(itemID: String, episodeID: String?, by delta: Double) async {
+    if activeItemID == itemID, activeEpisodeID == episodeID,
+      loadedItemID == itemID, loadedEpisodeID == episodeID
+    {
+      if keepMoveWhileReopening(.skip(by: delta), canFinish: false) { return }
+      seek(itemID: itemID, toGlobalOffset: max(0, currentTime + delta))
+      return
+    }
+    await skip(itemID: itemID, episodeID: episodeID, by: delta)
+  }
+
+  public func skip(itemID: String, episodeID: String?, by delta: Double) async {
+    let targetEpisodeID = episodeID
+    if let inFlight = retainedSkipPreparationTask,
+      retainedSkipPreparationItemID == itemID,
+      retainedSkipPreparationEpisodeID == targetEpisodeID
+    {
+      pendingRetainedSkipOffset += delta
+      await inFlight.value
+      return
+    }
+
+    if activeItemID == itemID, activeEpisodeID == targetEpisodeID,
+      loadedItemID == itemID, loadedEpisodeID == targetEpisodeID
+    {
+      // Relative, not an absolute seek to `currentTime + delta`: only the skip intent is allowed to
+      // run past the end and finish the item, and PlayerCore resolves the target from the position
+      // it actually holds rather than this model's mirrored copy of it.
+      skipLoaded(itemID: itemID, episodeID: targetEpisodeID, by: delta)
+      return
+    }
+
+    // `activeItemID` changes before preparation finishes, while `loadedItemID` still identifies
+    // the previous player item. Controls are disabled in this state; this guard also makes the
+    // model boundary safe if an already-enqueued tap arrives anyway.
+    if activeItemID == itemID, loadedItemID != itemID { return }
+    guard let item = displayedItem, item.serverItemId == itemID,
+      item.episodeID == targetEpisodeID
+    else { return }
+
+    let savedPosition = displayedItemPositionSeconds
+    pendingRetainedSkipOffset = delta
+    retainedSkipPreparationItemID = itemID
+    retainedSkipPreparationEpisodeID = targetEpisodeID
+    let task = Task { [weak self] () -> Void in
+      guard let self else { return }
+      await self.performRetainedSkipPreparation(
+        itemID: itemID, episodeID: item.episodeID, savedPosition: savedPosition,
+        declaredEnd: item.durationSeconds)
+    }
+    retainedSkipPreparationTask = task
+    await task.value
+  }
+
+  /// Sole owner of the in-flight `start` for a retained-item skip, and applies the accumulated
+  /// offset once. `start`'s failure contract already records the failure report
+  /// (`startFailureMessage`) and leaves `activeItemID`/`displayedItem` untouched, so on failure
+  /// this only skips the seek.
+  private func performRetainedSkipPreparation(
+    itemID: String, episodeID: String?, savedPosition: Double, declaredEnd: Double?
+  ) async {
+    await start(itemID: itemID, episodeID: episodeID)
+    defer {
+      retainedSkipPreparationTask = nil
+      retainedSkipPreparationItemID = nil
+      retainedSkipPreparationEpisodeID = nil
+      pendingRetainedSkipOffset = 0
+    }
+    guard loadedItemID == itemID else { return }
+    let place = savedPlacePastTheEnd(savedPosition, declaredEnd: declaredEnd) ?? player.state.globalPosition
+    seek(itemID: itemID, toGlobalOffset: max(0, place + pendingRetainedSkipOffset))
   }
 }

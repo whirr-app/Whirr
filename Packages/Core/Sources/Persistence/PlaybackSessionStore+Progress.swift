@@ -28,6 +28,8 @@ extension PlaybackSessionStore {
       guard var session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) else {
         throw PlaybackSessionStoreError.sessionNotFound(sessionId)
       }
+      // The queued close already carries the final position; a later sync would follow it.
+      guard !session.closePending else { throw PlaybackSessionStoreError.alreadyClosePending(sessionId) }
 
       let existingProgress = try Self.fetchProgress(db, session: session)
       var acceptedTick = tick
@@ -228,6 +230,11 @@ extension PlaybackSessionStore {
       try created.save(db)
       return
     }
+    // A local session with no activity yet is still where it opened. There is nothing to save, and
+    // a pull may have moved the saved place since.
+    if session.lastActivityAt == nil, session.startPosition != nil { return }
+    // Nor is there when the saved place has moved away from a player that has not.
+    if abs(progress.currentTime - tick.globalPosition) > PlaybackTick.activityMoveTolerance { return }
     progress.currentTime = tick.globalPosition
     progress.localSequence = max(progress.localSequence, tick.localSequence)
     try progress.save(db)
@@ -318,10 +325,11 @@ extension PlaybackSessionStore {
   /// Freezes a local session's final position/delta (as `close`; with no periodic send to reset
   /// against, `listenedDeltaSeconds` holds the whole-session total and this adds the last
   /// increment), moves the row to `.closedAwaitingUpload` (freeing the account's local-session
-  /// slot) and enqueues one `localSessionUpload` outbox row, in one transaction. Never touches the
-  /// network: rule 10's `local-all` upload is driven off that row.
+  /// slot) and enqueues one `localSessionUpload` outbox row, in one transaction. A session with nothing
+  /// the server lacks is deleted instead, and `nil` returned. Never touches the network: rule 10's
+  /// `local-all` upload is driven off that row.
   @discardableResult
-  public func closeLocalSession(sessionId: Int64, tick: PlaybackSessionClose) throws -> PlaybackSessionRecord {
+  public func closeLocalSession(sessionId: Int64, tick: PlaybackSessionClose) throws -> PlaybackSessionRecord? {
     let snapshot = try database.read { db in try PlaybackSessionRecord.fetchOne(db, key: sessionId) }
     guard let snapshot else {
       throw PlaybackSessionStoreError.sessionNotFound(sessionId)
@@ -333,17 +341,13 @@ extension PlaybackSessionStore {
         clientOperationId: clientOperationId)
     }
 
-    guard let result = try database.read({ db in try PlaybackSessionRecord.fetchOne(db, key: sessionId) })
-    else {
-      throw PlaybackSessionStoreError.sessionNotFound(sessionId)
-    }
-    return result
+    return try database.read({ db in try PlaybackSessionRecord.fetchOne(db, key: sessionId) })
   }
 
   @discardableResult
   public func closeLocalSessionAsync(
     sessionId: Int64, tick: PlaybackSessionClose
-  ) async throws -> PlaybackSessionRecord {
+  ) async throws -> PlaybackSessionRecord? {
     let snapshot = try await database.readAsync { db in
       try PlaybackSessionRecord.fetchOne(db, key: sessionId)
     }
@@ -357,12 +361,7 @@ extension PlaybackSessionStore {
         clientOperationId: clientOperationId)
     }
 
-    guard
-      let result = try await database.readAsync({ db in try PlaybackSessionRecord.fetchOne(db, key: sessionId) })
-    else {
-      throw PlaybackSessionStoreError.sessionNotFound(sessionId)
-    }
-    return result
+    return try await database.readAsync({ db in try PlaybackSessionRecord.fetchOne(db, key: sessionId) })
   }
 
   private static func fetchClosableSession(
@@ -421,6 +420,15 @@ extension PlaybackSessionStore {
   ) throws {
     guard var session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) else {
       throw PlaybackSessionStoreError.sessionNotFound(sessionId)
+    }
+    // An untouched session only repeats the opening position. A seek counts as activity
+    // even when the listening delta is zero.
+    // Nor does one whose in-progress upload the server took and that has done nothing since. If the
+    // title was reset elsewhere in between, the server would take the repeat as a new place.
+    guard tick.deltaSecondsSinceLastSend > 0 || hasUnacknowledgedActivity(session) else {
+      try OutboxStore.deleteUnsentLocalSessionProgress(db, playbackSessionId: sessionId)
+      _ = try session.delete(db)
+      return
     }
     session.globalPosition = tick.globalPosition
     session.listenedDeltaSeconds += tick.deltaSecondsSinceLastSend

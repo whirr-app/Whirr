@@ -32,7 +32,7 @@ struct AlphabeticallyIndexedRows<Item: Identifiable, Row: View>: View {
         }
       } header: {
         if section.items.isEmpty == false {
-          Text(section.id)
+          LibraryBrowsePinnedLetterHeader(sectionID: section.id)
         }
       }
       .sectionIndexLabel(Text(section.id))
@@ -49,6 +49,35 @@ struct AlphabeticallyIndexedRows<Item: Identifiable, Row: View>: View {
     #else
       LibraryBrowsePresentation.indexedSections(for: items, title: title)
     #endif
+  }
+}
+
+struct LibraryBrowseLetterHeader: View {
+  let sectionID: String
+
+  var body: some View {
+    Text(sectionID)
+      .font(WhirrTypeToken.headline.font)
+      .foregroundStyle(WhirrColorToken.brandInk.color)
+      .accessibilityAddTraits(.isHeader)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// The plain List pins its section headers over the rows scrolling beneath. The letter alone wears
+/// a glass capsule to stay legible there: a full-width fill reads as an opaque band across the list.
+struct LibraryBrowsePinnedLetterHeader: View {
+  let sectionID: String
+
+  var body: some View {
+    Text(sectionID)
+      .font(WhirrTypeToken.headline.font)
+      .foregroundStyle(WhirrColorToken.brandInk.color)
+      .padding(.horizontal, WhirrSpacing.small)
+      .padding(.vertical, WhirrSpacing.xxSmall)
+      .glassEffect(.regular, in: .capsule)
+      .accessibilityAddTraits(.isHeader)
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 

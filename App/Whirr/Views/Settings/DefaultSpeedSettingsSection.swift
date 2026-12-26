@@ -44,9 +44,9 @@ struct DefaultSpeedSettingsSection: View {
         Button(Copy.resetSpeedsTitle, role: .destructive) { confirmsReset = true }
       }
     } header: {
-      Text(Copy.speedHeader)
+      Text(Copy.speedHeader).foregroundStyle(AppChrome.promptInk)
     } footer: {
-      Text(Copy.speedFooter)
+      Text(Copy.speedFooter).foregroundStyle(AppChrome.promptInk)
     }
     .alert(Copy.addSpeedTitle, isPresented: $isAdding) {
       TextField(Copy.speedFieldPrompt, text: $draft)
@@ -72,7 +72,8 @@ struct DefaultSpeedSettingsSection: View {
     ).map { chip in
       let title = PlaybackRatePresetConfiguration.display(chip.rate)
       return .init(
-        id: chip.rate, title: title, accessibilityLabel: title, isSelected: chip.isSelected,
+        id: chip.rate, title: title, accessibilityLabel: PlaybackRatePresetConfiguration.spokenRate(chip.rate),
+        isSelected: chip.isSelected,
         isRemovable: chip.isRemovable)
     }
   }

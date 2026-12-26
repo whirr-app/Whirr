@@ -14,6 +14,7 @@
       case home
       /// Home inside the shipping tab shell, for anything that turns on the safe area.
       case homeShell
+      case listeningStats
       /// The Podcasts root with the same fixed projections and scroll driver as Home.
       case podcasts
       /// The Podcasts root with followed native shows and notifications off and undecided, so the
@@ -59,6 +60,7 @@
       case "storage": return .storage
       case "home": return .home
       case "home-shell": return .homeShell
+      case "listening-stats": return .listeningStats
       case "podcasts": return .podcasts
       case "podcasts-notification-offer": return .podcastsNotificationOffer
       case "player-reduce-ads-offer": return .playerReduceAdsOffer

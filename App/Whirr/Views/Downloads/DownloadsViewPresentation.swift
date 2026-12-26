@@ -7,6 +7,19 @@ import SwiftUI
 /// Interaction policy for download rows. Keeping this separate from the view makes the choice of
 /// show-and-episode-rows layout and swipe-only deletion explicit and testable.
 enum DownloadsViewPresentation {
+  static func usesSplit(width: CGFloat, podcastsOnly: Bool) -> Bool {
+    podcastsOnly && width >= 820
+  }
+
+  static func focusedFeed(_ current: Int64?, previous: [Int64], available: [Int64]) -> Int64? {
+    guard let current else { return available.first }
+    if available.contains(current) { return current }
+    guard let index = previous.firstIndex(of: current) else { return available.first }
+    let remaining = Set(available)
+    return previous.dropFirst(index + 1).first(where: remaining.contains)
+      ?? previous.prefix(index).last(where: remaining.contains) ?? available.first
+  }
+
   /// Stable, source-qualified identities for native List selection.  Raw episode IDs are only
   /// unique inside a show, and RSS feed IDs are numeric, so keeping the source and parent in the
   /// identity prevents a child row from selecting an unrelated server row.

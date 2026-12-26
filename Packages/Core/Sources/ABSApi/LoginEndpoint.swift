@@ -177,11 +177,21 @@ extension ABSClient {
   /// Commits a prepared login under the account's stable credential namespace. The session's URL
   /// account remains the provisional identity used to perform the login request.
   public func commitLogin(_ session: LoginSession, storingUnder account: TokenAccount) async throws {
+    let tokens = try storeLogin(session, for: account)
+    await replaceTokensInCachedClient(tokens, for: account)
+  }
+
+  /// The disposable address probe has no live client to update. Keep its token write
+  /// synchronous so the endpoint writer can exclude a concurrent account removal.
+  package nonisolated func commitAddressProof(_ session: LoginSession, storingUnder account: TokenAccount) throws {
+    _ = try storeLogin(session, for: account)
+  }
+
+  private nonisolated func storeLogin(_ session: LoginSession, for account: TokenAccount) throws -> TokenPair {
     guard let pendingCommit = session.pendingCommit else { throw APIError.decoding }
-    let pending = try pendingCommit.commit { pending in
+    return try pendingCommit.commit { pending in
       try tokenStore.save(pending.tokens, for: account)
-    }
-    await replaceTokensInCachedClient(pending.tokens, for: account)
+    }.tokens
   }
 
   /// Drops a prepared login that failed before the token-store replacement boundary.

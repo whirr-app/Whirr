@@ -271,9 +271,12 @@ enum LibraryBrowsePresentation {
     let mediaKind = HomeRowPresentation.badgeLabel(
       for: item.category, hasReadableEbook: item.hasReadableEbook)
     let rowPlaybackStatus = rowPlaybackStatus(playbackStatus: playbackStatus)
-    return [item.title, subtitle(for: item), mediaKind, rowPlaybackStatus?.label]
-      .compactMap { $0 }
-      .joined(separator: ", ")
+    return [
+      item.title, subtitle(for: item), mediaKind, rowPlaybackStatus?.label,
+      MissingItemCopy.notice(for: item),
+    ]
+    .compactMap { $0 }
+    .joined(separator: ", ")
   }
 
   private static func sectionID(for title: String) -> String {
@@ -318,7 +321,7 @@ enum LibraryBrowsePresentation {
     case filteredEmpty
     /// A loaded, non-empty source that an effective query narrowed to nothing.
     case queryEmpty(query: String, offersClearFilters: Bool)
-    /// A loading/empty/error state that `modeOverlay` owns; the list body renders nothing.
+    /// A loading/empty/error state, drawn as the mode's placeholder; the rows render nothing.
     case none
   }
 
@@ -330,7 +333,7 @@ enum LibraryBrowsePresentation {
   ) -> RowsPresentation {
     switch state {
     case .loading, .empty, .error:
-      // The overlay owns these states, so a query cannot relabel a failed or empty source as a
+      // The placeholder owns these states, so a query cannot relabel a failed or empty source as a
       // result of the query.
       return .none
     case .filteredEmpty:
@@ -350,7 +353,7 @@ enum LibraryBrowsePresentation {
   ) -> RowsPresentation {
     switch state {
     case .loading, .empty, .error:
-      // The overlay owns these states, so a query cannot relabel a failed or empty source as a
+      // The placeholder owns these states, so a query cannot relabel a failed or empty source as a
       // result of the query.
       return .none
     case .filteredEmpty:

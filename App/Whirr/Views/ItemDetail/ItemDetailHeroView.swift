@@ -170,7 +170,7 @@ struct ItemDetailHeroView: View {
       let seriesRow = ItemDetailMetadataPresentation.seriesRow(item: item, layout: layout)
       if seriesRow.reservesLayout {
         creditLine(
-          links: [ItemMetadataLinkPresentation.seriesLink(seriesRow.text)].compactMap { $0 },
+          links: [ItemMetadataLinkPresentation.seriesLink(seriesRow.text, author: item.author)].compactMap { $0 },
           placeholder: "Series",
           prominence: WhirrMetadataProminence.seriesName,
           alignment: alignment,
@@ -208,6 +208,13 @@ struct ItemDetailHeroView: View {
           alignment: alignment,
           leadIn: "Narrated by"
         )
+      }
+
+      if let notice = MissingItemCopy.notice(for: item) {
+        Text(notice)
+          .font(WhirrTypeToken.subheadline.font)
+          .foregroundStyle(WhirrMetadataProminence.authorName.adaptiveStyle)
+          .fixedSize(horizontal: false, vertical: true)
       }
 
       // The stat carries its own top padding (`ItemDetailStatLineBody`): the audio line decides

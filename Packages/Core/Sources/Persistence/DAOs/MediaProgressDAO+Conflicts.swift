@@ -56,6 +56,21 @@ extension MediaProgressDAO {
     }
   }
 
+  /// Read both choices and the matching duration in one snapshot, including episode identity.
+  public func conflictSnapshotAsync(conflictId: Int64, accountId: Int64) async throws -> (
+    conflict: ProgressConflictRecord, local: MediaProgressRecord?, item: ItemRecord, episode: PodcastEpisodeRecord?
+  )? {
+    try await database.readAsync { db in
+      guard let conflict = try ProgressConflictRecord.fetchOne(db, key: conflictId),
+        conflict.accountId == accountId,
+        let item = try ItemRecord.fetchOne(db, key: conflict.itemId), item.accountId == accountId
+      else { return nil }
+      let local = try Self.fetchProgress(db, accountId: accountId, identity: Self.identity(for: conflict))
+      let episode = try conflict.podcastEpisodeId.flatMap { try PodcastEpisodeRecord.fetchOne(db, key: $0) }
+      return (conflict, local, item, episode)
+    }
+  }
+
   public func fetchConflict(id: Int64) throws -> ProgressConflictRecord? {
     try database.read { db in try ProgressConflictRecord.fetchOne(db, key: id) }
   }
@@ -64,22 +79,24 @@ extension MediaProgressDAO {
     try await database.readAsync { db in try ProgressConflictRecord.fetchOne(db, key: id) }
   }
 
-  /// Keep-local: re-enqueues whatever the local `MediaProgressRecord` currently holds as a fresh
-  /// ordinary `progress`-kind outbox operation (explicitly authorising local to win), then clears
+  /// Keep-local: re-enqueues whatever the local `MediaProgressRecord` currently holds as field-scoped
+  /// outbox operations (explicitly authorising local to win), then clears
   /// the conflict, in one transaction so the conflict is never cleared without the local value
   /// being queued. A missing local row (not expected) still clears the conflict rather than
   /// leaving it unresolvable.
-  public func resolveConflictKeepingLocal(conflictId: Int64, entityKey: String) throws {
+  public func resolveConflictKeepingLocal(
+    conflictId: Int64, entityKey: String, now: Date = Date()
+  ) throws {
     try database.write { db in
-      try Self.resolveConflictKeepingLocal(db, conflictId: conflictId, entityKey: entityKey)
+      try Self.resolveConflictKeepingLocal(db, conflictId: conflictId, entityKey: entityKey, now: now)
     }
   }
 
   public func resolveConflictKeepingLocalAsync(
-    conflictId: Int64, entityKey: String
+    conflictId: Int64, entityKey: String, now: Date = Date()
   ) async throws {
     try await database.writeAsync { db in
-      try Self.resolveConflictKeepingLocal(db, conflictId: conflictId, entityKey: entityKey)
+      try Self.resolveConflictKeepingLocal(db, conflictId: conflictId, entityKey: entityKey, now: now)
     }
   }
 
@@ -105,7 +122,7 @@ extension MediaProgressDAO {
   }
 
   private static func resolveConflictKeepingLocal(
-    _ db: Database, conflictId: Int64, entityKey: String
+    _ db: Database, conflictId: Int64, entityKey: String, now: Date
   ) throws {
     guard let conflict = try ProgressConflictRecord.fetchOne(db, key: conflictId) else {
       throw MediaProgressDAOError.conflictNotFound(conflictId)
@@ -115,6 +132,23 @@ extension MediaProgressDAO {
         db, accountId: conflict.accountId, identity: Self.identity(for: conflict))
     _ = try conflict.delete(db)
     guard let local else { return }
+
+    if conflict.serverEbookProgress != nil || conflict.serverEbookLocation != nil,
+      let fraction = local.ebookProgress, conflict.podcastEpisodeId == nil
+    {
+      // A device locator may have moved without a new CFI. The retained server
+      // location is trustworthy only when we are keeping a server-derived place.
+      let location = local.readingPositionJSON == nil ? Self.validatedEPUBCFI(local.ebookLocation) : nil
+      try OutboxStore.enqueueEbookPosition(
+        db, accountId: conflict.accountId, entityKey: entityKey, localSequence: local.localSequence,
+        payload: OutboxEbookPositionPayload(
+          ebookProgress: fraction, ebookLocation: location),
+        clientOperationId: UUID().uuidString, reachedAt: now)
+      // The conflict can cover both formats. Matching audio and finish need no replay.
+      if local.currentTime == conflict.serverCurrentTime && local.isFinished == conflict.serverIsFinished {
+        return
+      }
+    }
 
     var operation = OutboxOperationRecord(
       accountId: conflict.accountId,
@@ -129,7 +163,7 @@ extension MediaProgressDAO {
       // An unfinished row omits the flag: `isFinished: false` zeroes the server position (PSW.7).
       payloadIsFinished: local.isFinished ? true : nil,
       payloadAccumulatedDeltaSeconds: 0,
-      reachedAt: Date())
+      reachedAt: now)
     try OutboxStore.insertRespectingItemQuarantine(db, record: &operation)
   }
 

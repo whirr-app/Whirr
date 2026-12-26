@@ -33,7 +33,8 @@ extension ReaderComponentTests {
     level: ReaderAppearanceLevel = .essentials,
     sample: AnyView? = nil,
     onReset: (() -> Void)? = nil,
-    onCustomise: (() -> Void)? = nil
+    onCustomise: (() -> Void)? = nil,
+    autoTheme: ReaderAutoThemeControl? = nil
   ) -> ReaderAppearanceControls {
     ReaderAppearanceControls(
       theme: theme,
@@ -138,7 +139,8 @@ extension ReaderComponentTests {
       level: level,
       sample: sample,
       resetLabel: "Reset to defaults",
-      onReset: onReset
+      onReset: onReset,
+      autoTheme: autoTheme
     )
   }
 }

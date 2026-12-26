@@ -32,14 +32,18 @@ public struct SmartListHiddenEpisodeStore: Sendable {
   /// Hides several episodes in one write, so the list re-emits once and a failure hides none.
   public func hide(listID: Int64, episodes: [(itemID: String, episodeID: String)]) async throws {
     guard episodes.isEmpty == false else { return }
-    try await database.writeAsync { db in
-      for episode in episodes {
-        try db.execute(
-          sql: """
-            INSERT OR IGNORE INTO smartListHiddenEpisode (listId, itemID, episodeID) VALUES (?, ?, ?)
-            """,
-          arguments: [listID, episode.itemID, episode.episodeID])
-      }
+    try await database.writeAsync { db in try Self.hide(listID: listID, episodes: episodes, in: db) }
+  }
+
+  static func hide(
+    listID: Int64, episodes: [(itemID: String, episodeID: String)], in db: Database
+  ) throws {
+    for episode in episodes {
+      try db.execute(
+        sql: """
+          INSERT OR IGNORE INTO smartListHiddenEpisode (listId, itemID, episodeID) VALUES (?, ?, ?)
+          """,
+        arguments: [listID, episode.itemID, episode.episodeID])
     }
   }
 

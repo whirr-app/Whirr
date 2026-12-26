@@ -137,8 +137,10 @@ extension ReaderAppearanceControls {
     accessibilityAnnouncement(for: isScrollMode ? scrollLabel : paginatedLabel)
   }
 
+  /// A fixed swatch is never selected while Auto is on: the page's theme is then the resolved
+  /// one, which matches a fixed swatch, and two selected swatches would misstate the choice.
   public func isSelected(_ option: ReaderThemeOption) -> Bool {
-    option.theme == theme
+    isAutoThemeOn == false && option.theme == theme
   }
 
   public func isSelected(_ option: ReaderFontFamilyOption) -> Bool {
@@ -151,15 +153,28 @@ extension ReaderAppearanceControls {
 
   public var themeSwatches: [ReaderThemeSwatchDescriptor] {
     let selection = themeSelection
-    return themeOptions.map { option in
+    let autoTheme = autoTheme
+    let fixed = themeOptions.map { option in
       let selected = isSelected(option)
       return ReaderThemeSwatchDescriptor(
         option: option,
         isSelected: selected,
         accessibilityTraits: selected ? .isButton.union(.isSelected) : .isButton,
-        handler: { selection.wrappedValue = option.theme }
+        handler: {
+          autoTheme?.isOn.wrappedValue = false
+          selection.wrappedValue = option.theme
+        }
       )
     }
+    guard let autoTheme else { return fixed }
+    let autoSelected = isAutoThemeOn
+    let auto = ReaderThemeSwatchDescriptor(
+      auto: autoTheme,
+      isSelected: autoSelected,
+      accessibilityTraits: autoSelected ? .isButton.union(.isSelected) : .isButton,
+      handler: { autoTheme.isOn.wrappedValue = true }
+    )
+    return [auto] + fixed
   }
 
   public var fontFamilySelections: [ReaderFontFamilySelectionDescriptor] {
@@ -436,19 +451,20 @@ extension ReaderAppearanceControls {
       : publisherStyles
         ? publisherStylesFooter
         : nil
-    var sections: [ReaderAppearanceSection] = [
-      ReaderAppearanceSection(
-        id: .text, header: nil, footer: fixedLayoutUnavailable, rows: [.fontFamily]),
-      ReaderAppearanceSection(
-        id: .typography, header: typographyLabel, footer: typographyFooter,
-        rows: [
-          .publisherStyles, .alignment, .lineSpacing, .wordSpacing, .letterSpacing,
-          .paragraphSpacing, .hyphenation,
-        ]),
-      ReaderAppearanceSection(
-        id: .layout, header: layoutLabel, footer: fixedLayoutUnavailable,
-        rows: [.margins, .readingMode]),
-    ]
+    var sections: [ReaderAppearanceSection] =
+      autoThemeSections + [
+        ReaderAppearanceSection(
+          id: .text, header: nil, footer: fixedLayoutUnavailable, rows: [.fontFamily]),
+        ReaderAppearanceSection(
+          id: .typography, header: typographyLabel, footer: typographyFooter,
+          rows: [
+            .publisherStyles, .alignment, .lineSpacing, .wordSpacing, .letterSpacing,
+            .paragraphSpacing, .hyphenation,
+          ]),
+        ReaderAppearanceSection(
+          id: .layout, header: layoutLabel, footer: fixedLayoutUnavailable,
+          rows: [.margins, .readingMode]),
+      ]
     if onReset != nil {
       sections.append(ReaderAppearanceSection(id: .reset, header: nil, footer: nil, rows: [.reset]))
     }

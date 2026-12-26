@@ -271,6 +271,13 @@ struct ItemDetailHistoryPresentationTests {
 
     #expect(labels.allSatisfy { $0.contains("·") == false })
   }
+
+  @MainActor
+  @Test("the clock moves below the place label at accessibility sizes and only there")
+  func clockStacksAtAccessibilitySizes() {
+    #expect(ItemDetailHistorySection.stacksClock(at: .accessibility1))
+    #expect(ItemDetailHistorySection.stacksClock(at: .xxxLarge) == false)
+  }
 }
 
 // MARK: - Fixtures

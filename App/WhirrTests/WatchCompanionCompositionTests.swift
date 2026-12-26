@@ -111,6 +111,24 @@ struct WatchCompanionCompositionTests {
     #expect(releasedPublisher == nil)
   }
 
+  @Test("a phone start is told where a stopped Watch left the title, for a download only")
+  func aPhoneStartHearsWhereTheWatchLeftTheTitle() async throws {
+    let runtime = WatchCompanionRuntime()
+    let composition = try Self.composition(
+      mode: .runtime, hardware: PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering()),
+      database: Self.authenticatedDatabase(), runtime: runtime)
+    let stamp = try #require(runtime.authenticatedStamp)
+    let now = Date()
+    runtime.storePlayingReport(
+      try WatchPlayingReport(
+        accountStamp: stamp, selection: WatchABSSelection(itemID: "book", episodeID: nil), playing: false,
+        observedAt: now, positionSeconds: 900, lastListenedAt: now.addingTimeInterval(-60)))
+
+    let start = await runtime.authorizePhoneStart(itemID: "book", episodeID: nil)
+    #expect(start == .allowed(position: nil, positionIfDownloaded: 900))
+    await composition.logoutPreflight.prepareForLogout()
+  }
+
   @Test("each runtime owns copies models of its own")
   func runtimesHoldTheirOwnCopiesModels() {
     let first = WatchCompanionRuntime()

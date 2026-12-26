@@ -249,6 +249,44 @@ public enum PodcastCloudRecordCodec {
     )
   }
 
+  // MARK: - Archive
+
+  public static func encode(
+    archivedAt: Date?, stamp: PodcastCloudMutationStamp, identity: PodcastCloudEpisodeIdentityFields,
+    recordName: String
+  ) throws -> PodcastCloudRecordFields {
+    var builder = PodcastCloudRecordBuilder(
+      type: PodcastCloudRecordLayout.archivedEpisode, recordName: recordName)
+    try builder.set("identityKey", .string(identity.identityKey))
+    try builder.set("alternateIdentityKey", identity.alternateIdentityKey.map { .string($0) })
+    try builder.set("guid", identity.guid.map { .string($0) })
+    try builder.set("enclosureURL", identity.enclosureURL.map { .string($0) })
+    try builder.set("aliases", identity.aliases.isEmpty ? nil : .stringList(identity.aliases))
+    try builder.set("isArchived", .boolean(archivedAt != nil))
+    try builder.set("archivedAt", archivedAt.map { .date($0) })
+    try builder.set(stamp: stamp, prefix: "write")
+    return try builder.build()
+  }
+
+  public static func decodeArchivedEpisode(_ fields: PodcastCloudRecordFields) throws
+    -> (archivedAt: Date?, identity: PodcastCloudEpisodeIdentityFields)
+  {
+    let reader = PodcastCloudRecordReader(type: PodcastCloudRecordLayout.archivedEpisode, fields: fields)
+    try reader.validateSchema()
+    _ = try reader.stamp(prefix: "write")
+    let date = try reader.date("archivedAt")
+    guard case .boolean(let archived) = try reader.required("isArchived"), archived == (date != nil),
+      case .string(let key) = try reader.required("identityKey")
+    else { throw PodcastCloudRecordMappingError.missingRequiredField("archive") }
+    return (
+      date,
+      PodcastCloudEpisodeIdentityFields(
+        identityKey: key, alternateIdentityKey: try reader.string("alternateIdentityKey"),
+        guid: try reader.string("guid"), enclosureURL: try reader.string("enclosureURL"),
+        aliases: try reader.stringList("aliases") ?? [])
+    )
+  }
+
   // MARK: - Last played
 
   /// A cleared bookmark is the register with no reference, not a missing record, so a clear can be

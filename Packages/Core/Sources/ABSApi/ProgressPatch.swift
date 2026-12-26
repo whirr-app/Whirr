@@ -117,7 +117,8 @@ extension ABSClient {
     account: TokenAccount,
     libraryItemID: String,
     episodeID: String?,
-    update: ProgressUpdate
+    update: ProgressUpdate,
+    forReset: Bool = false
   ) async throws {
     let tokens = try loadTokens(for: account)
     let path: String
@@ -129,7 +130,7 @@ extension ABSClient {
       path = "/api/me/progress/\(libraryItemID)"
       routeTemplate = "/api/me/progress/:id"
     }
-    let request = try requestBuilder.makeJSONRequest(
+    var request = try requestBuilder.makeJSONRequest(
       method: .patch,
       path: path,
       body: update,
@@ -137,6 +138,7 @@ extension ABSClient {
       transportClass: .progressSync,
       outputFormatting: [.sortedKeys]
     )
+    request.replaysAfterRefresh = !forReset
     let response = try await authenticatedSend(request, account: account, initialTokens: tokens)
     try validateSuccess(response)
   }

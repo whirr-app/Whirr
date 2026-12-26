@@ -36,8 +36,8 @@ import Testing
     await h.http.stub(
       path: LocalSessionUploadHarness.localAllPath,
       responses: [
-        makeLocalAllResponse((0..<50).map { (id: "session-\($0)", success: true) }),
-        makeLocalAllResponse([(id: "session-50", success: true)]),
+        makeLocalAllResponse((1..<51).map { (id: "session-\($0)", success: true) }),
+        makeLocalAllResponse([(id: "session-0", success: true)]),
       ])
     let records = LocalAllTraceRecorder()
     await h.drainer.setLocalAllDeviceTraceSink { record in records.append(record) }
@@ -157,15 +157,32 @@ import Testing
     #expect(sizes == [50, 50, 20])
     #expect(
       try http.decodedBatchIDs() == [
-        (0..<50).map { "session-\($0)" },
-        (50..<100).map { "session-\($0)" },
-        (100..<120).map { "session-\($0)" },
+        (70..<120).reversed().map { "session-\($0)" },
+        (20..<70).reversed().map { "session-\($0)" },
+        (0..<20).reversed().map { "session-\($0)" },
       ])
 
     for seed in seeded {
       #expect(try h.sessionStore.fetchSession(id: seed.sessionId) == nil, "every acknowledged session is removed")
     }
     #expect(try h.outbox.fetchQueuedLocalSessionUploads(accountId: h.accountId, limit: 200).isEmpty)
+  }
+
+  /// With no row for the item, the server creates one from the first upload it takes and stamps it
+  /// on arrival, so every later upload looks older and its place is refused. The last place heard
+  /// must therefore go first. The sequence cannot decide it: it restarts with the progress row.
+  @Test func theSittingHeardLastIsUploadedFirst() async throws {
+    let h = try await LocalSessionUploadHarness()
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    try await h.seedClosedLocalSession(clientSessionId: "middle", updatedAt: start.addingTimeInterval(200))
+    try await h.seedClosedLocalSession(clientSessionId: "newest", updatedAt: start.addingTimeInterval(300))
+    try await h.seedClosedLocalSession(clientSessionId: "oldest", updatedAt: start.addingTimeInterval(100))
+    let http = makeBodyAwareLocalAllClient()
+    let drainer = try makeBodyAwareDrainer(for: h, http: http)
+
+    await drainer.drainLocalSessionUploads()
+
+    #expect(try http.decodedBatchIDs() == [["newest", "middle", "oldest"]])
   }
 
   @Test func anUploadedLocalSessionCarriesTheDurationItWasClosedWith() async throws {
@@ -270,8 +287,8 @@ import Testing
     #expect(http.localAllRequests().count == 2)
     #expect(
       try http.decodedBatchIDs() == [
-        (0..<50).map { "session-\($0)" },
-        (50..<60).map { "session-\($0)" },
+        (10..<60).reversed().map { "session-\($0)" },
+        (0..<10).reversed().map { "session-\($0)" },
       ])
   }
 
@@ -288,7 +305,7 @@ import Testing
 
     await drainer.drainLocalSessionUploads()
 
-    #expect(try http.decodedBatchIDs() == [(0..<4).map { "session-\($0)" }])
+    #expect(try http.decodedBatchIDs() == [(0..<4).reversed().map { "session-\($0)" }])
     #expect(try h.sessionStore.fetchSession(id: seeded[0].sessionId) == nil)
     #expect(try h.sessionStore.fetchSession(id: seeded[1].sessionId) != nil)
     #expect(try h.sessionStore.fetchSession(id: seeded[2].sessionId) == nil)

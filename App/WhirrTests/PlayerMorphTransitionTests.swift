@@ -447,6 +447,27 @@ struct PlayerMorphTransitionTests {
     }
   }
 
+  @Test("a missing cover flies as the generated paperback and clears on reuse")
+  func generatedCoverFlies() async {
+    await withKeyWindow(bounds: Fixture.window) { scope in
+      let (stage, presenter) = await stage(scope, coverCached: false)
+      let drawn = DrawnArtwork()
+      _ = drawn.noteDisplay(
+        primary: nil, fallback: nil, standIn: nil, for: Fixture.pageKey,
+        fallbackSource: nil, generated: GeneratedCoverArt(title: "Emma"))
+      stage.anchors[.pageCover]?.configure(
+        geometry: stage.geometry, role: .pageCover, coverKey: Fixture.pageKey, drawnCover: drawn)
+      dismiss(stage)
+      _ = await awaitCondition("the morph starts", until: { stage.hasPanel })
+      #expect(stage.geometry.isCoverInFlight)
+      #expect(stage.flyingCover?.image?.cgImage?.width == Fixture.pageKey.variant.pixelWidth)
+      await awaitDismissed(stage, presenter: presenter)
+      expectCleanEnd(stage)
+      drawn.note(nil, for: Fixture.pageKey)
+      #expect(drawn.image(for: Fixture.pageKey) == nil)
+    }
+  }
+
   @Test("a cover neither cached nor drawn by the page folds without a flight")
   func coverMissNoFlight() async {
     await withKeyWindow(bounds: Fixture.window) { scope in
@@ -531,9 +552,13 @@ struct PlayerMorphTransitionTests {
     // UIKit read the controller synchronously inside `dismiss(animated:)`. Clearing it, as the
     // real interactor does at release, keeps it from driving a later dismissal.
     stage.pullDown.controller = nil
+    // UIKit can report an interactive transition before its animator accepts an update.
     try await Task.sleep(for: .milliseconds(100))
     controller.update(0.3)
-    try await Task.sleep(for: .milliseconds(100))
+    _ = await awaitCondition("the drawn page reaches the drag position") {
+      guard let layer = stage.page.view.layer.presentation() else { return false }
+      return abs(layer.affineTransform().ty - 0.3 * Fixture.window.height) < 1
+    }
     return controller
   }
 

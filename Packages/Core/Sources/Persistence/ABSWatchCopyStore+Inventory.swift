@@ -102,7 +102,7 @@ extension ABSWatchCopyStore {
     /// delete that new download.
     func settle(
       rows: inout [ABSWatchCopyKey: ABSWatchCopy], inventory: ABSWatchInventory,
-      acknowledged: Int64, generation: Int64, in db: Database
+      acknowledged: Int64, generation: Int64, reset: Bool, in db: Database
     ) throws -> [ABSWatchCopyKey] {
       var changed: [ABSWatchCopyKey] = []
       let ordered = rows.values.sorted { ($0.itemId, $0.episodeId) < ($1.itemId, $1.episodeId) }
@@ -114,7 +114,7 @@ extension ABSWatchCopyStore {
         rows[copy.key] = copy
         changed.append(copy.key)
       }
-      guard acknowledged >= generation else { return changed }
+      guard reset || acknowledged >= generation else { return changed }
       let present = Set(inventory.entries.map(\.key))
       for key in ordered.map(\.key) where present.contains(key) == false {
         guard var copy = rows[key], [.sending, .delivered].contains(copy.state) else { continue }
@@ -137,7 +137,7 @@ extension ABSWatchCopyStore {
         copy.state = .delivered
         copy.sourceBytes = entry.committedBytes ?? copy.sourceBytes
       case .receiving:
-        // The Watch retries a network failure at the same revision, so a failed row can resume.
+        // Preflight network failures can retry automatically at the same revision.
         guard active.contains(copy.state), copy.state != .sending else { return false }
         copy.state = .sending
       case .removed:
@@ -156,9 +156,12 @@ extension ABSWatchCopyStore {
         membershipChanged = true
       case .failed:
         let reason = entry.failureReason ?? .invalidResponse
-        guard active.contains(copy.state), copy.state != .failed || copy.failureReason != reason else {
+        // Only an actual group can contradict delivery. A failed lookup has no files.
+        let lostGroup = copy.state == .delivered && entry.trackCount > 0
+        guard active.contains(copy.state) || lostGroup, copy.state != .failed || copy.failureReason != reason else {
           return false
         }
+        copy.sourceBytes = nil
         copy.state = .failed
         copy.failureReason = reason
         copy.failedAt = now

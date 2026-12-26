@@ -42,6 +42,33 @@ import Testing
     #expect(try await world.store().wantedEpisodes().map(\.episodeID) == ["e5", "e4", "e3", "e2", "e1"])
   }
 
+  @Test func anArchivedEpisodeIsNotDownloadedButStaysInTheListUntilRestored() async throws {
+    let world = try await SmartListReadingWorld.make()
+    let feed = try await world.feed("https://a.example/feed")
+    for index in 1...6 {
+      try await world.native(feed: feed, "e\(index)", published: SmartListReadingWorld.at(Double(index)))
+    }
+    let list = try await world.list(SmartListRules(autoDownload: true, autoDownloadLimit: .five))
+    let archive = EpisodeArchiveStore(database: world.database)
+    let episode = try #require(ListeningIdentity.rssEpisode(feedID: feed, episodeID: "e6"))
+
+    _ = try await archive.set([episode], archived: true)
+
+    #expect(try await world.store().wantedEpisodes().map(\.episodeID) == ["e5", "e4", "e3", "e2", "e1"])
+    // A pass that read the wanted set before the archive still asks here before requesting.
+    #expect(
+      try await world.store().requestState(itemID: "rss:\(feed)", episodeID: "e6", accountID: nil)
+        == .declined)
+    #expect(try await world.snapshot(list).episodes.map(\.episodeID).contains("e6"))
+
+    _ = try await archive.set([episode], archived: false)
+
+    #expect(try await world.store().wantedEpisodes().map(\.episodeID) == ["e6", "e5", "e4", "e3", "e2"])
+    #expect(
+      try await world.store().requestState(itemID: "rss:\(feed)", episodeID: "e6", accountID: nil)
+        == .requestable)
+  }
+
   @Test func theNativeHalfIsEmptyWhileNativeSubscriptionsAreOff() async throws {
     let world = try await SmartListReadingWorld.make()
     let feed = try await world.feed("https://a.example/feed")
@@ -227,7 +254,7 @@ import Testing
     #expect(unwanted.isEmpty)
     #expect(try await store.isDeclined(itemID: "rss:\(feed)", episodeID: "e1") == false)
     // Two lists want e3; it is declined once.
-    #expect(wanted == [SmartListEpisodeIdentity(itemID: "rss:\(feed)", episodeID: "e3")])
+    #expect(wanted == [EpisodeDownloadKey(itemID: "rss:\(feed)", episodeID: "e3")])
     #expect(try await store.requestState(itemID: "rss:\(feed)", episodeID: "e3", accountID: nil) == .declined)
   }
 
@@ -261,7 +288,7 @@ import Testing
 
     let declined = try await world.store().declineWanted(itemID: nil, episodeID: nil, accountID: nil, at: Date())
 
-    #expect(declined == [SmartListEpisodeIdentity(itemID: "rss:\(feed)", episodeID: "e1")])
+    #expect(declined == [EpisodeDownloadKey(itemID: "rss:\(feed)", episodeID: "e1")])
   }
 
   @Test func droppingClaimsRemovesEveryListsClaimOnThoseEpisodesOnly() async throws {
@@ -274,7 +301,7 @@ import Testing
     }
     try await store.recordClaim(listID: first, itemID: "rss:1", episodeID: "e2", accountID: nil, at: Date())
 
-    try await store.dropClaims(episodes: [SmartListEpisodeIdentity(itemID: "rss:1", episodeID: "e1")])
+    try await store.dropClaims(episodes: [EpisodeDownloadKey(itemID: "rss:1", episodeID: "e1")])
 
     #expect(try await store.claims().map(\.episodeID) == ["e2"])
   }

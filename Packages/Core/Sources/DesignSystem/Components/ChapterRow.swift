@@ -95,6 +95,7 @@ public struct ChapterRow: View {
     )
   }
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   public var body: some View {
     #if DEBUG
       let _ = renderProbe?.count("ChapterRow")
@@ -129,7 +130,7 @@ public struct ChapterRow: View {
           Text(title)
             .font(WhirrTypeToken.body.font.weight(titleWeight))
             .foregroundStyle(titleColorToken.color)
-            .lineLimit(2)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
 
           if timingText.isEmpty == false {
             HStack {

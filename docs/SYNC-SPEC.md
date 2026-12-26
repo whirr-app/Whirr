@@ -59,11 +59,12 @@ Opt-in iCloud sync of native RSS podcast state is live in Debug and Release buil
 `CKSyncEngine`, with every field except `schema` encrypted. Consent is device-local and
 default-off, so nothing touches CloudKit until the listener enables sync in Settings > Podcasts;
 `PodcastDataSettingsReadiness.iCloudSync` is `true`. Under the
-[personal-distribution amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#personal-distribution-amendment-2026-09-24),
-Whirr is installed from Xcode only, so both configurations use the CloudKit Development
-environment and share one database; no Production schema is deployed. Real episode-state records
-therefore exist on users' devices, and a change to record fields or merge rules must stay
-compatible with devices running older builds. The standalone no-account runtime was dropped by the
+[TestFlight amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#testflight-amendment-2026-11-08),
+Debug uses the CloudKit Development environment and Release uses Production. They share the
+container but not the database, and the environment is part of the sync namespace. Production
+schema deployment is permanent: record types and fields cannot be removed later. Real
+episode-state records exist on testers' devices, so a change to record fields or merge rules must
+stay compatible with devices running older builds. The standalone no-account runtime was dropped by the
 [2026-09-25 scope amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#scope-amendment-2026-09-25)
 and reopened on 2026-12-08 as an opt-in podcasts-only mode
 ([podcasts-only amendment](adr/0009-standalone-podcasts-and-private-cloud-state.md#podcasts-only-amendment-2026-12-08)),
@@ -85,25 +86,39 @@ ABS does not provide a transactional snapshot cursor. Therefore:
    observation is tracked in the human/device backlog. No fallback sort is implemented or implied
    here.
 2. Fetch pages sequentially, never concurrently. Deduplicate by server item id across the whole run. Upsert each page transactionally and mark returned rows with the run generation.
-3. Stop on the reported total or a short/empty page, with a hard maximum derived from the total plus
-   one page. The requested page/limit currently defines the cursor; response page/limit metadata is
-   not treated as an authoritative cursor. Any element-level decode diagnostic that drops a
-   candidate item identity must mark the run incomplete and disqualify deletion inference: a
-   dropped element is indistinguishable from an absent one, so a lossy pass is never evidence of a
-   deletion.
-4. If the reported total changes, ids repeat across page boundaries, or a page is inconsistent, finish useful upserts but mark the run incomplete and schedule a later backoff refresh. Do not loop immediately.
+3. Stop when distinct IDs cover the reported total or a wire page is short or empty. Bound the
+   walk at the initial total's page count plus one. Use the requested page and limit for the
+   cursor. Count entries before decoding losses when deciding whether a page was full, so a
+   malformed entry cannot strand later pages. A dropped identity anywhere in the walk or a
+   short page below the total disqualifies deletion. The walk still reached the server's end,
+   so the run is recorded completed and browse status does not report the library stale. Record a
+   library item shortfall diagnostic for cleanly decoded shortfalls. An empty page with total
+   zero remains authoritative.
+4. Shortfalls and dropped identities alone allow immediate manual refresh and start the normal
+   foreground interval. A persistent malformed item must not delay user requests. Transport
+   failures, changing totals, cross-page ID overlap and page budget exhaustion retain failure
+   backoff even when an identity was lost. Keep useful upserts, suppress deletion and do not
+   retry in a loop. Abort on identical consecutive nonempty pages.
 5. Only a fully successful traversal may infer deletion: rows in that library not seen in the
    completed generation become soft-deleted. "Not seen" includes rows with no seen entry at all —
    items can enter the store from paths that are not traversals, and they must be as eligible for
    deletion as an item some earlier traversal saw, never exempt from it. A second completed traversal still missing them may
    scrub metadata, except rows referenced by progress, outbox, session, download, or listening-queue
    state remain tombstones. The current scrub clears selected display fields rather than every piece
-   of metadata.
+   of metadata. A tombstone referenced by the listening queue keeps its title and author until it
+   leaves the queue.
 6. Server `item_removed` sockets are not used. On the first absence from a structurally valid,
    completed library list, soft-delete the library tombstone and run the first item-deletion pass;
    a repeated complete omission may reap unreferenced item metadata on the second pass. Re-listing
    the library clears its tombstone. A lossy library-list decode diagnostic or structural anomaly
-   must disqualify this inference, on the same reasoning as the item rule above.
+   must disqualify this inference. When a library ID repeats, use only its first descriptor
+   for reconciliation and traversal and suppress removal for that list.
+7. Replace a book library's author and series indexes together only if both arrays are
+   present and decode without loss. Explicit empty arrays clear their indexes. A partial
+   first response may supply temporary browse rows until the next browse retries.
+8. Library pages and search hits with no usable title retain the existing title and any
+   omitted author. A new item without a title falls back to its ID. A valid title makes
+   the accompanying credit authoritative, so omitting the author then clears it.
 
 This is a paginated reconciliation, not a synchronous unpaginated launch sweep. Large libraries update page by page and remain browsable throughout.
 
@@ -112,14 +127,19 @@ This is a paginated reconciliation, not a synchronous unpaginated launch sweep. 
 - An acknowledged server `lastUpdate` is authoritative for server state. Preserve it separately from local wall time.
 - Each local user mutation receives a database-monotonic `localSequence`; ordering on one device never depends solely on wall clock.
 - Offline session timestamps use wall time for the server protocol but are clamped at upload to `min(localTimestamp, observedServerNow + 5 minutes)`. `observedServerNow` comes from the HTTP response `Date` header when available, regardless of whether the configured transport is HTTP or HTTPS. A larger skew is surfaced in local diagnostics and requires confirmation before it can overwrite newer server progress.
-- Compare differing origins in this order: unacknowledged local operation by `localSequence`, provided it was reached at or after the incoming server `lastUpdate`; otherwise server timestamp; then deterministic tie-break `(isFinished, currentTime, stable origin key)`. The account's persisted client UUID is the origin key for local state; server state uses the fixed sentinel `server`. Duplicate server rows that are identical on the preceding fields are semantically equivalent. This identity must never be regenerated on ordinary relaunch, because doing so would change conflict outcomes.
-- An unacknowledged local write carries the time this device reached it: listened to it, sought to it, or crossed the finished line (an automatic row's `reachedAt`; a session's last activity). Opening the player is not activity and writes nothing to the server, so a device's stamp means it was used. A write reached before the incoming server row was written loses to it, last-writer-wins by time reached, as the server's own `local-all` orders sessions; the superseded automatic rows are deleted with the apply. An explicit user operation, a reset, and a write with no recorded time (queued before the field existed) keep protecting as before.
+- Compare differing origins in this order: unacknowledged local operation by `localSequence`, provided it was reached at or after the incoming server `lastUpdate`; otherwise server timestamp, compared in whole milliseconds because a stored time can differ from the server's by a rounding step; then deterministic tie-break `(isFinished, currentTime, stable origin key)`. The account's persisted client UUID is the origin key for local state; server state uses the fixed sentinel `server`. Duplicate server rows that are identical on the preceding fields are semantically equivalent. This identity must never be regenerated on ordinary relaunch, because doing so would change conflict outcomes.
+- An unacknowledged local write carries the time this device reached it: listened to it, sought to it, or crossed the finished line (an automatic row's `reachedAt`; a session's last activity). A seek the listener makes while paused counts even after its session has closed; an engine reload the app makes for itself does not. Opening the player is not activity and writes nothing to the server, so a device's stamp means it was used, and an open local session with no activity protects nothing. A write reached before the incoming server row was written loses to it, last-writer-wins by time reached, as the server's own `local-all` orders sessions; the superseded automatic rows are deleted with the apply. An explicit user operation, a reset, and a write with no recorded time (queued before the field existed) keep protecting as before.
 - A server position at or below 5 seconds may not overwrite local progress above both 60 seconds and 2% unless there is reset evidence. Without it, record a `needsResolution` conflict and keep the local value visible.
-- Reset evidence is loss of server row identity, never a timestamp. Each pulled row's server `id` is stored per identity. On a successful, complete `/api/me` snapshot (no element dropped by lossy decoding), the reset is evidenced when that stored id is gone: either no row exists for the identity, or no row carries the id and the winning row's `startedAt` is later than the stored `lastUpdate`. Evidence applies the reset without consulting the server clock, but never outranks an unacknowledged local write, a live session, or an active offline session. A near-zero value on the same row id remains a conflict. A playback start the guard would refuse asks the same question of the single row (`GET`) before its session can recreate the server row, and records the conflict when there is no evidence.
+- Reset evidence is loss of server row identity, never a timestamp. Each pulled row's server `id` is stored per identity. On a successful, complete `/api/me` snapshot (no element dropped by lossy decoding), the reset is evidenced when that stored id is gone: either no row exists for the identity, or no row carries the id and the winning row's `startedAt` is later than the stored `lastUpdate`. Evidence applies the reset without consulting the server clock, but never outranks an unacknowledged local write, or a session holding listening or a seek that the server has not acknowledged. A session the server has all of does not hold a reset off, whether it is paused, playing or waiting only to be closed (Rhys, 2026-12-24). If it is playing, or is paused in the player and played again, its next tick is new listening and puts its place back, as below (Rhys, 2026-12-24). Against anything but a reset, an open local session with activity still protects its place. A near-zero value on the same row id remains a conflict. A playback start the guard would refuse asks the same question of the single row (`GET`) before its session can recreate the server row, and records the conflict when there is no evidence.
+- When `/play` disagrees with a cached position, check for unacknowledged item and session writes for that exact identity, including closed downloads awaiting upload. Keep protected progress. Otherwise make one bounded progress GET, except when the zero guard fires without a stored row id. In that case keep the conflict locally because deletion cannot be established. Accept a verified newer position in either direction, subject to the zero guard and reset evidence above. A missing play position or inconclusive check leaves the cached place intact. Check for concurrent edits before committing.
+- An explicit finish or mark-unplayed drains under the item's key, beside session rows under their own, and the server takes a `/sync` or `/close` position whatever its age. `local-all` is newer-wins, but a change that repeats what the server's row already says leaves that row's time alone, so listening from before the change can still win. So the change moves all the item's unsent session positions, local uploads included, to its own, keeping their listening and when it was heard, in the same transaction. History therefore shows such a sitting ending at the new place: the end of the book for a finish, the start for a mark-unplayed (accepted by Rhys, 2026-12-23). A finish with no known length moves nothing, so a repeat of one can still be undone (known limitation). An upload already on the wire can still land after the change (known limitation, as for a reset).
 - An unfinished transition is also evidence: the local row is finished with that finish acknowledged by the server, and the incoming row is unfinished with a newer `lastUpdate`.
 - Finished state is not inferred from `currentTime == duration`; use the server flag/threshold policy. A user reset is an explicit operation and may move backward. It is sent as a deletion of the server row (§5), which is also how stock Audiobookshelf clients reset.
 - A server reset never deletes the local progress row: it zeroes the reset medium and keeps `localSequence`, so the stale-tick rule still holds. Applying any pulled field clears an open conflict for that identity.
-- Native RSS episode state follows the same precedence. When a remote state with a newer explicit epoch meets this device's unsent listening (a pending tick, or the episode now playing), the device re-stamps its own state as a new explicit action and publishes it. Listening that already reached iCloud still loses to a later reset (ADR 0011, superseding that sentence of ADR 0009).
+- Known limitation: an offline session that is still unsent when another device resets the item, with nothing played there since, uploads through `local-all` and recreates the row at its own position. With no row the server keeps no reset time, so the client cannot tell listening before the reset from offline listening after it, which this precedence protects. The upload is not guarded; the listening is real, and the user can reset again.
+- Native RSS episode state follows ADR 0011. An unsent tick protects listening at any age. A paused episode accepts a newer remote finish even when the pause tick is pending. Buffering retains the last playing or paused state.
+- While playing, a positive unfinished position can be reasserted over a newer remote reset or finish. A local reset or finish cannot be reasserted as listening merely because the player still reports playing. After reassertion, competing positive positions settle by stamp until another tick arrives.
+- Compare a fetched episode state under another record name with the state accepted under the local name. Leave stamp collisions unresolved. An older backup yields to the accepted value unless a new local edit has superseded the restored row before publication.
 - A stale background player tick is rejected if its captured local sequence predates the current progress row.
 - Ebook position is independent of the audio `currentTime`. `ebookProgress == 1` does not infer `isFinished`, and an ebook-only finish operation must not write `currentTime`.
 
@@ -146,24 +166,45 @@ States are `pending`, `sending`, `retryWaiting`, `needsResolution`, and `deadLet
   safe replay only for endpoint/id combinations documented as idempotent. A progress PATCH and a
   `/sync` overwrite server progress unconditionally, stamped on arrival, so a queued one is not
   live once its session's last activity is more than two minutes old. A stale automatic PATCH is
-  preflighted (API-CONVENTIONS rule 11). A stale online session's queued `/sync` and `/close` rows
+  preflighted. A more recent one other than an ebook position is checked before a retry, in case it landed, this device has since sent later listening, or the two already agree. An automatic place other than a finish is not sent once a stream has a later one queued or answered (API-CONVENTIONS rule 11). One with later offline listening from this device still unsent, such as a book finished and played again offline, is always checked, and unless superseded goes with the time it was reached where the server's row allows, so that the server can still take that listening. A stale online session's queued `/sync` and `/close` rows
   are replaced, in one transaction, by one tail row that closes the session with no body (which
   writes no progress) and then uploads it through `local-all` under the server's session id with
   its whole listening total and its last activity as `updatedAt`. That upload is newer-wins and
   replaces the session's listening, so it needs no replay reconciliation; its phase is persisted.
+  If the listener resumes on that session before the upload is sent, the upload carries the whole
+  session as it then stands. If they resume while it is on the wire, accepting it queues a second
+  upload of the whole session rather than discarding what was heard since. The newest place goes
+  first because an upload that creates the server's progress row stamps it on arrival, and the
+  server refuses anything reached earlier. For the same reason an open local session's in-progress
+  upload is dropped once that session's close is waiting to be sent.
   Online session sync adds `timeListened` and is not idempotent, so an ambiguous outcome (transport
-  failure or cancellation) of a fresh `/sync` is reconciled before any replay: the session's own server-side `timeListening` is compared against
+  failure, cancellation, or a gateway's 502 or 504) of a fresh `/sync` is reconciled before any replay: the session's own server-side `timeListening` is compared against
   the acknowledged total plus this operation's delta. Already included means the request landed and
   is acknowledged; short by the delta means it did not and is replayed; an unreadable ledger retains
-  the row. `currentTime` is never the signal — a backward seek makes it non-monotonic.
+  the row with backoff, and a session the server no longer has is sent so its `404` takes the
+  session-gone path. Before sending, persist the attempted delta and sequence. A later drain, including
+  after process recovery, checks the same evidence before retrying. If more ticks coalesced
+  after a lost reply, acknowledge only the prefix confirmed by the ledger and send the rest.
+  An older pending attempt with no recoverable boundary uses the replacement upload; when that
+  cannot be built, the whole pending amount is treated as the uncertain prefix.
+  A backward seek makes `currentTime` unsuitable for reconciling listening totals.
+- When the server no longer has a session, its last position is preserved through the progress path only if the session holds activity the server never acknowledged. Re-sending an acknowledged position could undo another device's reset. A replacement session opens at once if the item is playing or buffering. If it is paused, the next Play opens one before recording anything, since listening written to the gone session is discarded.
 - Rows are deleted only after their acknowledgement and a transaction that updates the local authoritative state. Diagnostic history stores category/timing, never payload.
-- A reset resolves the row id at send time (`GET`), deletes it (`DELETE /api/me/progress/:id`; 404 counts as done, so a replay is safe), then, for a mixed-format item, restores the other medium's server-captured values with a field-scoped PATCH. The phase and captured values are persisted, so a crash after the delete resumes at the restore without deleting again.
+- A reset resolves the row id at send time (`GET`), deletes it (`DELETE /api/me/progress/:id`; 404 counts as done), then, for a mixed-format item, restores the other medium's server-captured values with a field-scoped PATCH. The phase, the captured values and the deleted row's id and `lastUpdate` are persisted before the first DELETE.
+- A retried delete phase deletes only that row, unchanged. A different row, the same row with a later `lastUpdate`, or no row while a place is still owed holds the reset `needsResolution`: another device may have written since. In one attempt, the row surviving its DELETE is retried up to three times; a different row holds. A retried restore phase reads first: no row resends the PATCH, its own values complete the reset, after the PATCH that sets their time when one is due, anything else holds. A listening place restored by an ebook reset keeps the deleted row's time, so the reset does not affect the audiobook. A reading place restored by an audio reset is given the time the reset was asked for, not its arrival, or the deleted row's time if that is later, so it does not outrank what any device reached after that and has still to send (API rule 11, SIM-OD12). If what another device reached after an audio reset arrives before that reset is sent, the reset still deletes it (ADR 0011). An audio reset queued before its time was recorded keeps the arrival time. A time-checked write (`local-all`, or a PATCH that reads the row first) reached before an audio reset still loses to the restored row. A `/sync`, a PATCH less than two minutes old and an explicit change are not checked, and with no row to check against any write makes one.
+- An audio reset clears the stored playback position and queued positions for the same item or episode, including online session tails, while preserving listening time. If listening resumes before a delayed online sync or close starts, it uses the newer position. A request already in flight can still land after the DELETE.
+- An ebook reset waits for this device's older unsent listening, so the place it puts back is the latest, and holds back newer listening until it is done.
+- Listening resumed after an audio reset waits for that reset: its session rows and uploads are withheld until the reset leaves the queue, then sent in the same pass. Otherwise the delayed DELETE would erase them. A reset held `needsResolution` or dead-lettered withholds nothing.
+- A mixed-format book's unsent reading position and its unsent listening are sent in the order they were reached (API rule 11). The server keeps one `lastUpdate` for both places, so in the other order one would be refused as out of date. Only the latest unsent listening is compared, so either all of the book's listening waits or the reading does. A reading or ebook reset with an audio reset queued behind it never waits, because that reset can withhold the listening. Rows held `needsResolution` or dead-lettered are ignored on both sides.
+- A held reset is a Resolution Center item: "Use the Server's Progress" completes it locally; "Put Back Saved Place" sends the captured PATCH and then completes it. Neither deletes. Until the reset is acknowledged, a pull keeps both local positions.
 
 ## 6. Playback and offline batch rules
 
 - Online session state is persisted before `/play` is considered active. Sync deltas reset only after acknowledged sync.
 - Before background close, atomically write final delta plus `closePending`, then use a bounded background task. Next launch checks pending close/server state before opening a replacement session.
-- Offline sessions use stable client UUIDs and bounded `local-all` batches (default 50; lower if live verification finds a server limit). Only matching `success: true` results are cleared.
+- A local session closed with no listening activity is discarded without an upload: its position says nothing new, and uploading it would stamp it with the close time. An untouched session's position is its start position. Nor is one uploaded again at close when the server has taken everything in it: after a reset elsewhere has deleted the row, the repeat would create a new one.
+- A local session left open by a crash is closed at the next launch if the server already has everything in it, so it cannot keep out a reset made elsewhere. One with something still unsent at that moment stays open, and does keep a later reset out until something is played or the app is launched again (known limitation). It is resumed only while the item's saved progress is still at its position, to within a second. If the item has since moved (a pull) or been marked finished, Play closes that session, stamped with its last listening, and starts a new one from the saved progress.
+- Offline sessions use stable client UUIDs and bounded `local-all` batches (default 50; lower if live verification finds a server limit). Only matching `success: true` results are cleared. A `progressSynced: false` result drops this device's automatic claims reached no later than that session, and nothing reached after it.
 - If the same session UUID appears twice locally, merge only before either copy is sent; otherwise quarantine it as a data-integrity error.
 - Switching items closes or persists closure of the former session before `/play` for the new item on the same device.
 

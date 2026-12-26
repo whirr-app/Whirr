@@ -87,7 +87,7 @@ struct PodcastShowTileView: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .editorialCardSurface(wash)
+      .editorialCardSurface(wash, fadesInLightMode: true)
       // The cover's glow draws past the artwork; the card's own shape is where it stops.
       .clipShape(
         RoundedRectangle(

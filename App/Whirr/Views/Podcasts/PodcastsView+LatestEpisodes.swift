@@ -12,7 +12,7 @@ extension PodcastsView {
   }
 
   @ViewBuilder
-  var latestEpisodesSection: some View {
+  func latestEpisodesSection(drawn: [PodcastsRootSection]) -> some View {
     // One read of the player's identity for the whole list: resolving it per row would make every
     // row a dependent of the player. `nowPlayingIdentity` is deduplicated, so this wakes on an
     // identity change, not on the playhead.
@@ -23,7 +23,41 @@ extension PodcastsView {
       columnWidth: columnWidth, horizontalSizeClass: horizontalSizeClass,
       textWidth: episodeTextWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
 
-    switch PodcastsViewPresentation.latestEpisodeLayout(latestModel.podcastEpisodes, columns: columnCount) {
+    let selection = PodcastsViewPresentation.latestEpisodeSelection(
+      latestModel.podcastEpisodes, drawn: drawn, startedFeatureID: startedFeatureID,
+      continueListening: continueListeningItems, columns: columnCount)
+    if !selection.features.isEmpty || !selection.remaining.isEmpty {
+      BrowseSectionHeaderView(
+        title: HomeCopy.latestEpisodesTitle,
+        accessibilityHint: HomeCopy.detailHint(section: .newEpisodes, filter: .podcasts),
+        onSelect: onOpenLatestEpisodes
+      )
+      .padding(.horizontal, latestEpisodeInset)
+      .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: drawn.first == .latestEpisodes))
+      .padding(.bottom, HomePodcastsBrowseLayout.headerToContentSpacing)
+
+    }
+    if columnCount == 2, !selection.features.isEmpty {
+      latestEpisodePairRow(
+        selection.features, cardWidth: PodcastsViewPresentation.episodeColumnWidth(columnWidth: columnWidth),
+        nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive, showsSeparator: false, isFeatured: true
+      )
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.bottom, WhirrSpacing.small)
+      .transition(.opacity)
+    } else if let featured = selection.features.first {
+      PodcastEpisodeListRow(
+        card: latestEpisodeCardWithMenu(
+          featured, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+          showsDate: true, showsSeparator: false, isFeatured: true),
+        cardWidth: columnWidth > 0 ? columnWidth : .infinity,
+        horizontalInset: latestEpisodeInset
+      )
+      .padding(.bottom, WhirrSpacing.small)
+      .transition(.opacity)
+    }
+
+    switch PodcastsViewPresentation.latestEpisodeLayout(selection.remaining, columns: columnCount) {
     case .pairs(let pairs):
       let cardWidth = PodcastsViewPresentation.episodeColumnWidth(columnWidth: columnWidth)
       ForEach(Array(pairs.enumerated()), id: \.offset) { pairIndex, pair in
@@ -63,7 +97,8 @@ extension PodcastsView {
     nowPlaying: ListeningIdentity?,
     isPlaybackActive: Bool,
     showsDate: Bool,
-    showsSeparator: Bool
+    showsSeparator: Bool,
+    isFeatured: Bool = false, isPaired: Bool = false
   ) -> PodcastEpisodeCardWithMenu {
     PodcastEpisodeCardWithMenu(
       episode: episode,
@@ -78,10 +113,13 @@ extension PodcastsView {
       actions: actions,
       // This row's tap opens the episode itself, not its show.
       onSelect: { onSelectEpisode(episode.itemID, episode.episodeID) },
-      onStart: { Task { await playback.start(itemID: episode.itemID, episodeID: episode.episodeID) } },
+      onStart: {
+        startedFeatureID = isFeatured ? episode.id : nil
+        Task { await playback.start(itemID: episode.itemID, episodeID: episode.episodeID) }
+      },
       onOpenShow: { onSelectShow(episode.showSummary) },
       onSearch: onSearch,
-      showsSeparator: showsSeparator)
+      showsSeparator: showsSeparator, isFeatured: isFeatured, isPaired: isPaired)
   }
 
   private func latestEpisodeRow(
@@ -106,13 +144,13 @@ extension PodcastsView {
     cardWidth: CGFloat,
     nowPlaying: ListeningIdentity?,
     isPlaybackActive: Bool,
-    showsSeparator: Bool
+    showsSeparator: Bool, isFeatured: Bool = false
   ) -> some View {
     HStack(alignment: .top, spacing: PodcastsViewPresentation.episodeColumnGutter) {
       ForEach(pair) { episode in
         latestEpisodeCardWithMenu(
           episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
-          showsDate: true, showsSeparator: showsSeparator
+          showsDate: true, showsSeparator: showsSeparator, isFeatured: isFeatured, isPaired: true
         )
         .frame(width: cardWidth)
       }

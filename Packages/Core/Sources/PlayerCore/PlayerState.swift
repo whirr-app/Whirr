@@ -118,6 +118,9 @@ public enum PlayerIntent: Sendable, Equatable {
   case nextChapter
   case setSleepTimer(SleepTimerDuration)
   case extendSleepTimer(by: Double)
+  /// Ends any sleep timer because nothing is left to play. Not `.setSleepTimer(.off)`, which is
+  /// the listener's Turn Off: a Focus that starts a timer at each play stops doing so after one.
+  case endSleepTimer
   /// The ranges to skip in the loaded episode. Ignored unless both
   /// ids name the loaded item: two episodes of one Audiobookshelf podcast share an item id. A load
   /// drops them, so the caller sends them again for each load.
@@ -187,6 +190,9 @@ public struct PlaybackProgressEvent: Sendable, Equatable {
   /// event for a range that ends the item. The receipt and Undo are built from it.
   public let skippedRange: PlayerSkipRange?
   public let segmentEnd: SegmentEnd
+  /// Whether a `.seeking` event only reloads the engine where the playhead already is. The listener
+  /// moved nothing, so it says nothing about their place.
+  public let isReload: Bool
 
   public init(
     sequence: Int,
@@ -201,7 +207,8 @@ public struct PlaybackProgressEvent: Sendable, Equatable {
     endBehavior: EndBehavior = .advanceQueue,
     sleepTimerExpiry: SleepTimerExpiry = .none,
     skippedRange: PlayerSkipRange? = nil,
-    segmentEnd: SegmentEnd = .none
+    segmentEnd: SegmentEnd = .none,
+    isReload: Bool = false
   ) {
     self.sequence = sequence
     self.itemId = itemId
@@ -216,6 +223,7 @@ public struct PlaybackProgressEvent: Sendable, Equatable {
     self.sleepTimerExpiry = sleepTimerExpiry
     self.skippedRange = skippedRange
     self.segmentEnd = segmentEnd
+    self.isReload = isReload
   }
 }
 

@@ -8,7 +8,12 @@ public struct WatchResumeBookmark: Codable, Sendable {
   public let accountStamp: WatchAccountStamp
   public let selection: WatchSelection
   public let position: Double
-  public init(accountStamp: WatchAccountStamp, selection: WatchSelection, position: Double) throws {
+  /// When the title was last listened to here; `nil` when unknown, as in a bookmark from before this
+  /// was kept. It weighs the bookmark against a place saved from the server earlier.
+  public let listenedAt: Date?
+  public init(
+    accountStamp: WatchAccountStamp, selection: WatchSelection, position: Double, listenedAt: Date? = nil
+  ) throws {
     try selection.validate()
     guard position.isFinite, (0...WatchHandoffLimits.maxPositionSeconds).contains(position) else {
       throw WatchHandoffError.invalidValue
@@ -16,12 +21,14 @@ public struct WatchResumeBookmark: Codable, Sendable {
     self.accountStamp = accountStamp
     self.selection = selection
     self.position = position
+    self.listenedAt = listenedAt
   }
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     try self.init(
       accountStamp: container.decode(WatchAccountStamp.self, forKey: .accountStamp),
       selection: container.decode(WatchSelection.self, forKey: .selection),
-      position: container.decode(Double.self, forKey: .position))
+      position: container.decode(Double.self, forKey: .position),
+      listenedAt: container.decodeIfPresent(Date.self, forKey: .listenedAt))
   }
 }

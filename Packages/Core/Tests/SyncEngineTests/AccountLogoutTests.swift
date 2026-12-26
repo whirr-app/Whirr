@@ -42,9 +42,16 @@ import Testing
     try await seedLoggedInAccount(database: database, tokenStore: tokenStore)
     let transport = ScriptedAccountTransport()
     await transport.stub(path: "/logout", response: HTTPResponse(statusCode: 200, headers: [:], body: Data()))
-    let service = makeAccountLifecycleService(transport: transport, database: database, tokenStore: tokenStore)
+    let wipes = TestCounter()
+    let service = makeAccountLifecycleService(
+      transport: transport, database: database, tokenStore: tokenStore,
+      clearSearchIndex: {
+        #expect((try? AccountDAO(database: database).fetch()) != nil)
+        wipes.increment()
+      })
 
     try await service.logout()
+    #expect(wipes.value == 1)
 
     let account = try TokenAccount(credentialNamespace: "account:logout-uuid", userID: serverUserId)
     let legacy = try TokenAccount(serverURL: URL(string: serverBaseURL)!, userID: serverUserId)

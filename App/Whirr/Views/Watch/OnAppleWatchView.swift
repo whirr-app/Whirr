@@ -26,6 +26,13 @@ struct OnAppleWatchView: View {
       if watchCopies?.asksToSetUpWatch == true {
         setUpWatchSection
       }
+      if let watchCopies, watchCopies.audiobookshelf.offersWatchActions, watchCopies.audiobookshelf.offerLimited {
+        Section {
+          Text(OnAppleWatchPresentation.offerLimitedNote)
+            .font(.subheadline)
+            .foregroundStyle(WhirrColorToken.textSecondary.color)
+        }
+      }
       if sections.isEmpty {
         EmptyStateView(
           title: OnAppleWatchPresentation.emptyTitle,

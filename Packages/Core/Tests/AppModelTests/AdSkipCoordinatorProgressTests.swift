@@ -404,8 +404,7 @@ import Testing
 extension AdSkipCoordinator {
   /// The state a pass leaves after storing decodes for new downloads on charge.
   fileprivate func oweRecomputeToDecodesOnly() {
-    isRecomputePending = true
-    isRecomputeOwedOnlyToDecodes = true
+    pendingRecompute = .decodesOnly
   }
 
   fileprivate func markUnreadable(_ identity: AdSkipEpisodeIdentity) {

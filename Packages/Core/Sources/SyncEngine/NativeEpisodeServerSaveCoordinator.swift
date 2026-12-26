@@ -35,6 +35,12 @@ public actor NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaving {
     .seconds(5), .seconds(10), .seconds(20), .seconds(40), .seconds(80),
   ]
   let foregroundConvergenceDelays: [Duration]
+
+  /// How long an accepted request may stay unseen on the server before recovery stops calling it
+  /// Requested. Audiobookshelf reports nothing when a queued download fails, so age plus proven
+  /// absence is the only sign. Generous, because a slow or queued download is still a live request.
+  public static let acceptedRequestPatience: TimeInterval = 60 * 60
+  let now: @Sendable () -> Date
   /// The most recent single save's detached convergence, so a test can await its end. Set from
   /// `+Preflight`, which admits the accepted result.
   var lastConvergence: Task<Void, Never>?
@@ -50,7 +56,8 @@ public actor NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaving {
     itemDetailReader: any NativeEpisodeServerSaveItemDetailReading,
     attemptStore: any NativeEpisodeServerSaveAttemptStoring,
     nativeSubscriptions: any NativePodcastSubscriptionsReading,
-    foregroundConvergenceDelays: [Duration] = NativeEpisodeServerSaveCoordinator.foregroundConvergenceDelays
+    foregroundConvergenceDelays: [Duration] = NativeEpisodeServerSaveCoordinator.foregroundConvergenceDelays,
+    now: @escaping @Sendable () -> Date = { Date() }
   ) {
     self.accountReader = accountReader
     self.capabilityReader = capabilityReader
@@ -61,6 +68,7 @@ public actor NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaving {
     self.attemptStore = attemptStore
     self.nativeSubscriptions = nativeSubscriptions
     self.foregroundConvergenceDelays = foregroundConvergenceDelays
+    self.now = now
     let fencer = NativeEpisodeServerSaveFencer(
       attemptStore: attemptStore,
       accountReader: accountReader,

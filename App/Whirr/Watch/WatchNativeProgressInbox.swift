@@ -20,12 +20,15 @@ final class WatchNativeProgressInbox {
       _ now: Date
     ) async -> RSSPeerListenOutcome?
   typealias IsPlayingHere = @MainActor (_ episodeId: Int64) -> Bool
+  /// Lets go of the episode if the phone has it loaded and paused, so `isPlayingHere` turns false.
+  typealias ReleasePaused = @MainActor (_ episodeId: Int64) async -> Void
   typealias RemoveFromWatch = @MainActor (_ episodeId: Int64) async -> Void
 
   private let activeInstallID: ActiveInstallID
   private let episodeIDs: EpisodeIDs
   private let apply: Apply
   private let isPlayingHere: IsPlayingHere
+  private let releasePaused: ReleasePaused
   private let removeFromWatch: RemoveFromWatch
   private let now: @MainActor () -> Date
 
@@ -41,6 +44,7 @@ final class WatchNativeProgressInbox {
     episodeIDs: @escaping EpisodeIDs,
     apply: @escaping Apply,
     isPlayingHere: @escaping IsPlayingHere,
+    releasePaused: @escaping ReleasePaused,
     removeFromWatch: @escaping RemoveFromWatch,
     now: @escaping @MainActor () -> Date = { Date() }
   ) {
@@ -48,6 +52,7 @@ final class WatchNativeProgressInbox {
     self.episodeIDs = episodeIDs
     self.apply = apply
     self.isPlayingHere = isPlayingHere
+    self.releasePaused = releasePaused
     self.removeFromWatch = removeFromWatch
     self.now = now
   }
@@ -76,6 +81,8 @@ final class WatchNativeProgressInbox {
       let known = await episodeIDs(feedId, identityKeys)
       for entry in entries {
         guard let episodeId = known[entry.selection.episodeID] else { continue }
+        // Loaded but paused: the Watch has it now, so the phone lets go and the listen can be stored.
+        if isPlayingHere(episodeId) { await releasePaused(episodeId) }
         if isPlayingHere(episodeId) {
           hold(entry, for: episodeId)
         } else {

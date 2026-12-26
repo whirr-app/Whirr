@@ -3,6 +3,7 @@ import DesignSystem
 import ReaderCore
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Whirr
 
@@ -24,11 +25,9 @@ struct ReaderPresentationTests {
 
   @Test("reader themes map explicitly between ReaderCore and DesignSystem")
   func readerThemeMappingIsExplicit() {
-    #expect(ReaderPresentation.designTheme(for: ReaderCore.ReaderTheme.light, systemScheme: .dark) == .light)
-    #expect(ReaderPresentation.designTheme(for: ReaderCore.ReaderTheme.sepia, systemScheme: .dark) == .sepia)
-    #expect(ReaderPresentation.designTheme(for: ReaderCore.ReaderTheme.dark, systemScheme: .light) == .dark)
-    #expect(ReaderPresentation.designTheme(for: ReaderCore.ReaderTheme.system, systemScheme: .light) == .light)
-    #expect(ReaderPresentation.designTheme(for: ReaderCore.ReaderTheme.system, systemScheme: .dark) == .dark)
+    #expect(ReaderPresentation.designTheme(for: ReaderPreferences(theme: .light), appScheme: .dark) == .light)
+    #expect(ReaderPresentation.designTheme(for: ReaderPreferences(theme: .sepia), appScheme: .dark) == .sepia)
+    #expect(ReaderPresentation.designTheme(for: ReaderPreferences(theme: .dark), appScheme: .light) == .dark)
 
     #expect(ReaderPresentation.coreTheme(for: DesignSystem.ReaderTheme.light) == .light)
     #expect(ReaderPresentation.coreTheme(for: DesignSystem.ReaderTheme.sepia) == .sepia)
@@ -47,21 +46,85 @@ struct ReaderPresentationTests {
     #expect(ReaderPresentation.coreAlignment(for: DesignSystem.ReaderTextAlignment.left) == .left)
   }
 
-  @Test("a system reader preselects the resolved swatch, and one tap converts it (decision 3)")
-  func systemThemeConvertsToTheResolvedSwatchOnFirstTap() {
-    // The panel never shows a `.system` swatch, so the draft resolves first…
-    let preselected = ReaderPresentation.designTheme(
-      for: ReaderCore.ReaderTheme.system, systemScheme: .dark)
-    #expect(preselected == .dark)
+  @Test("Auto shows the daytime page while the app is light and Dark while it is dark")
+  func autoResolvesFromTheAppAppearance() {
+    let lightDay = ReaderPreferences(theme: .system)
+    let sepiaDay = ReaderPreferences(theme: .system, autoDayTheme: .sepia)
 
-    // …and submitting that same preselection is what converts the stored theme, exactly once.
-    let converted = ReaderPresentation.coreTheme(for: preselected)
-    #expect(converted == ReaderCore.ReaderTheme.dark)
-    #expect(converted != ReaderCore.ReaderTheme.system)
-    #expect(
-      ReaderPresentation.coreTheme(
-        for: ReaderPresentation.designTheme(
-          for: converted, systemScheme: .light)) == converted)
+    #expect(ReaderPresentation.designTheme(for: lightDay, appScheme: .light) == .light)
+    #expect(ReaderPresentation.designTheme(for: lightDay, appScheme: .dark) == .dark)
+    #expect(ReaderPresentation.designTheme(for: sepiaDay, appScheme: .light) == .sepia)
+    #expect(ReaderPresentation.designTheme(for: sepiaDay, appScheme: .dark) == .dark)
+  }
+
+  @Test("Auto tracks scene changes while the reader window keeps its own appearance")
+  func autoTracksSceneChangesUnderWindowOverride() async throws {
+    try await withKeyWindow(bounds: CGRect(x: 0, y: 0, width: 390, height: 844)) { scope in
+      let scene = try #require(scope.window.windowScene)
+      let hadOverride = scene.traitOverrides.contains(UITraitUserInterfaceStyle.self)
+      let original = scene.traitCollection.userInterfaceStyle
+      defer {
+        if hadOverride {
+          scene.traitOverrides.userInterfaceStyle = original
+        } else {
+          scene.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+        }
+      }
+
+      scene.traitOverrides.userInterfaceStyle = .light
+      scope.window.overrideUserInterfaceStyle = .light
+      let preferences = ReaderPreferences(theme: .system, autoDayTheme: .sepia)
+      var theme: DesignSystem.ReaderTheme?
+      let host = scope.host(
+        Color.clear.background {
+          DeviceInterfaceStyleReader { style in
+            theme = ReaderPresentation.designTheme(for: preferences, appScheme: style)
+          }
+          .frame(width: 0, height: 0)
+        })
+      host.view.layoutIfNeeded()
+      #expect(theme == .sepia)
+
+      scene.traitOverrides.userInterfaceStyle = .dark
+      host.view.layoutIfNeeded()
+      #expect(theme == .dark)
+      scene.traitOverrides.userInterfaceStyle = .light
+      host.view.layoutIfNeeded()
+      #expect(theme == .sepia)
+    }
+  }
+
+  /// SwiftUI applies a presented reader's preferred scheme to the window scene's trait overrides on
+  /// device, which pins the scene and stops it reporting system changes. Auto's window scheme always
+  /// equals the app's, so an Auto reader must not claim the window at all.
+  @Test("an Auto reader leaves the window to the app; a fixed theme claims it")
+  func autoReaderLeavesTheWindowScheme() {
+    let auto = ReaderPreferences(theme: .system, autoDayTheme: .sepia)
+    #expect(ReaderPresentation.windowTheme(for: auto, appScheme: .light) == nil)
+    #expect(ReaderPresentation.windowTheme(for: auto, appScheme: .dark) == nil)
+    #expect(ReaderPresentation.windowTheme(for: ReaderPreferences(theme: .sepia), appScheme: .dark) == .sepia)
+    #expect(ReaderPresentation.windowTheme(for: ReaderPreferences(theme: .dark), appScheme: .light) == .dark)
+  }
+
+  @Test("an Auto reader keeps Auto through an appearance edit")
+  func autoReaderKeepsAutoThroughADraftRoundTrip() {
+    // Supersedes RV.12's decision 3, under which any edit pinned the resolved swatch.
+    let stored = ReaderPreferences(theme: .system, autoDayTheme: .sepia)
+    let draftTheme = ReaderPresentation.designTheme(for: stored, appScheme: .dark)
+    let draftDay = ReaderPresentation.designDayTheme(for: stored.autoDayTheme)
+
+    #expect(ReaderPresentation.coreTheme(for: draftTheme, isAuto: true) == .system)
+    #expect(ReaderPresentation.coreDayTheme(for: draftDay) == .sepia)
+    #expect(ReaderPresentation.coreTheme(for: draftTheme, isAuto: false) == .dark)
+  }
+
+  @Test("the daytime page maps explicitly, and only to Light or Sepia")
+  func daytimePageMappingIsExplicit() {
+    for day in ReaderAutoDayTheme.allCases {
+      #expect(ReaderPresentation.coreDayTheme(for: ReaderPresentation.designDayTheme(for: day)) == day)
+    }
+    #expect(ReaderPresentation.designDayTheme(for: .sepia) == .sepia)
+    #expect(ReaderPresentation.coreDayTheme(for: DesignSystem.ReaderTheme.dark) == .light)
   }
 
   @Test("the reader declares the same window scheme the shell resolves for it")
@@ -163,6 +226,7 @@ struct ReaderPresentationTests {
       ReaderAppearanceControls.lineSpacingIdentifierSuffix,
       ReaderAppearanceControls.marginsIdentifierSuffix,
       ReaderAppearanceControls.readingModeIdentifierSuffix,
+      ReaderAppearanceControls.autoDayThemeIdentifierSuffix,
     ]
     let identifiers = suffixes.map(ReaderAccessibilityID.appearanceControl)
 

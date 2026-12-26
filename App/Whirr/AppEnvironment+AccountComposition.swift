@@ -15,10 +15,17 @@ private nonisolated struct RemovalLiveCollaborators: Sendable {
 }
 
 extension AppEnvironment {
-  /// The account lifecycle for the removal-only graph: the coordinator that finishes a durable
-  /// removal, and nothing that could start an authenticated client.
+  /// Shared by foreground, resumed and background removal. Header changes can invalidate artwork
+  /// outside removal, so search cleanup must remain independent of that callback.
+  nonisolated static func clearSearchIndex() async {
+    if #available(iOS 27.0, *) {
+      await LibraryDiscovery.shared.removeAccount()
+    }
+  }
+
+  /// Setup and pending removal share the verified cleanup path without starting live services.
   @MainActor
-  static func makePendingRemovalAccountLifecycle(
+  static func makeSetupAccountLifecycle(
     database: AppDatabase,
     accountDAO: AccountDAO,
     tokenStore: KeychainTokenStore,
@@ -37,7 +44,6 @@ extension AppEnvironment {
         ?? AppEnvironment.applicationSupportDirectory())
     let removalCoordinator = Self.makeRemovalCoordinator(
       database: database,
-      accountDAO: accountDAO,
       tokenStore: tokenStore,
       customHeaderStore: customHeaderStore,
       accountRemover: accountRemover,
@@ -54,6 +60,7 @@ extension AppEnvironment {
       accountRemover: accountRemover,
       customHeaderStore: customHeaderStore,
       removalCoordinator: removalCoordinator,
+      clearSearchIndex: Self.clearSearchIndex,
       clearCachedArtwork: clearCachedArtwork)
   }
 
@@ -61,7 +68,6 @@ extension AppEnvironment {
   @MainActor
   static func makeRuntimeRemovalCoordinator(
     database: AppDatabase,
-    accountDAO: AccountDAO,
     tokenStore: KeychainTokenStore,
     customHeaderStore: KeychainCustomHeaderStore,
     accountRemover: AccountRemover,
@@ -77,7 +83,6 @@ extension AppEnvironment {
   ) -> AccountRemovalCoordinator {
     Self.makeRemovalCoordinator(
       database: database,
-      accountDAO: accountDAO,
       tokenStore: tokenStore,
       customHeaderStore: customHeaderStore,
       accountRemover: accountRemover,
@@ -98,7 +103,6 @@ extension AppEnvironment {
   @MainActor
   private static func makeRemovalCoordinator(
     database: AppDatabase,
-    accountDAO: AccountDAO,
     tokenStore: KeychainTokenStore,
     customHeaderStore: KeychainCustomHeaderStore,
     accountRemover: AccountRemover,
@@ -130,8 +134,6 @@ extension AppEnvironment {
 
     return AccountRemovalCoordinator(
       tokenStore: tokenStore,
-      accountDAO: accountDAO,
-      accountEndpointDAO: AccountEndpointDAO(database: database),
       journalStore: AccountRemovalJournalStore(database: database),
       accountRemover: accountRemover,
       customHeaderStore: customHeaderStore,
@@ -147,7 +149,31 @@ extension AppEnvironment {
       coverCacheRootURL: CoverImageClient.disposableCacheDirectoryURL,
       exportedDiagnosticsRootURL: diagnosticsRootURL,
       widgetRootURLs: widgetRootURLs,
+      clearSearchIndex: Self.clearSearchIndex,
       clearCachedArtwork: clearCachedArtwork)
+  }
+
+  /// The runtime graph's lifecycle before an Audiobookshelf runtime replaces it, and the one the
+  /// podcasts-only mode keeps. It has no removal coordinator: the setup one deletes and verifies
+  /// files that this graph's running services may still write.
+  @MainActor
+  static func makeRuntimeFallbackAccountLifecycle(
+    database: AppDatabase,
+    accountDAO: AccountDAO,
+    tokenStore: KeychainTokenStore,
+    customHeaderStore: KeychainCustomHeaderStore,
+    accountRemover: AccountRemover,
+    clearCachedArtwork: @escaping @Sendable () async -> Void
+  ) -> AccountLifecycleService {
+    AccountLifecycleService(
+      tokenStore: tokenStore,
+      accountDAO: accountDAO,
+      accountEndpointDAO: AccountEndpointDAO(database: database),
+      accountRemover: accountRemover,
+      customHeaderStore: customHeaderStore,
+      clearSearchIndex: Self.clearSearchIndex,
+      clearCachedArtwork: clearCachedArtwork
+    )
   }
 
   /// Lifecycle with a real `removalCoordinator`, so `logout()` runs the full removal sequence.
@@ -176,6 +202,7 @@ extension AppEnvironment {
       customHeaderStore: customHeaderStore,
       clientFactory: { _, _ in client },
       removalCoordinator: removalCoordinator,
+      clearSearchIndex: Self.clearSearchIndex,
       clearCachedArtwork: clearCachedArtwork
     )
   }

@@ -13,6 +13,47 @@ import Testing
 /// Taken from a device report: buffering, pause, the engine's `ready` at rate 0, play, buffering.
 extension PlaybackModelTests {
 
+  @Test(arguments: [true, false])
+  func explicitPlayDuringBufferingOnlyRetriesWhenUnreachable(unreachable: Bool) async {
+    let (model, player, sync, _, _) = Self.makeModel()
+    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
+    await model.start(itemID: "item-1")
+    player.state.isPlaybackIntended = true
+    model.setPhase(.buffering)
+    if unreachable {
+      model.serverReachability = { .unreachable(.serverUnreachable, since: .distantPast) }
+    }
+
+    model.togglePlayPause(itemID: "item-1")
+    #expect(player.intents.last == .toggle)
+    #expect(Self.startSessionCount(sync.calls) == 1)
+    await model.play(itemID: "item-1", episodeID: nil)
+    #expect(Self.startSessionCount(sync.calls) == (unreachable ? 2 : 1))
+    #expect(sync.calls.contains(.stopSession) == unreachable)
+  }
+
+  /// The offline gate saw an in-place resume, so a stream that starves while authorization is
+  /// pending must not then be torn down without the gate's refusal.
+  @Test func resumeThatStarvesDuringAuthorizationIsRefusedOfflineNotRetired() async {
+    let (model, player, sync, _, _) = Self.makeModel()
+    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
+    await model.start(itemID: "item-1")
+    player.state.isPlaybackIntended = true
+    model.setPhase(.playing)
+    model.isUnplayableOffline = { _, _ in true }
+    model.authorizePlaybackStart = { _, _ in
+      model.setPhase(.buffering)
+      model.serverReachability = { .unreachable(.serverUnreachable, since: .distantPast) }
+      return .allowed(position: nil)
+    }
+
+    await model.start(itemID: "item-1")
+
+    #expect(!sync.calls.contains(.stopSession))
+    #expect(Self.startSessionCount(sync.calls) == 1)
+    #expect(model.startFailureMessage == PlaybackCopy.unplayableOffline)
+  }
+
   @Test func playAfterPausingAStarvedStreamStartsAFreshSession() async {
     let (model, player, sync, _, _) = Self.makeModel()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
@@ -106,7 +147,7 @@ extension PlaybackModelTests {
 
   /// Pushes each phase as the next progress event and waits for the model to show it, so the
   /// model sees every transition in order.
-  private static func pushPhases(
+  static func pushPhases(
     _ phases: [PlayerPhase], to player: FakePlaybackControlling, model: PlaybackModel
   ) async {
     for (offset, phase) in phases.enumerated() {

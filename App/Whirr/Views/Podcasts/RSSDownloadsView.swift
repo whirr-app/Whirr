@@ -70,11 +70,14 @@ struct RSSDownloadsView: View {
   let onRequestDelete: (PendingDownloadDeletion) -> Void
   var isSelecting = false
 
-  /// Which feeds are open. Here, not on a feed's own view: that view is the header row alone, so
+  /// The screen keeps focus through resizing. Each feed view is the header row alone, so
   /// that `.equatable()` and the selection tag wrap one `List` row and never the episode rows.
   /// Each row's `List` traits and swipe go on outside `.equatable()`: `List` does not read them
   /// from inside an `EquatableView`, and the row would take the system inset, separator and fill.
-  @State private var expandedFeedIDs: Set<Int64> = []
+  @Binding var expandedFeedIDs: Set<Int64>
+  @Binding var focusedFeedID: Int64?
+  let split: Bool
+  let showsDetail: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// A feed is a header row, and while it is open its episodes are rows of their own beneath it,
@@ -82,14 +85,22 @@ struct RSSDownloadsView: View {
   /// header is the selectable unit: ticking it takes the whole feed's downloads, as
   /// `DownloadsViewPresentation.selectionPlan` treats a parent owning its children.
   var body: some View {
+    if showsDetail {
+      detail
+    } else {
+      headers
+    }
+  }
+
+  @ViewBuilder private var headers: some View {
     // Read here rather than on the screen: a transfer replaces the feeds at every 2% step. A row
     // that is leaving keeps the mirrored value for its exit.
     let live = Dictionary(model.feeds.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     ForEach(feeds) { mirrored in
       let feed = live[mirrored.id] ?? mirrored
-      let isExpanded = expandedFeedIDs.contains(feed.id)
+      let isExpanded = split ? focusedFeedID == feed.id : expandedFeedIDs.contains(feed.id)
       RSSDownloadedFeedRow(
-        feed: feed, isSelecting: isSelecting, isExpanded: isExpanded,
+        feed: feed, isSelecting: isSelecting, isExpanded: isExpanded, split: split,
         homeWashProvider: homeWashProvider, coverClient: coverClient,
         onToggle: { toggle(feed.id) }
       )
@@ -103,27 +114,62 @@ struct RSSDownloadsView: View {
       )
       .tag(DownloadsViewPresentation.SelectionID.rssFeed(feed.id))
       .selectionDisabled(feed.episodes.allSatisfy { $0.state == .deleting })
-      if isExpanded, isSelecting == false {
-        ForEach(feed.episodes) { episode in
-          RSSDownloadedEpisodeRow(feedID: feed.id, episode: episode)
-            .equatable()
-            .downloadedEpisodeListRowTraits()
-            .downloadDeleteSwipeAction(
-              label: "Remove \(episode.title)",
-              hint: "Asks for confirmation before removing this downloaded episode.",
-              isDeleting: episode.state == .deleting
-            ) {
-              onRequestDelete(
-                PendingDownloadDeletion(
-                  id: "episode-\(feed.id)-\(episode.id)",
-                  alertTitle: RSSDownloadsViewPresentation.episodeDeleteTitle(title: episode.title),
-                  message: RSSDownloadsViewPresentation.episodeDeleteMessage
-                ) {
-                  await model.purgeEpisodeDownload(feedId: feed.id, episodeID: episode.id)
-                })
-            }
-        }
+      if !split, isExpanded, !isSelecting {
+        episodeRows(feed)
       }
+    }
+  }
+
+  @ViewBuilder private var detail: some View {
+    if let feed = model.feeds.first(where: { $0.id == focusedFeedID }) {
+      List {
+        HStack(spacing: WhirrSpacing.medium) {
+          CoverImageView(
+            itemID: feed.artworkItemID, title: feed.title, displaySize: 88,
+            client: coverClient, source: feed.providerArtworkSource, author: feed.author, revision: .unversioned
+          )
+          .frame(width: 88, height: 88)
+          .clipShape(.rect(cornerRadius: 10))
+          VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+            Text(feed.title).font(.title2.bold())
+            Text(
+              RSSDownloadsViewPresentation.feedMetadata(episodeCount: feed.episodes.count, totalBytes: feed.totalBytes)
+            )
+            .foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .listRowBackground(Color.clear)
+        episodeRows(feed)
+      }
+      .id(feed.id)
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+    }
+  }
+
+  private func episodeRows(_ feed: RSSDownloadedFeed) -> some View {
+    ForEach(feed.episodes) { episode in
+      RSSDownloadedEpisodeRow(feedID: feed.id, episode: episode, isDetail: showsDetail)
+        .equatable()
+        .downloadedEpisodeListRowTraits(
+          leading: split ? WhirrSpacing.medium : DownloadsViewPresentation.episodeRowLeadingInset
+        )
+        .downloadDeleteSwipeAction(
+          label: "Remove \(episode.title)",
+          hint: "Asks for confirmation before removing this downloaded episode.",
+          isDeleting: episode.state == .deleting
+        ) {
+          onRequestDelete(
+            PendingDownloadDeletion(
+              id: "episode-\(feed.id)-\(episode.id)",
+              alertTitle: RSSDownloadsViewPresentation.episodeDeleteTitle(title: episode.title),
+              message: RSSDownloadsViewPresentation.episodeDeleteMessage
+            ) {
+              await model.purgeEpisodeDownload(feedId: feed.id, episodeID: episode.id)
+            })
+        }
     }
   }
 
@@ -156,6 +202,8 @@ struct RSSDownloadsView: View {
   }
 
   private func toggle(_ feedID: Int64) {
+    focusedFeedID = feedID
+    guard !split else { return }
     withAnimation(DownloadsViewPresentation.expansionMotion(reduceMotion: reduceMotion)) {
       if expandedFeedIDs.contains(feedID) {
         expandedFeedIDs.remove(feedID)
@@ -174,6 +222,7 @@ private struct RSSDownloadedFeedRow: View, Equatable {
   let feed: RSSDownloadedFeed
   let isSelecting: Bool
   let isExpanded: Bool
+  let split: Bool
   let homeWashProvider: HomeWashProvider
   let coverClient: any ArtworkServing
   let onToggle: () -> Void
@@ -182,7 +231,7 @@ private struct RSSDownloadedFeedRow: View, Equatable {
   /// cover client and the callbacks are the same for every row and capture nothing that changes.
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.feed == rhs.feed && lhs.isSelecting == rhs.isSelecting
-      && lhs.isExpanded == rhs.isExpanded
+      && lhs.isExpanded == rhs.isExpanded && lhs.split == rhs.split
       && lhs.homeWashProvider === rhs.homeWashProvider
   }
 
@@ -214,6 +263,16 @@ private struct RSSDownloadedFeedRow: View, Equatable {
     ) { summaryRow in
       if isSelecting {
         summaryRow.contentShape(Rectangle())
+      } else if split {
+        Button(action: onToggle) {
+          summaryRow.padding(.horizontal, WhirrSpacing.small)
+            .background {
+              if isExpanded { RoundedRectangle(cornerRadius: 12).fill(.fill.tertiary) }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isExpanded ? .isSelected : [])
       } else {
         Button(action: onToggle) {
           summaryRow.downloadsShowHeader(isExpanded: isExpanded)
@@ -232,9 +291,10 @@ private struct RSSDownloadedFeedRow: View, Equatable {
 private struct RSSDownloadedEpisodeRow: View, Equatable {
   let feedID: Int64
   let episode: RSSDownloadedEpisode
+  let isDetail: Bool
 
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.feedID == rhs.feedID && lhs.episode == rhs.episode
+    lhs.feedID == rhs.feedID && lhs.episode == rhs.episode && lhs.isDetail == rhs.isDetail
   }
 
   var body: some View {
@@ -246,8 +306,9 @@ private struct RSSDownloadedEpisodeRow: View, Equatable {
       title: RSSDownloadsViewPresentation.episodeTitle(episode.title),
       detail: detailText(for: episode),
       spokenDetail: detailText(for: episode, spoken: true),
-      sizeText: DownloadsViewPresentation.episodeSize(bytes: episode.actualBytes)
+      sizeText: DownloadsViewPresentation.episodeSize(bytes: episode.actualBytes), isDetail: isDetail
     )
+    .padding(.vertical, isDetail ? WhirrSpacing.xxSmall : 0)
     .downloadedEpisodeRowBody()
   }
 

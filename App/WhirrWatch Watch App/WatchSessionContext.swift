@@ -1,3 +1,4 @@
+import ABSApi
 import Foundation
 import WatchPlayback
 import WatchProtocol
@@ -9,11 +10,14 @@ struct WatchSessionContext {
   let authenticatedStamp: WatchAccountStamp
   let epoch: Int
   let libraryClient: WatchLibraryClient
-  let service: ABSWatchLibraryService
+  let server: ABSServerConfig
+  let service: any WatchLibraryService
   let coordinator: WatchPlaybackSessionCoordinator
   let downloadStore: WatchDownloadStore
   let progressStore: WatchOfflineProgressStore
   let downloadManager: WatchDownloadManager
+  /// `nil` only in a host graph that does not test it.
+  var serverProgressFile: WatchServerProgressFile? = nil
 }
 
 /// Cancellation supplements the session epoch; an already delivered reply still needs fencing.

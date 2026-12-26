@@ -1,12 +1,27 @@
 import Foundation
 
-/// The reading surface theme. `.system` is the initial choice; the other cases are independent
-/// of the app window's system color scheme.
+/// The reading surface theme. `.system` is Auto, the initial choice: it follows the app's effective
+/// appearance, showing `ReaderPreferences.autoDayTheme` when the app is light and `.dark` when it is
+/// dark. The other cases are fixed, independent of the app's appearance. The raw value stays
+/// `"system"` so stored payloads carry over.
 public enum ReaderTheme: String, CaseIterable, Codable, Equatable, Sendable {
   case system
   case light
   case sepia
   case dark
+}
+
+/// The page Auto shows while the app is light. Sepia is a daytime paper, not a third appearance.
+public enum ReaderAutoDayTheme: String, CaseIterable, Codable, Equatable, Sendable {
+  case light
+  case sepia
+
+  public var theme: ReaderTheme {
+    switch self {
+    case .light: .light
+    case .sepia: .sepia
+    }
+  }
 }
 
 /// The app-owned font choices exposed to the reader. `publisherDefault` leaves the publication's
@@ -69,6 +84,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
   public static let defaultPublisherStyles = true
 
   public var theme: ReaderTheme
+  /// Remembered while a fixed theme is chosen, so returning to Auto restores it.
+  public var autoDayTheme: ReaderAutoDayTheme
   public var fontFamily: ReaderFontFamily
   public var fontSizeStep: Int {
     didSet { fontSizeStep = Self.clamp(fontSizeStep, to: Self.fontSizeStepBounds) }
@@ -107,6 +124,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
 
   public init(
     theme: ReaderTheme = .system,
+    autoDayTheme: ReaderAutoDayTheme = .light,
     fontFamily: ReaderFontFamily = .publisherDefault,
     fontSizeStep: Int = Self.defaultFontSizeStep,
     lineSpacingStep: Int = Self.defaultLineSpacingStep,
@@ -122,6 +140,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
     reflowable: Bool = true
   ) {
     self.theme = theme
+    self.autoDayTheme = autoDayTheme
     self.fontFamily = fontFamily
     self.fontSizeStep = Self.clamp(fontSizeStep, to: Self.fontSizeStepBounds)
     self.lineSpacingStep = Self.clamp(lineSpacingStep, to: Self.lineSpacingStepBounds)
@@ -141,6 +160,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
 
   public init(
     theme: ReaderTheme = .system,
+    autoDayTheme: ReaderAutoDayTheme = .light,
     fontFamily: ReaderFontFamily = .publisherDefault,
     fontSizeStep: Int = Self.defaultFontSizeStep,
     lineSpacingStep: Int = Self.defaultLineSpacingStep,
@@ -157,6 +177,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
   ) {
     self.init(
       theme: theme,
+      autoDayTheme: autoDayTheme,
       fontFamily: fontFamily,
       fontSizeStep: fontSizeStep,
       lineSpacingStep: lineSpacingStep,
@@ -177,8 +198,15 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
   /// own, keeping the reader's theme, reading mode and footer readout, which are not typography.
   public func resettingTypography() -> ReaderPreferences {
     ReaderPreferences(
-      theme: theme, readingMode: readingMode, footerReadout: footerReadout,
-      reflowable: reflowable)
+      theme: theme, autoDayTheme: autoDayTheme, readingMode: readingMode,
+      footerReadout: footerReadout, reflowable: reflowable)
+  }
+
+  /// The theme the page shows: the one place Auto is resolved. Never returns `.system`.
+  /// `appIsDark` is the app's effective appearance, not the reader window's, which follows this.
+  public func resolvedTheme(appIsDark: Bool) -> ReaderTheme {
+    guard theme == .system else { return theme }
+    return appIsDark ? .dark : autoDayTheme.theme
   }
 
   public mutating func incrementFontSizeStep() {
@@ -235,6 +263,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case theme
+    case autoDayTheme
     case fontFamily
     case fontSizeStep
     case lineSpacingStep
@@ -271,6 +300,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
     }
     self.init(
       theme: (try? container.decode(ReaderTheme.self, forKey: .theme)) ?? .system,
+      autoDayTheme: (try? container.decode(ReaderAutoDayTheme.self, forKey: .autoDayTheme))
+        ?? .light,
       fontFamily: (try? container.decode(ReaderFontFamily.self, forKey: .fontFamily))
         ?? .publisherDefault,
       fontSizeStep: (try? container.decode(Int.self, forKey: .fontSizeStep))
@@ -300,6 +331,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
   public func encode(to encoder: Encoder) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(theme, forKey: .theme)
+    try container.encode(autoDayTheme, forKey: .autoDayTheme)
     try container.encode(fontFamily, forKey: .fontFamily)
     try container.encode(fontSizeStep, forKey: .fontSizeStep)
     try container.encode(lineSpacingStep, forKey: .lineSpacingStep)

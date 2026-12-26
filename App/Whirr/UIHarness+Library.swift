@@ -26,6 +26,7 @@
     /// Which tab the shell opens on. The Library list is the subject, so it is the default; the
     /// filler tabs only give the real tab bar its production shape.
     var initialTab: HarnessLibraryTab = .library
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// The List's own model, built from the harness reads the way the shell builds it from
     /// `LibraryReading`/`SyncCoordinating`. `LibraryBrowseModel.init` subscribes to its own filtered
@@ -134,9 +135,10 @@
                 onSelectItem: { _, _, _ in },
                 onPresentReader: { _, _, _ in },
                 onSearch: { _ in },
-                onOpenSeries: { _ in })
+                onOpenCreator: { _ in })
             }
           }
+          .tint(AppChrome.tint)
         }
         Tab(
           "Podcasts", systemImage: "antenna.radiowaves.left.and.right",
@@ -146,6 +148,8 @@
             .foregroundStyle(WhirrColorToken.textSecondary.color)
         }
       }
+      .tabViewStyle(.sidebarAdaptable)
+      .tint(AppChrome.tabTint(for: horizontalSizeClass))
       .modifier(HarnessBottomAccessory())
       .preferredColorScheme(UIHarnessRootView.harnessColorScheme)
     }

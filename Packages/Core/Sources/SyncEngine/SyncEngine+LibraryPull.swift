@@ -40,8 +40,21 @@ extension SyncEngine {
 
   private enum RunOutcome {
     case completed
+    case shortfall
+    case droppedIdentity
     case incomplete
     case unstablePagination
+
+    init(after action: LibraryTraversalPlanner.Action) {
+      switch action {
+      case .finish(.complete): self = .completed
+      case .finish(.abort): self = .unstablePagination
+      case .finish(.incomplete(.shortfall, _)): self = .shortfall
+      case .finish(.incomplete(.droppedIdentity, _)): self = .droppedIdentity
+      // A pending request means the walk stopped before the planner could finish.
+      case .requestPage, .finish(.incomplete): self = .incomplete
+      }
+    }
   }
 
   /// Walks one library's item pages, returning whether the walk actually ran.
@@ -60,13 +73,79 @@ extension SyncEngine {
     progress snapshot: ProgressByIdentity,
     honorsMinimumInterval: Bool
   ) async -> Bool {
-    guard isTraversalStopped == false else { return false }
-    guard await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) else { return false }
+    guard
+      let run = await startLibraryRun(
+        library: library, libraryRowId: libraryRowId, accountId: accountId,
+        reason: reason, honorsMinimumInterval: honorsMinimumInterval)
+    else { return false }
+
+    var planner = LibraryTraversalPlanner(pageSize: pageLimit)
+    var action = planner.start()
+    var failureCategory: String?
+    var decodeDiagnosticsHit = false
+
+    while case .requestPage(let pageNumber) = action {
+      // Shutdown or run cancellation ends the walk here: the page already awaiting a response
+      // is the last one, and the run ends `incomplete`.
+      guard isTraversalStopped == false else { break }
+      // A selection write may have committed while the previous page was in flight. Only the
+      // request already awaiting a response may follow it.
+      guard await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) else {
+        break
+      }
+      let decodeDiagnostics = DecodeDiagnostics()
+      let page: LibraryItemsPage
+      do {
+        page = try await client.listLibraryItems(
+          account: account,
+          library: library.id,
+          page: pageNumber,
+          limit: pageLimit,
+          sort: Self.requestedSort,
+          diagnostics: decodeDiagnostics
+        )
+      } catch {
+        failureCategory = Self.errorCategory(for: error)
+        break
+      }
+      if decodeDiagnostics.entries.isEmpty == false {
+        decodeDiagnosticsHit = true
+      }
+
+      do {
+        let savedItems = try await saveLibraryPage(
+          page, pageNumber: pageNumber, library: library, libraryRowId: libraryRowId,
+          accountId: accountId, runId: run.id, generation: run.generation)
+        await applyPageProgress(savedItems, library: library, accountId: accountId, snapshot: snapshot)
+      } catch {
+        failureCategory = "persistenceFailure"
+        break
+      }
+
+      action = planner.handle(
+        LibraryTraversalPlanner.PageResponse(
+          pageNumber: pageNumber, itemIds: page.items.map(\.id), reportedTotal: page.total,
+          wireCount: page.items.count + page.droppedCount))
+    }
+
+    await finishLibraryRun(
+      runId: run.id, generation: run.generation, startedAt: run.startedAt,
+      accountId: accountId, libraryRowId: libraryRowId, runOutcome: RunOutcome(after: action),
+      failureCategory: failureCategory, decodeDiagnosticsHit: decodeDiagnosticsHit)
+    return true
+  }
+
+  private func startLibraryRun(
+    library: Library, libraryRowId: Int64, accountId: Int64, reason: String,
+    honorsMinimumInterval: Bool
+  ) async -> (id: Int64, generation: Int, startedAt: Date)? {
+    guard isTraversalStopped == false else { return nil }
+    guard await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) else { return nil }
     let startedAt = clock.now()
     if let allowed = nextAttemptAllowedAtByLibraryRowId[libraryRowId], startedAt < allowed {
-      return false
+      return nil
     }
-    // A minimum interval between completed traversals, for foreground-initiated refreshes only.
+    // The foreground interval also applies after a shortfall or dropped identity.
     // Pull-to-refresh, library selection and discovery are never gated here: the user asked.
     //
     // The source is engine memory, not `syncRun`: `handleMissingLibrary` writes a `.completed`
@@ -75,11 +154,11 @@ extension SyncEngine {
     if honorsMinimumInterval, let lastCompleted = lastCompletedTraversalAtByLibraryRowId[libraryRowId],
       startedAt.timeIntervalSince(lastCompleted) < Self.minimumForegroundTraversalInterval
     {
-      return false
+      return nil
     }
 
     guard let generation = try? await syncRunDAO.nextGenerationAsync(accountId: accountId) else {
-      return false
+      return nil
     }
     guard
       let run = try? await syncRunDAO.startRunAsync(
@@ -91,146 +170,100 @@ extension SyncEngine {
         startedAt: startedAt
       ),
       let runId = run.id
-    else { return false }
+    else { return nil }
+    return (runId, generation, startedAt)
+  }
 
-    var planner = LibraryTraversalPlanner(pageSize: pageLimit)
-    var action = planner.start()
-    var runOutcome: RunOutcome = .incomplete
-    var failureCategory: String?
-    var decodeDiagnosticsHit = false
-
-    pageLoop: while true {
-      switch action {
-      case .requestPage(let pageNumber):
-        // Shutdown or run cancellation ends the walk here: the page already awaiting a response
-        // is the last one, and the run ends `incomplete`.
-        guard isTraversalStopped == false else { break pageLoop }
-        // A selection write may have committed while the previous page was in flight. Only the
-        // request already awaiting a response may follow it.
-        guard await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) else {
-          break pageLoop
-        }
-        let decodeDiagnostics = DecodeDiagnostics()
-        let page: LibraryItemsPage
-        do {
-          page = try await client.listLibraryItems(
-            account: account,
-            library: library.id,
-            page: pageNumber,
-            limit: pageLimit,
-            sort: Self.requestedSort,
-            diagnostics: decodeDiagnostics
-          )
-        } catch {
-          failureCategory = Self.errorCategory(for: error)
-          runOutcome = .incomplete
-          break pageLoop
-        }
-        if decodeDiagnostics.entries.isEmpty == false {
-          decodeDiagnosticsHit = true
-        }
-
-        // Preserve `addedAt` when a page omits it (e.g. a trimmed/older server response shape).
-        // Needs the existing row's value up front, which the pure `mapItem` cannot see.
-        let existingMetadataById =
-          (try? await itemDAO.preservedMetadataByServerItemIdAsync(
-            libraryId: libraryRowId, serverItemIds: page.items.map(\.id))) ?? [:]
-        var pulledItems: [ItemRecord] = []
-        pulledItems.reserveCapacity(page.items.count)
-        for summary in page.items {
-          if let item = Self.mapItem(
-            summary, library: library, accountId: accountId, libraryId: libraryRowId,
-            existingMetadata: existingMetadataById[summary.id])
-          {
-            pulledItems.append(item)
-          }
-        }
-
-        let savedItems: [ItemRecord]
-        do {
-          savedItems = try await syncRunDAO.applyPageAsync(
-            runId: runId,
-            accountId: accountId,
-            libraryId: libraryRowId,
-            generation: generation,
-            items: pulledItems,
-            pageNumber: pageNumber,
-            fetchedAt: clock.now(),
-            resultCategory: nil
-          )
-        } catch {
-          failureCategory = "persistenceFailure"
-          runOutcome = .incomplete
-          break pageLoop
-        }
-
-        // Decide every item's outcome first (reads only), then commit the page in one transaction:
-        // each commit re-runs every open `ValueObservation`, so per-item commits would cost a
-        // full-library refetch and list diff each. `/api/me` is account-wide and the library may
-        // have been excluded mid-flight, so skip its progress once the selection drops it.
-        if await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) {
-          var resolutions: [MediaProgressDAO.PulledCompositeResolution] = []
-          var conflicts: [MediaProgressDAO.PulledCompositeConflict] = []
-          for saved in savedItems {
-            guard let itemRowId = saved.id, let progress = snapshot.itemByID[saved.serverItemId]
-            else { continue }
-            switch await progressOutcome(
-              accountId: accountId, itemRowId: itemRowId, progress: progress,
-              duration: saved.durationSeconds,
-              observedRowIDs: snapshot.itemRowIDs[saved.serverItemId] ?? [],
-              snapshotIsComplete: snapshot.isComplete)
-            {
-            case let outcome?:
-              if let resolution = outcome.resolution { resolutions.append(resolution) }
-              if let conflict = outcome.conflict { conflicts.append(conflict) }
-            case nil: break
-            }
-          }
-          try? await mediaProgressDAO.applyPulledCompositeProgressAsync(
-            accountId: accountId, resolutions: resolutions, conflicts: conflicts)
-        }
-
-        action = planner.handle(
-          LibraryTraversalPlanner.PageResponse(
-            pageNumber: pageNumber, itemIds: page.items.map(\.id), reportedTotal: page.total))
-
-      case .finish(let outcome):
-        switch outcome {
-        case .complete:
-          runOutcome = .completed
-        case .incomplete:
-          runOutcome = .incomplete
-        case .abort:
-          runOutcome = .unstablePagination
-        }
-        break pageLoop
+  private func saveLibraryPage(
+    _ page: LibraryItemsPage, pageNumber: Int, library: Library, libraryRowId: Int64,
+    accountId: Int64, runId: Int64, generation: Int
+  ) async throws -> [ItemRecord] {
+    // Preserve `addedAt` when a page omits it (e.g. a trimmed/older server response shape).
+    // Needs the existing row's value up front, which the pure `mapItem` cannot see.
+    let existingMetadataById =
+      (try? await itemDAO.preservedMetadataByServerItemIdAsync(
+        libraryId: libraryRowId, serverItemIds: page.items.map(\.id))) ?? [:]
+    var pulledItems: [ItemRecord] = []
+    pulledItems.reserveCapacity(page.items.count)
+    for summary in page.items {
+      if let item = Self.mapItem(
+        summary, library: library, accountId: accountId, libraryId: libraryRowId,
+        existingMetadata: existingMetadataById[summary.id])
+      {
+        pulledItems.append(item)
       }
     }
 
+    return try await syncRunDAO.applyPageAsync(
+      runId: runId,
+      accountId: accountId,
+      libraryId: libraryRowId,
+      generation: generation,
+      items: pulledItems,
+      pageNumber: pageNumber,
+      fetchedAt: clock.now(),
+      resultCategory: nil
+    )
+  }
+
+  private func applyPageProgress(
+    _ savedItems: [ItemRecord], library: Library, accountId: Int64, snapshot: ProgressByIdentity
+  ) async {
+    // Decide every item's outcome first (reads only), then commit the page in one transaction:
+    // each commit re-runs every open `ValueObservation`, so per-item commits would cost a
+    // full-library refetch and list diff each. `/api/me` is account-wide and the library may
+    // have been excluded mid-flight, so skip its progress once the selection drops it.
+    guard await isLibraryIncluded(accountId: accountId, serverLibraryID: library.id) else { return }
+    var resolutions: [MediaProgressDAO.PulledCompositeResolution] = []
+    var conflicts: [MediaProgressDAO.PulledCompositeConflict] = []
+    for saved in savedItems {
+      guard let itemRowId = saved.id, let progress = snapshot.itemByID[saved.serverItemId]
+      else { continue }
+      switch await progressOutcome(
+        accountId: accountId, itemRowId: itemRowId, progress: progress,
+        duration: saved.durationSeconds,
+        observedRowIDs: snapshot.itemRowIDs[saved.serverItemId] ?? [],
+        snapshotIsComplete: snapshot.isComplete)
+      {
+      case let outcome?:
+        if let resolution = outcome.resolution { resolutions.append(resolution) }
+        if let conflict = outcome.conflict { conflicts.append(conflict) }
+      case nil: break
+      }
+    }
+    try? await mediaProgressDAO.applyPulledCompositeProgressAsync(
+      accountId: accountId, resolutions: resolutions, conflicts: conflicts)
+  }
+
+  private func finishLibraryRun(
+    runId: Int64, generation: Int, startedAt: Date, accountId: Int64,
+    libraryRowId: Int64, runOutcome: RunOutcome, failureCategory: String?, decodeDiagnosticsHit: Bool
+  ) async {
     let completedAt = clock.now()
     let runState: SyncRunState
     switch runOutcome {
-    case .completed: runState = .completed
+    // A walk that reached the server's end is current for browse status even when it cannot
+    // prove deletions. Recording it incomplete would leave a library with one permanently
+    // malformed row or an overcounted total marked stale/offline forever.
+    case .completed, .shortfall, .droppedIdentity: runState = .completed
     case .incomplete: runState = .incomplete
     case .unstablePagination: runState = .unstablePagination
     }
     try? await syncRunDAO.finishAsync(
       runId: runId, state: runState, completedAt: completedAt, errorCategory: failureCategory)
 
-    if runOutcome == .completed {
-      // The traversal finished, so the run completes and backoff clears. A page that decoded
-      // lossily was shorter than what the server sent, and an item dropped from it looks like one
-      // the server deleted, so deletion inference waits for a clean pass.
-      if decodeDiagnosticsHit == false {
-        _ = try? await syncRunDAO.inferDeletionsAsync(
-          libraryId: libraryRowId, generation: generation)
-      }
+    if runOutcome == .completed && !decodeDiagnosticsHit {
+      _ = try? await syncRunDAO.inferDeletionsAsync(
+        libraryId: libraryRowId, generation: generation)
+    }
+
+    switch runOutcome {
+    case .completed, .shortfall, .droppedIdentity:
+      // A recurring bad row or count must not hold manual refresh behind failure backoff.
       backoffByLibraryRowId.removeValue(forKey: libraryRowId)
       nextAttemptAllowedAtByLibraryRowId.removeValue(forKey: libraryRowId)
-      // Recorded only on the completed branch: an incomplete or unstable run leaves deletion
-      // inference unfinished and must not cause a later pass to be skipped.
       lastCompletedTraversalAtByLibraryRowId[libraryRowId] = completedAt
-    } else {
+    case .incomplete, .unstablePagination:
       var backoff = backoffByLibraryRowId[libraryRowId] ?? ABSApi.BackoffPolicy()
       let delay = backoff.nextDelay(randomUnit: randomSource())
       backoffByLibraryRowId[libraryRowId] = backoff
@@ -242,6 +275,13 @@ extension SyncEngine {
       statusClass: failureCategory == nil ? .success : .transportError,
       durationMilliseconds: Self.durationMilliseconds(startedAt: startedAt, endedAt: completedAt)
     )
+    if runOutcome == .shortfall {
+      await diagnostics.record(
+        DiagnosticsEvent(
+          category: .libraryItemShortfall, statusClass: .serverError, durationMilliseconds: 0,
+          endpointTemplate: EndpointTemplate("/api/libraries/:id/items")),
+        accountId: accountId)
+    }
     if decodeDiagnosticsHit {
       await diagnostics.record(
         DiagnosticsEvent(
@@ -253,7 +293,6 @@ extension SyncEngine {
         accountId: accountId
       )
     }
-    return true
   }
 
   private func recordSyncRunDiagnostics(

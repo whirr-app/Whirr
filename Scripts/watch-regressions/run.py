@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 """Compile actual Watch orchestration against Core and hardware-only host stubs."""
+import contextlib
+import fcntl
+import hashlib
+import platform
+import time
 import json
 import os
 from pathlib import Path
@@ -139,7 +144,9 @@ def core_objects(build):
 
 def run_step(name, command, env):
     try:
+        started = time.monotonic()
         subprocess.run(command, check=True, env=env, timeout=TIMEOUT_SECONDS)
+        print(f"{name} took {time.monotonic() - started:.3f}s", flush=True)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"{name}: timed out after {TIMEOUT_SECONDS} s") from error
     except subprocess.CalledProcessError as error:
@@ -167,6 +174,84 @@ def program_sources(name, program, out):
     return [str(path) for path in sources]
 
 
+def digest(paths):
+    """Include path names, file boundaries and contents, including module directories."""
+    result = hashlib.sha256()
+    for item in paths:
+        path = Path(item)
+        files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
+        if not files:
+            raise OSError(f"No inputs at {path}")
+        for file in files:
+            result.update(os.fsencode(file) + b"\0")
+            result.update(hashlib.sha256(file.read_bytes()).digest())
+    return result.hexdigest()
+
+
+def toolchain(env):
+    def output(*command):
+        return subprocess.check_output(command, env=env, timeout=TIMEOUT_SECONDS, text=True).strip()
+
+    compiler = output("xcrun", "--find", "swiftc")
+    return [compiler, digest([compiler]), output("swiftc", "-version"),
+            output("xcodebuild", "-version"), output("xcrun", "--show-sdk-path"),
+            output("xcrun", "--show-sdk-build-version"), platform.machine(), platform.release(),
+            {key: value for key, value in env.items() if key.startswith(
+                ("SDK", "SWIFT", "CLANG", "MACOSX", "TOOLCHAIN", "DEVELOPER", "DYLD",
+                 "CPATH", "LIBRARY_PATH", "PATH", "C_INCLUDE", "CPLUS_INCLUDE"))}]
+
+
+def compile_step(name, command, env, inputs, outputs, identity):
+    # A receipt is published last. An interrupted compile leaves no reusable entry.
+    receipt = outputs[0].with_suffix(".receipt")
+    if identity is not None:
+        key = hashlib.sha256(json.dumps([identity, command, digest(inputs)],
+                                         sort_keys=True).encode()).hexdigest()
+        try:
+            if receipt.read_text() == key + digest(outputs) and os.access(outputs[0], os.X_OK):
+                print(f"Reusing {name}", flush=True)
+                return
+        except (OSError, UnicodeError):
+            pass
+        receipt.unlink(missing_ok=True)
+    run_step(name, command, env)
+    if identity is not None:
+        pending = receipt.with_suffix(".pending")
+        pending.write_text(key + digest(outputs))
+        pending.replace(receipt)
+
+
+@contextlib.contextmanager
+def products(env, build, objects):
+    if env.get("WHIRR_WATCH_CACHE") == "1":
+        try:
+            modules = core_module_directory(build)
+            # The local compiler gets a private search path containing exactly the linked
+            # targets. AppModel and the package test modules cannot affect a host executable.
+            imports = [modules / f"{target}.swiftmodule" for target in MANIFEST["core_targets"]]
+            inputs = [__file__, CORE / "Package.swift", *objects, *imports]
+            identity = [toolchain(env), digest(inputs)]
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Cache unavailable, rebuilding: {error}", file=sys.stderr)
+        else:
+            folder = CORE / ".build/watch-host"
+            folder.mkdir(exist_ok=True)
+            with (folder / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                search = folder / "imports"
+                search.mkdir(exist_ok=True)
+                for link in search.iterdir():
+                    if not link.is_symlink():
+                        raise RuntimeError(f"Unexpected file in module search path: {link}")
+                    link.unlink()
+                for module in imports:
+                    (search / module.name).symlink_to(module)
+                yield folder, identity, search
+            return
+    with tempfile.TemporaryDirectory(prefix="watch-regressions-") as folder:
+        yield Path(folder), None, core_module_directory(build)
+
+
 def main():
     env = dict(os.environ,
                CLANG_MODULE_CACHE_PATH=str(CORE / ".build/mcache"),
@@ -176,13 +261,14 @@ def main():
     build = core_build_directory(env)
     objects = core_objects(build)
     print(f"Using Core debug build: {build}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="watch-regressions-") as folder:
-        out = Path(folder)
-        run_step("WatchConnectivity stub compile", [
+    with products(env, build, objects) as (out, identity, search):
+        stub = out / "libWatchConnectivity.dylib"
+        module = out / "WatchConnectivity.swiftmodule"
+        compile_step("WatchConnectivity stub compile", [
             "swiftc", "-emit-module", "-emit-module-path", str(out / "WatchConnectivity.swiftmodule"),
             "-emit-library", "-module-name", "WatchConnectivity",
             str(HERE / "WatchConnectivityStub.swift"), "-o", str(out / "libWatchConnectivity.dylib"),
-        ], env)
+        ], env, [HERE / "WatchConnectivityStub.swift"], [stub, module], identity)
         for name, program in MANIFEST["programs"].items():
             print(f"Running {name}", flush=True)
             try:
@@ -190,12 +276,12 @@ def main():
             except OSError as error:
                 raise RuntimeError(f"{name}: cannot read manifest sources: {error}") from error
             executable = out / name
-            run_step(f"{name} compile", [
-                "swiftc", "-parse-as-library", "-swift-version", "5", "-I", str(core_module_directory(build)),
+            compile_step(f"{name} compile", [
+                "swiftc", "-parse-as-library", "-swift-version", "5", "-I", str(search),
                 "-I", str(out), "-L", str(out), "-lWatchConnectivity",
                 "-Xlinker", "-rpath", "-Xlinker", str(out),
                 *sources, *objects, "-o", str(executable),
-            ], env)
+            ], env, [*sources, stub, module], [executable], identity)
             run_step(name, [str(executable)], env)
             print(f"PASS {name}", flush=True)
     return 0

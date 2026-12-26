@@ -167,7 +167,8 @@ extension AppEnvironment {
               // The explicit and bulk finish routes share the ABS intents' cleanup: same
               // preference, same medium-aware action, applied after the durable finish.
               downloadPreferences: downloadPreferences,
-              requestFinishedDownloadDeletion: requestFinishedDownloadDeletion)),
+              requestFinishedDownloadDeletion: requestFinishedDownloadDeletion,
+              placeChanged: { WatchCompanionRuntime.phonePlaceSettled(episodeIds: $0) })),
           savedShelf: savedShelfStoring)
       },
       // Device-owned like the RSS tables; only the runtime graph plays, so only it skips ads.

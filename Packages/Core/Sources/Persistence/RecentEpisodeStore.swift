@@ -146,6 +146,8 @@ public struct RecentEpisodeStore: Sendable {
           storedAudioExpectedSize: episode.storedAudio?.expectedSize,
           storedAudioMimeType: episode.storedAudio?.mimeType,
           storedAudioDurationSeconds: episode.storedAudio?.durationSeconds,
+          // Local only: clearing it offers a removed automatic download again.
+          autoDownloadDecidedAt: existing?.autoDownloadDecidedAt,
           // An episode the shelf is currently advertising exists on the server by definition, so a
           // row previously tombstoned by a stale sweep comes back live.
           lastSeenGeneration: existing?.lastSeenGeneration ?? generation,

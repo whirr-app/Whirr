@@ -12,6 +12,10 @@ nonisolated enum LibraryCollectionPresentation {
   static let addToUpNextLabel = MediaActionCopy.addToUpNext.title
   static let descriptionLineLimit = 3
 
+  /// Accessibility sizes stack the header actions, where their labels can wrap instead of
+  /// truncating side by side.
+  static func stacksActions(at size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
   static func unavailableMessage(for kind: LibraryCollectionListKind) -> String {
     switch kind {
     case .collection: "This collection is no longer available."
@@ -74,6 +78,14 @@ nonisolated enum LibraryCollectionPresentation {
     }
   }
 
+  /// Episodes carry no missing state of their own.
+  static func notice(for entry: LibraryCollectionEntry) -> String? {
+    switch entry {
+    case .title(let summary, _): MissingItemCopy.notice(for: summary)
+    case .episode: nil
+    }
+  }
+
   /// `subtitle(for:)` as VoiceOver reads it: "Episode 593", not the letters of "Ep".
   private static func spokenSubtitle(for entry: LibraryCollectionEntry) -> String? {
     switch entry {
@@ -94,6 +106,7 @@ nonisolated enum LibraryCollectionPresentation {
       parts.append(subtitle)
     }
     if entry.isFinished { parts.append(ItemFinishedCopy.badgeLabel) }
+    if let notice = notice(for: entry) { parts.append(notice) }
     return parts.joined(separator: ", ")
   }
 
@@ -122,9 +135,11 @@ struct LibraryCollectionView: View {
   @State private var deferredPinModel = DeferredModel<PinnedListDownloadModel>()
   @State private var isAddingToUpNext = false
   @State private var isDescriptionExpanded = false
+  @State private var isDescriptionTruncated = false
   @State private var isHeaderTitleVisible = true
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.offlineAvailability) private var offlineAvailability
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State var editMode: EditMode = .inactive
   @State var selection = BatchSelectionController<String, LibraryCollectionSelectionAction>()
 
@@ -229,32 +244,62 @@ struct LibraryCollectionView: View {
       .font(WhirrTypeToken.caption.font)
       .foregroundStyle(WhirrColorToken.textSecondary.color)
       if let description = listing.description, description.isEmpty == false {
-        Text(description)
-          .font(WhirrTypeToken.body.font)
-          .lineLimit(isDescriptionExpanded ? nil : LibraryCollectionPresentation.descriptionLineLimit)
-          .onTapGesture { isDescriptionExpanded.toggle() }
-          .accessibilityAddTraits(.isButton)
-          .accessibilityHint(isDescriptionExpanded ? "Collapses the description." : "Shows the full description.")
+        descriptionText(description)
+          // Full width, so the measured copies wrap where the visible text does.
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .measuringTruncation(
+            of: description, font: WhirrTypeToken.body.font,
+            lineLimit: LibraryCollectionPresentation.descriptionLineLimit,
+            isTruncated: $isDescriptionTruncated)
       }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: WhirrSpacing.small) { actionButtons(model: model) }
-        VStack(alignment: .leading, spacing: WhirrSpacing.small) { actionButtons(model: model) }
-      }
-      .padding(.top, WhirrSpacing.xSmall)
+      headerActions(model: model)
+        .padding(.top, WhirrSpacing.xSmall)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     // `plainListRow` zeroes the row's side insets; this matches the entries' default inset.
     .padding(.horizontal, WhirrSpacing.medium)
   }
 
+  /// A button only while there is more to show; a description that fits is plain text.
   @ViewBuilder
-  private func actionButtons(model: LibraryCollectionModel) -> some View {
+  private func descriptionText(_ description: String) -> some View {
+    let text = Text(description)
+      .font(WhirrTypeToken.body.font)
+      .lineLimit(isDescriptionExpanded ? nil : LibraryCollectionPresentation.descriptionLineLimit)
+    if isDescriptionTruncated {
+      text
+        .onTapGesture { isDescriptionExpanded.toggle() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(isDescriptionExpanded ? "Collapses the description." : "Shows the full description.")
+    } else {
+      text
+    }
+  }
+
+  @ViewBuilder
+  private func headerActions(model: LibraryCollectionModel) -> some View {
+    if LibraryCollectionPresentation.stacksActions(at: dynamicTypeSize) {
+      VStack(alignment: .leading, spacing: WhirrSpacing.small) {
+        actionButtons(model: model, labelLineLimit: nil)
+      }
+    } else {
+      ViewThatFits(in: .horizontal) {
+        // At its ideal width, so a row too narrow for it is rejected rather than truncated.
+        HStack(spacing: WhirrSpacing.small) { actionButtons(model: model) }
+          .fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: WhirrSpacing.small) { actionButtons(model: model) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func actionButtons(model: LibraryCollectionModel, labelLineLimit: Int? = 1) -> some View {
     let targets = model.playableEntries
     Button {
       Task { await model.play() }
     } label: {
       Label(LibraryCollectionPresentation.playLabel, systemImage: "play.fill")
-        .playCapsuleLabel()
+        .playCapsuleLabel(lineLimit: labelLineLimit)
         // `.borderedProminent` paints its label white whatever the tint is, and `AppChrome.tint`
         // is near-white in dark mode (see `AppChrome.onTint`).
         .foregroundStyle(AppChrome.onTint)
@@ -269,7 +314,7 @@ struct LibraryCollectionView: View {
       addToUpNext(model.upNextTargets)
     } label: {
       Label(LibraryCollectionPresentation.addToUpNextLabel, systemImage: "text.line.last.and.arrowtriangle.forward")
-        .playCapsuleLabel()
+        .playCapsuleLabel(lineLimit: labelLineLimit)
     }
     .buttonStyle(.bordered)
     .buttonBorderShape(.capsule)
@@ -295,6 +340,7 @@ struct LibraryCollectionView: View {
     let row = ItemListRow(
       title: LibraryCollectionPresentation.title(for: entry),
       author: LibraryCollectionPresentation.subtitle(for: entry),
+      notice: LibraryCollectionPresentation.notice(for: entry),
       metrics: .thumbnail
     ) {
       cover(entry, isDimmed: isUnplayableOffline)

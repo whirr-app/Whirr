@@ -1,4 +1,5 @@
 import AppModel
+import CryptoKit
 import Foundation
 import Observation
 
@@ -81,6 +82,30 @@ final class UserDefaultsTimeSaved: TimeSavedRecording {
     refreshFromCloud()
   }
 
+  @ObservationIgnored private var pendingTrim: [String: Double] = [:]
+
+  /// Keep listening identities out of defaults keys. Only unfinished episodes need an entry.
+  subscript(trimFor itemID: String, episode episodeID: String) -> Double {
+    get {
+      let key = Self.trimKey(itemID, episodeID)
+      return pendingTrim[key] ?? Self.sanitised(defaults.double(forKey: key))
+    }
+    set {
+      let key = Self.trimKey(itemID, episodeID)
+      if newValue > 0 {
+        pendingTrim[key] = newValue
+      } else {
+        pendingTrim[key] = nil
+        if defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+      }
+    }
+  }
+
+  private static func trimKey(_ itemID: String, _ episodeID: String) -> String {
+    let identity = "\(itemID.utf8.count):\(itemID)\(episodeID)"
+    return "player.episodeTrim." + Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
+  }
+
   func add(_ seconds: Double, to source: TimeSavedSource) {
     guard seconds.isFinite, seconds != 0 else { return }
     let next = max(0, local[source] + seconds)
@@ -90,6 +115,8 @@ final class UserDefaultsTimeSaved: TimeSavedRecording {
   }
 
   func flush() {
+    for (key, seconds) in pendingTrim { defaults.set(seconds, forKey: key) }
+    pendingTrim.removeAll()
     guard isDirty else { return }
     isDirty = false
     for source in TimeSavedSource.allCases {

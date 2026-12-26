@@ -536,6 +536,19 @@ struct PodcastShowViewPresentationTests {
       ])
   }
 
+  @Test("a native-feed show row never says server, and an Audiobookshelf row still does")
+  func episodeRowAvailabilityFollowsTheSource() {
+    for isAvailable in [true, false] {
+      let summary = Self.episode(isAvailableOnServer: isAvailable)
+      let native = PodcastShowViewPresentation.episode(
+        summary, queueAvailability: .both, isNativeFeed: true)
+      let server = PodcastShowViewPresentation.episode(summary, queueAvailability: .both)
+
+      #expect(native.serverAvailabilityText.localizedCaseInsensitiveContains("server") == false)
+      #expect(server.serverAvailabilityText.localizedCaseInsensitiveContains("server"))
+    }
+  }
+
   /// The queue has two ends, and the row offers one action for each: `insertNext` and append.
   @Test func playNextAndAddToQueueAreSeparateRowsInThatOrder() {
     let row = PodcastShowViewPresentation.episode(Self.episode(), queueAvailability: .both)
@@ -894,6 +907,20 @@ struct PodcastShowViewPresentationTests {
     itemID: "show-1", episodeID: "episode")
   private static let otherIdentity = ListeningIdentity.podcastEpisode(
     itemID: "show-2", episodeID: "other-episode")
+
+  @Test("an uncertain save reads as a retry that can be tapped")
+  func uncertainServerSaveReadsAsARetry() throws {
+    let retry = try #require(
+      PodcastShowViewPresentation.contextAction(
+        .saveToServer, creator: nil, availability: .retry))
+    #expect(retry.label == NativeEpisodeServerSaveCopy.retryAction)
+    #expect(retry.hint == NativeEpisodeServerSaveCopy.retryHint)
+    #expect(retry.isEnabled)
+    let save = try #require(
+      PodcastShowViewPresentation.contextAction(
+        .saveToServer, creator: nil, availability: .enabled))
+    #expect(save.label == NativeEpisodeServerSaveCopy.saveAction)
+  }
 
   private static func menuAction(_ action: MediaItemAction) -> MediaContextAction? {
     PodcastShowViewPresentation.contextAction(action, creator: nil)

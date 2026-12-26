@@ -68,6 +68,17 @@ public struct OutboxOperationRecord: Codable, Equatable, Sendable, FetchableReco
   public var reachedAt: Date?
   /// v113: a `sessionTailUpload` operation's persisted send phase (`SessionTailPhase`).
   public var payloadTailPhase: String?
+  /// v124: the server row a `progressReset` observed before its first DELETE: its id and its
+  /// `lastUpdate` in epoch milliseconds. A resumed reset deletes only that row, unchanged.
+  /// `nil` before the capture, and on rows queued before the columns existed.
+  public var resetBaselineId: String? = nil
+  public var resetBaselineLastUpdate: Int64? = nil
+  /// v126: the additive prefix awaiting ledger verification, independent of later coalescing.
+  public var unverifiedSyncDelta: Double?
+  public var unverifiedSyncSequence: Int64?
+  /// A reset, or marking the title finished or unplayed, moved this session position. At dispatch a
+  /// newer resume point can supersede it.
+  public var resetPosition: Bool?
 
   public init(
     id: Int64? = nil,

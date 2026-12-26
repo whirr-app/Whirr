@@ -15,9 +15,12 @@ struct PodcastEpisodeProgressActionsTests {
     let harness = Self.makeHarness()
     await harness.start(episodeID: "episode-a")
 
+    let store = harness.playback.enhancements.timeSaved
+    store?[trimFor: "show", episode: "episode-a"] = 5
     await harness.actions.markAsFinished(
       itemID: "show", episodeID: "episode-a", duration: 100)
 
+    #expect(store?[trimFor: "show", episode: "episode-a"] == 0)
     #expect(await harness.progress.playerIntentsAtMarkAsFinished.last == .stop)
     #expect(await harness.progress.actions == [.finish("show", "episode-a", 100)])
   }
@@ -57,6 +60,41 @@ struct PodcastEpisodeProgressActionsTests {
     #expect(await harness.progress.playerIntentsAtReset == baseline)
     #expect(harness.player.intents.last == .seek(toGlobalOffset: 0))
     #expect(await harness.progress.actions == [.reset("show", "episode-a")])
+  }
+
+  @Test("a failed reset leaves the active episode at its current position")
+  func failedResetDoesNotSeek() async throws {
+    let harness = Self.makeHarness(fails: true)
+    await harness.start(episodeID: "episode-a")
+    harness.player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: 1, itemId: "show", episodeID: "episode-a", phase: .playing,
+        currentTime: 32, listenedDelta: 1))
+    try #require(await waitUntil { harness.playback.currentTime == 32 })
+    let baseline = harness.player.intents
+
+    let result = await harness.actions.resetProgress(itemID: "show", episodeID: "episode-a")
+
+    #expect(result == .failed)
+    #expect(harness.itemActions.actionErrorMessage != nil)
+    #expect(harness.player.intents == baseline)
+    #expect(harness.playback.currentTime == 32)
+  }
+
+  @Test("switching episodes during the reset leaves the new playhead alone")
+  func resetRechecksActiveEpisodeAfterWriting() async {
+    let harness = Self.makeHarness()
+    await harness.start(episodeID: "episode-a")
+    let gate = harness.progress.resetGate
+    gate.hold()
+    let reset = Task { await harness.actions.resetProgress(itemID: "show", episodeID: "episode-a") }
+    await gate.waitUntilParked()
+    await harness.start(episodeID: "episode-b")
+    let baseline = harness.player.intents
+    gate.release()
+    #expect(await reset.value == .succeeded)
+    #expect(harness.playback.activeEpisodeID == "episode-b")
+    #expect(harness.player.intents == baseline)
   }
 
   @Test("resetting a sibling episode does not seek playback")
@@ -259,15 +297,21 @@ struct PodcastEpisodeProgressActionsTests {
     bookmarks: FakePlaybackBookmarkStoring = FakePlaybackBookmarkStoring(),
     queue: RecordingListeningQueue = RecordingListeningQueue()
   ) -> Harness {
-    let playbackHarness = PlaybackModelHarness(bookmarkStore: bookmarks, listeningQueue: queue)
+    let playbackHarness = PlaybackModelHarness(
+      bookmarkStore: bookmarks, listeningQueue: queue, timeSaved: FakeTimeSaved())
     let player = playbackHarness.player
     let sync = playbackHarness.sync
     let playback = playbackHarness.model
     let progress = RecordingItemProgressIntents(player: player, fails: fails)
+    // The production shape: an episode's write reaches the same progress fake through the intents.
+    let episodeIntents = PlaybackPodcastEpisodeIntents(
+      playback: playback, queue: queue, downloadIntents: NoOpDownloadIntents(),
+      progress: ABSEpisodeProgressBackend(progressIntents: progress),
+      savedShelf: NoOpSavedShelfStore())
     let actions = ItemActionsModel(
       downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: NoOpDownloadIntents(), progressIntents: progress,
-      extrasAccess: NoOpItemDetailExtrasAccess())
+      extrasAccess: NoOpItemDetailExtrasAccess(), episodeIntents: episodeIntents)
     return Harness(
       actions: PodcastEpisodeProgressActions(actions: actions, playback: playback),
       itemActions: actions, playback: playback, player: player, sync: sync, progress: progress,
@@ -342,9 +386,12 @@ private actor RecordingItemProgressIntents: ItemProgressIntents {
 
   private struct Failure: Error {}
 
+  nonisolated let resetGate = TestGate<Void>(label: "episode progress reset")
+
   func resetProgress(itemID: String, episodeID: String?) async throws {
     actions.append(.reset(itemID, episodeID))
     playerIntentsAtReset = player.intents
+    await resetGate.pass()
     if fails { throw Failure() }
   }
 

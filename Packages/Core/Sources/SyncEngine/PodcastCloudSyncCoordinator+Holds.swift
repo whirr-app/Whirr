@@ -59,6 +59,31 @@ extension PodcastCloudSyncCoordinator {
     }
   }
 
+  /// Drops what earlier sessions left behind, and gives the space back. Nothing waits for it: a
+  /// large backlog must not delay syncing, and what a failure or the session's end leaves is
+  /// cleared by the next session.
+  func clearEndedSessions() {
+    housekeeping?.cancel()
+    housekeeping = Task(priority: .utility) { [transport, database] in
+      do {
+        try await transport.pruneEndedSystemFields()
+        try Task.checkCancellation()
+        try await database.compactIfMostlyFree()
+      } catch is CancellationError {
+        return
+      } catch {
+        Self.log.error(
+          "Podcast sync could not clear ended sessions: \(Self.describe(error), privacy: .public)")
+      }
+    }
+  }
+
+  /// It stops between batches. An ended session must not go on holding the database.
+  func stopHousekeeping() async {
+    housekeeping?.cancel()
+    await housekeeping?.value
+  }
+
   /// Try Again's share of a retry: the held sends go back on offer and the engine is told.
   func retryHeldSends() async {
     guard phase == .running, let namespace else { return }

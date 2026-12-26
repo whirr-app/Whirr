@@ -59,7 +59,7 @@ final class ABSWatchInventoryInbox {
       if let revision {
         entries.append(
           ABSWatchInventory.Entry(
-            key: key, revision: revision, state: Self.storeState(wire.state),
+            key: key, revision: revision, state: Self.storeState(wire.state), trackCount: wire.trackCount,
             declineReason: Self.declineReason(wire.declineReason),
             failureReason: Self.failureReason(wire.failureReason),
             committedBytes: wire.committedBytes, title: facts?.title ?? "",

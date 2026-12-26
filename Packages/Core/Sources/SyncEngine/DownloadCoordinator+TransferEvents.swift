@@ -63,7 +63,7 @@ extension DownloadCoordinator {
     }
     switch identity {
     case .abs(let downloadId):
-      await completeABSFinish(
+      shouldScheduleAfterFinish = await completeABSFinish(
         downloadId, temporaryFileURL: temporaryFileURL, response: response)
     case .rss(let downloadId):
       rssLiveTaskOwnedDownloadIds.remove(downloadId)
@@ -86,8 +86,8 @@ extension DownloadCoordinator {
 
   private func completeABSFinish(
     _ downloadId: Int64, temporaryFileURL: URL, response: BackgroundTransferResponse
-  ) async {
-    authRetriedDownloadIds.remove(downloadId)
+  ) async -> Bool {
+    authRenewedAt[downloadId] = nil
     liveTaskOwnedDownloadIds.remove(downloadId)
     suspendedTaskDownloadIds.remove(downloadId)
     progressTraceThrottle.forget(downloadId: downloadId)
@@ -103,6 +103,7 @@ extension DownloadCoordinator {
       // another source can start.
       trace(downloadId, .finish(.lowDisk))
       queuePauseReason = .lowDisk
+      return false
     } catch let failure as DownloadCompletionFailure {
       trace(downloadId, .finish(.rejected(failure.category, failure.validationReason)))
     } catch {
@@ -115,6 +116,7 @@ extension DownloadCoordinator {
       }
       trace(downloadId, .finish(.rejected(.unknown)))
     }
+    return true
   }
 
   /// Returns whether the trailing schedule should run: only a low-disk write failure suppresses
@@ -156,11 +158,13 @@ extension DownloadCoordinator {
   ) async {
     switch identity {
     case .abs(let downloadId):
-      authRetriedDownloadIds.remove(downloadId)
+      authRenewedAt[downloadId] = nil
       liveTaskOwnedDownloadIds.remove(downloadId)
       suspendedTaskDownloadIds.remove(downloadId)
       progressTraceThrottle.forget(downloadId: downloadId)
       trace(downloadId, .finish(.failed(errorDomain: errorDomain, errorCode: errorCode)))
+      let state = (try? await downloadStore.fetchAsync(downloadId: downloadId))?.state
+      if Self.isFromAnEarlierTransfer(state, errorDomain, errorCode) { return }
       if (try? await downloadStore.transitionAsync(downloadId: downloadId, to: .failed, errorCategory: .transport))
         != nil
       {
@@ -171,6 +175,8 @@ extension DownloadCoordinator {
       rssLiveTaskOwnedDownloadIds.remove(downloadId)
       rssSuspendedTaskDownloadIds.remove(downloadId)
       rssTrace(downloadId, .finish(.failed(errorDomain: errorDomain, errorCode: errorCode)))
+      let state = (try? await rssDownloadStore?.fetchAsync(downloadId: downloadId))?.state
+      if Self.isFromAnEarlierTransfer(state, errorDomain, errorCode) { return }
       if (try? await rssDownloadStore?.transitionAsync(downloadId: downloadId, to: .failed, errorCode: .transport))
         != nil
       {
@@ -179,6 +185,17 @@ extension DownloadCoordinator {
       }
     }
     await schedule()
+  }
+
+  /// Swiping the app away cancels its transfers. On an `.interrupted` row, which only a launch makes,
+  /// that is what ended the last run's transfer, so the row is left for launch reconcile to restart.
+  /// A `.completed` row has its file, so only a leftover transfer can fail on it.
+  /// A removal also cancels, but goes on to delete the row whatever state this leaves it in.
+  private static func isFromAnEarlierTransfer(
+    _ state: DownloadState?, _ errorDomain: String?, _ errorCode: Int?
+  ) -> Bool {
+    state == .completed
+      || state == .interrupted && errorDomain == NSURLErrorDomain && errorCode == NSURLErrorCancelled
   }
 
   /// A finish buffered across a relaunch can be handled before launch reconcile, when the fresh
@@ -206,19 +223,20 @@ extension DownloadCoordinator {
 
   // MARK: - Auth challenges
 
-  /// One renewed request, then durable `pausedAuth` on repeated failure. The row stays
+  /// One renewed request, then durable `pausedAuth` if that is refused within
+  /// `authRenewalInterval`. A later refusal renews again. The row stays
   /// `.downloading` through a successful renewal: there is no legal `.pausedAuth` -> `.downloading`
   /// edge, so a transient pause would strand it.
   private func handleAuthChallenge(downloadId: Int64) async {
-    guard let row = try? await downloadStore.fetchAsync(downloadId: downloadId), row.state == .downloading
-    else { return }
+    let rejected = try? await onChain { [self] in await self.rejectedRow(downloadId) }
+    guard let row = rejected ?? nil else { return }
     guard let accountRecord = try? await accountDAO.fetchAsync(), let account = try? tokenAccount(for: accountRecord)
     else { return }
 
-    guard authRetriedDownloadIds.contains(downloadId) == false else {
-      // Second consecutive challenge: durable pausedAuth, awaiting user action. Never loop on
-      // refresh.
-      authRetriedDownloadIds.remove(downloadId)
+    if let renewedAt = authRenewedAt[downloadId], now().timeIntervalSince(renewedAt) <= Self.authRenewalInterval {
+      // The renewed request was refused too: durable pausedAuth, awaiting user action. Never loop
+      // on refresh.
+      authRenewedAt[downloadId] = nil
       _ = try? await downloadStore.transitionAsync(downloadId: downloadId, to: .pausedAuth)
       trace(downloadId, .finish(.authPaused))
       await recordDownloadDiagnostic(accountId: accountRecord.id ?? 0, statusClass: .clientError)
@@ -226,38 +244,62 @@ extension DownloadCoordinator {
       return
     }
 
-    authRetriedDownloadIds.insert(downloadId)
     guard let itemRecord = try? await itemDAO.fetchOneAsync(id: row.itemId) else {
       _ = try? await downloadStore.transitionAsync(downloadId: downloadId, to: .pausedAuth)
       trace(downloadId, .finish(.authPaused))
       return
     }
 
-    let renewed: AuthorizedTransferRequest
+    let renewal: Result<AuthorizedTransferRequest, any Error>
     do {
-      renewed = try await makeAuthorizedTransferRequest(
-        for: row, itemID: itemRecord.serverItemId, account: account, renewing: true)
-    } catch let error as APIError where error == .unauthorized {
+      renewal = .success(
+        try await makeAuthorizedTransferRequest(
+          for: row, itemID: itemRecord.serverItemId, account: account, renewing: true))
+    } catch {
+      renewal = .failure(error)
+    }
+    _ = try? await onChain { [self] in
+      await self.finishRenewal(of: row, downloadId: downloadId, renewal)
+    }
+    await schedule()
+  }
+
+  /// The row can be paused, held for Wi-Fi or removed while its request renews, and then nothing is
+  /// started. Runs on the chain, so a pause lands before the check or finds the new task.
+  private func finishRenewal(
+    of row: DownloadRecord, downloadId: Int64, _ renewal: Result<AuthorizedTransferRequest, any Error>
+  ) async {
+    guard await rejectedRow(downloadId) != nil else { return }
+    switch renewal {
+    case .success(let renewed):
+      authRenewedAt[downloadId] = now()
+      await enqueueAuthorizedTransfer(renewed, for: row, downloadId: downloadId)
+    case .failure(let error as APIError) where error == .unauthorized:
       // Only the server actually rejecting the credential earns `.pausedAuth`, which is durable
       // and cleared solely by the user signing in again. A dropped connection must never cause it.
-      authRetriedDownloadIds.remove(downloadId)
+      authRenewedAt[downloadId] = nil
       _ = try? await downloadStore.transitionAsync(downloadId: downloadId, to: .pausedAuth)
       trace(downloadId, .finish(.authPaused))
-      await schedule()
-      return
-    } catch {
+    case .failure:
       // Anything else (transport, rate limiting, a 5xx, an undecodable 2xx, a 403) says nothing
       // about the credential, so the row stays retryable and the queue keeps moving.
-      authRetriedDownloadIds.remove(downloadId)
+      authRenewedAt[downloadId] = nil
       _ = try? await downloadStore.transitionAsync(
         downloadId: downloadId, to: .failed, errorCategory: .transport)
       trace(downloadId, .finish(.failed(errorDomain: "renewal", errorCode: nil)))
       await armAutomaticRetry(.abs(rowID: downloadId), failure: .renewal)
-      await schedule()
-      return
     }
+  }
 
-    await enqueueAuthorizedTransfer(renewed, for: row, downloadId: downloadId)
+  /// The row, if it still wants the task that was rejected. Otherwise that task is over, so the
+  /// suspended task that a pause or a Wi-Fi hold recorded does not exist, and keeping the record would
+  /// make the next start resume nothing. Runs on the chain, so the record is never a newer task's.
+  private func rejectedRow(_ downloadId: Int64) async -> DownloadRecord? {
+    if let row = try? await downloadStore.fetchAsync(downloadId: downloadId), row.state == .downloading { return row }
+    authRenewedAt[downloadId] = nil
+    liveTaskOwnedDownloadIds.remove(downloadId)
+    suspendedTaskDownloadIds.remove(downloadId)
+    return nil
   }
 
   /// RSS credentials belong to the feed origin, not the ABS account, so a 401 becomes a durable
@@ -267,7 +309,12 @@ extension DownloadCoordinator {
     guard let rssDownloadStore,
       let row = try? await rssDownloadStore.fetchAsync(downloadId: downloadId),
       row.state == .downloading
-    else { return }
+    else {
+      // As for Audiobookshelf rows: the rejected task is over, whatever a pause recorded.
+      rssLiveTaskOwnedDownloadIds.remove(downloadId)
+      rssSuspendedTaskDownloadIds.remove(downloadId)
+      return
+    }
     rssLiveTaskOwnedDownloadIds.remove(downloadId)
     _ = try? await rssDownloadStore.transitionAsync(
       downloadId: downloadId, to: .pausedAuth, holdReason: .feedCredentials,

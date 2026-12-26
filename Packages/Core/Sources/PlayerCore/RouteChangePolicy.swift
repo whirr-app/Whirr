@@ -22,8 +22,10 @@ public struct RouteChangePolicy: Sendable, Equatable {
 
   public init() {}
 
-  public func handle(_ event: RouteChangeEvent, phase: PlayerPhase) -> Action {
-    guard event == .oldDeviceUnavailable, phase == .playing else { return .none }
+  public func handle(_ event: RouteChangeEvent, phase: PlayerPhase, isPlaybackIntended: Bool = false) -> Action {
+    guard event == .oldDeviceUnavailable, phase.shouldPauseForAudioLoss(isPlaybackIntended: isPlaybackIntended) else {
+      return .none
+    }
     return .pause
   }
 }

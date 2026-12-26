@@ -143,6 +143,19 @@ import Testing
     #expect(BrowseFilterStorage.Screen.search.storageKey != BrowseFilterStorage.Screen.library.storageKey)
   }
 
+  @Test func clearingAllRemovesEveryScreensFilter() {
+    let defaults = Self.freshDefaults()
+    for screen in BrowseFilterStorage.Screen.allCases {
+      BrowseFilterStorage.save(BrowseFilters(downloadedOnly: true), for: screen, to: defaults)
+    }
+
+    BrowseFilterStorage.clearAll(from: defaults)
+
+    for screen in BrowseFilterStorage.Screen.allCases {
+      #expect(defaults.filterString(forKey: screen.storageKey) == nil)
+    }
+  }
+
   // MARK: - Who turned Downloaded on (Library only)
 
   @Test("the offline prompt's Downloaded round-trips with its origin")

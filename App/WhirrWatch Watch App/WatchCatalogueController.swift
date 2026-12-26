@@ -12,9 +12,12 @@ final class WatchCatalogueController {
   var libraries: [WatchLibrary] = [] { didSet { model.publishCatalogue() } }
   var items: [WatchLibraryItem] = [] { didSet { model.publishCatalogue() } }
   var continued: [WatchContinueItem] = [] { didSet { model.publishCatalogue() } }
-  /// Every server progress row from the last successful read. Start and resume weigh these, not
-  /// the Continue list, which drops finished and hidden titles and keeps ten.
+  /// Every server progress row from the last successful read, which may have been in an earlier
+  /// launch. Start and resume weigh these, not the Continue list, which drops finished and hidden
+  /// titles and keeps ten.
   @ObservationIgnored var serverProgress: [MediaProgress] = []
+  /// The read `serverProgress` came from, when its caller named it and no row was dropped.
+  @ObservationIgnored private(set) var completeReadID: UUID?
   var continueTitles: [WatchSelection: String] = [:] { didSet { model.publishCatalogue() } }
   var selectedLibrary: String? = nil { didSet { model.publishCatalogue() } }
   var hasMore: Bool = false { didSet { model.publishCatalogue() } }
@@ -39,7 +42,7 @@ final class WatchCatalogueController {
   }
   private var sessionEpoch: Int { model.session.epoch }
   private var libraryClient: WatchLibraryClient? { context?.libraryClient }
-  private var service: ABSWatchLibraryService? { context?.service }
+  private var service: (any WatchLibraryService)? { context?.service }
   private var downloadLabels: [String: String] { model.downloadsController.downloadLabels }
   private var downloads: [WatchDownloadManifest] { model.downloadsController.downloads }
 
@@ -107,8 +110,10 @@ final class WatchCatalogueController {
   }
 
   /// The one writer of the Continue list: newest first, ten rows, titles resolved.
-  func adopt(_ read: WatchServerProgress) async {
+  func adopt(_ read: WatchServerProgress, id: UUID? = nil) async {
+    if read.rows != serverProgress { try? context?.serverProgressFile?.save(read.rows) }
     serverProgress = read.rows
+    completeReadID = read.isComplete ? id : nil
     continued = Array(
       read.continued.sorted { ($0.lastUpdate ?? .distantPast) > ($1.lastUpdate ?? .distantPast) }.prefix(10))
     let selections = Set(continued.map(\.selection))
@@ -116,14 +121,25 @@ final class WatchCatalogueController {
     await resolveContinueTitles()
   }
 
+  /// The server took these places. A later read replaces them.
+  func adopt(_ uploads: WatchAcceptedUploads) {
+    serverProgress = uploads.applied(to: serverProgress)
+    try? context?.serverProgressFile?.save(serverProgress)
+  }
+
+  /// The places an earlier launch saved, for a start the server does not answer.
+  func restoreServerProgress() {
+    serverProgress = context?.serverProgressFile?.load() ?? []
+  }
+
   /// Foreground refresh reads server progress without restarting library paging or uploading sessions.
-  func refreshContinueListening() async {
+  func refreshContinueListening(id: UUID? = nil) async {
     guard let libraryClient else { return }
     let token = sessionEpoch
     do {
       let read = try await libraryClient.serverProgress()
       guard token == sessionEpoch, !Task.isCancelled else { return }
-      await adopt(read)
+      await adopt(read, id: id)
     } catch {
       // Keep the last valid audio rows while offline; a successful empty response clears them.
     }
@@ -146,6 +162,7 @@ final class WatchCatalogueController {
     items = []
     continued = []
     serverProgress = []
+    completeReadID = nil
     continueTitles = [:]
     selectedLibrary = nil
     hasMore = false

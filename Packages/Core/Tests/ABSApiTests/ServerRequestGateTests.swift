@@ -38,9 +38,11 @@ struct ServerRequestGateTests {
   func preservesAdmissionOrder() async throws {
     let gate = ServerRequestGate()
     let permits = try await (0..<4).asyncMap { _ in try await gate.acquire() }
+    // Unstructured tasks may start in either order, so each waiter is queued before the next
+    // starts; otherwise the test can wait forever on the permit the other waiter took.
     let first = Task { try await gate.acquire() }
+    await waitUntil { await gate.queuedCount == 1 }
     let second = Task { try await gate.acquire() }
-
     await waitUntil { await gate.queuedCount == 2 }
     await permits[0].release()
     let firstPermit = try await first.value

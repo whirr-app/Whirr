@@ -34,7 +34,8 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
       try projectFeedSettings(fields, entry: entry, in: db)
     case PodcastCloudRecordLayout.globalSettings.name:
       try projectGlobals(fields, in: db)
-    case PodcastCloudRecordLayout.episodeState.name, PodcastCloudRecordLayout.savedEpisode.name:
+    case PodcastCloudRecordLayout.episodeState.name, PodcastCloudRecordLayout.savedEpisode.name,
+      PodcastCloudRecordLayout.archivedEpisode.name:
       // Held first, then resolved at once against whatever the local feed already has. What
       // does not match stays held for the next refresh.
       try holding.apply(record, in: db)
@@ -181,10 +182,32 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
     {
       state = accepted.state
     }
+    // An episode this device keys differently has its own accepted value under its own name. The
+    // incoming state projects only if it beats that value, by the same merge order a record of the
+    // same name would meet; otherwise the local value stands and nothing is adopted over it.
+    if let own = try acceptedEpisodeState(
+      under: resolved.recordName, kind: "state", episodeId: resolved.episodeId, in: db),
+      own != state
+    {
+      guard let winner = try? PodcastCloudEpisodeState.merge(own, state) else { return false }
+      if winner == own { return true }
+    }
     try RSSEpisodeStateStore.applyRemote(
       episodeId: resolved.episodeId, position: state.position, finished: state.isFinished,
       hideFromContinueListening: state.isDismissed, updatedAt: Self.date(of: state.writeStamp), in: db)
     try adoptUnderLocalName(resolved.recordName, kind: "state", episodeId: resolved.episodeId, in: db)
+    return true
+  }
+
+  public func applyResolvedArchive(
+    recordName: String, episodeId: Int64, archivedAt: Date?, in db: Database
+  ) throws -> Bool {
+    var date = archivedAt
+    if let payload = try PodcastCloudRegistryStore.acceptedPayload(in: db, recordName: recordName) {
+      date = try PodcastCloudRecordCodec.decodeArchivedEpisode(PodcastCloudRecordPayload.decode(payload)).archivedAt
+    }
+    try EpisodeArchiveStore.write(episodeId, date: date, in: db)
+    try adoptUnderLocalName(recordName, kind: "archive", episodeId: episodeId, in: db)
     return true
   }
 
@@ -234,23 +257,42 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
   private func adoptUnderLocalName(
     _ recordName: String, kind: String, episodeId: Int64, in db: Database
   ) throws {
+    guard let localName = try localRecordName(kind: kind, episodeId: episodeId, in: db),
+      let payload = try PodcastCloudRegistryStore.acceptedPayload(in: db, recordName: recordName),
+      let fields = try? PodcastCloudRecordPayload.decode(payload)
+    else { return }
+    guard localName != recordName else { return }
+    try PodcastCloudLocalPublication.recordAccepted(fields.renamed(localName), in: db)
+  }
+
+  /// The name this device files the episode's `kind` record under, from its own identity key.
+  private func localRecordName(kind: String, episodeId: Int64, in db: Database) throws -> String? {
     guard let key = recordNameKeys.current,
       let episode = try PodcastCloudLocalCatalogue.episodeIdentity(episodeId: episodeId, in: db),
       let subscriptionUUID = PodcastCloudIdentity.subscriptionUUID(feedURL: episode.feedURL)?
         .uuidString.lowercased(),
-      let entry = try PodcastCloudRegistryStore.entry(in: db, subscriptionUUID: subscriptionUUID),
-      let payload = try PodcastCloudRegistryStore.acceptedPayload(in: db, recordName: recordName),
-      let fields = try? PodcastCloudRecordPayload.decode(payload)
-    else { return }
-    let localName = try PodcastCloudIdentity.recordName(
+      let entry = try PodcastCloudRegistryStore.entry(in: db, subscriptionUUID: subscriptionUUID)
+    else { return nil }
+    return try PodcastCloudIdentity.recordName(
       kind: kind,
       components: [
         entry.subscriptionUUID, entry.generationUUID,
         PodcastCloudIdentity.episodeDigest(identityKey: episode.identityKey),
       ],
       key: key)
-    guard localName != recordName else { return }
-    try PodcastCloudLocalPublication.recordAccepted(fields.renamed(localName), in: db)
+  }
+
+  /// The episode state this device accepted under its own name, when that name is not
+  /// `recordName`, the name the incoming record carries.
+  private func acceptedEpisodeState(
+    under recordName: String, kind: String, episodeId: Int64, in db: Database
+  ) throws -> PodcastCloudEpisodeState? {
+    guard let localName = try localRecordName(kind: kind, episodeId: episodeId, in: db),
+      localName != recordName,
+      let payload = try PodcastCloudRegistryStore.acceptedPayload(in: db, recordName: localName),
+      let fields = try? PodcastCloudRecordPayload.decode(payload)
+    else { return nil }
+    return try? PodcastCloudRecordCodec.decodeEpisodeState(fields).state
   }
 
   // MARK: - Bookmark
@@ -283,24 +325,13 @@ public struct PodcastCloudProjectingApplier: PodcastCloudRemoteApplying {
 
   // MARK: - Helpers
 
-  /// The followed registry entry whose keyed form names a child record. Child names carry keyed
-  /// components that cannot be reversed, so each local entry's keyed form is computed and compared.
-  /// This resolves a name to an entry; it is not a restatement of the subscription/generation
-  /// fence, which `PodcastCloudChildReference.isAdmitted(by:)` decides for values that carry UUIDs.
+  /// The followed registry entry a child record name resolves to under the current key.
   private func entry(forChildRecordName recordName: String, in db: Database) throws
     -> PodcastCloudRegistryEntry?
   {
     guard let key = recordNameKeys.current else { return nil }
-    let parts = recordName.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-    guard parts.count >= 4, parts[0] == PodcastCloudIdentity.version else { return nil }
-    for entry in try PodcastCloudRegistryStore.allEntries(in: db) where entry.isFollowed {
-      guard
-        let keyed = try PodcastCloudEpisodeStateResolution.keyedParent(
-          subscriptionUUID: entry.subscriptionUUID, generationUUID: entry.generationUUID, key: key)
-      else { continue }
-      if keyed.subscription == parts[2], keyed.generation == parts[3] { return entry }
-    }
-    return nil
+    return try PodcastCloudEpisodeStateResolution.followedEntry(
+      forChildRecordName: recordName, key: key, in: db)
   }
 
   static func date(of stamp: PodcastCloudMutationStamp) -> Date {

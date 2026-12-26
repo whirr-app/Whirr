@@ -1,5 +1,6 @@
 import Foundation
 import Persistence
+import SyncEngine
 import TestSupport
 import Testing
 
@@ -89,9 +90,9 @@ import Testing
     let normal = Self.presentation(progressSeconds: 306, durationSeconds: 3_600)
     let slower = normal.adjusted(forPlaybackRate: 0.9)
 
-    #expect(normal.metadataLine.hasSuffix("· 54m left"))
+    #expect(normal.metadataLine.hasSuffix("· 55m left"))
     #expect(slower.metadataLine.hasSuffix("· 1h 1m left at 0.9×"))
-    #expect(normal.atPosition(306, skipping: breaks).metadataLine.hasSuffix("· 48m left"))
+    #expect(normal.atPosition(306, skipping: breaks).metadataLine.hasSuffix("· 49m left"))
     #expect(
       slower.atPosition(306, skipping: breaks).metadataLine
         == slower.metadataText + " · 54m left at 0.9×")
@@ -113,9 +114,9 @@ import Testing
     let behind = AdSkipBreaks(breaks: [.init(start: 100, end: 200, endsItem: false)])
     let around = AdSkipBreaks(breaks: [.init(start: 300, end: 400, endsItem: false)])
 
-    #expect(card.atPosition(306, skipping: behind).metadataLine.hasSuffix("· 54m left"))
+    #expect(card.atPosition(306, skipping: behind).metadataLine.hasSuffix("· 55m left"))
     // A resume inside a break plays it, so the whole break stays.
-    #expect(card.atPosition(306, skipping: around).metadataLine.hasSuffix("· 54m left"))
+    #expect(card.atPosition(306, skipping: around).metadataLine.hasSuffix("· 55m left"))
   }
 
   @Test("a remainder never goes below zero when a break runs past the end")
@@ -394,7 +395,8 @@ import Testing
   }
 
   /// The card's delete control dispatches through
-  /// `PodcastEpisodeIntents.removeDownload(itemID:episodeID:)`, which takes no origin.
+  /// `PodcastEpisodeIntents.removeDownload(itemID:episodeID:source:)`, whose source names the
+  /// surface (the card), never how the download was made.
   /// `PodcastEpisodeCardModel.removeDownload` forwards straight to it with no status/origin
   /// branch, so whatever confirmation the view wraps the tap in is the same whether the download
   /// was automatic or manual.
@@ -406,13 +408,13 @@ import Testing
       episodeIntents: intents)
 
     await model.performAction(.removeDownload)
-    #expect(intents.calls == [.removeDownload("show-1", "episode-1")])
+    #expect(intents.calls == [.removeDownload("show-1", "episode-1", .podcastEpisodeRemoval)])
 
     // Same episode ref, same single call. Nothing about how it was downloaded is available for
     // the model to key a different action (or confirmation) off.
     intents.reset()
     await model.removeDownload()
-    #expect(intents.calls == [.removeDownload("show-1", "episode-1")])
+    #expect(intents.calls == [.removeDownload("show-1", "episode-1", .podcastEpisodeRemoval)])
   }
 
   private static let everyDownloadStatus: [ItemDownloadStatus] = [

@@ -9,13 +9,14 @@ struct PodcastEpisodeCardNotesHeading<Status: View>: View {
   let showsLabel: Bool
   /// The card's ink, which depends on whether it sits on glass.
   let secondaryInk: AnyShapeStyle
+  var split = false
   @ViewBuilder let status: Status
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
       Text("Show notes")
-        .font(.footnote.weight(.semibold))
-        .foregroundStyle(secondaryInk)
+        .font(split ? .title3.bold() : .footnote.weight(.semibold))
+        .foregroundStyle(split ? AnyShapeStyle(.primary) : secondaryInk)
         .lineLimit(1)
         .fixedSize()
         .opacity(showsLabel ? 1 : 0)

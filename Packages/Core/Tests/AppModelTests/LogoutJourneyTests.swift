@@ -175,8 +175,6 @@ private final class LogoutJourneyEnvironment: @unchecked Sendable {
     let http = self.http
     let removalCoordinator = AccountRemovalCoordinator(
       tokenStore: tokenStore,
-      accountDAO: accountDAO,
-      accountEndpointDAO: AccountEndpointDAO(database: database),
       journalStore: journalStore,
       accountRemover: accountRemover,
       clientFactory: { server, tokenStore in ABSClient(server: server, httpClient: http, tokenStore: tokenStore) },

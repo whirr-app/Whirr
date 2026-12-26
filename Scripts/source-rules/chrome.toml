@@ -267,8 +267,8 @@ example = 'Text(detail).foregroundStyle(.secondary)'
 [[rule]]
 id = "ambient-canvases-draw-no-full-bleed-overlay"
 why = """\
-Ink is not forbidden, but a full-bleed overlay is: a gradient, scrim, veil or vignette spanning the \
-ambient page muddies the artwork's colour that the page exists to show."""
+A full-page scrim or linear fade muddies the artwork colour. The light player's radial \
+highlight uses the contrast-tested base as its darkest stop."""
 files = [
   "App/Whirr/**/PlayerAmbientBackground.swift",
   "App/Whirr/**/ItemDetailScrollContentView.swift",

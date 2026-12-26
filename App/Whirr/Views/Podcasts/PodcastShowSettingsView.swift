@@ -151,184 +151,209 @@ struct PodcastShowSettingsView: View {
     Form {
       // Read-only, and first: the kind of show decides what every section below means (an RSS
       // show's downloads are the device's alone; an ABS show's also answer to the server).
-      if let sourceSection = model.sourceSection {
-        Section {
-          ForEach(sourceSection.rows) { row in
-            sourceRow(row)
-          }
-        } header: {
-          Text(PodcastShowSourcePresentation.sectionHeader)
-        } footer: {
-          Text(sourceSection.footer)
-        }
-      }
-
-      Section {
-        Picker("Automatic Downloads", selection: autoDownloadOverrideBinding) {
-          ForEach(PodcastShowSettingsViewPresentation.autoDownloadOverrideChoices, id: \.self) {
-            choice in
-            Text(
-              PodcastDownloadCopy.autoDownloadOverrideLabel(
-                choice, effectiveIsEnabled: model.effective.isEnabled)
-            )
-            .tag(choice)
-          }
-        }
-        .pickerStyle(.menu)
-      } footer: {
-        Text(
-          "Default uses the download settings for this show’s source. Choose On or Off to override them for this show.")
-      }
-
-      Section {
-        Picker("Keep Latest", selection: keepLatestOverrideBinding) {
-          ForEach(PodcastShowSettingsViewPresentation.keepLatestOverrideChoices, id: \.self) {
-            choice in
-            Text(
-              PodcastDownloadCopy.keepLatestOverrideLabel(
-                choice, effectiveCount: model.effective.keepLatestCount)
-            )
-            .tag(choice)
-          }
-        }
-        .pickerStyle(.menu)
-      }
-
-      Section {
-        Picker("Delete Played Episodes", selection: deleteAfterPlayedOverrideBinding) {
-          ForEach(PodcastShowSettingsViewPresentation.deleteAfterPlayedOverrideChoices, id: \.self) { choice in
-            Text(
-              PodcastDownloadCopy.deleteAfterPlayedOverrideLabel(
-                choice, effectiveValue: model.effective.deleteAfterPlayed)
-            )
-            .tag(choice)
-          }
-        }
-        .pickerStyle(.menu)
-      }
-
-      if let includeInLatest = model.includeInLatest {
-        Section {
-          Toggle(
-            PodcastShowSettingsViewPresentation.includeInLatestTitle,
-            isOn: Binding(
-              get: { includeInLatest },
-              set: { enabled in Task { await model.setIncludeInLatest(enabled) } })
-          )
-          .tint(AppChrome.brandTint)
-        } footer: {
-          Text(PodcastShowSettingsViewPresentation.includeInLatestFooter)
-        }
-      }
-
-      if model.notificationOverride != nil {
-        Section {
-          Picker("New Episode Notifications", selection: notificationOverrideBinding) {
-            Text("Default").tag(RSSNotificationOverride.inherit)
-            Text("On").tag(RSSNotificationOverride.enabled)
-            Text("Off").tag(RSSNotificationOverride.disabled)
-          }
-          .pickerStyle(.menu)
-          if model.notificationOverride == .enabled,
-            let notificationModel,
-            notificationModel.requiresSystemSettingsRecovery
-          {
-            Button("Open System Settings") { SystemSettingsLink.open() }
-          }
-        } footer: {
-          Text("Controls alerts for this show independently of Latest Episodes.")
-        }
-      }
-
-      if model.supportsFeedCredentials {
-        Section {
-          TextField(
-            PodcastShowSettingsViewPresentation.privateFeedUsernameLabel,
-            text: Binding(
-              get: { model.feedCredentialUsername },
-              set: { model.feedCredentialUsername = $0 })
-          )
-          .textContentType(.username)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          SecureField(
-            PodcastShowSettingsViewPresentation.privateFeedPasswordLabel,
-            text: Binding(
-              get: { model.feedCredentialPassword },
-              set: { model.feedCredentialPassword = $0 })
-          )
-          .textContentType(.password)
-          Button(PodcastShowSettingsViewPresentation.privateFeedSaveLabel) {
-            model.requestSaveFeedCredential()
-          }
-          .disabled(model.feedCredentialPassword.isEmpty)
-          if model.hasFeedCredential {
-            Button(
-              PodcastShowSettingsViewPresentation.privateFeedRemoveLabel, role: .destructive
-            ) {
-              model.requestRemoveFeedCredential()
-            }
-          }
-        } header: {
-          Text(PodcastShowSettingsViewPresentation.privateFeedSectionHeader)
-        } footer: {
-          Text(PodcastShowSettingsViewPresentation.privateFeedFooter)
-        }
-      }
-
-      // The show's playback speed, in the same inherit-first shape as the three device overrides
-      // above. One speed for the whole feed, inherited by every episode.
-      Section {
-        Picker(PlaybackRateScopePresentation.showSpeedRowTitle, selection: speedOverrideBinding) {
-          ForEach(
-            PlaybackRateScopePresentation.showSpeedChoices(
-              encodedPresets: encodedRatePresets,
-              currentRate: currentSpeedOverride),
-            id: \.self
-          ) { choice in
-            Text(
-              PlaybackRateScopePresentation.showSpeedLabel(
-                choice, defaultRate: playbackRate.globalDefaultRate)
-            )
-            .tag(choice)
-          }
-        }
-        .pickerStyle(.menu)
-        // Beside the speed, in the same inherit-first shape and the speed card's order.
-        if let showPlaybackEffects {
-          ShowVoiceBoostPicker(itemID: itemID, access: showPlaybackEffects)
-          ShowTrimSilencesPicker(itemID: itemID, access: showPlaybackEffects)
-        }
-      }
-
-      if let store = showPlaybackEffects?.podcastCutStore {
-        PodcastCutSettingsSection(itemID: itemID, store: store)
-      }
-
-      if let editor = model.serverSettingsEditor {
-        serverEditorSection(editor)
-      } else if let serverSettings = model.serverSettings {
-        Section {
-          ForEach(serverSettings.rows) { row in
-            LabeledContent(row.label, value: row.value)
-              .accessibilityElement(children: .combine)
-          }
-        } header: {
-          Text(PodcastShowSettingsViewPresentation.serverSectionHeader)
-        } footer: {
-          Text(serverSettings.footer)
-        }
-      } else if let notice = model.serverCopiesNotice {
-        // A followed feed with several server copies has no editor to offer.
-        Section {
-          Text(notice)
-            .foregroundStyle(.secondary)
-        } header: {
-          Text(PodcastShowSettingsViewPresentation.serverSectionHeader)
-        }
-      }
+      showSourceSection
+      downloadSections
+      latestAndNotificationSections
+      feedCredentialSection
+      playbackSections
+      serverSection
     }
     .formStyle(.grouped)
+  }
+
+  @ViewBuilder
+  private var showSourceSection: some View {
+    if let sourceSection = model.sourceSection {
+      Section {
+        ForEach(sourceSection.rows) { row in
+          sourceRow(row)
+        }
+      } header: {
+        Text(PodcastShowSourcePresentation.sectionHeader)
+      } footer: {
+        Text(sourceSection.footer)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var downloadSections: some View {
+    Section {
+      Picker("Automatic Downloads", selection: autoDownloadOverrideBinding) {
+        ForEach(PodcastShowSettingsViewPresentation.autoDownloadOverrideChoices, id: \.self) {
+          choice in
+          Text(
+            PodcastDownloadCopy.autoDownloadOverrideLabel(
+              choice, effectiveIsEnabled: model.effective.isEnabled)
+          )
+          .tag(choice)
+        }
+      }
+      .pickerStyle(.menu)
+    } footer: {
+      Text(
+        "Default uses the download settings for this show’s source. Choose On or Off to override them for this show.")
+    }
+
+    Section {
+      Picker("Keep Latest", selection: keepLatestOverrideBinding) {
+        ForEach(PodcastShowSettingsViewPresentation.keepLatestOverrideChoices, id: \.self) {
+          choice in
+          Text(
+            PodcastDownloadCopy.keepLatestOverrideLabel(
+              choice, effectiveCount: model.effective.keepLatestCount)
+          )
+          .tag(choice)
+        }
+      }
+      .pickerStyle(.menu)
+    }
+
+    Section {
+      Picker("Delete Played Episodes", selection: deleteAfterPlayedOverrideBinding) {
+        ForEach(PodcastShowSettingsViewPresentation.deleteAfterPlayedOverrideChoices, id: \.self) { choice in
+          Text(
+            PodcastDownloadCopy.deleteAfterPlayedOverrideLabel(
+              choice, effectiveValue: model.effective.deleteAfterPlayed)
+          )
+          .tag(choice)
+        }
+      }
+      .pickerStyle(.menu)
+    }
+  }
+
+  @ViewBuilder
+  private var latestAndNotificationSections: some View {
+    if let includeInLatest = model.includeInLatest {
+      Section {
+        Toggle(
+          PodcastShowSettingsViewPresentation.includeInLatestTitle,
+          isOn: Binding(
+            get: { includeInLatest },
+            set: { enabled in Task { await model.setIncludeInLatest(enabled) } })
+        )
+        .tint(AppChrome.brandTint)
+      } footer: {
+        Text(PodcastShowSettingsViewPresentation.includeInLatestFooter)
+      }
+    }
+
+    if model.notificationOverride != nil {
+      Section {
+        Picker("New Episode Notifications", selection: notificationOverrideBinding) {
+          Text("Default").tag(RSSNotificationOverride.inherit)
+          Text("On").tag(RSSNotificationOverride.enabled)
+          Text("Off").tag(RSSNotificationOverride.disabled)
+        }
+        .pickerStyle(.menu)
+        if model.notificationOverride == .enabled,
+          let notificationModel,
+          notificationModel.requiresSystemSettingsRecovery
+        {
+          Button("Open System Settings") { SystemSettingsLink.open() }
+        }
+      } footer: {
+        Text("Controls alerts for this show independently of Latest Episodes.")
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var feedCredentialSection: some View {
+    if model.supportsFeedCredentials {
+      Section {
+        TextField(
+          PodcastShowSettingsViewPresentation.privateFeedUsernameLabel,
+          text: Binding(
+            get: { model.feedCredentialUsername },
+            set: { model.feedCredentialUsername = $0 })
+        )
+        .textContentType(.username)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        SecureField(
+          PodcastShowSettingsViewPresentation.privateFeedPasswordLabel,
+          text: Binding(
+            get: { model.feedCredentialPassword },
+            set: { model.feedCredentialPassword = $0 })
+        )
+        .textContentType(.password)
+        Button(PodcastShowSettingsViewPresentation.privateFeedSaveLabel) {
+          model.requestSaveFeedCredential()
+        }
+        .disabled(model.feedCredentialPassword.isEmpty)
+        if model.hasFeedCredential {
+          Button(
+            PodcastShowSettingsViewPresentation.privateFeedRemoveLabel, role: .destructive
+          ) {
+            model.requestRemoveFeedCredential()
+          }
+        }
+      } header: {
+        Text(PodcastShowSettingsViewPresentation.privateFeedSectionHeader)
+      } footer: {
+        Text(PodcastShowSettingsViewPresentation.privateFeedFooter)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var playbackSections: some View {
+    // The show's playback speed, in the same inherit-first shape as the three device overrides
+    // above. One speed for the whole feed, inherited by every episode.
+    Section {
+      Picker(PlaybackRateScopePresentation.showSpeedRowTitle, selection: speedOverrideBinding) {
+        ForEach(
+          PlaybackRateScopePresentation.showSpeedChoices(
+            encodedPresets: encodedRatePresets,
+            currentRate: currentSpeedOverride),
+          id: \.self
+        ) { choice in
+          Text(
+            PlaybackRateScopePresentation.showSpeedLabel(
+              choice, defaultRate: playbackRate.globalDefaultRate)
+          )
+          .tag(choice)
+        }
+      }
+      .pickerStyle(.menu)
+      // Beside the speed, in the same inherit-first shape and the speed card's order.
+      if let showPlaybackEffects {
+        ShowVoiceBoostPicker(itemID: itemID, access: showPlaybackEffects)
+        ShowTrimSilencesPicker(itemID: itemID, access: showPlaybackEffects)
+      }
+    }
+
+    if let store = showPlaybackEffects?.podcastCutStore {
+      PodcastCutSettingsSection(itemID: itemID, store: store)
+    }
+  }
+
+  @ViewBuilder
+  private var serverSection: some View {
+    if let editor = model.serverSettingsEditor {
+      serverEditorSection(editor)
+    } else if let serverSettings = model.serverSettings {
+      Section {
+        ForEach(serverSettings.rows) { row in
+          LabeledContent(row.label, value: row.value)
+            .accessibilityElement(children: .combine)
+        }
+      } header: {
+        Text(PodcastShowSettingsViewPresentation.serverSectionHeader)
+      } footer: {
+        Text(serverSettings.footer)
+      }
+    } else if let notice = model.serverCopiesNotice {
+      // A followed feed with several server copies has no editor to offer.
+      Section {
+        Text(notice)
+          .foregroundStyle(.secondary)
+      } header: {
+        Text(PodcastShowSettingsViewPresentation.serverSectionHeader)
+      }
+    }
   }
 
   /// ADR 0017. Every control reads the model's value and writes through its async intent. The

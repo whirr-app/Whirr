@@ -313,4 +313,109 @@ struct ResumeReopensClosedSessionTests {
     let reopened = try #require(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId))
     #expect(reopened.id != originalId)
   }
+
+  // MARK: - The playhead moved while paused, after the close
+
+  private func progressRows(_ h: OfflinePlaybackHarness) throws -> [OutboxOperationRecord] {
+    try h.database.read { db in
+      try OutboxOperationRecord
+        .filter(Column("operationKind") == OutboxOperationKind.progress.rawValue).fetchAll(db)
+    }
+  }
+
+  /// The events a paused seek forwards: the seek itself, already at its target, then the pause.
+  private func seekWhilePaused(_ coordinator: PlaybackSessionCoordinator, to position: Double) async {
+    await coordinator.notifyPlaybackPhase(.buffering)
+    await coordinator.recordProgressTick(
+      itemID: Self.itemID, episodeID: nil, currentTime: position, listenedDelta: 0,
+      isFinished: false, isSeek: true)
+    await coordinator.notifyPlaybackPhase(.paused)
+    await coordinator.recordProgressTick(
+      itemID: Self.itemID, episodeID: nil, currentTime: position, listenedDelta: 0,
+      isFinished: false, isSeek: false)
+  }
+
+  /// Inside the straggler window and beyond it: a seek is the listener's own act, never a late tick.
+  @Test(arguments: [1, PlaybackSessionCoordinator.stragglerGrace + 1])
+  func aPausedSeekAfterTheCloseIsSavedAndSent(secondsAfterClose: TimeInterval) async throws {
+    let h = try await OfflinePlaybackHarness()
+    let itemRowId = try await h.makeItem(serverItemId: Self.itemID)
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 60_000)
+    let coordinator = try h.makeCoordinator()
+    _ = try await closeViaPauseThenBackground(h, coordinator, pausePosition: 100)
+
+    h.clock.advance(by: secondsAfterClose)
+    let soughtAt = h.clock.now()
+    await seekWhilePaused(coordinator, to: 500)
+
+    let progress = try #require(
+      try MediaProgressDAO(database: h.database).fetchCurrent(
+        accountId: h.accountId, identity: .item(itemId: itemRowId)))
+    #expect(progress.currentTime == 500)
+    let row = try #require(try progressRows(h).first, "a position only this device knows never reaches the server")
+    #expect(row.payloadCurrentTime == 500)
+    #expect(row.reachedAt == soughtAt)
+    #expect(row.payloadIsFinished == nil)
+  }
+
+  /// A seek says where the listener is, not that audio is running, however late it comes.
+  @Test(arguments: [1, PlaybackSessionCoordinator.stragglerGrace + 1])
+  func aPausedSeekAfterTheCloseOpensNoSessionUntilAudioResumes(secondsAfterClose: TimeInterval) async throws {
+    let h = try await OfflinePlaybackHarness()
+    let itemRowId = try await h.makeItem(serverItemId: Self.itemID)
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 60_000)
+    let coordinator = try h.makeCoordinator()
+    _ = try await closeViaPauseThenBackground(h, coordinator, pausePosition: 100)
+
+    h.clock.advance(by: secondsAfterClose)
+    await seekWhilePaused(coordinator, to: 500)
+    #expect(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId) == nil)
+    #expect(await coordinator.cadencePhase == .paused, "nothing would correct a phase that says it is playing")
+
+    await coordinator.notifyPlaybackPhase(.playing)
+    #expect(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId)?.startPosition == 500)
+  }
+
+  /// A reset seeks a loaded player to 0 after its own write. A second position at 0 would recreate
+  /// the row the reset is about to delete.
+  @Test func aResetsOwnSeekAfterTheCloseSendsNoPosition() async throws {
+    let h = try await OfflinePlaybackHarness()
+    let itemRowId = try await h.makeItem(serverItemId: Self.itemID)
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 60_000)
+    let coordinator = try h.makeCoordinator()
+    _ = try await closeViaPauseThenBackground(h, coordinator, pausePosition: 100)
+    h.clock.advance(by: PlaybackSessionCoordinator.stragglerGrace + 1)
+
+    try await ItemProgressIntentStore(database: h.database)
+      .resetProgressAsync(itemID: Self.itemID, originKey: "device")
+    await seekWhilePaused(coordinator, to: 0)
+
+    #expect(try progressRows(h).isEmpty)
+  }
+
+  /// Another device moved the place on while this player sat paused at an older one. Changing the
+  /// speed, say, makes the player restate where it is.
+  @Test func aPausedTickAfterTheCloseNeverSavesOrSendsItsOldPlace() async throws {
+    let h = try await OfflinePlaybackHarness()
+    let itemRowId = try await h.makeItem(serverItemId: Self.itemID)
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 60_000)
+    let coordinator = try h.makeCoordinator()
+    _ = try await closeViaPauseThenBackground(h, coordinator, pausePosition: 100)
+    try h.database.write { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: 900))
+    }
+    h.clock.advance(by: PlaybackSessionCoordinator.stragglerGrace + 1)
+
+    await coordinator.recordProgressTick(
+      itemID: Self.itemID, episodeID: nil, currentTime: 100, listenedDelta: 0,
+      isFinished: false, isSeek: false)
+
+    #expect(try progressRows(h).isEmpty)
+    let progress = try MediaProgressDAO(database: h.database).fetchCurrent(
+      accountId: h.accountId, identity: .item(itemId: itemRowId))
+    #expect(progress?.currentTime == 900)
+    #expect(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId) == nil, "nothing is playing")
+    await coordinator.notifyPlaybackPhase(.playing)
+    #expect(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId) != nil, "Play still opens a session")
+  }
 }

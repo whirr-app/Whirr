@@ -15,6 +15,7 @@ struct ServerURLFields: View {
   /// not, so the link never appears there.
   var makeNetworkScan: (() -> ServerScanModel)?
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var headersExpanded = false
   @State private var networkScan: ServerScanModel?
   @State private var headerValidationMessage: String?
@@ -24,7 +25,11 @@ struct ServerURLFields: View {
       Text("Server address")
         .font(.subheadline.weight(.medium))
 
-      HStack(spacing: 0) {
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.xSmall))
+        : AnyLayout(HStackLayout(spacing: 0))
+      layout {
         Menu {
           ForEach(SetupServerScheme.allCases) { scheme in
             Button {
@@ -37,6 +42,7 @@ struct ServerURLFields: View {
           HStack(spacing: WhirrSpacing.xxSmall) {
             Text(draft.scheme.displayName)
               .font(.body.monospaced())
+              .fixedSize()
             Image(systemName: "chevron.up.chevron.down")
               .font(.caption2.weight(.bold))
           }
@@ -45,25 +51,28 @@ struct ServerURLFields: View {
           .padding(.horizontal, WhirrSpacing.small)
           .contentShape(Rectangle())
         }
+        .tint(AppChrome.actionInk)
         .accessibilityLabel("Connection protocol")
         .accessibilityValue(draft.scheme.displayName)
 
-        Divider()
-          .frame(height: 28)
+        if !typeSize.isAccessibilitySize { Divider().frame(height: 28) }
 
         // A hostname, not a LAN IP: with the scheme defaulting to https://, an IP-style example
         // invites a first attempt at a home server that has no TLS.
-        TextField("abs.example.com", text: $draft.serverAddress)
-          .textContentType(.URL)
-          .keyboardType(.URL)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .focused($focusedField, equals: .server)
-          .submitLabel(.continue)
-          .onSubmit(submit)
-          .padding(.horizontal, WhirrSpacing.small)
-          .frame(minHeight: WhirrMetric.minimumTouchTarget)
-          .accessibilityLabel("Server address")
+        TextField(
+          "Server address", text: $draft.serverAddress,
+          prompt: Text("abs.example.com").foregroundColor(AppChrome.promptInk)
+        )
+        .textContentType(.URL)
+        .keyboardType(.URL)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .focused($focusedField, equals: .server)
+        .submitLabel(.continue)
+        .onSubmit(submit)
+        .padding(.horizontal, WhirrSpacing.small)
+        .frame(minHeight: WhirrMetric.minimumTouchTarget)
+        .accessibilityLabel("Server address")
       }
 
       ProxyHeadersDisclosure(
@@ -93,6 +102,7 @@ struct ServerURLFields: View {
             .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget)
         }
         .buttonStyle(.borderless)
+        .tint(AppChrome.actionInk)
         .accessibilityIdentifier("setup.findOnNetwork")
       }
     }
@@ -216,7 +226,9 @@ struct ProxyHeadersDisclosure: View {
     DisclosureGroup(isExpanded: $isExpanded) {
       VStack(alignment: .leading, spacing: WhirrSpacing.small) {
         ForEach($draft.headers) { $header in
-          SetupHeaderRow(header: $header) { removeHeader(withID: header.id) }
+          SetupHeaderRow(header: $header, number: (draft.headers.firstIndex { $0.id == header.id } ?? 0) + 1) {
+            removeHeader(withID: header.id)
+          }
         }
 
         Button {
@@ -226,6 +238,7 @@ struct ProxyHeadersDisclosure: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.borderless)
+        .tint(AppChrome.actionInk)
 
         if let validationMessage {
           Text(validationMessage)
@@ -277,40 +290,43 @@ struct ProxyHeadersDisclosure: View {
 
 private struct SetupHeaderRow: View {
   @Binding var header: SetupHeaderDraft
+  let number: Int
   let onDelete: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     let deleteAction = SetupFlowLayout.deleteHeaderAction
-
-    HStack(spacing: WhirrSpacing.xSmall) {
-      TextField("Key", text: $header.name)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .textFieldStyle(.roundedBorder)
-        .accessibilityLabel("Header key")
-
-      Text(":")
-        .foregroundStyle(.secondary)
-
-      switch SetupFlowLayout.headerValueFieldPresentation {
-      case .secure:
-        SecureField("Value", text: $header.value)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .textFieldStyle(.roundedBorder)
-          .accessibilityLabel("Header value")
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.small))
+      : AnyLayout(HStackLayout(alignment: .bottom, spacing: WhirrSpacing.xSmall))
+    layout {
+      VStack(alignment: .leading) {
+        Text("Key").font(.caption).accessibilityHidden(true)
+        TextField("Key", text: $header.name, prompt: Text(""))
+          .accessibilityLabel("Header \(number) key")
       }
-
-      // A visible control, not a swipe action. These rows sit inside one `Form` row, not `List`
-      // rows, so per-row `swipeActions` collapse onto the enclosing row and a swipe shows one
-      // Delete button per header.
+      VStack(alignment: .leading) {
+        Text("Value").font(.caption).accessibilityHidden(true)
+        switch SetupFlowLayout.headerValueFieldPresentation {
+        case .secure:
+          SecureField("Value", text: $header.value, prompt: Text(""))
+            .accessibilityLabel("Header \(number) value")
+        }
+      }
       Button(role: deleteAction.buttonRole, action: onDelete) {
         Image(systemName: deleteAction.systemImage)
+          .frame(minWidth: WhirrMetric.minimumTouchTarget, minHeight: WhirrMetric.minimumTouchTarget)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.borderless)
-      .frame(minWidth: WhirrMetric.minimumTouchTarget)
-      .accessibilityLabel(deleteAction.title)
+      .accessibilityLabel("Delete header \(number)")
     }
-    .frame(minHeight: WhirrMetric.minimumTouchTarget)
+    .textFieldStyle(.roundedBorder)
+    .textInputAutocapitalization(.never)
+    .autocorrectionDisabled()
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.vertical, WhirrSpacing.xSmall)
+    .accessibilityElement(children: .contain)
   }
 }

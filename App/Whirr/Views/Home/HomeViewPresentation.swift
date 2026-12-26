@@ -640,6 +640,12 @@ nonisolated enum HomeViewPresentation {
         itemID: episode.itemID, category: .podcast, surfaceMixesSources: surfaceMixesSources))
   }
 
+  /// Why a saved episode is unavailable. A device-owned one has no server: its feed dropped it.
+  static func unavailableEpisodeText(for identity: SavedShelfIdentity) -> String {
+    if case .rssEpisode = identity { return PodcastCopy.noLongerInFeed }
+    return PodcastCopy.unavailableOnServer
+  }
+
   static func savedCard(
     for entry: SavedShelfItem, progressSeconds: Double? = nil, surfaceMixesSources: Bool = false
   ) -> Card {
@@ -650,7 +656,7 @@ nonisolated enum HomeViewPresentation {
         title: card.title,
         // No date line here, so the stripped episode number leads the subtitle instead.
         subtitle: entry.isUnavailable
-          ? PodcastCopy.unavailableOnServer
+          ? unavailableEpisodeText(for: entry.identity)
           : PodcastCopy.numbered(
             entry.contextTitle ?? card.subtitle,
             episodeNumber: NumberedEpisodeTitle(episode.title).number),

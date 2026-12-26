@@ -6,6 +6,10 @@ import SwiftUI
 /// label/hint/glyph mapping for every action and device-transfer state, so the card and the show
 /// row share one source of truth rather than two divergent vocabularies.
 enum PodcastEpisodeCardViewPresentation {
+  static func dismissesAfterArchive(restoring: Bool, succeeded: Bool, canUndo: Bool) -> Bool {
+    !restoring && succeeded && canUndo
+  }
+
   nonisolated enum Motion: Equatable {
     case animated
     case reduced
@@ -93,7 +97,22 @@ enum PodcastEpisodeCardViewPresentation {
   enum Metric {
     /// Upper bound for the regular-width card surface. A cap leaves the sheet responsive to its
     /// local pane while keeping the card from becoming a full-canvas reading surface.
-    static let cardMaxWidth: CGFloat = 720
+    static func sheetHeight(content: CGFloat, accessible: Bool) -> CGFloat {
+      let minimum: CGFloat = accessible ? 620 : 360
+      return min(840, max(minimum, content + 72))
+    }
+
+    static let cardMaxWidth: CGFloat = 840
+    static let summaryWidth: CGFloat = 280
+
+    /// The sheet fits the full summary, even when a short window limits the visible header.
+    static func summaryContentHeight(header: CGFloat, playback: CGFloat) -> CGFloat {
+      header + WhirrSpacing.medium + playback + 2 * horizontalPadding
+    }
+
+    static func usesColumns(width: CGFloat, typeSize: DynamicTypeSize, hasNotes: Bool) -> Bool {
+      hasNotes && typeSize <= .xLarge && width >= summaryWidth + 440
+    }
     /// Shared prose measure for notes. This remains an upper bound so Dynamic Type can still wrap
     /// within the card rather than being forced into a fixed-width text column.
     static let notesReadingMeasure = AdaptiveLayoutPresentation.readingMeasure

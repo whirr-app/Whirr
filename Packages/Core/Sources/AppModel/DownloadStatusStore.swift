@@ -16,6 +16,7 @@ public final class DownloadStatusStore {
   @ObservationIgnored private var presenceByItemID = PresenceCells<String>()
   @ObservationIgnored private var presenceByEpisode = PresenceCells<EpisodeDownloadKey>()
   @ObservationIgnored private var audioPresenceByItemID = PresenceCells<String>()
+  @ObservationIgnored private var completedShows = PresenceCells<String>()
   /// Show IDs with at least one episode download presence row. This is stored separately from the
   /// raw episode map so value-only presence changes do not republish this filter membership.
   public private(set) var downloadedPodcastItemIDs: Set<String> = []
@@ -69,6 +70,11 @@ public final class DownloadStatusStore {
       for await presence in episodeStream {
         guard let self else { return }
         self.presenceByEpisode.replace(with: presence)
+        var shows: [String: ItemDownloadPresence] = [:]
+        for (key, state) in presence where state == .completed {
+          shows[key.itemID] = .completed
+        }
+        self.completedShows.replace(with: shows)
         if self.hasResolvedEpisodePresence == false { self.hasResolvedEpisodePresence = true }
         let downloadedPodcastItemIDs = Set(presence.keys.map(\.itemID))
         if self.downloadedPodcastItemIDs != downloadedPodcastItemIDs {
@@ -112,9 +118,13 @@ public final class DownloadStatusStore {
   }
 
   /// This item's audio download summary, or with `episodeID` that one episode's. Episode rows are
-  /// audio already, so an episode reads the episode projection.
+  /// audio already. A show is available through any completed episode, never through a sibling's
+  /// download when the caller asks for a specific episode.
   public func audioPresence(for itemID: String, episodeID: String? = nil) -> ItemDownloadPresence {
-    guard let episodeID else { return audioPresenceByItemID.value(for: itemID) }
+    guard let episodeID else {
+      if completedShows.value(for: itemID) == .completed { return .completed }
+      return audioPresenceByItemID.value(for: itemID)
+    }
     return presenceByEpisode.value(for: EpisodeDownloadKey(itemID: itemID, episodeID: episodeID))
   }
 

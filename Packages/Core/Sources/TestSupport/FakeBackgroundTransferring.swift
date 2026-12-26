@@ -80,6 +80,8 @@ public final class FakeBackgroundTransferring: BackgroundTransferring, @unchecke
     callsBox.withValue { $0.append(.cancel(identity: identity)) }
   }
 
+  public func retireIncompatibleTasks(allowCellular: Bool) async -> Set<TransferIdentity> { [] }
+
   public func currentTasks() async -> [BackgroundTransferSnapshot] {
     snapshotsBox.value
   }

@@ -479,4 +479,54 @@ extension DownloadStoreTests {
     let stranded = try store.tombstonedEpisodeDownloads()
     #expect(stranded.compactMap(\.id) == [strandedId])
   }
+
+  /// Playback closes the titles this names just before the reclaim takes them, so the two must
+  /// agree for server and native episodes.
+  @Test func tombstonedIdentitiesNameWhatTheReclaimTakes() async throws {
+    let database = try AppDatabase.inMemory()
+    let (accountId, libraryId) = try await insertAccountAndLibrary(database)
+    let showId = try await insertItem(
+      database, accountId: accountId, libraryId: libraryId, kind: "podcast", serverItemId: "show-1")
+    let store = try DownloadStore(database: database)
+    for (index, episode) in ["live", "gone"].enumerated() {
+      let episodeId = try await PersistenceFixtures.insertEpisode(
+        database, accountId: accountId, itemId: showId, serverEpisodeId: episode)
+      _ = try store.enqueue(
+        accountId: accountId, itemId: showId, podcastEpisodeId: episodeId,
+        serverFileIno: "ino-\(index)", orderIndex: 0, destinationRelativePath: "show-1/\(episode).mp3",
+        expectedBytes: 500, expectedMimeType: "audio/mpeg", fileDurationSeconds: 30)
+    }
+    let (feedID, nativeIDs) = try await database.writeAsync { db -> (Int64, [Int64]) in
+      try db.execute(sql: "UPDATE podcastEpisode SET softDeleted = 1 WHERE serverEpisodeId = 'gone'")
+      var feed = RSSFeedRecord(
+        feedURL: "https://rss.example/feed.xml", title: "Native Show",
+        subscribedAt: Date(timeIntervalSince1970: 1_700_000_000), refreshGeneration: 2)
+      try feed.insert(db)
+      var ids: [Int64] = []
+      for (key, seen) in [("native-live", 2), ("native-gone", 1)] {
+        var episode = RSSEpisodeRecord(
+          feedId: feed.id!, identityKey: key, title: key,
+          enclosureURL: "https://rss.example/\(key).mp3", lastSeenGeneration: seen)
+        try episode.insert(db)
+        ids.append(episode.id!)
+      }
+      try db.execute(sql: "UPDATE rssEpisode SET retained = 1")
+      return (feed.id!, ids)
+    }
+    let native = try RSSDownloadStore(database: database)
+    for id in nativeIDs {
+      _ = try native.claimOrCreate(episodeId: id, origin: .manual, decidedStamp: Date())
+    }
+
+    let named = try await store.tombstonedDownloadIdentitiesAsync()
+    let taken = try await store.markTombstonedIncludingRSSAsync()
+
+    let expected = [
+      ListeningIdentity.podcastEpisode(itemID: "show-1", episodeID: "gone"),
+      ListeningIdentity.rssEpisode(feedID: feedID, episodeID: "native-gone"),
+    ].compactMap(\.self)
+    #expect(named == Set(expected))
+    #expect(taken.abs.count == 1)
+    #expect(taken.rss.map(\.episodeId) == [nativeIDs[1]])
+  }
 }

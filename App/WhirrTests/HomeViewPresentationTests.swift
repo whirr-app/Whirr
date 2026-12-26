@@ -849,6 +849,25 @@ struct HomeViewPresentationTests {
     #expect(unavailable.subtitle == PodcastCopy.unavailableOnServer)
   }
 
+  @Test("an unavailable saved native episode has left its feed, and no server is named")
+  func unavailableNativeSavedEpisodeNamesTheFeed() throws {
+    let showID = try #require(PodcastSourceIdentity.rss(feedId: 1)).itemId
+    let episode = Self.episode(id: "native-episode", showID: showID)
+    let identity = SavedShelfIdentity.rssEpisode(itemID: showID, episodeID: episode.episodeID)
+    let entry = SavedShelfItem(
+      identity: identity, savedAt: Date(timeIntervalSince1970: 1_700_000_000),
+      subjectTitle: episode.title, contextTitle: episode.showTitle, category: .podcast,
+      itemSummary: nil, episode: episode, isUnavailable: true)
+
+    #expect(HomeViewPresentation.savedCard(for: entry).subtitle == PodcastCopy.noLongerInFeed)
+    #expect(
+      HomeViewPresentation.unavailableEpisodeText(for: identity) == PodcastCopy.noLongerInFeed)
+    #expect(
+      HomeViewPresentation.unavailableEpisodeText(
+        for: .podcastEpisode(itemID: "show", episodeID: "episode"))
+        == PodcastCopy.unavailableOnServer)
+  }
+
   @Test("a New Episodes card strips the number from its title and ends its date with it")
   func numberedNewEpisodeMovesItsNumberToTheDate() {
     let card = HomeViewPresentation.episodeCard(

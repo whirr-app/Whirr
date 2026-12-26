@@ -20,6 +20,31 @@ struct NetworkConditionMappingTests {
     #expect(reducer.isLowPowerMode == false)
   }
 
+  @Test func expensiveHotspotIsMeteredForDownloadsButNotDegradedForCadence() {
+    let path = FakePathObserving(
+      initial: PathSnapshot(isSatisfied: true, isCellular: false, isConstrained: false, isExpensive: true))
+    let reducer = NetworkConditionsReducer(path: path, power: FakePowerObserving(initial: false))
+    #expect(reducer.isMetered)
+    #expect(reducer.isConstrainedOrCellular == false)
+  }
+
+  @Test func anExpensiveOnlyFlipIsPublished() async {
+    let path = FakePathObserving(initial: PathSnapshot(isSatisfied: true, isCellular: false, isConstrained: false))
+    let reducer = NetworkConditionsReducer(path: path, power: FakePowerObserving(initial: false))
+    var iterator = reducer.changes.makeAsyncIterator()
+    #expect(await iterator.next()?.isMetered == false)
+    path.simulate(PathSnapshot(isSatisfied: true, isCellular: false, isConstrained: false, isExpensive: true))
+    let next = await iterator.next()
+    #expect(next?.isMetered == true)
+    #expect(next?.isConstrainedOrCellular == false)
+  }
+
+  @Test func cellularIsAlsoMetered() {
+    let path = FakePathObserving(initial: PathSnapshot(isSatisfied: true, isCellular: true, isConstrained: false))
+    let reducer = NetworkConditionsReducer(path: path, power: FakePowerObserving(initial: false))
+    #expect(reducer.isMetered)
+  }
+
   @Test("cellular-only path is degraded")
   func cellularOnlyIsDegraded() {
     let path = FakePathObserving(initial: PathSnapshot(isSatisfied: true, isCellular: true, isConstrained: false))

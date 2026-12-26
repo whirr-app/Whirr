@@ -20,6 +20,7 @@
 
   struct HarnessHomeShellScreen: View {
     let session: UIHarnessSession
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var models = HarnessHomeModels()
     @State private var isDownloadsPushed = false
     @State private var showsDownloadActivity = false
@@ -46,6 +47,7 @@
               HarnessDownloadsScreen(session: session)
             }
           }
+          .tint(AppChrome.tint)
         }
         Tab("Library", systemImage: "books.vertical") {
           NavigationStack { Color.clear.navigationTitle("Library") }
@@ -55,6 +57,7 @@
         }
       }
       .tabViewStyle(.sidebarAdaptable)
+      .tint(AppChrome.tabTint(for: horizontalSizeClass))
       .tabBarMinimizeBehavior(.never)
       .tabViewBottomAccessory { harnessShellAccessory }
       .modifier(

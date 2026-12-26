@@ -31,3 +31,27 @@ files = ["App/Whirr/**/*.swift"]
 forbid = 'queueDetents\(\s*accent:'
 example = '.queueDetents(accent: .accentColor, selection: $queueDetent)'
 ok = ['.queueDetents(selection: $queueDetent)']
+
+[[rule]]
+id = "up-next-form-sheet-not-fitted"
+why = """\
+The queue fills with a scrolling list, and a list's ideal height is about one row. Fitting the \
+regular-width form sheet to that height shrank Home's Up Next to its toolbar and a clipped Now \
+Playing card. Plain `.form`, as `AdaptiveSheetPresentationModifier`'s `.regularForm` already uses, \
+gives the list the standard iPad form height to scroll in."""
+files = ["App/Whirr/**/PlayerSheetPresentationModifiers.swift"]
+forbid = '\.form\.fitted\('
+example = '.presentationSizing(.form.fitted(horizontal: false, vertical: true))'
+ok = ['.presentationSizing(.form)']
+
+[[rule]]
+id = "up-next-stacked-content-fixed-width"
+why = """\
+Opening and closing the iPad's inline Up Next animates the player's scroll view between the queue \
+column and the page, but side padding inside it lands at once. Padded content was proposed almost \
+no width early in the collapse, and the title rewrapped a letter at a time. The stacked page sizes \
+its content with `.frame(width:)` so the text keeps a usable width throughout and only moves."""
+files = ["App/Whirr/**/ExpandedPlayerLayoutView.swift"]
+forbid = 'padding\(\.horizontal,\s*column'
+example = '.padding(.horizontal, column == nil ? plan.horizontalPadding : 0)'
+ok = ['.frame(width: contentWidth)']

@@ -1,11 +1,42 @@
 import ABSApi
 import AppModel
+import DesignSystem
 import Foundation
 import Persistence
 import SwiftUI
 
 /// Pure derivation behind `ListeningStatsView`.
 nonisolated enum ListeningStatsScreenPresentation {
+  /// Width inside the shelf margins. Leave room for seven weekday marks on every card.
+  static func cardCount(width: CGFloat, regular: Bool, accessible: Bool) -> Int {
+    guard regular, !accessible else { return 1 }
+    if width >= 1_044 { return 3 }
+    return width >= 692 ? 2 : 1
+  }
+
+  enum ChartLayout {
+    case empty, stacked, paired
+  }
+
+  static func chartLayout(
+    regular: Bool, width: CGFloat, typeSize: DynamicTypeSize, hasActivity: Bool
+  ) -> ChartLayout {
+    guard regular else { return .stacked }
+    guard hasActivity else { return .empty }
+    return width >= 800 && typeSize <= .xLarge ? .paired : .stacked
+  }
+
+  /// Two reading columns and a shared gutter. Use the same outside edges for every row.
+  static func dashboardInset(width: CGFloat) -> CGFloat {
+    max(WhirrSpacing.medium, width * 0.04, (width - 2 * pageMeasure - WhirrSpacing.medium) / 2)
+  }
+
+  /// Four weeks between month labels need roughly 36 points, including the inter-week gaps.
+  static func pairedHistoryWidth(contentWidth: CGFloat) -> CGFloat? {
+    let width = (contentWidth - WhirrSpacing.medium) / 2
+    return width >= 504 ? width : nil
+  }
+
   /// The widest the page's cards grow. Past it a two-column figure grid strands its figures at
   /// the card's edges and the charts stretch thin.
   static let pageMeasure = AdaptiveLayoutPresentation.readingMeasure

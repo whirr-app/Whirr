@@ -33,6 +33,11 @@ struct DownloadsView: View {
   /// Taken from the model only when the feeds' membership changes; `RSSDownloadsView` reads their
   /// live values, which change at every 2% of a transfer, so the page does not.
   @State var rssFeeds: [RSSDownloadedFeed] = []
+  @State var expandedFeedIDs: Set<Int64> = []
+  @State var focusedFeedID: Int64?
+  @State var availableWidth: CGFloat = 0
+  @Environment(\.dynamicTypeSize) var typeSize
+  @Environment(\.horizontalSizeClass) var widthClass
   @State var selectionEditMode: EditMode = .inactive
   @State var selectedDownloadIDs: Set<DownloadsViewPresentation.SelectionID> = []
   @State var pendingDownloadIDs: Set<DownloadsViewPresentation.SelectionID> = []
@@ -50,6 +55,7 @@ struct DownloadsView: View {
   let storageReading: any StorageReading
   let rssDownloadsReading: any RSSDownloadsReading
   let nativeSubscriptionsEnabled: Bool
+  let podcastsOnly: Bool
   let storageCeilingSummaryReading: any StorageCeilingSummaryReading
   let downloadIntents: any DownloadIntents
   /// The shell's shared presence projection, for the completed rows' offline badges.
@@ -72,6 +78,7 @@ struct DownloadsView: View {
     storageReading: any StorageReading,
     rssDownloadsReading: any RSSDownloadsReading = NoOpRSSDownloadsReading(),
     nativeSubscriptionsEnabled: Bool,
+    podcastsOnly: Bool = false,
     storageCeilingSummaryReading: any StorageCeilingSummaryReading =
       NoOpStorageCeilingSummaryStore(),
     downloadIntents: any DownloadIntents,
@@ -90,6 +97,7 @@ struct DownloadsView: View {
     self.storageReading = storageReading
     self.rssDownloadsReading = rssDownloadsReading
     self.nativeSubscriptionsEnabled = nativeSubscriptionsEnabled
+    self.podcastsOnly = podcastsOnly
     self.storageCeilingSummaryReading = storageCeilingSummaryReading
     self.downloadIntents = downloadIntents
     self.downloadStatus = downloadStatus
@@ -158,7 +166,7 @@ struct DownloadsView: View {
           screen: .downloads,
           selectedCount: selectedDownloadIDs.count,
           isWorking: isPerformingSelectionAction),
-        title: HomeCopy.downloadedTitle,
+        title: showsSplit ? "" : HomeCopy.downloadedTitle,
         titleDisplayMode: .inline
       )
       .refreshable { await homeModel.refresh() }

@@ -78,7 +78,7 @@ extension DownloadCoordinator {
   private func retryEligibleOrigins() -> Set<DownloadOrigin> {
     guard queuePauseReason != .lowDisk else { return [] }
     var origins: Set<DownloadOrigin> = []
-    let metered = networkConditions.isConstrainedOrCellular
+    let metered = networkConditions.isMetered
     if metered == false, networkConditions.isLowPowerMode == false { origins.insert(.automatic) }
     if metered == false || downloadPreferences.allowCellular { origins.insert(.manual) }
     return origins

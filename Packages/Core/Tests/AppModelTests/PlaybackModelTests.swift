@@ -917,8 +917,10 @@ import Testing
     await model.stop()
 
     #expect(player.intents.contains(.stop))
-    #expect(sync.calls.contains(.stopSession))
-    #expect(sync.calls.contains(.notifyImmediateSyncTrigger(.closing)))
+    #expect(
+      sync.calls.suffix(3) == [
+        .notifyImmediateSyncTrigger(.closing), .stopSession, .notifyImmediateSyncTrigger(.catchUp),
+      ], "stop's callers write progress next, so it waits for the close")
     #expect(model.activeItemID == nil)
     #expect(model.phase == .idle)
   }

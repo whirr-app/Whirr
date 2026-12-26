@@ -190,7 +190,8 @@ import Testing
       downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: NoOpDownloadIntents(),
       progressIntents: NoOpItemProgressIntents(),
-      extrasAccess: NoOpItemDetailExtrasAccess())
+      extrasAccess: NoOpItemDetailExtrasAccess(),
+      episodeIntents: NoOpPodcastEpisodeIntents())
 
     await model.loadEreaderDevicesIfNeeded()
 
@@ -203,6 +204,7 @@ import Testing
       downloadIntents: NoOpDownloadIntents(),
       progressIntents: NoOpItemProgressIntents(),
       extrasAccess: NoOpItemDetailExtrasAccess(),
+      episodeIntents: NoOpPodcastEpisodeIntents(),
       ebookDelivery: delivery)
   }
 }

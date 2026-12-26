@@ -138,6 +138,48 @@ struct LibraryRefreshTests {
     #expect(try h.fetchSeenGeneration(itemRowId: itemRowId) == run.generation)
   }
 
+  @Test("the missing flag is stored, follows the server, and an unchanged flag writes no item row")
+  func missingFlagIsStoredAndAnUnchangedOneWritesNothing() async throws {
+    let h = try await Harness()
+    let library = try await h.seedLibrary(serverLibraryId: "lib1")
+    let libraryRowId = try #require(library.id)
+    func sync(isMissing: Bool) async throws -> ItemRecord {
+      h.enqueueLibraries([(id: "lib1", name: "Seeded", mediaType: "book")])
+      h.enqueueEmptyProgress()
+      h.http.enqueue(
+        Harness.jsonResponse(
+          object: [
+            "results": [
+              [
+                "id": "book-1", "libraryId": "lib1", "mediaType": "book", "isMissing": isMissing,
+                "media": ["metadata": ["title": "Moved"]],
+              ]
+            ],
+            "total": 1, "limit": 100, "page": 0,
+          ]))
+      await h.engine.refresh()
+      return try #require(try h.fetchItem(libraryRowId: libraryRowId, serverItemId: "book-1"))
+    }
+    #expect(try await sync(isMissing: true).isMissing)
+
+    try await h.database.writeAsync { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE itemWrite (id INTEGER);
+          CREATE TRIGGER countItemWrites AFTER UPDATE ON item
+          BEGIN INSERT INTO itemWrite VALUES (NEW.id); END;
+          """)
+    }
+    func writes() async throws -> Int? {
+      try await h.database.readAsync { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM itemWrite") }
+    }
+    #expect(try await sync(isMissing: true).isMissing)
+    #expect(try await writes() == 0)
+
+    #expect(try await sync(isMissing: false).isMissing == false)
+    #expect(try await writes() == 1)
+  }
+
   @Test("sync runs and decode-diagnostic categories are recorded through DiagnosticsRecording")
   func syncRunAndDecodeDiagnosticsAreRecorded() async throws {
     let h = try await Harness()

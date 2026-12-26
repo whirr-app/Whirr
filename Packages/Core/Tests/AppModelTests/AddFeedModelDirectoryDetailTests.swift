@@ -149,6 +149,7 @@ struct AddFeedModelDirectoryDetailTests {
     let model = await searchedModel(previews: FakeFeedPreviewProviding(result: .success(preview)))
 
     #expect(model.directoryResults.map(\.metadataText) == ["History · 40 episodes", nil])
+    #expect(model.directoryResults.map(\.episodeCountText) == ["40 episodes", nil])
   }
 
   @Test func openingAnotherResultIgnoresTheEarlierLoad() async {

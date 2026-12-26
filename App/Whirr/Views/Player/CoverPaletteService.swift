@@ -21,7 +21,7 @@ final class CoverPaletteService {
     /// Visible once any visible request has joined: it may then wait for the display fetch and
     /// extracts ahead of background work.
     var requestClass: CoverPaletteWriter.RequestClass
-    /// The latest visible request's bytes, else the first request's.
+    /// Keep a visible display join when a cache-only surface subscribes to the same work.
     var bytes: CoverBytes
     /// False once any request that is not coverable has joined, which un-parks it.
     var isCoverable: Bool
@@ -132,8 +132,8 @@ final class CoverPaletteService {
   /// The palette for the identity `itemID`'s player or detail surfaces last asked for. One
   /// surface reads another's answer while its own identity is still provisional: the expanded
   /// player opens on the mini-player's colour while its item loads, rather than on neutral.
-  func palette(forItem itemID: String) -> CoverPalette? {
-    memory.palette(forItem: itemID)
+  func palette(forItem itemID: String, matchingRowID: String? = nil) -> CoverPalette? {
+    memory.palette(forItem: itemID, matchingRowID: matchingRowID)
   }
 
   /// Memory, then the saved rows in one read. Never waits for bytes or extracts, so a page's first
@@ -446,8 +446,10 @@ final class CoverPaletteService {
     if var entry = inFlight[identity] {
       entry.subscribers.insert(subscriberID)
       if request.requestClass == .visible {
+        if entry.requestClass != .visible || request.bytes.awaitArrival != nil {
+          entry.bytes = request.bytes
+        }
         entry.requestClass = .visible
-        entry.bytes = request.bytes
       }
       entry.isCoverable = entry.isCoverable && request.isCoverable
       entry.outlivesCallers = entry.outlivesCallers || outlivesCallers
@@ -528,7 +530,7 @@ final class CoverPaletteService {
       if await park(identity, token: token) { return .parked }
       guard isLive(identity, token) else { return .unanswered }
       let bytes = inFlight[identity]?.bytes ?? entry.bytes
-      await bytes.awaitArrival()
+      await bytes.awaitArrival?()
       guard isLive(identity, token) else { return .unanswered }
       data = await bytes.cached()
     }

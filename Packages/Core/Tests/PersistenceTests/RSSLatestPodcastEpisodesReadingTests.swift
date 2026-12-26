@@ -28,6 +28,7 @@ struct RSSLatestPodcastEpisodesReadingTests {
     ).makeAsyncIterator()
 
     let initial = try #require(await iterator.next())
+    #expect(initial.first?.synopsisLine == "About newer")
     #expect(initial.map(\.id) == ["rss:\(secondFeed)/newer", "rss:\(firstFeed)/older"])
 
     try await RSSFeedSettingsStore(database: database).updateSettings(
@@ -112,7 +113,7 @@ struct RSSLatestPodcastEpisodesReadingTests {
   ) async throws -> Int64 {
     try await database.writeAsync { db in
       var record = RSSEpisodeRecord(
-        feedId: feedID, identityKey: key, title: key,
+        feedId: feedID, identityKey: key, title: key, synopsisLine: "About \(key)",
         enclosureURL: "https://audio.example/\(key).mp3", publishedAt: publishedAt,
         durationSeconds: duration, lastSeenGeneration: generation, artworkURL: artworkURL)
       try record.insert(db)

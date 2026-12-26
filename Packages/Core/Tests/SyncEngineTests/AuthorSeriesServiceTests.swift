@@ -12,6 +12,43 @@ import Testing
 /// `books[]`.
 @Suite struct AuthorSeriesServiceTests {
 
+  @Test func incompleteFilterDataKeepsBothIndexesUntilExplicitEmptyArrays() async throws {
+    let h = try await Harness()
+    let authors = [["id": "a", "name": "Author"]]
+    let series = [["id": "s", "name": "Series"]]
+    h.http.enqueue(Harness.jsonResponse(object: ["authors": authors, "series": series]))
+    await h.service.refreshAllSnapshots()
+    let partial: [[String: Any]] = [
+      ["authors": []], ["series": []], ["authors": [], "series": NSNull()],
+      ["authors": [["name": "Missing ID"]], "series": []],
+    ]
+    for body in partial {
+      h.http.enqueue(Harness.jsonResponse(object: body))
+      await h.service.refreshAllSnapshots()
+      let a = try await h.service.entities(kind: .author, libraryID: nil, limit: 10, offset: 0)
+      let s = try await h.service.entities(kind: .series, libraryID: nil, limit: 10, offset: 0)
+      #expect(a.entities.map(\.name) == ["Author"])
+      #expect(s.entities.map(\.name) == ["Series"])
+    }
+    h.http.enqueue(Harness.jsonResponse(object: ["authors": [], "series": []]))
+    await h.service.refreshAllSnapshots()
+    for kind in [SearchResultKind.author, .series] {
+      let page = try await h.service.entities(kind: kind, libraryID: nil, limit: 10, offset: 0)
+      #expect(page.entities.isEmpty)
+    }
+  }
+
+  @Test func partialFirstLoadCanRetryOnBrowse() async throws {
+    let h = try await Harness()
+    let authors = [["id": "a", "name": "Author"]]
+    h.http.enqueue(Harness.jsonResponse(object: ["authors": authors]))
+    let first = try await h.service.entities(kind: .author, libraryID: nil, limit: 10, offset: 0)
+    #expect(first.entities.map(\.name) == ["Author"])
+    h.http.enqueue(Harness.jsonResponse(object: ["authors": authors, "series": [["id": "s", "name": "Series"]]]))
+    let second = try await h.service.entities(kind: .series, libraryID: nil, limit: 10, offset: 0)
+    #expect(second.entities.map(\.name) == ["Series"])
+  }
+
   @Test("authors and series share one complete filter-data snapshot")
   func authorsAndSeriesShareSnapshot() async throws {
     let harness = try await Harness()

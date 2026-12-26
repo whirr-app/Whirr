@@ -9,6 +9,22 @@ import Testing
 @MainActor
 @Suite("Ad skip setup animation")
 struct AdSkipSetupAnimationTests {
+  @Test("The settings example plays once per visit, replays on request and respects Reduce Motion")
+  func settingsExample() {
+    var example = AdSkipExamplePlayback()
+    example.start(reduceMotion: false)
+    #expect(example.started != nil)
+    example.stop()
+    example.start(reduceMotion: false)
+    #expect(example.started == nil)
+    example.start(reduceMotion: false, replay: true)
+    #expect(example.started != nil)
+    example.stop()
+    example.start(reduceMotion: true, replay: true)
+    #expect(example.started == nil)
+    #expect(AdSkipExamplePlayback.duration < 2)
+  }
+
   @Test("the animation's receipt is the player's own wording, and VoiceOver hears one sentence")
   func animationCopy() {
     let receipt = PlaybackSkipReceipt(

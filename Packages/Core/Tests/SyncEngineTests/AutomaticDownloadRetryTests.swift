@@ -104,6 +104,70 @@ import Testing
     #expect(try harness.downloadStore.fetch(downloadId: id)?.autoRetryCount == 1)
   }
 
+  @Test(arguments: [false, true])
+  func cancellingSpaceBlockerReleasesDueRetry(rss: Bool) async throws {
+    let h = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(h, origin: .automatic, ino: "100")
+    let rssRow = try await h.seedRSSDownload()
+    let rssID = try #require(rssRow.id)
+    await h.coordinator.schedule()
+    let retry: TransferIdentity = rss ? .rss(rowID: rssID) : .abs(rowID: id)
+    await fail(h, retry)
+    h.freeSpaceReporting.availableCapacityBytesValue = 0
+    _ = try await h.seedItem(serverItemId: "big")
+    h.enqueueBookItemDetail(itemID: "big", audioFiles: [(1, 102, 500, "audio/mp4", 10)])
+    try await h.coordinator.requestDownload(itemID: "big")
+    #expect(await h.coordinator.isQueuePausedForLowDisk())
+    try await h.coordinator.purgeItemDownload(itemID: "big", source: .storage)
+    advance(h, by: 600)
+    await h.coordinator.schedule()
+    #expect(enqueuedIdentities(h).count == 2)
+    h.freeSpaceReporting.availableCapacityBytesValue = .max
+    await h.coordinator.schedule()
+    #expect(enqueuedIdentities(h).filter { $0 == retry }.count == 2)
+    #expect(await h.coordinator.isQueuePausedForLowDisk() == false)
+  }
+
+  @Test(arguments: [false, true])
+  func diskFullAtCompletionDoesNotStrandOtherRetries(rss: Bool) async throws {
+    let h = try await DownloadCoordinatorHarness(
+      fileMover: FakeDownloadFileMoving(error: FakeDownloadFileMoving.outOfSpace), startSubscriptions: false)
+    let id = try await insertABS(h, origin: .automatic, ino: "100")
+    let rssRow = try await h.seedRSSDownload()
+    let rssID = try #require(rssRow.id)
+    await h.coordinator.schedule()
+    let retry: TransferIdentity = rss ? .abs(rowID: id) : .rss(rowID: rssID)
+    await fail(h, retry)
+    let url = try h.makeTempFile(bytes: rss ? 50 : 10)
+    defer { try? FileManager.default.removeItem(at: url) }
+    await h.coordinator.handleTransferEvent(
+      .finished(
+        identity: rss ? .rss(rowID: rssID) : .abs(rowID: id), temporaryFileURL: url,
+        response: BackgroundTransferResponse(
+          httpStatusCode: 200, mimeType: rss ? "audio/mpeg" : "audio/mp4", contentLength: rss ? 50 : 10)))
+    #expect(await h.coordinator.isQueuePausedForLowDisk())
+    advance(h, by: 600)
+    await h.coordinator.schedule()
+    #expect(enqueuedIdentities(h).filter { $0 == retry }.count == 2)
+    #expect(await h.coordinator.isQueuePausedForLowDisk() == false)
+  }
+
+  @Test func aFittingDueRetryIsNotStarvedBehindALargerPendingRow() async throws {
+    let h = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let id = try await insertABS(h, origin: .automatic, ino: "100")
+    await h.coordinator.schedule()
+    await fail(h, .abs(rowID: id))
+    h.freeSpaceReporting.availableCapacityBytesValue = 100
+    _ = try await h.seedItem(serverItemId: "big")
+    h.enqueueBookItemDetail(itemID: "big", audioFiles: [(1, 102, 500, "audio/mp4", 10)])
+    try await h.coordinator.requestDownload(itemID: "big")
+    #expect(await h.coordinator.isQueuePausedForLowDisk())
+    advance(h, by: 600)
+    await h.coordinator.schedule()
+    #expect(enqueuedIdentities(h).filter { $0 == .abs(rowID: id) }.count == 2)
+    #expect(await h.coordinator.isQueuePausedForLowDisk(), "the larger row still cannot fit")
+  }
+
   @Test func aDueRetryWaitsOutTheLowDiskPause() async throws {
     let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
     let id = try await insertABS(harness, origin: .automatic, ino: "100")

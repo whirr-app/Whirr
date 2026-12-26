@@ -83,7 +83,7 @@ public enum ItemDownloadCopy {
     case .sizeMismatch:
       return
         "The file on your server doesn't match its library record. "
-        + "Re-scan this title on your server, then try again."
+        + "Re-scan it on your server, remove the failed download, then download again from the beginning."
     case .storage:
       return "The file couldn't be saved. Try again."
     case .lowDisk:

@@ -71,7 +71,7 @@ public struct PodcastProgressHydrationCoordinator: Sendable {
             serverUpdatedAt: current.serverUpdatedAt,
             localSequence: current.localSequence,
             originKey: current.originKey,
-            hasUnacknowledgedLocalOperation: context.hasUnacknowledgedLocalOperation,
+            hasUnacknowledgedLocalOperation: ProgressResetEvidence.protectsLocal(context),
             pendingAudioReachedAt: context.pendingReachedAt,
             pendingFinishReachedAt: context.pendingReachedAt),
           incoming: ProgressMergePolicy.IncomingObservation(
@@ -137,8 +137,8 @@ public struct PodcastProgressHydrationCoordinator: Sendable {
           return nil
         }
         return PodcastProgressReconciliationObservation(
-          identity: PodcastProgressIdentity(
-            serverItemID: serverItemID, serverEpisodeID: serverEpisodeID),
+          identity: EpisodeDownloadKey(
+            itemID: serverItemID, episodeID: serverEpisodeID),
           currentTime: currentTime,
           isFinished: row.isFinished, finishedAt: row.finishedAt,
           hideFromContinueListening: row.hideFromContinueListening,
@@ -155,7 +155,7 @@ public struct PodcastProgressHydrationCoordinator: Sendable {
 
   /// Most recently listened first, so a budget-truncated pass spends its requests where the user
   /// will look. Rows without a server timestamp sort last but stay in a deterministic order.
-  private static func partiallyPlayedIdentities(in progress: [MediaProgress]) -> [PodcastProgressIdentity] {
+  private static func partiallyPlayedIdentities(in progress: [MediaProgress]) -> [EpisodeDownloadKey] {
     progress
       .filter { row in
         guard row.episodeID != nil else { return false }
@@ -171,7 +171,7 @@ public struct PodcastProgressHydrationCoordinator: Sendable {
       }
       .compactMap { row in
         row.episodeID.map {
-          PodcastProgressIdentity(serverItemID: row.libraryItemID, serverEpisodeID: $0)
+          EpisodeDownloadKey(itemID: row.libraryItemID, episodeID: $0)
         }
       }
   }

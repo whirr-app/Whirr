@@ -10,6 +10,28 @@ struct WashInkTests {
     CoverWash.from(hue: Double($0) / 72, saturation: 0.8, brightness: 0.7)
   }
 
+  @Test("Pale show pages allow more artwork than the darkest blue wash")
+  func lightShowArtwork() {
+    let blue = CoverWash.from(hue: 2.0 / 3, saturation: 1, brightness: 0.5)
+    let mint = CoverWash.from(hue: 0.43, saturation: 0.7, brightness: 0.56)
+    let blueOpacity = PodcastHeaderInk.lightBackdropOpacity(on: blue)
+    let mintOpacity = PodcastHeaderInk.lightBackdropOpacity(on: mint)
+    #expect(blueOpacity > 0.24)
+    #expect(mintOpacity > blueOpacity)
+  }
+
+  @Test("Light show metadata and title stay legible over even black artwork")
+  func lightShowHeader() {
+    for wash in Self.hueCircle + [.neutral] {
+      let page = wash.lightPage.rgbColor
+      let visible = 1 - PodcastHeaderInk.lightBackdropOpacity(on: wash)
+      let ground = WhirrRGBColor(page.red * visible, page.green * visible, page.blue * visible)
+      let ink = PodcastHeaderInk.lightColor(on: wash)
+      #expect(contrastRatio(ink, ground) >= 4.5)
+      #expect(contrastRatio(WhirrRGBColor(0, 0, 0), ground) >= 3)
+    }
+  }
+
   @Test("the dark ink clears AA on every dark card")
   func darkInkIsLegibleOnCards() {
     for wash in Self.hueCircle + [.neutral] {
@@ -76,6 +98,23 @@ struct WashInkTests {
       for ground in [wash.light.rgbColor, wash.lightPage.rgbColor, fill] {
         #expect(contrastRatio(ink, ground) >= 4.5)
       }
+    }
+  }
+
+  @Test("Light show text clears AA after rounding the ink and background to 8-bit sRGB")
+  func lightShowTextAfterRounding() throws {
+    func rounded(_ color: WhirrRGBColor) -> WhirrRGBColor {
+      func channel(_ value: Double) -> Double { (value * 255).rounded() / 255 }
+      return WhirrRGBColor(channel(color.red), channel(color.green), channel(color.blue))
+    }
+
+    for wash in Self.hueCircle {
+      let secondary = rounded(try #require(wash.lightSecondaryInk).rgbColor)
+      let fill = rounded(try #require(wash.lightControlFill).rgbColor)
+      let accent = try #require(wash.lightAccent).rgbColor
+      #expect(contrastRatio(secondary, rounded(wash.lightPage.rgbColor)) >= 4.5)
+      #expect(contrastRatio(secondary, fill) >= 4.5)
+      #expect(contrastRatio(rounded(wash.lightControlMark(accent)), fill) >= 4.5)
     }
   }
 

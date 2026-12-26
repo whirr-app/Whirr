@@ -9,9 +9,68 @@ import SyncEngine
 /// mirror that gives a confirmed deletion its motion. Selection lives in `DownloadsView+Selection`
 /// and the destructive storage controls in `DownloadsView+Storage`.
 extension DownloadsView {
+  var showsSplit: Bool {
+    widthClass == .regular && !typeSize.isAccessibilitySize && !selectionEditMode.isEditing
+      && nativeSubscriptionsEnabled && !observedRSSFeedIDs.isEmpty
+      && DownloadsViewPresentation.usesSplit(width: availableWidth, podcastsOnly: podcastsOnly)
+  }
+
+  private func feedRows(detail: Bool = false) -> RSSDownloadsView {
+    RSSDownloadsView(
+      model: rssDownloadsModel, feeds: rssFeeds, homeWashProvider: homeWashProvider,
+      coverClient: coverClient, onRequestDelete: { pendingDeletion = $0 },
+      isSelecting: selectionEditMode.isEditing, expandedFeedIDs: $expandedFeedIDs,
+      focusedFeedID: $focusedFeedID, split: showsSplit, showsDetail: detail)
+  }
+
+  @ViewBuilder private var adaptiveDownloads: some View {
+    if showsSplit {
+      VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
+        HStack {
+          VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+            Text(HomeCopy.downloadedTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            DownloadsStorageTotalRow(storageModel: storageModel)
+          }
+          Spacer()
+          Menu {
+            Button(role: .destructive) {
+              storageModel.requestPurgeAll()
+            } label: {
+              Label(StorageCopy.purgeAllAction, systemImage: "trash")
+            }
+            .accessibilityIdentifier(ScreenAccessibilityID.storageDeleteAllButton)
+          } label: {
+            Image(systemName: "ellipsis.circle").font(.title2)
+              .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
+          }
+          .accessibilityLabel("More")
+        }
+        .padding(.horizontal, WhirrSpacing.medium)
+        HStack(alignment: .top, spacing: WhirrSpacing.small) {
+          downloadsList.frame(width: min(440, availableWidth * 0.38))
+          Divider()
+          feedRows(detail: true).frame(maxWidth: .infinity)
+        }
+      }
+      .frame(maxWidth: 1160)
+      .frame(maxWidth: .infinity)
+      .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
+    } else {
+      downloadsList
+    }
+  }
+
   var content: some View {
     return
-      downloadsList
+      adaptiveDownloads
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        availableWidth = $0
+      }
+      .onChange(of: showsSplit) { _, split in
+        if !split, let focusedFeedID { expandedFeedIDs = [focusedFeedID] }
+      }
       // An overlay, not a row: the placeholder must never become scroll content.
       .overlay {
         if let placeholder = statePlaceholder {
@@ -70,8 +129,10 @@ extension DownloadsView {
             .selectionDisabled()
         }
 
-        DownloadsStorageTotalRow(storageModel: storageModel)
-          .selectionDisabled()
+        if !showsSplit {
+          DownloadsStorageTotalRow(storageModel: storageModel)
+            .selectionDisabled()
+        }
 
         if let summary = storageModel.lastStorageCeilingSummary {
           Text(StorageCopy.storageCeilingEvictionSummary(summary))
@@ -92,14 +153,7 @@ extension DownloadsView {
         }
 
         if nativeSubscriptionsEnabled {
-          RSSDownloadsView(
-            model: rssDownloadsModel,
-            feeds: rssFeeds,
-            homeWashProvider: homeWashProvider,
-            coverClient: coverClient,
-            onRequestDelete: { pendingDeletion = $0 },
-            isSelecting: isSelecting
-          )
+          feedRows()
         }
 
         if !isSelecting {
@@ -113,13 +167,15 @@ extension DownloadsView {
                   bottom: 0, trailing: WhirrSpacing.medium))
           }
 
-          deleteAllButton
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .listRowInsets(
-              EdgeInsets(
-                top: WhirrSpacing.medium, leading: WhirrSpacing.medium,
-                bottom: WhirrSpacing.large, trailing: WhirrSpacing.medium))
+          if !showsSplit {
+            deleteAllButton
+              .listRowSeparator(.hidden)
+              .listRowBackground(Color.clear)
+              .listRowInsets(
+                EdgeInsets(
+                  top: WhirrSpacing.medium, leading: WhirrSpacing.medium,
+                  bottom: WhirrSpacing.large, trailing: WhirrSpacing.medium))
+          }
         }
       }
     }
@@ -142,7 +198,8 @@ extension DownloadsView {
       }
     }
     // Keyed on membership; the action reads the feeds, which is not a dependency of `body`.
-    .onChange(of: observedRSSFeedIDs, initial: true) { _, _ in
+    .onChange(of: observedRSSFeedIDs, initial: true) { old, new in
+      focusedFeedID = DownloadsViewPresentation.focusedFeed(focusedFeedID, previous: old, available: new)
       mirrorRowMembership(wasEmpty: rssFeeds.isEmpty) {
         rssFeeds = nativeSubscriptionsEnabled ? rssDownloadsModel.feeds : []
       }

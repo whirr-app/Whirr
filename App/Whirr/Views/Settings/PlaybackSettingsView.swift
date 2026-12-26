@@ -56,9 +56,9 @@ struct PlaybackSettingsView: View {
       Toggle(Copy.smartRewindTitle, isOn: $smartRewindEnabled)
         .tint(AppChrome.brandTint)
     } header: {
-      Text(Copy.skipHeader)
+      Text(Copy.skipHeader).foregroundStyle(AppChrome.promptInk)
     } footer: {
-      Text(Copy.skipFooter)
+      Text(Copy.skipFooter).foregroundStyle(AppChrome.promptInk)
     }
   }
 
@@ -85,9 +85,9 @@ struct PlaybackSettingsView: View {
       .pickerStyle(.menu)
       .accessibilityIdentifier(TrimSilencesAccessibilityID.settingsPicker)
     } header: {
-      Text(Copy.audioHeader)
+      Text(Copy.audioHeader).foregroundStyle(AppChrome.promptInk)
     } footer: {
-      Text(Copy.audioFooter)
+      Text(Copy.audioFooter).foregroundStyle(AppChrome.promptInk)
     }
   }
 
@@ -97,9 +97,9 @@ struct PlaybackSettingsView: View {
       Toggle(ReaderCopy.pickUpOfferSetting, isOn: $pickUpOfferEnabled)
         .tint(AppChrome.brandTint)
     } header: {
-      Text(ReaderCopy.pickUpOfferSettingHeader)
+      Text(ReaderCopy.pickUpOfferSettingHeader).foregroundStyle(AppChrome.promptInk)
     } footer: {
-      Text(ReaderCopy.pickUpOfferSettingFooter)
+      Text(ReaderCopy.pickUpOfferSettingFooter).foregroundStyle(AppChrome.promptInk)
     }
   }
 

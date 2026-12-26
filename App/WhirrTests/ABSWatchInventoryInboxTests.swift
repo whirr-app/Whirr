@@ -70,6 +70,19 @@ struct ABSWatchInventoryInboxTests {
     #expect(try await fixture.store.setState().inventoryAccountHash == fixture.stamp.accountIdentityHash)
   }
 
+  @Test func aFailedFileRevokesDeliveryEvenAfterThePhoneRestoresItsRow() async throws {
+    let f = try Fixture()
+    try await f.request(Fixture.book, at: 1)
+    let ready = try Fixture.wireEntry(Fixture.book, revision: 1, origin: .phone)
+    _ = await f.inbox().receive(try f.wireInventory(sequence: 1, acknowledged: 1, [ready]), now: Fixture.date(2))
+    #expect(try await f.store.copy(Fixture.book)?.state == .delivered)
+    let failed = try WatchABSInventoryEntry(
+      selection: Fixture.selection(Fixture.book), revision: 1, origin: .phone, state: .failed,
+      trackCount: 1, completedTracks: 0, failureReason: .invalidResponse)
+    _ = await f.inbox().receive(try f.wireInventory(sequence: 2, acknowledged: 1, [failed]), now: Fixture.date(3))
+    #expect(try await f.store.copy(Fixture.book)?.state == .failed)
+  }
+
   /// A download the Watch started is shown, never adopted into the desired set.
   @Test func watchOriginGroupsAreSnapshottedNotAdopted() async throws {
     let fixture = try Fixture()

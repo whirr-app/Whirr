@@ -16,8 +16,11 @@ struct PodcastEpisodeCardActionMenu: View, Equatable {
   let sections: [[PodcastEpisodeCardViewPresentation.ActionRow]]
   let perform: (AppModel.MediaItemAction) -> Void
 
+  let inToolbar: Bool
+
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.itemID == rhs.itemID && lhs.episodeID == rhs.episodeID && lhs.sections == rhs.sections
+    lhs.inToolbar == rhs.inToolbar && lhs.itemID == rhs.itemID && lhs.episodeID == rhs.episodeID
+      && lhs.sections == rhs.sections
   }
 
   var body: some View {
@@ -26,7 +29,7 @@ struct PodcastEpisodeCardActionMenu: View, Equatable {
         itemID: itemID, episodeID: episodeID, sections: sections, perform: perform)
     } label: {
       Image(systemName: "ellipsis")
-        .episodeCardControlChrome()
+        .episodeCardControlChrome(inToolbar: inToolbar)
     }
     .buttonStyle(.plain)
     .accessibilityLabel("Episode actions")
@@ -66,12 +69,12 @@ extension View {
   /// detent the sheet is glass and a hierarchical style goes vibrant only where SwiftUI hosts the
   /// view in the sheet's context, and a `Menu` label is hosted apart, so the ellipsis would blend
   /// plainly while save and download went darker. A concrete colour is never vibrant, so all match.
-  func episodeCardControlChrome() -> some View {
+  func episodeCardControlChrome(inToolbar: Bool) -> some View {
     self
       .font(WhirrTypeToken.headline.font)
       .circularControlChrome(
         diameter: PodcastEpisodeCardViewPresentation.Metric.controlDiameter,
         hitTargetDiameter: PodcastEpisodeCardViewPresentation.Metric.controlDiameter,
-        fill: Color(uiColor: .tertiaryLabel))
+        fill: inToolbar ? Color.clear : Color(uiColor: .tertiaryLabel))
   }
 }

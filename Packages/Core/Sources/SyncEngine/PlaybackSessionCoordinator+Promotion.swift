@@ -1,4 +1,5 @@
 import Foundation
+import Persistence
 
 extension PlaybackSessionCoordinator {
   /// The local and streamed timelines are built from different observations. A small amount of
@@ -96,6 +97,12 @@ extension PlaybackSessionCoordinator {
       return nil
     }
     guard prepared.source == .local else { return nil }
+    // The player stays where it is, even where a pull has moved the saved place away from it.
+    if abs(prepared.startPosition - currentPosition) > PlaybackTick.activityMoveTolerance,
+      let localID = try? await sessionStore.fetchActiveOfflineSessionAsync(accountId: accountId)?.id
+    {
+      _ = try? await sessionStore.setStartPositionAsync(sessionId: localID, startPosition: currentPosition)
+    }
 
     // `performStart` resets cadence while it closes the streaming session. Restore the prior
     // phase, not a hardcoded `.playing` as the reopen paths do: promotion is equally legal while

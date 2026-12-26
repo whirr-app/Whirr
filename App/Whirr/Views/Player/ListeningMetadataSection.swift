@@ -54,6 +54,7 @@ struct ListeningMetadataSection: View {
   /// Raises the reader following the audio; `nil` hides the entry.
   var onReadAlong: (() -> Void)? = nil
   @Binding var isShowingChapters: Bool
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Counts the listener's chapter steps, so a boundary crossed by playback is not felt.
   @State private var chapterSteps = 0
@@ -185,7 +186,8 @@ struct ListeningMetadataSection: View {
     Text(author ?? " ")
       .font(WhirrTypeToken.subheadline.font)
       .foregroundStyle(ExpandedPlayerPresentation.authorProminence.adaptiveStyle)
-      .lineLimit(1)
+      .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+      .fixedSize(horizontal: false, vertical: true)
       .multilineTextAlignment(.leading)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Grown outward, not padded: the byline stays flush with the title above it, and a
@@ -233,7 +235,7 @@ struct ListeningMetadataSection: View {
     // invisible targets, line up with the title and scrubber edges.
     .padding(.horizontal, -PlayerMetric.chapterNavigationEdgeOutset)
     // Scoped to this row: a chapter boundary crossfades the name and eases the stepper's dimming,
-    // and the row's height never changes, so nothing above or below it is in the transaction.
+    // while longer names can expand vertically at accessibility sizes.
     .animation(PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: label)
     .animation(
       PlayerMotion.readoutSwapAnimation(reduceMotion: reduceMotion), value: isNavigationEnabled
@@ -284,11 +286,11 @@ struct ListeningMetadataSection: View {
       isShowingChapters = true
     } label: {
       HStack(spacing: PlayerMetric.chapterRowChevronSpacing) {
-        // One line, never a marquee: the name is already its compact form, and nothing on this
-        // page scrolls on its own. A new chapter crossfades in place on the same line.
+        // At accessibility sizes the upper player scrolls to fit the full chapter name.
         Text(label)
           .font(chapterFont)
-          .lineLimit(1)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+          .fixedSize(horizontal: false, vertical: true)
           .contentTransition(.opacity)
           .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
         if showsHandOffCue {
@@ -300,10 +302,11 @@ struct ListeningMetadataSection: View {
         Image(systemName: "chevron.down")
           .font(.caption.weight(.semibold))
           .foregroundStyle(WhirrMetadataProminence.playerChapterRow.adaptiveStyle)
-          .frame(width: PlayerMetric.chapterRowChevronWidth)
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          .frame(minWidth: PlayerMetric.chapterRowChevronWidth)
           .accessibilityHidden(true)
       }
-      .padding(.horizontal, PlayerMetric.chapterSelectorHorizontalPadding)
+      .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : PlayerMetric.chapterSelectorHorizontalPadding)
       .frame(
         minWidth: PlayerMetric.chapterSelectorButtonMinWidth, maxWidth: .infinity,
         minHeight: PlayerMetric.chapterRowMinHeight

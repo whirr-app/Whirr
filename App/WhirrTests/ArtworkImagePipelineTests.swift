@@ -59,10 +59,10 @@ struct ArtworkImagePipelineTests {
     let tasks = (0..<5).map { _ in
       Task { await pipeline.image(for: key, priority: .visible, client: fetcher) }
     }
-    // Waiting on the first decode would let this pass without coalescing. It breaks once one
-    // subscriber gets that far, and the four that have not started leave the fetch count at 1, as a
-    // coalesced run does. Wait for all five to be sharing.
+    // All five can join before the fetch starts, and decoding can start before all
+    // five join. Wait for both conditions before counting shared work.
     await waitUntil { await pipeline.subscriberCount(for: key) == 5 }
+    await waitUntil { await decoder.callCount > 0 }
 
     #expect(await fetcher.callCount == 1)
     #expect(await decoder.callCount == 1)

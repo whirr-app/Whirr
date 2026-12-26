@@ -48,6 +48,7 @@ enum DownloadsInProgressPresentation {
   static func primaryAction(for status: ItemDownloadStatus) -> Action? {
     switch status {
     case .downloading: .pause
+    case .failed(.sizeMismatch, _): nil
     case .paused, .pausedAuth, .interrupted, .failed: .resume
     case .notDownloaded, .waitingForWiFi, .queued, .deleting, .completed: nil
     }

@@ -100,6 +100,15 @@ public final class FakeAccountLifecycle: AccountLifecycle, @unchecked Sendable {
     isAuthenticated = true
   }
 
+  public func tokenlessAccountForPodcasts() throws -> (server: String, clientUUID: String)? {
+    guard !isAuthenticated else { throw AccountLifecycleError.localPersistenceFailed }
+    return storedServerDisplayString.map { ($0, "restored-client") }
+  }
+
+  public func removeTokenlessAccount(clientUUID: String) async throws {
+    try await logout()
+  }
+
   public func logout() async throws {
     logoutCallCountBox.withValue { $0 += 1 }
     logoutHook.value?()

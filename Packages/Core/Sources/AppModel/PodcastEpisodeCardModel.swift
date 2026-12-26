@@ -212,6 +212,9 @@ public final class PodcastEpisodeCardModel {
     let episodeID = self.episodeID
     let episodeStream = reading.observeEpisodes(itemId: itemID)
     observationTask = Task { [weak self] in
+      // The first read does not wait for the list, whose first value loads every episode of the show.
+      // That value still re-reads: a write may have landed between the two.
+      await self?.reload(refreshingBoilerplate: true)
       for await _ in episodeStream {
         guard Task.isCancelled == false, let self else { return }
         guard itemID == self.itemID, episodeID == self.episodeID else { return }
@@ -284,7 +287,11 @@ public final class PodcastEpisodeCardModel {
           self.queueFeedbackMessage = ListeningQueueCopy.playNextConfirmation(
             afterList: self.activeSmartListName())
         case .addToUpNext:
-          self.queueFeedbackMessage = ListeningQueueCopy.addedToUpNext
+          if case .queued(let queued) = outcome {
+            self.queueFeedbackMessage = ListeningQueueCopy.addToUpNextConfirmation(queued)
+          } else {
+            self.queueFeedbackMessage = ListeningQueueCopy.addedToUpNext
+          }
         case .saveForLater:
           if case .saved(.alreadySaved) = outcome {
             self.savedFeedbackMessage = SavedForLaterCopy.alreadySaved

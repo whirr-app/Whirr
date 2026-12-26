@@ -48,6 +48,11 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   let downloadStore: DownloadStore?
   let downloadFileStore: DownloadFileStore?
 
+  /// Online starts must join launch recovery before reusing the server session slot.
+  var onlineRecovery: Task<Void, Never>?
+  /// A local switch can claim the old session for ordered close during the recovery GET.
+  var recoveringSessionID: Int64?
+
   /// The device-keyed serialisation chain (see the type doc comment above).
   private var tail: Task<Void, Never>?
   /// The last successfully prepared value per local session row id. Makes a repeated
@@ -69,6 +74,10 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   /// The `isFinished` value `recordProgressTick` last saw for a given session, used only to
   /// detect the transition that starts a fresh segment.
   var lastFinishedBySessionID: [Int64: Bool] = [:]
+  /// Where the player was at its last saved tick. The saved place can move away from it, when a pull
+  /// or a reset changes it, without the player having moved. It belongs to the title, not a session:
+  /// a promotion or a lost session opens another one under a player that stays where it is.
+  var lastPlayerPlace: PlayerPlace?
   /// The verified online target from the preceding accepted tick. The serialized coordinator
   /// invalidates this on any failed write, so ordinary half-second ticks avoid re-reading account,
   /// item, active-local-session, and active-online-session identity every time.
@@ -80,6 +89,13 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   /// a DEBUG-only `NSLog` no test can observe.
   var emitTickRecord: @Sendable (PlaybackTickTrace.Record) -> Void = {
     PlaybackTickTrace.emit($0)
+  }
+
+  struct PlayerPlace {
+    let accountId: Int64
+    let itemRowId: Int64
+    let episodeRowId: Int64?
+    let position: Double
   }
 
   struct OnlineTickTarget {
@@ -193,8 +209,8 @@ public actor PlaybackSessionCoordinator: PlaybackSyncing {
   /// How long ordinary ticks accumulate in memory before one durable write. Matches the normal
   /// drain cadence, so a periodic `/sync` never reads a position older than one interval.
   public static let progressPersistInterval: TimeInterval = 15
-  /// How long a guarded start waits on its reset check before starting from the local position.
-  /// The check only ever adds evidence, so giving up costs a conflict row, never a position.
+  /// How long an online start waits on its verification GET when `/play` disagrees with the
+  /// cached position. Giving up keeps the cached position; it never applies `/play` unverified.
   public static let resetCheckTimeout: TimeInterval = 3
 
   public init(

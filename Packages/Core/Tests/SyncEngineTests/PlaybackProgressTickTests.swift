@@ -341,6 +341,7 @@ import Testing
       itemID: TickHarness.itemID, episodeID: nil, currentTime: 20, listenedDelta: 5, isFinished: false, isSeek: false)
     await h.coordinator.notifyPlaybackPhase(.paused)
     await h.coordinator.notifyImmediateSyncTrigger(.paused)
+    await h.coordinator.waitForDrainCompletion()
 
     #expect(
       h.drainObservedPositions.value == [20],
@@ -372,6 +373,49 @@ import Testing
     #expect(session.lastLocalSequence == 3, "the paused tick must receive its own durable sequence")
   }
 
+  /// Another device moved the place on while this player sat paused, with its session still open.
+  /// Changing the speed, say, makes the player restate where it is, which is not the listener moving.
+  @Test func aPausedTickAtTheSamePlaceNeverUndoesAPulledPlace() async throws {
+    let h = try await TickHarness()
+    let sessionId = try await h.startSession()
+    try await pauseAndSync(h, sessionId, at: 100)
+    try await h.applyPulledPlace(900)
+
+    await pausedTick(h, at: 100)
+
+    #expect(try h.sessionSyncRows(sessionId).isEmpty)
+    #expect(try h.savedPlace() == 900)
+  }
+
+  /// A seek's own event can still carry the old place, so the next tick is the one that has moved.
+  @Test func aPausedTickSomewhereElseIsStillTheListenerMoving() async throws {
+    let h = try await TickHarness()
+    let sessionId = try await h.startSession()
+    try await pauseAndSync(h, sessionId, at: 100)
+    try await h.applyPulledPlace(900)
+
+    await pausedTick(h, at: 400)
+
+    #expect(try h.sessionSyncRows(sessionId).count == 1)
+    #expect(try h.savedPlace() == 400)
+  }
+
+  private func pauseAndSync(_ h: TickHarness, _ sessionId: Int64, at place: Double) async throws {
+    await h.coordinator.recordProgressTick(
+      itemID: TickHarness.itemID, episodeID: nil, currentTime: place, listenedDelta: 5, isFinished: false,
+      isSeek: false)
+    await h.coordinator.notifyPlaybackPhase(.paused)
+    let sent = try #require(try h.sessionSyncRows(sessionId).first?.id)
+    try h.sessionStore.acknowledgeSync(operationId: sent, sessionId: sessionId)
+  }
+
+  private func pausedTick(_ h: TickHarness, at place: Double) async {
+    h.clock.advance(by: 60)
+    await h.coordinator.recordProgressTick(
+      itemID: TickHarness.itemID, episodeID: nil, currentTime: place, listenedDelta: 0, isFinished: false,
+      isSeek: false)
+  }
+
   @Test func anImmediateSyncTriggerFlushesDurablyBeforeItsDrainRuns() async throws {
     let h = try await TickHarness()
     _ = try await h.startSession()
@@ -396,6 +440,7 @@ import Testing
     await h.coordinator.recordProgressTick(
       itemID: TickHarness.itemID, episodeID: nil, currentTime: 20, listenedDelta: 5, isFinished: false, isSeek: false)
     try await h.coordinator.stopSession()
+    await h.coordinator.waitForDrainCompletion()
 
     let closed = try #require(try h.sessionStore.fetchSession(id: sessionId))
     #expect(closed.globalPosition == 20, "close freezes the last *ticked* position, never a stale persisted one")
@@ -518,6 +563,16 @@ private final class TickHarness: @unchecked Sendable {
     http.enqueue(Self.playResponse(itemID: Self.itemID))
   }
 
+  func applyPulledPlace(_ place: Double) async throws {
+    try await database.writeAsync { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: place))
+    }
+  }
+
+  func savedPlace() throws -> Double? {
+    try database.read { db in try MediaProgressRecord.fetchOne(db)?.currentTime }
+  }
+
   @discardableResult
   func startSession() async throws -> Int64 {
     _ = try await coordinator.startSession(itemID: Self.itemID, episodeID: nil)
@@ -538,6 +593,7 @@ private final class TickHarness: @unchecked Sendable {
 
   func stopAndDrain() async throws {
     try await coordinator.stopSession()
+    await coordinator.waitForDrainCompletion()
     try await drainOnce()
   }
 

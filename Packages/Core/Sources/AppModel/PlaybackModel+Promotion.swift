@@ -8,77 +8,6 @@ import SyncEngine
 /// track boundary to wait for.
 extension PlaybackModel {
 
-  /// Replaces the previous identity-scoped observation whenever `setLoaded` changes the source
-  /// handed to PlayerCore. Opened only for a streamed item, so a local session or an idle model
-  /// never keeps a download database observer alive.
-  internal func updatePromotionObservation(
-    itemID: String?, episodeID: String?, isStreaming: Bool
-  ) {
-    promotionObservationTask?.cancel()
-    promotionObservationTask = nil
-    deferredPromotion = nil
-
-    guard isStreaming, let itemID, let downloadReading else { return }
-    let generation = playbackGeneration
-
-    if let episodeID {
-      let key = EpisodeDownloadKey(itemID: itemID, episodeID: episodeID)
-      let stream = downloadReading.observeEpisodeDownloadPresence()
-      promotionObservationTask = Task { [weak self] in
-        for await presence in stream {
-          guard Task.isCancelled == false else { return }
-          guard presence[key] == .completed else { continue }
-          guard let self else { return }
-          await self.handleCompletedDownload(
-            itemID: itemID, episodeID: episodeID, generation: generation)
-        }
-      }
-      return
-    }
-
-    let stream = downloadReading.observeItemDownloadStatus(itemId: itemID)
-    promotionObservationTask = Task { [weak self] in
-      for await status in stream {
-        guard Task.isCancelled == false else { return }
-        guard status == .completed else { continue }
-        guard let self else { return }
-        await self.handleCompletedDownload(itemID: itemID, episodeID: nil, generation: generation)
-      }
-    }
-  }
-
-  /// A completion observed while the player is unsettled is held until the first settled phase.
-  /// `.seeking` is held so a promotion and a scrub do not reposition against each other.
-  /// `.preparing` is PlayerCore's gapless auto-advance window, and swapping the item there would
-  /// add a gap. Either way the swap happens just after the boundary. Any other ineligible phase
-  /// (idle, ended, either error) means the listen is not continuing, so the deferral is dropped.
-  internal func handlePromotionPhaseChange(_ nextPhase: Phase) {
-    guard Self.isDeferringPhase(nextPhase) == false else { return }
-    guard Self.isPromotionPhase(nextPhase) else {
-      deferredPromotion = nil
-      return
-    }
-    guard let deferred = deferredPromotion else { return }
-    deferredPromotion = nil
-    Task { [weak self] in
-      await self?.handleCompletedDownload(
-        itemID: deferred.itemID, episodeID: deferred.episodeID, generation: deferred.generation)
-    }
-  }
-
-  /// The phases a completion waits out rather than being discarded by. Keep it narrow: a phase
-  /// belongs here only if the same listen is expected to settle back into an eligible one.
-  private static func isDeferringPhase(_ phase: Phase) -> Bool {
-    phase == .seeking || phase == .preparing
-  }
-
-  private static func isPromotionPhase(_ phase: Phase) -> Bool {
-    switch phase {
-    case .playing, .paused, .buffering, .stalled: return true
-    case .idle, .preparing, .seeking, .recoverableError, .unrecoverableError, .ended: return false
-    }
-  }
-
   private func ownsPromotion(
     itemID: String, episodeID: String?, generation: Int
   ) -> Bool {
@@ -93,33 +22,30 @@ extension PlaybackModel {
       && promotedGeneration != playbackGeneration
   }
 
-  private func handleCompletedDownload(
-    itemID: String, episodeID: String?, generation: Int
-  ) async {
-    guard Task.isCancelled == false,
-      ownsPromotion(itemID: itemID, episodeID: episodeID, generation: generation)
-    else { return }
+  /// Whether the swap may happen now. A seek or a track boundary only puts it off: it is tried
+  /// again when the phase settles.
+  private func isReadyToPromote(_ context: LoadedPlaybackContext) -> Bool {
+    guard !Task.isCancelled,
+      ownsPromotion(itemID: context.itemID, episodeID: context.episodeID, generation: context.generation)
+    else { return false }
+    return promotion.canPromote(
+      in: phase,
+      retry: { [weak self] in await self?.handleCompletedDownload(context) })
+  }
 
-    if Self.isDeferringPhase(phase) {
-      deferredPromotion = (itemID: itemID, episodeID: episodeID, generation: generation)
-      return
-    }
-    guard Self.isPromotionPhase(phase) else { return }
-
-    await enqueuePromotion(itemID: itemID, episodeID: episodeID, generation: generation)
+  internal func handleCompletedDownload(_ context: LoadedPlaybackContext) async {
+    guard isReadyToPromote(context) else { return }
+    await enqueuePromotion(context)
   }
 
   /// Promotions share the same operation tail as starts, so a download completion cannot enter
   /// SyncEngine between a start's preparation and its cleanup.
-  private func enqueuePromotion(
-    itemID: String, episodeID: String?, generation: Int
-  ) async {
+  private func enqueuePromotion(_ context: LoadedPlaybackContext) async {
     let previousOperation = startOperationTail
     let operation = Task { [weak self] in
       await previousOperation?.value
       guard let self else { return }
-      await self.performPromotion(
-        itemID: itemID, episodeID: episodeID, generation: generation)
+      await self.performPromotion(context)
     }
     startOperationTail = operation
     await withTaskCancellationHandler {
@@ -129,49 +55,50 @@ extension PlaybackModel {
     }
   }
 
-  private func performPromotion(
-    itemID: String, episodeID: String?, generation: Int
-  ) async {
-    guard Task.isCancelled == false,
-      ownsPromotion(itemID: itemID, episodeID: episodeID, generation: generation),
-      Self.isPromotionPhase(phase)
-    else { return }
+  private func performPromotion(_ context: LoadedPlaybackContext) async {
+    guard isReadyToPromote(context) else { return }
 
-    let wasPlaybackIntended = player.isPlaybackIntended
-    let position = player.state.globalPosition
-    guard
-      let prepared = await sync.promoteStreamingSessionToLocalDownload(
-        itemID: itemID, episodeID: episodeID, currentPosition: position,
-        streamedDuration: player.state.item?.timeline.totalDuration
-      )
-    else { return }
-
-    guard Task.isCancelled == false,
-      ownsPromotion(itemID: itemID, episodeID: episodeID, generation: generation),
-      Self.isPromotionPhase(phase)
-    else {
-      // The coordinator has already switched the durable session to local. Losing only the
-      // PlayerCore swap is safe: the next start for this identity picks up the local session.
-      return
-    }
-
+    guard let prepared = await localCopy(for: context), isReadyToPromote(context) else { return }
     guard prepared.source == .local,
-      var item = try? Self.makePlayerItem(itemID: itemID, prepared: prepared)
+      let item = try? Self.makePlayerItem(itemID: context.itemID, prepared: prepared)
     else { return }
 
     // A promoted episode is a single local file, so it can be trimmed from here on.
-    let pendingTrim = await prepareTrimBeforeLoad(for: prepared)
-    guard Task.isCancelled == false,
-      ownsPromotion(itemID: itemID, episodeID: episodeID, generation: generation),
-      Self.isPromotionPhase(phase)
-    else {
+    let pendingTrim = await enhancements.prepareTrimBeforeLoad(for: prepared)
+    guard isReadyToPromote(context) else {
       pendingTrim?.task.cancel()
       return
     }
+    swapToLocalCopy(prepared, item: item, context: context, pendingTrim: pendingTrim)
+  }
 
+  /// The prepared local session, kept from an earlier attempt or asked for now. The coordinator has
+  /// already switched the durable session to local when it returns one, so losing only the PlayerCore
+  /// swap is safe: the next start for this identity picks up the local session.
+  private func localCopy(for context: LoadedPlaybackContext) async -> PreparedPlayback? {
+    if let kept = promotion.preparedCopy { return kept }
+    let prepared = await sync.promoteStreamingSessionToLocalDownload(
+      itemID: context.itemID, episodeID: context.episodeID,
+      currentPosition: player.state.globalPosition,
+      streamedDuration: player.state.item?.timeline.totalDuration)
+    guard
+      ownsPromotion(itemID: context.itemID, episodeID: context.episodeID, generation: context.generation)
+    else { return nil }
+    promotion.preparedCopy = prepared
+    return prepared
+  }
+
+  private func swapToLocalCopy(
+    _ prepared: PreparedPlayback, item: PlayerItem, context: LoadedPlaybackContext,
+    pendingTrim: PendingPlaybackTrim?
+  ) {
+    var item = item
     item.podcastCuts = player.state.item?.podcastCuts.resuming ?? PodcastCuts()
+    // The stall deadline clears intent, not the listener.
+    let wasPlaybackIntended =
+      player.isPlaybackIntended || (phase == .stalled && promotion.recoversFromStall)
     let livePosition = player.state.globalPosition
-    let resolvedRate = rateCoordinator?.effectiveRate(forItemID: itemID) ?? player.state.rate
+    let resolvedRate = rateCoordinator?.effectiveRate(forItemID: context.itemID) ?? player.state.rate
     playbackGeneration += 1
     let newGeneration = playbackGeneration
     player.send(
@@ -179,10 +106,10 @@ extension PlaybackModel {
         item: item, initialGlobalPosition: livePosition, rate: resolvedRate,
         trim: pendingTrim?.ready?.map))
     setLoaded(
-      itemID: itemID, episodeID: episodeID, isStreaming: false, generation: newGeneration)
-    loadSkipRanges(for: prepared, generation: newGeneration)
+      itemID: context.itemID, episodeID: context.episodeID, isStreaming: false, generation: newGeneration)
+    enhancements.loadSkipRanges(for: prepared, generation: newGeneration)
     loadLookBack(for: prepared)
-    adoptTrim(pendingTrim, generation: newGeneration)
+    enhancements.adoptTrim(pendingTrim, generation: newGeneration)
     completedGeneration = nil
     eventBridge?.resetForwardingState()
     promotedGeneration = newGeneration

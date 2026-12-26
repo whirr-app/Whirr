@@ -1,6 +1,8 @@
 import ABSApi
+import AppModel
 import Foundation
 import Persistence
+import Synchronization
 import Testing
 import WatchProtocol
 
@@ -79,6 +81,51 @@ struct WatchEpisodeSendPublisherTests {
     #expect(
       WatchEpisodeSendPublisher.offerBytes(downloaded: nil, declared: nil, duration: 100_000)
         == nil)
+  }
+
+  /// A launch without the database builds the publisher on a later Watch event, when transfers may
+  /// already be running.
+  @Test func buildingThePublisherLeavesADownloadInProgressAlone() async throws {
+    let fixture = try await Fixture()
+    let downloads = try RSSDownloadStore(database: fixture.database)
+    let id = try #require(
+      try downloads.claimOrCreate(
+        episodeId: fixture.episodeID(0), origin: .manual, decidedStamp: Fixture.date(0)
+      ).id)
+    _ = try downloads.transition(downloadId: id, to: .downloading)
+
+    _ = WatchEpisodeSendPublisher.production(
+      database: fixture.database, credentialStore: nil,
+      sender: WatchEpisodeSendPublisher.Sender(isWatchInstalled: { false }, sendOffer: { _ in false }))
+
+    #expect(try downloads.fetch(downloadId: id)?.state == .downloading)
+  }
+
+  @Test func theOfferCarriesTheSizeOfThePhonesFinishedCopy() async throws {
+    let fixture = try await Fixture()
+    let downloads = try RSSDownloadStore(database: fixture.database)
+    let id = try #require(
+      try downloads.claimOrCreate(
+        episodeId: fixture.episodeID(0), origin: .manual, decidedStamp: Fixture.date(0)
+      ).id)
+    _ = try downloads.transition(downloadId: id, to: .downloading)
+    _ = try downloads.complete(downloadId: id, actualBytes: 4_096)
+    _ = try await fixture.copies.request(episodeId: fixture.episodeID(0), now: Fixture.date(10))
+    var sent: [Data] = []
+    let publisher = WatchEpisodeSendPublisher.production(
+      database: fixture.database, credentialStore: InMemoryFeedCredentialStore(),
+      sender: WatchEpisodeSendPublisher.Sender(
+        isWatchInstalled: { true },
+        sendOffer: {
+          sent.append($0)
+          return true
+        }))
+
+    publisher.refresh()
+    await publisher.settle()
+
+    let offer = try WatchWireCodec.decode(WatchEpisodeSendOffer.self, from: try #require(sent.last))
+    #expect(offer.entries.first?.declaredBytes == 4_096)
   }
 
   @Test func offerListsRowsNewestRequestFirst() async throws {
@@ -303,6 +350,134 @@ struct WatchEpisodeSendPublisherTests {
     #expect(try fixture.offers().count == 2, "a reset Watch was not offered its set again")
     #expect(try fixture.offers().last?.generation == UInt64(generation))
     #expect(try fixture.offers().last?.entries.map(\.selection) == [fixture.selection(0)])
+  }
+
+  // MARK: - The phone's place
+
+  /// The Watch starts a sent episode from the phone's place when the phone was heard last, so a
+  /// listen there has to reach it though nothing about the set of copies changed.
+  @Test func aPlaceThatSettledOnThePhoneIsOfferedAtTheSameRevision() async throws {
+    let fixture = try await Fixture()
+    let publisher = try await fixture.acknowledgedCopy()
+
+    fixture.overrideFacts(episode: 0, position: 240, lastListenedAt: Fixture.date(50))
+    await publisher.placeSettled(episodeIds: [fixture.episodeID(0)])
+    await publisher.settle()
+
+    let offers = try fixture.offers()
+    #expect(offers.count == 2)
+    let entry = try #require(offers.last?.entries.first)
+    #expect(entry.position == 240)
+    #expect(entry.lastListenedAt == Fixture.date(50))
+    #expect(entry.revision == 1, "a new revision would download the episode again")
+    #expect(try await fixture.copies.copy(episodeId: fixture.episodeID(0))?.state == .delivered)
+  }
+
+  /// A pause and the close after it settle at one place, and so does a takeover's close.
+  @Test func aPlaceAlreadyOfferedIsNotOfferedAgain() async throws {
+    let fixture = try await Fixture()
+    let publisher = try await fixture.acknowledgedCopy()
+    fixture.overrideFacts(episode: 0, position: 240, lastListenedAt: Fixture.date(50))
+
+    for _ in 0..<2 {
+      await publisher.placeSettled(episodeIds: [fixture.episodeID(0)])
+      await publisher.settle()
+    }
+    try await fixture.applyInventory(
+      sequence: 2, acknowledged: UInt64(try await fixture.copies.setState().generation),
+      acceptsCopies: true, entries: [fixture.ready(0)])
+    publisher.refresh()
+    await publisher.settle()
+
+    #expect(try fixture.offers().count == 2)
+  }
+
+  /// The Watch may already have taken this generation, so a place that only a repeat of it carried
+  /// still owes the Watch a new one.
+  @Test func aPlaceThatOnlyARepeatedOfferCarriedIsOfferedAgain() async throws {
+    let fixture = try await Fixture()
+    let publisher = try await fixture.acknowledgedCopy()
+    fixture.overrideFacts(episode: 0, position: 240, lastListenedAt: Fixture.date(50))
+    await publisher.placeSettled(episodeIds: [fixture.episodeID(0)])
+    await publisher.settle()
+
+    fixture.overrideFacts(episode: 0, position: 480, lastListenedAt: Fixture.date(90))
+    publisher.refresh()
+    await publisher.settle()
+    await publisher.placeSettled(episodeIds: [fixture.episodeID(0)])
+    await publisher.settle()
+
+    let offers = try fixture.offers()
+    #expect(offers.last?.entries.first?.position == 480)
+    #expect(offers.last?.generation == (offers.dropFirst().first?.generation).map { $0 + 1 })
+  }
+
+  /// A Watch listen the phone stores is the Watch's own place; sending it back tells it nothing.
+  @Test func aStoredWatchListenIsNotOfferedBack() async throws {
+    let fixture = try await Fixture()
+    let publisher = try await fixture.acknowledgedCopy()
+
+    fixture.overrideFacts(episode: 0, position: 300, lastListenedAt: Fixture.date(60))
+    publisher.refresh()
+    await publisher.settle()
+
+    #expect(try fixture.offers().count == 1)
+  }
+
+  @Test func aPlaceInAnEpisodeNotOnTheWatchWritesNothing() async throws {
+    let fixture = try await Fixture()
+    let publisher = try await fixture.acknowledgedCopy()
+    let generation = try await fixture.copies.setState().generation
+
+    fixture.overrideFacts(episode: 1, position: 240, lastListenedAt: Fixture.date(50))
+    await publisher.placeSettled(episodeIds: [fixture.episodeID(1)])
+    await publisher.settle()
+
+    #expect(try await fixture.copies.setState().generation == generation)
+    #expect(try fixture.offers().count == 1)
+  }
+
+  /// The Watch forgets an episode an offer leaves out, so one it had no room for has to stay in
+  /// every later offer or it is never taken back.
+  @Test func anEpisodeTheWatchHadNoRoomForStaysInTheNextOffer() async throws {
+    let fixture = try await Fixture()
+    _ = try await fixture.copies.request(episodeId: fixture.episodeID(0), now: Fixture.date(10))
+    let publisher = fixture.publisher()
+    publisher.refresh()
+    await publisher.settle()
+    try await fixture.applyInventory(
+      sequence: 1, acknowledged: 1, acceptsCopies: true,
+      entries: [
+        try WatchEpisodeInventoryEntry(
+          selection: fixture.selection(0), revision: 1, state: .declined, declineReason: .storageFull)
+      ])
+
+    _ = try await fixture.copies.request(episodeId: fixture.episodeID(1), now: Fixture.date(20))
+    publisher.refresh()
+    await publisher.settle()
+
+    #expect(
+      try fixture.offers().last?.entries.map(\.selection)
+        == [fixture.selection(1), fixture.selection(0)])
+  }
+
+  @Test func aSettledPlaceIsToldToCloudSyncAndTheWatch() {
+    let cloud = SettleRecorder()
+    let watch = SettleRecorder()
+    let observers = RSSPlaceSettleObservers(
+      cloud: cloud, watch: { ids in for id in ids { watch.playbackPositionSettled(episodeId: id) } })
+
+    observers.playbackPositionSettled(episodeId: 7)
+    observers.playbackPositionSettled(episodeId: nil)
+
+    #expect(cloud.episodes == [7, nil])
+    #expect(watch.episodes == [7])
+  }
+
+  nonisolated private final class SettleRecorder: PodcastPlaybackSettleObserving {
+    private let told = Mutex<[Int64?]>([])
+    var episodes: [Int64?] { told.withLock { $0 } }
+    func playbackPositionSettled(episodeId: Int64?) { told.withLock { $0.append(episodeId) } }
   }
 
   @Test func aFailedDownloadIsRetriedAtANewRevision() async throws {
@@ -532,6 +707,23 @@ struct WatchEpisodeSendPublisherTests {
           return result
         })
       await inbox.receive(data, now: Fixture.date(30))
+    }
+
+    func ready(_ index: Int) throws -> WatchEpisodeInventoryEntry {
+      try WatchEpisodeInventoryEntry(
+        selection: selection(index), revision: 1, state: .ready, committedBytes: 4_096)
+    }
+
+    /// Episode 0 sent, on the Watch and acknowledged, after one offer.
+    func acknowledgedCopy() async throws -> WatchEpisodeSendPublisher {
+      _ = try await copies.request(episodeId: episodeID(0), now: Fixture.date(10))
+      let publisher = publisher()
+      publisher.refresh()
+      await publisher.settle()
+      try await applyInventory(
+        sequence: 1, acknowledged: UInt64(try await copies.setState().generation),
+        acceptsCopies: true, entries: [ready(0)])
+      return publisher
     }
 
     func offers() throws -> [WatchEpisodeSendOffer] {

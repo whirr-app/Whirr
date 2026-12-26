@@ -23,6 +23,17 @@ struct CoverArtworkMarksCountTests {
     #expect(CoverArtworkMarks.none.isEmpty)
   }
 
+  @Test(
+    "a cover's marks are capped by how many points it has",
+    arguments: [
+      (44, .xLarge), (63, .xLarge), (64, .xxxLarge), (99, .xxxLarge), (100, .accessibility2),
+      (240, .accessibility2),
+    ] as [(CGFloat, DynamicTypeSize)]
+  )
+  func typeSizeCap(side: CGFloat, expected: DynamicTypeSize) {
+    #expect(CoverArtworkMarksOverlay.typeSizeCap(forCoverSide: side) == expected)
+  }
+
   @Test("Count digits and ring contrast with both neutral badge fills")
   func neutralContrast() {
     for scheme in [ColorScheme.light, .dark] {

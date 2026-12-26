@@ -43,6 +43,21 @@ public enum WatchNativeResumePosition {
     return clamp(chosen, duration: duration)
   }
 
+  /// Where a paused episode goes on from when the phone was heard after it; `nil` leaves it where it
+  /// is. A start's tie rule would be wrong here: the same phone place is weighed at every Play, so a
+  /// skip back soon after the phone was heard would be undone by the further place it left.
+  public static func movedOnPhone(
+    since paused: WatchNativeListen, phonePosition: Double?, phoneLastListenedAt: Date?,
+    duration: Double?
+  ) -> Double? {
+    guard let phone = phonePosition, usable(phone),
+      abs(paused.position - phone) > WatchResumePosition.samePlaceTolerance,
+      let phoneAt = phoneLastListenedAt, phoneAt.timeIntervalSinceReferenceDate.isFinite,
+      phoneAt > paused.lastListenedAt ?? .distantPast
+    else { return nil }
+    return clamp(phone, duration: duration)
+  }
+
   private static func localWins(
     local: WatchNativeListen, localPosition: Double, phone: Double, phoneLastListenedAt: Date?
   ) -> Bool {

@@ -266,6 +266,109 @@ struct RSSPodcastRefreshingTests {
     #expect(try await episodeRows(database, feedID: feedID).map(\.guid) == ["valid"])
   }
 
+  @Test("an item that briefly loses its enclosure stays live, first in Up Next and downloaded")
+  func itemMissingItsEnclosureStaysLive() async throws {
+    let fixture = try await makeRefreshSequence([
+      [Self.episodeXML(guid: "a", title: "A"), Self.episodeXML(guid: "b", title: "B")],
+      [Self.enclosurelessXML(guid: "a"), Self.episodeXML(guid: "b", title: "B")],
+      [Self.episodeXML(guid: "b", title: "B")],
+    ])
+    let itemID = "rss:\(fixture.feedID)"
+    #expect(try await fixture.service.refresh(itemID: itemID) == .complete)
+    let queue = ListeningQueueStore(database: fixture.database)
+    for key in ["guid:a", "guid:b"] {
+      try await queue.append(
+        identity: try #require(ListeningIdentity.rssEpisode(feedID: fixture.feedID, episodeID: key)))
+    }
+    let before = try #require(
+      try await episodeRows(fixture.database, feedID: fixture.feedID).first { $0.guid == "a" })
+    let downloads = try RSSDownloadStore(database: fixture.database)
+    _ = try downloads.claimOrCreate(episodeId: try #require(before.id), origin: .automatic)
+
+    #expect(try await fixture.service.refresh(itemID: itemID) == .partial)
+
+    let kept = try #require(
+      try await episodeRows(fixture.database, feedID: fixture.feedID).first { $0.guid == "a" })
+    #expect(kept.lastSeenGeneration == 2)
+    #expect(kept.retained == false)
+    #expect(kept.title == "A", "the last good episode is left as it was")
+    #expect(kept.enclosureURL == before.enclosureURL)
+    #expect(await queue.peekNextLive()?.identity.episodeID == "guid:a")
+    #expect(try downloads.fetchAll().map(\.episodeId) == [try #require(before.id)])
+
+    #expect(try await fixture.service.refresh(itemID: itemID) == .complete)
+    #expect(
+      await queue.peekNextLive()?.identity.episodeID == "guid:b",
+      "an episode the feed really withdrew is a tombstone")
+  }
+
+  @Test("a feed with a permanent text-only item still sweeps a withdrawn episode")
+  func textOnlyItemDoesNotStopTheSweep() async throws {
+    let textOnly = Self.enclosurelessXML(guid: "announcement")
+    let fixture = try await makeRefreshSequence([
+      [Self.episodeXML(guid: "a", title: "A"), Self.episodeXML(guid: "b", title: "B"), textOnly],
+      [Self.episodeXML(guid: "b", title: "B"), textOnly],
+    ])
+    let itemID = "rss:\(fixture.feedID)"
+
+    #expect(try await fixture.service.refresh(itemID: itemID) == .partial)
+    #expect(try await fixture.service.refresh(itemID: itemID) == .partial)
+
+    #expect(
+      try await episodeRows(fixture.database, feedID: fixture.feedID).map(\.guid) == ["b"])
+  }
+
+  @Test("a broken item without a GUID protects nothing and fails nothing")
+  func brokenItemWithoutGUIDProtectsNothing() async throws {
+    let fixture = try await makeRefreshSequence([
+      [Self.episodeXML(guid: "a", title: "A"), Self.episodeXML(guid: "b", title: "B")],
+      ["<item><title>A</title></item>", Self.episodeXML(guid: "b", title: "B")],
+    ])
+    let itemID = "rss:\(fixture.feedID)"
+
+    _ = try await fixture.service.refresh(itemID: itemID)
+    #expect(try await fixture.service.refresh(itemID: itemID) == .partial)
+
+    #expect(
+      try await episodeRows(fixture.database, feedID: fixture.feedID).map(\.guid) == ["b"])
+  }
+
+  /// The origin would answer a conditional request with 304 and the lost episodes would stay lost,
+  /// so the request after a failed write must be unconditional.
+  @Test("a failed episode write does not store the response's validators")
+  func failedEpisodeWriteDoesNotAcceptValidators() async throws {
+    let database = try AppDatabase.inMemory()
+    let feedStore = RSSFeedStore(database: database)
+    let feedID = try await subscribe(feedStore)
+    let transport = FakeRedirectCustomizingHTTPClienting(responses: [
+      .success(feedResponse(headers: validators)), .success(feedResponse(headers: validators)),
+    ])
+    let service = makeService(
+      feedStore: feedStore, database: database, transport: transport,
+      now: Date(timeIntervalSince1970: 100))
+    try await database.writeAsync { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER failEpisodeInsert BEFORE INSERT ON rssEpisode
+          BEGIN SELECT RAISE(ABORT, 'injected'); END
+          """)
+    }
+
+    await #expect(throws: DatabaseError.self) { try await service.refresh(itemID: "rss:\(feedID)") }
+
+    let failed = try #require(try await feedStore.fetchFeed(feedId: feedID))
+    #expect(failed.etag == nil)
+    #expect(failed.lastModified == nil)
+    #expect(failed.lastRefreshedAt == nil)
+
+    try await database.writeAsync { db in try db.execute(sql: "DROP TRIGGER failEpisodeInsert") }
+    #expect(try await service.refresh(itemID: "rss:\(feedID)") == .complete)
+    #expect(transport.requests.last?.headers["If-None-Match"] == nil)
+    #expect(transport.requests.last?.headers["If-Modified-Since"] == nil)
+    #expect(try await episodeRows(database, feedID: feedID).count == 1)
+    #expect(try await feedStore.fetchFeed(feedId: feedID)?.etag == "\"v1\"")
+  }
+
   @Test func canonicalFallbackRekeysLegacyRowAndPreservesListeningState() async throws {
     let database = try AppDatabase.inMemory()
     let feedStore = RSSFeedStore(database: database)
@@ -477,6 +580,27 @@ struct RSSPodcastRefreshingTests {
     #expect(disposition == .pending)
   }
 
+  private struct RefreshSequence {
+    let database: AppDatabase
+    let feedID: Int64
+    let service: RSSPodcastRefreshing
+  }
+
+  /// A subscribed feed whose successive refreshes serve `documents`, one list of items each.
+  private func makeRefreshSequence(_ documents: [[String]]) async throws -> RefreshSequence {
+    let database = try AppDatabase.inMemory()
+    let feedStore = RSSFeedStore(database: database)
+    let feedID = try await subscribe(feedStore)
+    let transport = FakeRedirectCustomizingHTTPClienting(
+      responses: documents.map {
+        .success(HTTPResponse(statusCode: 200, headers: [:], body: Data(feedXML(items: $0).utf8)))
+      })
+    return RefreshSequence(
+      database: database, feedID: feedID,
+      service: makeService(
+        feedStore: feedStore, database: database, transport: transport, now: Date()))
+  }
+
   private func storedEpisodeArtwork(itemArtwork: String?) async throws -> String? {
     let database = try AppDatabase.inMemory()
     let feedStore = RSSFeedStore(database: database)
@@ -569,6 +693,10 @@ struct RSSPodcastRefreshingTests {
       <itunes:duration>1:02:03</itunes:duration><itunes:season>1</itunes:season><itunes:episode>2</itunes:episode>
     </item>
     """
+  }
+
+  private static func enclosurelessXML(guid: String) -> String {
+    "<item><guid>\(guid)</guid><title>No audio</title></item>"
   }
 
   private static func episodeWithoutGUIDXML(pubDate: String) -> String {

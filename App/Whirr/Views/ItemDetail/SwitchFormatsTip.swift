@@ -32,6 +32,17 @@ nonisolated enum SwitchFormatsTipPolicy {
   static func completesPair(_ formats: ItemFormatDownloadStatus) -> Bool {
     formats.audio == .completed && formats.ebook == .completed
   }
+
+  /// Whether the tip may be offered and the pair counted as seen. A control behind the full-screen
+  /// reader is on neither count.
+  static func offersTip(isPartialPair: Bool, isReaderPresented: Bool) -> Bool {
+    isPartialPair && isReaderPresented == false
+  }
+}
+
+extension EnvironmentValues {
+  /// True while the full-screen reader covers the screens under it.
+  @Entry var isReaderPresented = false
 }
 
 extension View {
@@ -46,19 +57,26 @@ extension View {
 private struct SwitchFormatsTipModifier: ViewModifier {
   let isPartialPair: Bool
   let formats: ItemFormatDownloadStatus
+  @Environment(\.isReaderPresented) private var isReaderPresented
+
+  private var offersTip: Bool {
+    SwitchFormatsTipPolicy.offersTip(
+      isPartialPair: isPartialPair, isReaderPresented: isReaderPresented)
+  }
 
   func body(content: Content) -> some View {
     content
-      .popoverTip(isPartialPair ? (SwitchFormatsTip() as any Tip) : nil, arrowEdge: .top)
+      .popoverTip(offersTip ? (SwitchFormatsTip() as any Tip) : nil, arrowEdge: .top)
       .onAppear(perform: update)
       .onChange(of: isPartialPair) { _, _ in update() }
       .onChange(of: formats) { _, _ in update() }
+      .onChange(of: isReaderPresented) { _, _ in update() }
   }
 
   private func update() {
     if SwitchFormatsTipPolicy.completesPair(formats) {
       SwitchFormatsTip().invalidate(reason: .actionPerformed)
-    } else if isPartialPair, SwitchFormatsTip.hasSeenPartialPair == false {
+    } else if offersTip, SwitchFormatsTip.hasSeenPartialPair == false {
       SwitchFormatsTip.hasSeenPartialPair = true
     }
   }

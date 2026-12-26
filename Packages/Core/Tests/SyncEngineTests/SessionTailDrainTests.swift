@@ -162,6 +162,167 @@ import Testing
     #expect(await h.http.requestCount(forPath: Self.localAllPath) == 0)
   }
 
+  // MARK: - Listening resumed while a tail waits
+
+  /// Converts the first listen to a tail whose upload fails, then resumes on the same session.
+  private func resumeBehindAFailedTail(_ h: SessionDrainHarness) async throws -> Int64 {
+    let sessionId = try h.seedActiveSession()
+    try tick(h, sessionId: sessionId, position: 120, delta: 15, sequence: 1, at: Self.listenedAt)
+    await h.http.stub(path: Self.closePath, responses: [ok])
+    await h.http.stub(path: Self.localAllPath, responses: [HTTPResponse(statusCode: 503, headers: [:], body: Data())])
+    await h.drainer.drainOutbox(now: Self.reconnectedAt, randomUnit: { 0 })
+    try tick(h, sessionId: sessionId, position: 130, delta: 10, sequence: 2, at: Self.resumedAt)
+    return sessionId
+  }
+
+  private static let resumedAt = reconnectedAt.addingTimeInterval(1)
+  private static let retriedAt = reconnectedAt.addingTimeInterval(60)
+
+  @Test func listeningResumedBeforeTheTailIsAcceptedStillUploads() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try await resumeBehindAFailedTail(h)
+    await h.http.stub(path: Self.localAllPath, responses: [localAllAccepted(), localAllAccepted()])
+
+    await h.drainer.drainOutbox(now: Self.retriedAt)
+
+    let last = try await lastUpload(h)
+    #expect(last["timeListening"] as? Double == 25, "local-all replaces, so the final total is the whole session")
+    #expect(last["currentTime"] as? Double == 130)
+    #expect(last["updatedAt"] as? Double == Self.resumedAt.timeIntervalSince1970 * 1_000)
+    #expect(await h.http.requestCount(forPath: Self.syncPath) == 0, "the server session is already closed")
+    #expect(try session(h, sessionId) == nil)
+    #expect(try h.sessionRows(sessionId).isEmpty)
+  }
+
+  /// With no progress row, the first upload creates one stamped on arrival, and the server then
+  /// refuses anything reached earlier. So the newest place has to be in the first upload.
+  @Test func aWaitingTailIsSentWithTheListeningResumedSince() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try await resumeBehindAFailedTail(h)
+    await h.http.stub(
+      path: Self.localAllPath, responses: [localAllAccepted(), localAllAccepted(progressSynced: false)])
+
+    await h.drainer.drainOutbox(now: Self.retriedAt)
+
+    let sent = try await uploads(h)
+    #expect(sent.count == 2, "the one that failed, then the whole session once")
+    #expect(sent[1]["currentTime"] as? Double == 130)
+    #expect(sent[1]["updatedAt"] as? Double == Self.resumedAt.timeIntervalSince1970 * 1_000)
+    #expect(sent[1]["timeListening"] as? Double == 25)
+    #expect(try session(h, sessionId) == nil)
+  }
+
+  /// A failed send keeps everything it caught up on: the `/sync` rows it replaced are gone.
+  @Test func aCaughtUpTailThatFailsAgainStillCarriesEverything() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try await resumeBehindAFailedTail(h)
+    await h.http.stub(path: Self.localAllPath, responses: [HTTPResponse(statusCode: 503, headers: [:], body: Data())])
+
+    await h.drainer.drainOutbox(now: Self.retriedAt, randomUnit: { 0 })
+
+    let rows = try h.sessionRows(sessionId)
+    #expect(rows.map(\.operationKind) == [OutboxOperationKind.sessionTailUpload.rawValue])
+    #expect(rows.first?.payloadCurrentTime == 130)
+    #expect(rows.first?.payloadAccumulatedDeltaSeconds == 25)
+    #expect(rows.first?.reachedAt == Self.resumedAt)
+  }
+
+  /// Listening resumed while the upload is on the wire cannot join it, so it needs a second one.
+  @Test func aFailedFollowUpUploadKeepsTheResumedListeningAndFreesTheSlot() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try h.seedActiveSession()
+    try tick(h, sessionId: sessionId, position: 120, delta: 15, sequence: 1, at: Self.listenedAt)
+    await h.http.stub(path: Self.closePath, responses: [ok])
+    await h.http.hang(path: Self.localAllPath)
+    async let drain: Void = h.drainer.drainOutbox(now: Self.reconnectedAt, randomUnit: { 0 })
+    await h.http.waitUntilRequested(path: Self.localAllPath)
+    try tick(h, sessionId: sessionId, position: 130, delta: 10, sequence: 2, at: Self.resumedAt)
+    await h.http.stub(path: Self.localAllPath, responses: [HTTPResponse(statusCode: 503, headers: [:], body: Data())])
+    await h.http.release(path: Self.localAllPath, with: localAllAccepted())
+    await drain
+
+    let tail = try #require(try h.sessionRows(sessionId).first)
+    #expect(try h.sessionRows(sessionId).count == 1)
+    #expect(tail.operationKind == OutboxOperationKind.sessionTailUpload.rawValue)
+    #expect(tail.sessionTailPhase == .upload, "never closes the server session twice")
+    #expect(tail.payloadAccumulatedDeltaSeconds == 25)
+    #expect(
+      try session(h, sessionId)?.state == .closedAwaitingUpload,
+      "the replacement session the player is offered needs the active slot")
+    #expect(await h.recovery.calls.map { $0.itemID } == [SessionDrainHarness.itemID])
+  }
+
+  /// The server kept something newer than the first listen. The resumed listen is newer still, so
+  /// its own upload decides, and its finish must not be discarded as superseded.
+  @Test func aSupersededTailDoesNotDiscardAFinishReachedAfterResuming() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try await resumeBehindAFailedTail(h)
+    _ = try h.sessionStore.recordTick(
+      sessionId: sessionId,
+      tick: PlaybackTick(
+        globalPosition: 3_600, isFinished: true, deltaSecondsSinceLastTick: 5, localSequence: 3,
+        originKey: "device-uuid", segmentKey: "seg-1", now: Self.resumedAt.addingTimeInterval(5)))
+    let tail = try #require(
+      try h.sessionRows(sessionId).first { $0.operationKind == OutboxOperationKind.sessionTailUpload.rawValue }?.id)
+
+    _ = try await h.sessionStore.acknowledgeSessionTail(
+      operationId: tail, sessionId: sessionId, progressNotSynced: true)
+
+    let rows = try h.database.read { db in try OutboxOperationRecord.fetchAll(db) }
+    #expect(rows.contains { $0.payloadIsFinished == true })
+    #expect(try h.sessionRows(sessionId).map(\.payloadAccumulatedDeltaSeconds) == [30])
+  }
+
+  /// The refused tail speaks only for its own time. A later sitting's finish is newer than it.
+  @Test func aSupersededTailKeepsAFinishFromALaterSitting() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try h.seedActiveSession()
+    try tick(h, sessionId: sessionId, position: 120, delta: 15, sequence: 1, at: Self.listenedAt)
+    _ = try await h.sessionStore.convertStaleSessionTail(sessionId: sessionId)
+    let tail = try #require(try h.sessionRows(sessionId).first?.id)
+    for (segment, offset) in [("before", -10.0), ("after", 10.0)] {
+      _ = try h.outbox.enqueueProgress(
+        accountId: h.accountId, entityKey: SessionDrainHarness.itemID, podcastEpisodeId: nil,
+        coalescingKey: OutboxStore.playbackFinishedCoalescingKeyPrefix + segment, localSequence: 2,
+        payload: OutboxProgressPayload(
+          currentTime: 3_600, isFinished: true, accumulatedDeltaSeconds: 0,
+          reachedAt: Self.listenedAt.addingTimeInterval(offset)))
+    }
+
+    _ = try await h.sessionStore.acknowledgeSessionTail(
+      operationId: tail, sessionId: sessionId, progressNotSynced: true)
+
+    let rows = try h.database.read { db in try OutboxOperationRecord.fetchAll(db) }
+    #expect(rows.map(\.coalescingKey) == [OutboxStore.playbackFinishedCoalescingKeyPrefix + "after"])
+  }
+
+  /// The launch probe's 404 is expected after the tail's close, and the tail it keeps must carry
+  /// everything heard since the tail was frozen.
+  @Test func aRelaunchKeepsListeningResumedBehindTheTail() async throws {
+    let h = try await SessionDrainHarness()
+    let sessionId = try await resumeBehindAFailedTail(h)
+
+    _ = try h.sessionStore.markSessionGone(sessionId: sessionId, now: Self.retriedAt)
+    await h.http.stub(path: Self.localAllPath, responses: [localAllAccepted(), localAllAccepted()])
+    await h.drainer.drainOutbox(now: Self.retriedAt)
+
+    let last = try await lastUpload(h)
+    #expect(last["timeListening"] as? Double == 25)
+    #expect(last["currentTime"] as? Double == 130)
+    #expect(try session(h, sessionId) == nil)
+  }
+
+  private func lastUpload(_ h: SessionDrainHarness) async throws -> [String: Any] {
+    try #require(try await uploads(h).last)
+  }
+
+  private func uploads(_ h: SessionDrainHarness) async throws -> [[String: Any]] {
+    try await h.http.requests(forPath: Self.localAllPath).map { request in
+      let body = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+      return try #require((body["sessions"] as? [[String: Any]])?.first)
+    }
+  }
+
   // MARK: - Activity-only close (PSW.9)
 
   @Test func aCloseWithNoUnacknowledgedActivityHasNoBody() async throws {

@@ -108,6 +108,30 @@ struct ABSWatchCopiesModelTests {
 
   /// An inventory stamped with another account means the Watch needs setting up for
   /// this one, whatever the last status report said.
+  /// The menus read through `WatchCopies`, which holds the install state. Until a Watch reports, the
+  /// account half reads `.unknown` and would offer an episode to a phone with no Watch app, or an iPad.
+  @Test func noEntryIsOfferedWithoutTheWatchAppForABookOrAnEpisode() throws {
+    let fixture = try Fixture()
+    let episodes = WatchEpisodeCopiesModel()
+    let audiobookshelf = ABSWatchCopiesModel()
+    audiobookshelf.bind(store: fixture.store, resolver: fixture.resolver) {}
+    defer { audiobookshelf.unbind() }
+    let copies = WatchCopies(episodes: episodes, audiobookshelf: audiobookshelf)
+    let episodeID = try #require(Fixture.episode.episodeId)
+    #expect(audiobookshelf.watchCopy(Fixture.episode) == .notOnWatch, "the account half alone offers it")
+
+    #expect(copies.bookWatchCopy(itemID: Fixture.book.itemId) == nil)
+    #expect(copies.watchCopy(itemID: Fixture.episode.itemId, episodeID: episodeID) == nil)
+
+    episodes.connect(
+      WatchEpisodeCopiesModel.Host(
+        isWatchAppInstalled: { true }, refreshAvailability: {}, refreshSend: {}))
+    episodes.refreshWatchAvailability()
+
+    #expect(copies.bookWatchCopy(itemID: Fixture.book.itemId) == .notOnWatch)
+    #expect(copies.watchCopy(itemID: Fixture.episode.itemId, episodeID: episodeID) == .notOnWatch)
+  }
+
   @Test func anInventoryForAnotherAccountHidesEveryRow() throws {
     let fixture = try Fixture()
     let model = ABSWatchCopiesModel()

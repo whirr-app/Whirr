@@ -28,6 +28,25 @@ struct WatchNativeResumePositionTests {
         == 0)
   }
 
+  @Test func aPausedEpisodeMovesOnlyToANewerPhonePlace() {
+    func moved(
+      pausedAt offset: TimeInterval, phone: Double?, phoneAt: TimeInterval?, duration: Double? = 1_000
+    ) -> Double? {
+      WatchNativeResumePosition.movedOnPhone(
+        since: listen(at: 300, offset: offset), phonePosition: phone,
+        phoneLastListenedAt: phoneAt.map(at), duration: duration)
+    }
+    #expect(moved(pausedAt: 0, phone: 900, phoneAt: 600) == 900)
+    #expect(moved(pausedAt: 0, phone: 0, phoneAt: 600) == 0, "a reset on the phone")
+    #expect(moved(pausedAt: 0, phone: 1_200, phoneAt: 600) == 1_000)
+    #expect(moved(pausedAt: 600, phone: 900, phoneAt: 0) == nil, "a later listen or skip on the Watch")
+    #expect(moved(pausedAt: 20, phone: 900, phoneAt: 0) == nil, "a skip back soon after the phone")
+    #expect(moved(pausedAt: 0, phone: 100, phoneAt: 20) == 100, "a skip back on the phone")
+    #expect(moved(pausedAt: 0, phone: 301, phoneAt: 600) == nil, "the same place")
+    #expect(moved(pausedAt: 0, phone: 900, phoneAt: nil) == nil)
+    #expect(moved(pausedAt: 0, phone: nil, phoneAt: nil) == nil)
+  }
+
   @Test func newerPhoneListeningWins() {
     // Outside the 60 s tie window, the newer listen decides even though the Watch is further.
     #expect(

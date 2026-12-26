@@ -8,6 +8,8 @@ struct ListeningStatsHeatmap: View {
   let summary: ListeningStatsSummary
   var weeks: Int = 53
   var scrolls: Bool = true
+  /// The dashboard knows its content width before the old grid has reflowed after rotation.
+  var dashboardWidth: CGFloat?
   var color: Color = WhirrStatsPalette.tint.color
   var showsFooter: Bool = true
 
@@ -23,9 +25,10 @@ struct ListeningStatsHeatmap: View {
   /// A fixed 12pt cell while scrolling; on Home the slice shrinks to whatever the card holds, so
   /// sixteen weeks never push the card wider than the page.
   private var cellSize: CGFloat {
-    guard scrolls == false, measuredWidth > 0, weeks > 0 else { return scaledCell }
-    let fitted = (measuredWidth - gap * CGFloat(weeks - 1)) / CGFloat(weeks)
-    return max(3, min(scaledCell, fitted))
+    let width = dashboardWidth ?? measuredWidth
+    guard !scrolls, width > 0, weeks > 0 else { return scaledCell }
+    let fitted = (width - gap * CGFloat(weeks - 1)) / CGFloat(weeks)
+    return max(3, dashboardWidth == nil ? min(scaledCell, fitted) : fitted)
   }
 
   var body: some View {
@@ -36,6 +39,8 @@ struct ListeningStatsHeatmap: View {
         }
         .defaultScrollAnchor(.trailing)
         .scrollIndicators(.hidden)
+      } else if dashboardWidth != nil {
+        grid.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
       } else {
         grid
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,11 +67,18 @@ struct ListeningStatsHeatmap: View {
         Color.clear
           .frame(width: gridWidth, height: 14)
         ForEach(labels.indices, id: \.self) { index in
-          Text(labels[index].label)
-            .font(WhirrTypeToken.caption2.font)
-            .foregroundStyle(WashInk.secondary)
-            .fixedSize()
-            .offset(x: CGFloat(labels[index].column) * (cell + gap))
+          let start = CGFloat(labels[index].column) * (cell + gap)
+          let end = index + 1 < labels.count ? CGFloat(labels[index + 1].column) * (cell + gap) : gridWidth
+          // Partial months at either edge may have only one or two cells.
+          if dashboardWidth == nil || end - start >= 26 {
+            Text(labels[index].label)
+              .font(WhirrTypeToken.caption2.font)
+              .foregroundStyle(AppChrome.promptInk)
+              .lineLimit(1)
+              .minimumScaleFactor(0.8)
+              .frame(width: dashboardWidth == nil ? nil : end - start - gap, alignment: .leading)
+              .offset(x: start)
+          }
         }
       }
       HStack(alignment: .top, spacing: gap) {
@@ -128,7 +140,7 @@ struct ListeningStatsHeatmap: View {
         Color.clear
       }
     }
-    .frame(width: size, height: size)
+    .frame(width: size, height: dashboardWidth == nil ? size : min(size, scaledCell))
   }
 
   /// A day with no listening, in the grid and as the legend's first swatch, so "Less" starts from

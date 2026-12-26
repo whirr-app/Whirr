@@ -103,7 +103,7 @@ nonisolated extension PodcastsViewPresentation {
   }
 
   /// Regular show headers use the available width for metadata beside a 240 pt cover, or 200 pt
-  /// at accessibility sizes. Compact headers keep their 120 pt cover.
+  /// at accessibility sizes. Portrait phones use the full card request; short windows keep the smaller cover.
   static func headerArtworkSize(
     horizontalSizeClass: UserInterfaceSizeClass?,
     verticalSizeClass: UserInterfaceSizeClass?,
@@ -112,7 +112,7 @@ nonisolated extension PodcastsViewPresentation {
     guard
       usesRegularHeader(
         horizontalSizeClass: horizontalSizeClass, verticalSizeClass: verticalSizeClass)
-    else { return 120 }
+    else { return verticalSizeClass == .regular && !isAccessibilitySize ? 140 : 120 }
     return isAccessibilitySize ? 200 : 240
   }
 
@@ -158,9 +158,12 @@ nonisolated extension PodcastsViewPresentation {
 
   // MARK: - Latest Episodes columns
 
-  /// A card's fixed chrome (two 12 pt content paddings, a 56 pt cover, two 12 pt inner gaps and
-  /// a 44 pt play control) takes 148 pt before any metadata. Below roughly 172 additional points
-  /// the title/date/duration column is too narrow to stay legible, which sets this floor at 320 pt.
+  static func roomyEpisode(paired: Bool, featured: Bool) -> Bool {
+    paired && !featured
+  }
+
+  /// A roomy row needs 64 pt of artwork, two 12 pt gaps and a 44 pt play target. Keep
+  /// another 16 pt of breathing room alongside the scaled text budget.
   static let episodeTextWidth: CGFloat = 172
   static let episodeTwoColumnCardMinWidth: CGFloat = 148 + episodeTextWidth
 
@@ -188,6 +191,36 @@ nonisolated extension PodcastsViewPresentation {
 
   static func latestEpisodePreview(_ episodes: [HomePodcastEpisode]) -> [HomePodcastEpisode] {
     Array(episodes.prefix(latestEpisodePreviewLimit))
+  }
+
+  static func latestEpisodeSelection(
+    _ episodes: [HomePodcastEpisode], drawn: [PodcastsRootSection], startedFeatureID: String?,
+    continueListening: [HomeItem] = [], columns: Int = 1
+  ) -> (features: [HomePodcastEpisode], remaining: [HomePodcastEpisode]) {
+    var remaining = latestEpisodePreview(episodes)
+    let pinned = remaining.first { $0.id == startedFeatureID && !$0.isFinished }
+    let shelfVisible = drawn.contains(.continueListening)
+    // The two observations can arrive in either order. Retire only the exact shelf replacement.
+    if let pinned, shelfVisible,
+      continueListening.contains(where: {
+        $0.serverItemId == pinned.itemID && $0.episodeID == pinned.episodeID
+      })
+    {
+      remaining.removeAll { $0.id == pinned.id }
+      return ([], remaining)
+    }
+    if shelfVisible && pinned == nil { return ([], remaining) }
+
+    // Reserve a slot for the started card, keeping both cards in preview order.
+    let slots = (columns == 2 ? 2 : 1) - (pinned == nil ? 0 : 1)
+    let candidates = remaining.filter {
+      $0.id != pinned?.id && !$0.isFinished && $0.progressSeconds == 0
+    }.prefix(slots)
+    let features = remaining.filter { episode in
+      episode.id == pinned?.id || candidates.contains { $0.id == episode.id }
+    }
+    remaining.removeAll { episode in features.contains { $0.id == episode.id } }
+    return (features, remaining)
   }
 
   enum LatestEpisodeLayout {

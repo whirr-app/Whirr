@@ -14,14 +14,6 @@ public enum MediaProgressDAOError: Error, Equatable, Sendable {
   case invalidEbookProgress
 }
 
-/// A local progress write must name its medium and carry the complete payload for that medium.
-/// This makes it impossible for an ebook position update to silently fall back to `currentTime`,
-/// or for an audio update to overwrite ebook state.
-public enum MediaProgressField: Sendable, Equatable {
-  case audio(currentTime: Double, isFinished: Bool)
-  case ebook(readingPositionJSON: String, ebookProgress: Double)
-}
-
 /// The field whose unacknowledged outbox operations should protect a pulled value. Position and
 /// finish are separate because `isFinished` is shared while ebook/audio positions
 /// are disjoint on the wire and in the local row.
@@ -172,6 +164,7 @@ public struct MediaProgressDAO: Sendable {
   /// once its outbox row was acknowledged. A resolution names every field it decides.
   public struct PulledCompositeResolution: Sendable, Equatable {
     public let identity: MediaProgressIdentity
+    public let expectedLocalSequence: Int64?
     public let currentTime: Double?
     public let isFinished: Bool
     public let ebookProgress: Double?
@@ -187,6 +180,7 @@ public struct MediaProgressDAO: Sendable {
 
     public init(
       identity: MediaProgressIdentity,
+      expectedLocalSequence: Int64? = nil,
       currentTime: Double?,
       isFinished: Bool,
       ebookProgress: Double?,
@@ -198,6 +192,7 @@ public struct MediaProgressDAO: Sendable {
       resolution: MediaProgressCompositeResolution
     ) {
       self.identity = identity
+      self.expectedLocalSequence = expectedLocalSequence
       self.currentTime = currentTime
       self.isFinished = isFinished
       self.ebookProgress = ebookProgress
@@ -216,6 +211,7 @@ public struct MediaProgressDAO: Sendable {
   /// reset. `serverEbookProgress` is set only when the ebook position is itself in conflict.
   public struct PulledCompositeConflict: Sendable, Equatable {
     public let identity: MediaProgressIdentity
+    public let expectedLocalSequence: Int64?
     public let serverCurrentTime: Double?
     public let serverIsFinished: Bool
     public let finishedAt: Date?
@@ -226,6 +222,7 @@ public struct MediaProgressDAO: Sendable {
 
     public init(
       identity: MediaProgressIdentity,
+      expectedLocalSequence: Int64? = nil,
       serverCurrentTime: Double?,
       serverIsFinished: Bool,
       finishedAt: Date? = nil,
@@ -235,6 +232,7 @@ public struct MediaProgressDAO: Sendable {
       serverEbookLocation: String? = nil
     ) {
       self.identity = identity
+      self.expectedLocalSequence = expectedLocalSequence
       self.serverCurrentTime = serverCurrentTime
       self.serverIsFinished = serverIsFinished
       self.finishedAt = finishedAt

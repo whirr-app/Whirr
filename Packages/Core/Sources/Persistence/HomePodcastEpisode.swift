@@ -11,6 +11,7 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
   public let showAuthor: String?
   public let episodeID: String
   public let title: String
+  public let synopsisLine: String?
   public let subtitle: String?
   public let publishedAt: Date
   public let durationSeconds: Double?
@@ -32,6 +33,7 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
     episodeID: String,
     title: String,
     subtitle: String?,
+    synopsisLine: String? = nil,
     publishedAt: Date,
     durationSeconds: Double?,
     progressSeconds: Double = 0,
@@ -47,6 +49,7 @@ public struct HomePodcastEpisode: Sendable, Equatable, Identifiable {
     self.episodeID = episodeID
     self.title = title
     self.subtitle = subtitle
+    self.synopsisLine = synopsisLine
     self.publishedAt = publishedAt
     self.durationSeconds = durationSeconds
     self.progressSeconds = progressSeconds

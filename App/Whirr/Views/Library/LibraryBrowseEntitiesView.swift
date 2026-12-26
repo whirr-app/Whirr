@@ -49,8 +49,7 @@ struct LibraryBrowseEntitiesView: View {
     }
   }
 
-  /// In the list rather than an overlay: it carries the button out of the empty state, and an
-  /// overlay that dropped hit testing would take the button with it.
+  /// Drawn by the rows, not the placeholder: it carries the button out of the empty state.
   private var filteredEmptyState: some View {
     ContentUnavailableView {
       Label(
@@ -64,8 +63,8 @@ struct LibraryBrowseEntitiesView: View {
     }
   }
 
-  /// An in-list row, like `filteredEmptyState`: `modeOverlay` drops hit testing and would put this
-  /// recovery state under a live keyboard rather than beside the rows it replaces.
+  /// An in-list row, like `filteredEmptyState`, so its button stays live beside the rows it
+  /// replaces.
   private func queryEmptyState(query: String, offersClearFilters: Bool) -> some View {
     ContentUnavailableView {
       Label(
@@ -317,7 +316,7 @@ private struct LibraryAuthorCardLabel: View {
   }
 }
 
-/// Shared by the entity rows and the root's overlay, which state the same noun in different
+/// Shared by the entity rows and the root's placeholders, which state the same noun in different
 /// sentences and live in two different types.
 enum AuthorSeriesBrowseCopy {
   static func entityNoun(for kind: SearchResultKind) -> String {

@@ -338,6 +338,32 @@ struct PodcastProgressHydrationTests {
     #expect(try harness.conflictCount() == 0)
   }
 
+  @Test(arguments: HeldSession.allCases, [true, false])
+  func aHeldSessionOutranksAnEpisodeResetOnlyWithUnsentListening(
+    _ session: HeldSession, openingTheShow: Bool
+  ) async throws {
+    let harness = try await HydrationHarness()
+    let showID = try await harness.insertShow("show-1")
+    let episodeID = try await harness.insertHydratedEpisode(
+      itemID: showID, serverEpisodeID: "show-1-episode", currentTime: 1_200,
+      serverUpdatedAt: Self.observedAt, serverProgressId: "row-x")
+    try await session.insert(
+      in: harness.database, accountId: harness.accountID, itemId: showID, episodeId: episodeID,
+      heardAt: Self.now)
+
+    if openingTheShow {
+      harness.http.enqueue(Self.expandedItemResponse(itemID: "show-1"))
+      _ = try await harness.showRefresh.refresh(
+        itemID: "show-1", prefetchedDetail: nil, progressSnapshot: [], progressSnapshotIsComplete: true)
+    } else {
+      await harness.coordinator.hydrate(accountId: harness.accountID, progress: [], progressIsComplete: true)
+    }
+
+    let kept = session.hasUnsentListening
+    #expect(try harness.episodeProgressRows().map(\.currentTime) == [kept ? 1_200 : 0])
+    #expect(try harness.conflictCount() == 0)
+  }
+
   /// A row the mapping cannot use is still a row: its episode must not read as deleted.
   @Test("a show refresh never resets an episode whose row it could not map")
   func showRefreshKeepsAnEpisodeWhoseRowItCouldNotMap() async throws {
@@ -471,13 +497,14 @@ private final class HydrationHarness: @unchecked Sendable {
     }
   }
 
+  @discardableResult
   func insertHydratedEpisode(
     itemID: Int64,
     serverEpisodeID: String,
     currentTime: Double = 90,
     serverUpdatedAt: Date? = nil,
     serverProgressId: String? = nil
-  ) async throws {
+  ) async throws -> Int64 {
     try await database.writeAsync { db in
       var episode = PodcastEpisodeRecord(
         accountId: accountID, itemId: itemID, serverEpisodeId: serverEpisodeID,
@@ -490,6 +517,7 @@ private final class HydrationHarness: @unchecked Sendable {
         originKey: ProgressOrigin.serverOriginKey, serverProgressId: serverProgressId,
         serverProgressUpdatedAt: serverProgressId == nil ? nil : serverUpdatedAt)
       try progress.insert(db)
+      return episode.id!
     }
   }
 

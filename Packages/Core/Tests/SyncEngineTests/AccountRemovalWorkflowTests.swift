@@ -261,6 +261,29 @@ import Testing
     #expect(try await coordinator.isRemovalPending() == false, "local removal still completes and clears the journal")
   }
 
+  @Test func searchWipePrecedesRowDeletionAndRepeatsAfterInterruption() async throws {
+    let harness = try AccountRemovalTestHarness()
+    await harness.stubSuccessfulLogout()
+    let database = try harness.openDatabase()
+    try await harness.seedSignedInAccount(database: database)
+    let wipes = TestCounter()
+    let coordinator = harness.makeCoordinator(
+      database: database,
+      clearSearchIndex: {
+        #expect((try? AccountDAO(database: database).fetch()) != nil)
+        wipes.increment()
+      })
+    await coordinator.setCrashAfterStepForTesting(.serverLogoutAttempted)
+    await #expect(throws: AccountRemovalCoordinator.SimulatedCrashForTesting.self) {
+      try await coordinator.confirmRemoval()
+    }
+    #expect(wipes.value == 1)
+    await coordinator.setCrashAfterStepForTesting(nil)
+    try await coordinator.resumeIfNeeded()
+    #expect(wipes.value == 2)
+    #expect(try harness.fetchAccountRow(database: database) == nil)
+  }
+
   @Test func headerlessRemovalStillClearsEveryArtworkTier() async throws {
     let harness = try AccountRemovalTestHarness()
     await harness.stubSuccessfulLogout()

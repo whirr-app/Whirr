@@ -56,6 +56,25 @@ import Testing
     #expect(try harness.downloadStore.fetch(downloadId: downloadId)?.state == .pausedAuth)
   }
 
+  /// A long transfer can outlive two tokens. A server that refuses every token answers at once.
+  @Test(arguments: [(minutes: 5.0, state: DownloadState.pausedAuth), (minutes: 5.1, state: .downloading)])
+  func aSecondRefusalAsksForSignInOnlySoonAfterTheRenewal(minutes: Double, state: DownloadState) async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    harness.enqueueRefreshResponse(accessToken: "renewed-access", refreshToken: "renewed-refresh")
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .abs(rowID: downloadId)))
+    #expect(enqueueCount(harness) == 2)
+
+    harness.clock.withValue { $0.addTimeInterval(minutes * 60) }
+    harness.enqueueRefreshResponse(accessToken: "second-access", refreshToken: "second-refresh")
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .abs(rowID: downloadId)))
+
+    #expect(try harness.downloadStore.fetch(downloadId: downloadId)?.state == state)
+    #expect(enqueueCount(harness) == (state == .downloading ? 3 : 2))
+  }
+
   @Test func neverAnIndependentRefreshLoopBeyondTheOneRenewedRetry() async throws {
     let harness = try await DownloadCoordinatorHarness()
     harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
@@ -75,6 +94,93 @@ import Testing
     }
 
     #expect(harness.http.requests.filter { $0.url.path == "/auth/refresh" }.count == 1)
+  }
+
+  /// The rejected transfer is over, so a pause has nothing to suspend, and Resume must start again.
+  @Test(arguments: [true, false])
+  func aDownloadPausedDuringItsRenewalStaysPausedAndCanResume(renews: Bool) async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    if renews {
+      harness.enqueueRefreshResponse(accessToken: "renewed-access", refreshToken: "renewed-refresh")
+    } else {
+      harness.http.enqueueFailure(URLError(.notConnectedToInternet))
+    }
+    let coordinator = harness.coordinator
+    harness.http.setRequestHook { _ in
+      await #expect(throws: Never.self) {
+        try await coordinator.pauseItemDownload(itemID: DownloadCoordinatorHarness.itemID)
+      }
+    }
+
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .abs(rowID: downloadId)))
+
+    #expect(try harness.downloadStore.fetch(downloadId: downloadId)?.state == .paused)
+    #expect(enqueueCount(harness) == 1)
+
+    harness.http.setRequestHook(nil)
+    try await harness.coordinator.resumeItemDownload(itemID: DownloadCoordinatorHarness.itemID)
+    #expect(try harness.downloadStore.fetch(downloadId: downloadId)?.state == .downloading)
+    #expect(enqueueCount(harness) == 2)
+  }
+
+  @Test func aDownloadRemovedDuringItsRenewalStaysRemoved() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    harness.enqueueRefreshResponse(accessToken: "renewed-access", refreshToken: "renewed-refresh")
+    let coordinator = harness.coordinator
+    harness.http.setRequestHook { _ in
+      await #expect(throws: Never.self) {
+        try await coordinator.purgeItemDownload(itemID: DownloadCoordinatorHarness.itemID, source: .itemDetail)
+      }
+    }
+
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .abs(rowID: downloadId)))
+
+    #expect(try harness.fetchDownloads(itemId: harness.itemRowId).isEmpty)
+    #expect(enqueueCount(harness) == 1)
+  }
+
+  /// The refusal can wait behind another download's renewal, so the pause lands before it is heard.
+  @Test func aDownloadPausedBeforeItsRefusalIsHeardStartsAgainOnResume() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+
+    try await harness.coordinator.pauseItemDownload(itemID: DownloadCoordinatorHarness.itemID)
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .abs(rowID: downloadId)))
+    try await harness.coordinator.resumeItemDownload(itemID: DownloadCoordinatorHarness.itemID)
+
+    #expect(try harness.downloadStore.fetch(downloadId: downloadId)?.state == .downloading)
+    #expect(enqueueCount(harness) == 2)
+  }
+
+  @Test func anRSSDownloadPausedBeforeItsRefusalIsHeardStartsAgainOnResume() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let rssID = try #require(try await harness.seedRSSDownload(bytes: 50).id)
+    let details = try #require(try harness.rssDownloadStore.transferDetails(downloadId: rssID))
+    let show = "rss:\(try #require(details.feed.id))"
+    let episode = details.episode.identityKey
+    _ = try harness.rssDownloadStore.transition(downloadId: rssID, to: .downloading)
+
+    try await harness.coordinator.pauseEpisodeDownload(itemID: show, episodeID: episode)
+    #expect(try harness.rssDownloadStore.fetch(downloadId: rssID)?.state == .paused)
+    await harness.coordinator.handleTransferEvent(.authChallenge(identity: .rss(rowID: rssID)))
+    try await harness.coordinator.resumeEpisodeDownload(itemID: show, episodeID: episode)
+
+    #expect(try harness.rssDownloadStore.fetch(downloadId: rssID)?.state == .downloading)
+    #expect(enqueueCount(harness) == 1)
+  }
+
+  private func enqueueCount(_ harness: DownloadCoordinatorHarness) -> Int {
+    harness.backgroundTransferring.calls.filter {
+      if case .enqueue = $0 { return true } else { return false }
+    }.count
   }
 
   @Test func rssAuthHoldReleasesGlobalSlotWithoutABSRefresh() async throws {

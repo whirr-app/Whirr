@@ -422,9 +422,7 @@ private final class AuthRecoveryJourneyEnvironment: @unchecked Sendable {
     var removalCoordinator: AccountRemovalCoordinator?
     if withRemovalCoordinator {
       removalCoordinator = AccountRemovalCoordinator(
-        tokenStore: tokenStore, accountDAO: accountDAO,
-        accountEndpointDAO: AccountEndpointDAO(database: database),
-        journalStore: AccountRemovalJournalStore(database: database),
+        tokenStore: tokenStore, journalStore: AccountRemovalJournalStore(database: database),
         accountRemover: AccountRemover(database: database), clientFactory: { _, _ in client },
         downloadsRootURL: downloadsRootURL)
     }

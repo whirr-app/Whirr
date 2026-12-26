@@ -155,10 +155,12 @@ extension ReaderModelPickUpOfferTests {
 /// Jump on item detail's read offer: the reader opens and goes straight
 /// to the audio's place, with no banner first.
 extension ReaderModelPickUpOfferTests {
-  private func jumpedReader(asset: LookBackModel.AssetState = .installed) async -> PickUpReader {
+  private func jumpedReader(
+    asset: LookBackModel.AssetState = .installed, restoringTo restoreTarget: ReaderRestoreTarget? = nil
+  ) async -> PickUpReader {
     let scenario = scenario
     return await PickUpReader(
-      transcriber: narrating(scenario), asset: asset, goesToAudio: true
+      transcriber: narrating(scenario), asset: asset, goesToAudio: true, restoringTo: restoreTarget
     ) {
       $0.offerRequest = ReaderPickUpRequest(source: scenario.source, playhead: 1_000)
     }
@@ -171,6 +173,17 @@ extension ReaderModelPickUpOfferTests {
     #expect(reader.audio.offerRequests == ["book-1"])
     #expect(reader.model.pickUp == nil)
     #expect(reader.renderer.goToTextElementIDs == ["e41"])
+  }
+
+  /// Opening saves nothing, but the jump is the reader's own.
+  @Test func thePlaceJumpedToIsSaved() async {
+    let reader = await jumpedReader(restoringTo: .totalProgression(0.1))
+    await reader.settle()
+    let landed = ReadingPosition(href: "chapter-4", progression: 0.4, totalProgression: 0.4)
+    await reader.read(at: landed)
+    await reader.model.close()
+
+    #expect(await reader.progress.writtenPositions == [landed])
   }
 
   /// The decision was taken on item detail, so the open does not ask again.

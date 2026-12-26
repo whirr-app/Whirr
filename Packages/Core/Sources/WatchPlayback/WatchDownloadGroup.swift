@@ -3,8 +3,7 @@ import WatchProtocol
 
 /// One Audiobookshelf download as the listener sees it: a book of many files, or one episode. The
 /// Watch's own row and its inventory entry for the phone both read this fold, so they cannot
-/// disagree, and its completeness rule is `WatchDownloadManifest.indicesCoverPlan`, the rule
-/// `WatchDownloadStore.isGroupComplete` applies before playback.
+/// disagree about manifest state. Playback also checks that each file is still present and intact.
 public struct WatchDownloadGroup: Identifiable, Equatable, Sendable {
   public enum State: Equatable, Sendable {
     /// Fewer files are enqueued than the plan expects: the plan is still being enqueued, or a

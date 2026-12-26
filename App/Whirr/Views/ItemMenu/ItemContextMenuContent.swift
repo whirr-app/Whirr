@@ -42,6 +42,9 @@ struct ItemContextMenuContent: View {
   /// `BookMenuSurface`).
   var bookSurface: BookMenuSurface = .browse
   var closingAction: ItemMenuClosingAction? = nil
+  /// Opens the screen's Listening History. Item detail alone supplies it; the row then heads the
+  /// progress section, so History and Progress sit together as they do on the player.
+  var onListeningHistory: (() -> Void)? = nil
   let onOpen: () -> Void
   let onRead: (() -> Void)?
   let onSearch: (String) -> Void
@@ -79,7 +82,8 @@ struct ItemContextMenuContent: View {
     switch capability {
     case .audio, .ebook, .audioAndEbook, .unsupportedDocument:
       return ItemContextMenuPresentation.menuSections(
-        bookSections, context: bookRowContext, closing: closing)
+        bookSections, context: bookRowContext, closing: closing,
+        progressLead: onListeningHistory.map { _ in ItemContextMenuPresentation.listeningHistoryRow })
     case .podcast:
       // Show or episode is row identity rather than media capability, so it is the one branch
       // `ItemMediaCapability` does not take for us.
@@ -103,6 +107,8 @@ struct ItemContextMenuContent: View {
       if let author { onSearch(author) }
     case .closingAction:
       closingAction?.action()
+    case .listeningHistory:
+      onListeningHistory?()
     case .sendToWatchAnyway:
       Task { await watchCopies?.sendBook(itemID: itemID) }
     case .narratorLink:

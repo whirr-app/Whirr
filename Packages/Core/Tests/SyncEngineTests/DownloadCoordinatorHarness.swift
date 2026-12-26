@@ -368,6 +368,16 @@ final class DownloadSchedulingBackgroundTransferring: BackgroundTransferring, @u
   private let currentTasksHook = DownloadCurrentTasksHook()
   private let requests = Locked<[AuthorizedTransferRequest]>([])
 
+  let incompatible = Locked<Set<TransferIdentity>>([])
+
+  func retireIncompatibleTasks(allowCellular: Bool) async -> Set<TransferIdentity> {
+    incompatible.withValue {
+      let retired = $0
+      $0 = []
+      return retired
+    }
+  }
+
   var calls: [FakeBackgroundTransferring.RecordedCall] { base.calls }
   var events: AsyncStream<BackgroundTransferEvent> { base.events }
   var enqueuedRequests: [AuthorizedTransferRequest] { requests.value }

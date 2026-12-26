@@ -24,10 +24,41 @@ import Testing
     #expect(action == .none)
   }
 
-  @Test func beganWhileBufferingTakesNoAction() {
+  @Test func beganWhileBufferingWithoutIntentTakesNoAction() {
     var policy = PlaybackInterruptionPolicy()
     let action = policy.handle(.began, phase: .buffering, itemId: Self.itemId)
     #expect(action == .none)
+  }
+
+  @Test(arguments: [PlayerPhase.preparing, .buffering, .seeking], [false, true])
+  func interruptionCancelsPendingPlayback(phase: PlayerPhase, streaming: Bool) throws {
+    let item = try PlayerItem(
+      id: Self.itemId, timeline: PlaybackTimeline(tracks: [PlaybackTrack(index: 0, duration: 900)]),
+      isStreaming: streaming)
+    var reducer = PlayerReducer(now: 0)
+    _ = reducer.handle(.load(item: item, initialGlobalPosition: 0, rate: 1), now: 0)
+    _ = reducer.handle(.play, now: 0)
+    if phase != .preparing {
+      _ = reducer.handle(.ready(generation: 1), now: 0)
+      if phase == .buffering {
+        _ = reducer.handle(.buffering(generation: 1), now: 1)
+      } else {
+        _ = reducer.handle(.seek(toGlobalOffset: 80), now: 1)
+      }
+    }
+    let state = reducer.state
+    #expect(state.phase == phase)
+    var policy = PlaybackInterruptionPolicy()
+    let action = policy.handle(
+      .began, phase: state.phase, itemId: state.item?.id, isPlaybackIntended: state.isPlaybackIntended)
+    #expect(action == .pause)
+    if action == .pause { _ = reducer.handle(.pause, now: 2) }
+    let ready = reducer.handle(.ready(generation: 1), now: 3)
+    #expect(!ready.effects.contains(.play))
+    #expect(!reducer.state.isPlaybackIntended)
+    var denied = policy
+    #expect(denied.handle(.ended(shouldResume: false), phase: .paused, itemId: Self.itemId) == .none)
+    #expect(policy.handle(.ended(shouldResume: true), phase: .paused, itemId: Self.itemId) == .resume)
   }
 
   @Test func endedWithShouldResumeAfterActiveInterruptionResumes() {
@@ -78,6 +109,19 @@ import Testing
 
     #expect(first == .pause)
     #expect(second == .none)
+    #expect(ended == .resume)
+  }
+
+  /// The system does not promise an end for every beginning. The listener pressing play is the end.
+  @Test func anInterruptionThatNeverEndedDoesNotHideTheNextOne() {
+    var policy = PlaybackInterruptionPolicy()
+    _ = policy.handle(.began, phase: .playing, itemId: Self.itemId)
+    policy.userDidPause()
+
+    let next = policy.handle(.began, phase: .playing, itemId: Self.itemId, isPlaybackIntended: true)
+    let ended = policy.handle(.ended(shouldResume: true), phase: .paused, itemId: Self.itemId)
+
+    #expect(next == .pause)
     #expect(ended == .resume)
   }
 

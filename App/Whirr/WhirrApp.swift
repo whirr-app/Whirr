@@ -19,6 +19,7 @@ struct WhirrApp: App {
   // payloads to the app and the figures are only logged locally. See `MetricKitMemorySubscriber`.
   init() {
     launchMark("app.init")
+    if #available(iOS 27.0, *) { LibraryRefill.register() }
     #if DEBUG || PERF_INVESTIGATION
       if !UIHarness.isActive && !PodcastPlaybackProbe.active {
         launchSpan("app.init.watch") { WatchCompanionRuntime.shared.activate() }

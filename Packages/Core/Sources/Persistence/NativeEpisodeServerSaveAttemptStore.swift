@@ -457,6 +457,7 @@ public struct NativeEpisodeServerSaveAttemptStore: Sendable {
 
         guard hasLocalItem, let episodes else { return }
         try PodcastRefreshStore.applyRemovalReconciliation(
+          database: database,
           accountId: accountId, serverItemId: serverItemId, episodes: episodes,
           refreshedAt: refreshedAt, in: db)
       })

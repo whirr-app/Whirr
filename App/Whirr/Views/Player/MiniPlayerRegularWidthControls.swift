@@ -12,6 +12,7 @@ import SwiftUI
 /// Rate changes go through `PlaybackRateCoordinator`, never a raw `.setRate`, as in
 /// `QuickActionsRow`: a raw intent changes the audio without recording the title's pin.
 struct MiniPlayerRegularWidthControls: View {
+  @Environment(\.dynamicTypeSize) private var speedTypeSize
   #if DEBUG
     @Environment(\.renderProbe) private var renderProbe
   #endif
@@ -88,7 +89,7 @@ struct MiniPlayerRegularWidthControls: View {
         },
         showItemID: episodeID == nil ? nil : itemID
       )
-      .presentationCompactAdaptation(.popover)
+      .presentationCompactAdaptation(speedTypeSize >= .xxLarge ? .sheet : .popover)
       // As in the expanded player: UIKit drops an alert presented while the popover dismisses.
       .onDisappear {
         guard opensCustomSpeedAfterCard else { return }
@@ -186,6 +187,8 @@ private struct MiniPlayerControlLabel: View {
         .monospacedDigit()
     }
     .font(WhirrTypeToken.caption.font.weight(.semibold))
+    // The transport symbols beside it are fixed, and the bar's height is not this label's to grow.
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     .padding(.horizontal, WhirrSpacing.xSmall)
     .frame(minWidth: PlayerMetric.miniPlayerPlayPauseSize, minHeight: PlayerMetric.miniPlayerPlayPauseSize)
     .contentShape(Rectangle())

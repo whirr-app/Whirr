@@ -10,7 +10,9 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ColdChapterPlaybackTests {
-  @Test func coldJumpReachesTheEngineSilentlyAndPublishesItsPosition() async {
+  /// `handedOver` is the Watch's place, which must not replace the chapter the listener asked for.
+  @Test(arguments: [nil, 75.0])
+  func coldJumpReachesTheEngineSilentlyAndPublishesItsPosition(handedOver: Double?) async {
     let engine = ChapterNavigationEngine()
     let player = PlayerController(engine: engine, clock: SystemPlaybackClock())
     let sync = FakePlaybackSyncing()
@@ -43,8 +45,10 @@ struct ColdChapterPlaybackTests {
               id: index, start: chapter.start, end: chapter.end, title: "Chapter")
           }, source: .streaming)))
 
+    model.authorizePlaybackStart = { _, _ in .allowed(position: handedOver) }
     await model.navigateChapter(itemID: "book", forward: true, fallbackChapterMap: chapters)
     #expect(engine.loadedOffset == 30, "Resolve from the displayed position, not the manifest's 90s")
+    model.authorizePlaybackStart = nil
     #expect(engine.playCount == 0)
     engine.ready()
     await waitUntil { model.phase == .paused && model.currentTime == 30 }

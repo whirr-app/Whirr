@@ -40,6 +40,12 @@ import Testing
     #expect(wrapped.calls.count == 2)
   }
 
+  @Test func activityCancellationDeclinesTheBook() async throws {
+    let (intents, _, declines) = make()
+    try await intents.purgeItemDownload(itemID: "book", source: .activityCancel)
+    #expect(declines.declines == [.init("book", nil)])
+  }
+
   @Test func automaticAndReleasePurgesNeverDecline() async throws {
     let (intents, wrapped, declines) = make()
     for source in [
@@ -58,14 +64,14 @@ import Testing
 
   @Test func claimsOfWhatWasDeclinedAreDroppedOnceThePurgeSucceeds() async throws {
     let (intents, _, declines) = make()
-    declines.result = [SmartListEpisodeIdentity(itemID: "rss:1", episodeID: "e1")]
+    declines.result = [EpisodeDownloadKey(itemID: "rss:1", episodeID: "e1")]
     try await intents.purgeEpisodeDownload(itemID: "rss:1", episodeID: "e1", source: .contextMenu)
-    #expect(declines.droppedClaims == [[SmartListEpisodeIdentity(itemID: "rss:1", episodeID: "e1")]])
+    #expect(declines.droppedClaims == [[EpisodeDownloadKey(itemID: "rss:1", episodeID: "e1")]])
   }
 
   @Test func aFailedPurgeKeepsTheDeclineAndTheClaimsAndStillThrows() async throws {
     let (intents, wrapped, declines) = make()
-    declines.result = [SmartListEpisodeIdentity(itemID: "rss:1", episodeID: "e1")]
+    declines.result = [EpisodeDownloadKey(itemID: "rss:1", episodeID: "e1")]
     wrapped.stubNextCall(throwing: URLError(.cannotRemoveFile))
     await #expect(throws: URLError.self) {
       try await intents.purgeEpisodeDownload(itemID: "rss:1", episodeID: "e1", source: .contextMenu)
@@ -161,20 +167,20 @@ final class FakeSmartListDeclining: SmartListDeclining, @unchecked Sendable {
   private var _declines: [Match] = []
   private var _accounts: [Int64?] = []
   private var _purgesSeen: [Int] = []
-  private var _dropped: [[SmartListEpisodeIdentity]] = []
+  private var _dropped: [[EpisodeDownloadKey]] = []
   private var _cleared: [Match] = []
   var failing = false
-  var result: [SmartListEpisodeIdentity] = []
+  var result: [EpisodeDownloadKey] = []
   var purgeCountAtDecline: (@Sendable () -> Int)?
 
   var declines: [Match] { lock.withLock { _declines } }
   var accounts: [Int64?] { lock.withLock { _accounts } }
   var purgesSeenAtDecline: [Int] { lock.withLock { _purgesSeen } }
-  var droppedClaims: [[SmartListEpisodeIdentity]] { lock.withLock { _dropped } }
+  var droppedClaims: [[EpisodeDownloadKey]] { lock.withLock { _dropped } }
   var cleared: [Match] { lock.withLock { _cleared } }
 
   func declineWanted(itemID: String?, episodeID: String?, accountID: Int64?, at date: Date)
-    async throws -> [SmartListEpisodeIdentity]
+    async throws -> [EpisodeDownloadKey]
   {
     if failing { throw URLError(.unknown) }
     let seen = purgeCountAtDecline?() ?? 0
@@ -186,7 +192,7 @@ final class FakeSmartListDeclining: SmartListDeclining, @unchecked Sendable {
     return result
   }
 
-  func dropClaims(episodes: [SmartListEpisodeIdentity]) async throws {
+  func dropClaims(episodes: [EpisodeDownloadKey]) async throws {
     guard episodes.isEmpty == false else { return }
     lock.withLock { _dropped.append(episodes) }
   }

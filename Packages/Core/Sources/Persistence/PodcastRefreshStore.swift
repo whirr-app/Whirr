@@ -43,6 +43,9 @@ public struct PodcastProgressMergeContext: Sendable, Equatable {
   public let identity: MediaProgressIdentity
   public let currentProgress: MediaProgressRecord?
   public let hasUnacknowledgedLocalOperation: Bool
+  /// The part of `hasUnacknowledgedLocalOperation` that a reset made elsewhere gives way to: anything but
+  /// a session the server already has all of.
+  public let outranksReset: Bool
   public let incomingCurrentTime: Double
   public let incomingIsFinished: Bool
   public let incomingServerUpdatedAt: Date?
@@ -167,7 +170,7 @@ public struct PodcastRefreshStore: Sendable {
     decideProgress: @escaping PodcastProgressMergeDecider
   ) throws {
     try database.write { db in
-      try Self.apply(application, decideProgress: decideProgress, in: db)
+      try Self.apply(application, database: database, decideProgress: decideProgress, in: db)
     }
   }
 
@@ -178,7 +181,7 @@ public struct PodcastRefreshStore: Sendable {
     try Task.checkCancellation()
     try await database.writeAsync { db in
       try Task.checkCancellation()
-      try Self.apply(application, decideProgress: decideProgress, in: db)
+      try Self.apply(application, database: database, decideProgress: decideProgress, in: db)
     }
   }
 
@@ -190,6 +193,7 @@ public struct PodcastRefreshStore: Sendable {
   /// resolved row. A missing, cross-account or ambiguous item throws
   /// `PodcastRefreshStoreError.itemNotFound`/`.itemScopeMismatch`, rolling back the caller.
   static func applyRemovalReconciliation(
+    database: AppDatabase,
     accountId: Int64,
     serverItemId: String,
     episodes: [PodcastEpisodeRecord],
@@ -222,11 +226,11 @@ public struct PodcastRefreshStore: Sendable {
       responseIsComplete: true,
       refreshedAt: refreshedAt,
       serverItemId: serverItemId)
-    try Self.apply(application, decideProgress: { _ in .keepLocal }, in: db)
+    try Self.apply(application, database: database, decideProgress: { _ in .keepLocal }, in: db)
   }
 
   private static func apply(
-    _ application: PodcastRefreshApplication,
+    _ application: PodcastRefreshApplication, database: AppDatabase,
     decideProgress: PodcastProgressMergeDecider,
     in db: Database
   ) throws {
@@ -256,6 +260,18 @@ public struct PodcastRefreshStore: Sendable {
     // requestStartedAt because its local snapshot is authoritative, not a network observation.
     try Self.rejectIfSuperseded(application, item: item, in: db)
 
+    let episodeCount = try applyEpisodes(application, in: db)
+    try mergeProgress(application, decideProgress: decideProgress, in: db)
+    let wasEmpty = item.podcastServerEpisodeCount == 0
+    try updateShow(&item, from: application, episodeCount: episodeCount, in: db)
+    if wasEmpty != (item.podcastServerEpisodeCount == 0) {
+      database.catalogueChanged(item.libraryId, in: db)
+    }
+  }
+
+  private static func applyEpisodes(
+    _ application: PodcastRefreshApplication, in db: Database
+  ) throws -> Int {
     let generation =
       (try Int.fetchOne(
         db,
@@ -274,9 +290,18 @@ public struct PodcastRefreshStore: Sendable {
         .filter(Column("serverEpisodeId") == serverEpisodeID)
         .fetchOne(db)
       episode.id = existing?.id
+      // Local only: the server never sends it, and clearing it offers a deleted automatic download
+      // again.
+      episode.autoDownloadDecidedAt = existing?.autoDownloadDecidedAt
       episode.lastSeenGeneration = generation
       episode.softDeleted = false
-      try episode.save(db)
+      // Write only what changed. Every refresh re-sends every episode, and a full rewrite reaches
+      // every observer of the row's columns (Spotlight's among them) even when nothing else did.
+      if let existing {
+        try episode.updateChanges(db, from: existing)
+      } else {
+        try episode.insert(db)
+      }
       if let chapters = application.episodeChapters[serverEpisodeID], let episodeRowId = episode.id {
         try PodcastEpisodeChapterStore.replace(
           db, accountId: application.accountId, podcastEpisodeId: episodeRowId, chapters: chapters)
@@ -291,91 +316,17 @@ public struct PodcastRefreshStore: Sendable {
           WHERE accountId = ?
             AND itemId = ?
             AND lastSeenGeneration <> ?
+            AND softDeleted = 0
           """,
         arguments: [application.accountId, application.itemId, generation])
     }
+    return episodeByServerID.count
+  }
 
-    var progressByServerID: [String: PodcastEpisodeProgressObservation] = [:]
-    for observation in application.progressObservations {
-      progressByServerID[observation.serverEpisodeId] = observation
-    }
-    if application.progressSnapshotIsComplete {
-      for observed in try MediaProgressDAO.observedEpisodeServerIDs(
-        db, accountId: application.accountId, itemIds: [application.itemId])
-      where progressByServerID[observed.serverEpisodeId] == nil {
-        progressByServerID[observed.serverEpisodeId] = .absent(
-          serverEpisodeId: observed.serverEpisodeId)
-      }
-    }
-    for serverEpisodeID in progressByServerID.keys.sorted() {
-      guard
-        let observation = progressByServerID[serverEpisodeID],
-        let episode =
-          try PodcastEpisodeRecord
-          .filter(Column("accountId") == application.accountId)
-          .filter(Column("itemId") == application.itemId)
-          .filter(Column("serverEpisodeId") == serverEpisodeID)
-          .fetchOne(db),
-        let episodeID = episode.id
-      else {
-        continue
-      }
-      let identity = MediaProgressIdentity.episode(
-        itemId: application.itemId, podcastEpisodeId: episodeID)
-      let hasUnacknowledgedLocalOperation =
-        try MediaProgressDAO.hasUnacknowledgedLocalOperation(
-          db, accountId: application.accountId, identity: identity)
-        || Self.hasActiveSessionLocalIntent(
-          db,
-          accountId: application.accountId,
-          itemId: application.itemId,
-          podcastEpisodeId: episodeID)
-      let hasUnacknowledgedVisibilityOperation =
-        try MediaProgressDAO.hasUnacknowledgedLocalOperation(
-          db, accountId: application.accountId, identity: identity,
-          field: .continueListeningVisibility)
-      let context = PodcastProgressMergeContext(
-        serverEpisodeId: serverEpisodeID,
-        identity: identity,
-        currentProgress: try MediaProgressDAO.fetchProgress(
-          db, accountId: application.accountId, identity: identity),
-        hasUnacknowledgedLocalOperation: hasUnacknowledgedLocalOperation,
-        incomingCurrentTime: observation.currentTime,
-        incomingIsFinished: observation.isFinished,
-        incomingServerUpdatedAt: observation.serverUpdatedAt,
-        durationSeconds: episode.durationSeconds,
-        incomingServerRow: observation.serverRow,
-        pendingReachedAt: hasUnacknowledgedLocalOperation
-          ? try MediaProgressDAO.pendingAudioReachedAt(
-            db, accountId: application.accountId, identity: identity) : nil)
-      switch decideProgress(context) {
-      case .applyServer:
-        try MediaProgressDAO.upsertServerProgress(
-          db, accountId: application.accountId, identity: identity,
-          currentTime: observation.currentTime, isFinished: observation.isFinished, finishedAt: observation.finishedAt,
-          serverUpdatedAt: observation.serverUpdatedAt)
-        try MediaProgressDAO.deleteConflict(db, accountId: application.accountId, identity: identity)
-      case .recordConflict(let detectedAt):
-        try MediaProgressDAO.upsertConflict(
-          db, accountId: application.accountId, identity: identity,
-          serverCurrentTime: observation.currentTime, serverIsFinished: observation.isFinished,
-          serverFinishedAt: observation.finishedAt,
-          serverUpdatedAt: observation.serverUpdatedAt, detectedAt: detectedAt)
-      case .keepLocal:
-        try MediaProgressDAO.fillEpisodeFinish(db, context: context, date: observation.finishedAt)
-      }
-      if hasUnacknowledgedVisibilityOperation == false {
-        try MediaProgressDAO.applyServerVisibility(
-          db, accountId: application.accountId, identity: identity,
-          hideFromContinueListening: observation.hideFromContinueListening)
-      }
-      if let serverRow = observation.serverRow {
-        try MediaProgressDAO.recordObservedServerProgressId(
-          db, accountId: application.accountId, identity: identity,
-          serverProgressId: serverRow.progressId, serverUpdatedAt: observation.serverUpdatedAt)
-      }
-    }
-
+  private static func updateShow(
+    _ item: inout ItemRecord, from application: PodcastRefreshApplication, episodeCount: Int,
+    in db: Database
+  ) throws {
     // Diagnostic fields are preserved when absent: a partial response says nothing about a field
     // it lost, so a known value goes stale rather than blank. A complete response is
     // authoritative and may clear a field the server no longer exposes.
@@ -390,7 +341,7 @@ public struct PodcastRefreshStore: Sendable {
       // after last-wins deduplication so the stored signal agrees with the rows just applied;
       // incomplete responses preserve the prior signal because omission is not evidence of an
       // empty show.
-      item.podcastServerEpisodeCount = episodeByServerID.count
+      item.podcastServerEpisodeCount = episodeCount
     } else {
       if let autoDownloadEpisodes = application.autoDownloadEpisodes {
         item.podcastAutoDownloadEpisodes = autoDownloadEpisodes
@@ -454,19 +405,5 @@ public struct PodcastRefreshStore: Sendable {
     guard hasNewerCheckpointOrMutation == false else {
       throw PodcastRefreshStoreError.supersededByNewerMutation
     }
-  }
-
-  static func hasActiveSessionLocalIntent(
-    _ db: Database,
-    accountId: Int64,
-    itemId: Int64,
-    podcastEpisodeId: Int64
-  ) throws -> Bool {
-    // An open local session, a closed one whose upload is still queued, or an online session
-    // with an unacknowledged row (PSW.2).
-    try !MediaProgressDAO.pendingSessionClaims(
-      db, accountId: accountId,
-      identity: .episode(itemId: itemId, podcastEpisodeId: podcastEpisodeId)
-    ).isEmpty
   }
 }

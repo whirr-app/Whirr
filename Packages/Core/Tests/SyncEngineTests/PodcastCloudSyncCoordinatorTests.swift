@@ -91,6 +91,21 @@ import Testing
     return try builder.build()
   }
 
+  private func orderedSubscription(followedAt follow: Int64, order: (value: Int, at: Int64)) throws
+    -> PodcastCloudRecordFields
+  {
+    let subscriptionUUID = UUID(uuidString: "33333333-3333-4333-8333-333333333333")!
+    return try PodcastCloudRecordCodec.encode(
+      subscription: SubscriptionSnapshot(
+        subscriptionUUID: subscriptionUUID, normalizedURL: "https://example.com/feed", title: "Show",
+        lifecycle: PodcastCloudFollowRegister(
+          subscriptionUUID: subscriptionUUID,
+          generationUUID: UUID(uuidString: "44444444-4444-4444-8444-444444444444")!,
+          isFollowed: true, stamp: try stamp(follow, mutation: 7)),
+        customOrder: StampedCustomOrder(value: order.value, stamp: try stamp(order.at, mutation: 8))),
+      recordName: "v1.sub.33333333-3333-8333-8333-333333333333")
+  }
+
   private func fetched(
     _ fields: PodcastCloudRecordFields, modifiedAt milliseconds: Int64,
     plaintext: Set<String>? = nil
@@ -468,6 +483,9 @@ import Testing
     let retry = try await h.cloud.requestBatch()
     #expect(retry?.saves == [local])
     #expect(retry?.systemFields["v1.globals"] == server.systemFields)
+    // Conflict resolution records the unchanged local value as accepted; a fetch meeting the same
+    // pending send does not (see `aFetchedRecordMeetingANewerPendingSendKeepsTheLocalValue`).
+    #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(2_000, mutation: 5)))
   }
 
   @Test func aConflictTheServerWinsDropsTheLocalSendAndAcceptsTheServerValue() async throws {
@@ -486,6 +504,25 @@ import Testing
     #expect(try await h.cloud.requestBatch() == nil)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(2_000, mutation: 5)))
     #expect(h.cloud.scheduledWork.isEmpty)
+  }
+
+  /// The next local edit has to be stamped newer than the value it was made over.
+  @Test func aConflictAdvancesTheClockPastTheServerRecord() async throws {
+    let h = try await running()
+    _ = try await PodcastCloudInstallationStore(database: h.database, anchor: h.anchor).clock()
+    try await enqueue(try globals(at: 1_000), in: h)
+    _ = try await h.cloud.requestBatch()
+
+    try await deliverFailed(
+      [
+        PodcastCloudFailedRecord(
+          recordName: "v1.globals", failure: .serverRecordChanged,
+          serverRecord: fetched(try globals(at: 2_000, keepLatest: 5), modifiedAt: 2_500))
+      ], in: h)
+
+    let clock = try await installationClock(h)
+    #expect(clock?.physicalMilliseconds == 2_000)
+    #expect(clock?.anchorServerMilliseconds == 2_500)
   }
 
   @Test func aConflictWithoutAServerRecordIsHeldRatherThanGuessed() async throws {
@@ -594,6 +631,7 @@ import Testing
     let batch = try await h.cloud.requestBatch()
     #expect(batch?.saves == [local])
     #expect(batch?.systemFields["v1.globals"] == Data("server:v1.globals:5000".utf8))
+    #expect(try await acceptedStamp("v1.globals", in: h) == nil)
   }
 
   @Test func aFetchedRecordNewerThanAPendingSendSupersedesIt() async throws {
@@ -604,6 +642,30 @@ import Testing
 
     #expect(try await h.cloud.requestBatch() == nil)
     #expect(try await acceptedStamp("v1.globals", in: h) == (try stamp(5_000, mutation: 5)))
+  }
+
+  /// With nothing pending, a fetched subscription whose follow is newer but whose order is older
+  /// than the accepted value merges to a union neither side holds: accepted here and published.
+  @Test func aFetchedRecordMergingToAUnionWithTheAcceptedValueIsAcceptedAndPublished() async throws {
+    let h = try await running()
+    let accepted = try orderedSubscription(followedAt: 1_000, order: (value: 1, at: 3_000))
+    try await h.database.writeAsync { db in
+      try PodcastCloudLocalPublication.recordAccepted(accepted, in: db)
+    }
+    let server = try orderedSubscription(followedAt: 5_000, order: (value: 2, at: 2_000))
+    guard case .publish(let union) = try PodcastCloudRecordMerge.merge(local: accepted, server: server)
+    else {
+      Issue.record("expected the registers to merge to a union")
+      return
+    }
+    try #require(union != accepted && union != server)
+
+    try await deliverFetched([fetched(server, modifiedAt: 5_000)], in: h)
+
+    #expect(try await h.cloud.requestBatch()?.saves == [union])
+    let acceptedPayload = try await PodcastCloudRegistryStore(database: h.database)
+      .acceptedPayload(recordName: union.recordName)
+    #expect(try acceptedPayload.map(PodcastCloudRecordPayload.decode) == union)
   }
 
   @Test func aFieldInTheClearIsHeldAndNotApplied() async throws {

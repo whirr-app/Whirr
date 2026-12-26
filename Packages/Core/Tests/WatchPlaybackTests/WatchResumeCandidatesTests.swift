@@ -39,10 +39,11 @@ import WatchProtocol
 
   private func start(
     handoff: Double? = nil, rows: [WatchOfflineProgressSession] = [],
-    bookmark: WatchResumeCandidates.Bookmark? = nil, server: [MediaProgress]
+    bookmark: WatchResumeCandidates.Bookmark? = nil, server: [MediaProgress], hasServerAnswer: Bool = true
   ) -> Double {
     WatchResumeCandidates.start(
-      for: book, handoff: handoff, rows: rows, bookmark: bookmark, serverRows: server, now: now)
+      for: book, handoff: handoff, rows: rows, bookmark: bookmark, serverRows: server,
+      hasServerAnswer: hasServerAnswer, now: now)
   }
 
   /// P2: the Continue list drops finished and hidden titles and keeps ten; the snapshot does not.
@@ -80,6 +81,22 @@ import WatchProtocol
   @Test func aRowWithoutPositionOrDateIsNoCandidate() {
     #expect(WatchResumeCandidates.shared(for: book, in: [row(position: nil)], now: now) == nil)
     #expect(WatchResumeCandidates.shared(for: book, in: [row(at: nil)], now: now) == nil)
+    #expect(start(bookmark: bookmark(120, at: nil), server: [row(position: nil)]) == 120)
+  }
+
+  /// The server answered and has no row for the title, so it was reset elsewhere.
+  @Test func aResetElsewhereStartsAgain() throws {
+    let other = [row(itemID: "other")]
+    #expect(start(bookmark: bookmark(120, at: nil), server: []) == 0)
+    #expect(start(bookmark: bookmark(120, at: 9_900), server: other) == 0)
+    #expect(start(rows: [try session(position: 80, listenedAt: 9_000, itemID: "other")], server: other) == 0)
+  }
+
+  @Test func aResetNeedsAnAnswerAndNothingUnsent() throws {
+    #expect(start(bookmark: bookmark(120, at: nil), server: [], hasServerAnswer: false) == 120)
+    #expect(start(rows: [try session(position: 80, listenedAt: 9_000)], server: []) == 80)
+    #expect(start(handoff: 42, bookmark: bookmark(120, at: nil), server: []) == 42)
+    // A row that cannot say where it is still says the title was not reset.
     #expect(start(bookmark: bookmark(120, at: nil), server: [row(position: nil)]) == 120)
   }
 

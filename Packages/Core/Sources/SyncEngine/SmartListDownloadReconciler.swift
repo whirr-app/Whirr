@@ -266,7 +266,7 @@ public actor SmartListDownloadReconciler: CoalescedPassHost {
   /// gate does not apply that setting to a `.manual` row, so it is checked here.
   private func admission() async -> Admission? {
     guard networkConditions.isLowPowerMode == false else { return nil }
-    guard networkConditions.isConstrainedOrCellular else { return Admission(native: true, server: true) }
+    guard networkConditions.isMetered else { return Admission(native: true, server: true) }
     let native = await allowsCellular(nativeSettings)
     let server = accountID != nil ? await allowsCellular(serverSettings) : false
     guard native || server else { return nil }

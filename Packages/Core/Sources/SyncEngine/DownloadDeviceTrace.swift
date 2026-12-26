@@ -13,6 +13,7 @@ public enum DownloadPurgeSource: String, Equatable, Sendable {
   case storageCeiling
   case readerEbook
   case storage
+  case activityCancel
   case accountRemoval
   /// A pinned list letting go of a download its own request made: the member left the list, or
   /// the list was unpinned.
@@ -30,7 +31,7 @@ public enum DownloadPurgeSource: String, Equatable, Sendable {
     switch self {
     case .finishedDownloadAutoDelete, .storageCeiling, .pinnedListRelease, .smartListRelease: true
     case .itemDetail, .contextMenu, .podcastEpisodeRemoval, .autoDownloadReaper, .readerEbook,
-      .storage, .accountRemoval:
+      .storage, .activityCancel, .accountRemoval:
       false
     }
   }
@@ -39,7 +40,7 @@ public enum DownloadPurgeSource: String, Equatable, Sendable {
   /// download it again. The selection batch's Remove Downloads passes `.contextMenu`.
   public var isHandRemoval: Bool {
     switch self {
-    case .itemDetail, .contextMenu, .storage, .podcastEpisodeRemoval: true
+    case .itemDetail, .contextMenu, .storage, .activityCancel, .podcastEpisodeRemoval: true
     case .finishedDownloadAutoDelete, .autoDownloadReaper, .storageCeiling, .readerEbook,
       .accountRemoval, .pinnedListRelease, .smartListRelease:
       false
@@ -149,7 +150,7 @@ public enum DownloadDeviceTrace {
     /// A terminal failure reported by the adapter. The optional values are the NSError's bounded
     /// domain/code pair; no description or userInfo crosses this boundary.
     case failed(errorDomain: String?, errorCode: Int?)
-    /// A second consecutive `401`, or a failed renewal: durable `.pausedAuth` awaiting the user.
+    /// A `401` within minutes of a renewal, or a failed renewal: durable `.pausedAuth` awaiting the user.
     /// On device this is otherwise a silently stalled row.
     case authPaused
   }

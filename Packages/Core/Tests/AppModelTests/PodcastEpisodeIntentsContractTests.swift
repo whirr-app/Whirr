@@ -130,7 +130,10 @@ struct PodcastEpisodeIntentsContractTests {
     try await harness.intents.download(itemID: itemID, episodeID: "episode-a")
     try await harness.intents.pauseDownload(itemID: itemID, episodeID: "episode-a")
     try await harness.intents.resumeDownload(itemID: itemID, episodeID: "episode-a")
-    try await harness.intents.removeDownload(itemID: itemID, episodeID: "episode-a")
+    try await harness.intents.removeDownload(
+      itemID: itemID, episodeID: "episode-a", source: .podcastEpisodeRemoval)
+    try await harness.intents.removeDownload(
+      itemID: itemID, episodeID: "episode-a", source: .contextMenu)
 
     #expect(
       harness.downloads.calls == [
@@ -138,6 +141,7 @@ struct PodcastEpisodeIntentsContractTests {
         .pauseEpisodeDownload(itemID: itemID, episodeID: "episode-a"),
         .resumeEpisodeDownload(itemID: itemID, episodeID: "episode-a"),
         .purgeEpisodeDownload(itemID: itemID, episodeID: "episode-a", source: .podcastEpisodeRemoval),
+        .purgeEpisodeDownload(itemID: itemID, episodeID: "episode-a", source: .contextMenu),
       ])
   }
 
@@ -156,7 +160,8 @@ struct PodcastEpisodeIntentsContractTests {
       try await harness.intents.resumeDownload(itemID: harness.itemID, episodeID: "episode-a")
     }
     await #expect(throws: ContractFailure.self) {
-      try await harness.intents.removeDownload(itemID: harness.itemID, episodeID: "episode-a")
+      try await harness.intents.removeDownload(
+        itemID: harness.itemID, episodeID: "episode-a", source: .podcastEpisodeRemoval)
     }
   }
 
@@ -167,9 +172,12 @@ struct PodcastEpisodeIntentsContractTests {
     let harness = try await ContractHarness.make(source)
     await harness.start(episodeID: "episode-a")
 
+    let store = try #require(harness.playback.enhancements.timeSaved)
+    store[trimFor: harness.itemID, episode: "episode-a"] = 3
     try await harness.intents.markAsFinished(
       itemID: harness.itemID, episodeID: "episode-a", duration: 120)
 
+    #expect(store[trimFor: harness.itemID, episode: "episode-a"] == 0)
     #expect(harness.player.intents.contains(.stop))
     #expect(try await harness.state("episode-a")?.finished == true)
     if source == .abs {
@@ -309,7 +317,108 @@ struct PodcastEpisodeIntentsContractTests {
     #expect(harness.playback.nowPlayingIdentity == identity)
   }
 
+  // MARK: - Item actions
+
+  /// The swipe stops first and keeps the generation; the intents then see nothing active, so they
+  /// neither stop again nor prepare a second continuation, and trim exactly once.
+  @Test(arguments: Source.allCases)
+  func swipeFinishStopsOnceAndTrimsOnce(source: Source) async throws {
+    let harness = try await ContractHarness.make(source)
+    let swipe = PodcastEpisodeProgressActions(
+      actions: harness.itemActions(), playback: harness.playback)
+    await harness.start(episodeID: "episode-a")
+    let store = try #require(harness.playback.enhancements.timeSaved as? FakeTimeSaved)
+    let baseline = harness.player.intents
+    let trimsBefore = store.trimWrites.count
+
+    let result = await swipe.markAsFinished(
+      itemID: harness.itemID, episodeID: "episode-a", duration: 120)
+
+    #expect(result == .succeeded)
+    #expect(Array(harness.player.intents.dropFirst(baseline.count)) == [.stop])
+    #expect(store.trimWrites.dropFirst(trimsBefore).map(\.value) == [0])
+    #expect(try await harness.state("episode-a")?.finished == true)
+  }
+
+  @Test(arguments: Source.allCases)
+  func batchFinishOfThePlayingEpisodeStopsOnceAndTrimsOnce(source: Source) async throws {
+    let harness = try await ContractHarness.make(source)
+    let actions = harness.itemActions()
+    await harness.start(episodeID: "episode-a")
+    let store = try #require(harness.playback.enhancements.timeSaved as? FakeTimeSaved)
+    let baseline = harness.player.intents
+    let trimsBefore = store.trimWrites.count
+    let targets = ["episode-a", "episode-b"].map {
+      ItemBatchTarget(
+        itemID: harness.itemID, episodeID: $0, category: .podcast, durationSeconds: 120,
+        downloadFormat: .audio)
+    }
+
+    let outcome = await actions.performBatch(
+      .markAsFinished, on: targets, playback: harness.playback)
+
+    #expect(outcome.succeeded == Set(targets))
+    #expect(Array(harness.player.intents.dropFirst(baseline.count)) == [.stop])
+    #expect(store.trimWrites.dropFirst(trimsBefore).map(\.episodeID) == ["episode-a", "episode-b"])
+    #expect(try await harness.state("episode-a")?.finished == true)
+    #expect(try await harness.state("episode-b")?.finished == true)
+  }
+
+  /// A menu's queue, saved, download and Continue Listening actions reach the same stores for
+  /// either source, with the item menus' own confirmations.
+  @Test(arguments: Source.allCases)
+  func menuActionsReachTheSharedStores(source: Source) async throws {
+    let harness = try await ContractHarness.make(source)
+    let actions = harness.itemActions()
+    let identity = try #require(harness.listeningIdentity(episodeID: "episode-a"))
+    let saved = try #require(
+      SavedShelfIdentity.resolving(itemID: harness.itemID, episodeID: "episode-a"))
+
+    await actions.addToUpNext(itemID: harness.itemID, episodeID: "episode-a")
+    #expect(actions.queueFeedbackMessage == ListeningQueueCopy.addedToUpNext)
+    harness.queue.stubAppendOutcome(.alreadyQueued)
+    await actions.addToUpNext(itemID: harness.itemID, episodeID: "episode-a")
+    #expect(actions.queueFeedbackMessage == ListeningQueueCopy.alreadyInUpNext)
+    #expect(harness.queue.calls.filter { $0 == .append(identity) }.count == 2)
+
+    #expect(await actions.saveForLater(itemID: harness.itemID, episodeID: "episode-a") == .succeeded)
+    #expect(harness.savedShelf.calls == [.save(saved)])
+
+    await actions.requestDownload(itemID: harness.itemID, episodeID: "episode-a")
+    await actions.removeDownload(itemID: harness.itemID, episodeID: "episode-a")
+    #expect(
+      harness.downloads.calls == [
+        .requestEpisodeDownload(itemID: harness.itemID, episodeID: "episode-a"),
+        .purgeEpisodeDownload(itemID: harness.itemID, episodeID: "episode-a", source: .contextMenu),
+      ])
+
+    await actions.removeFromContinueListening(itemID: harness.itemID, episodeID: "episode-a")
+    #expect(try await harness.state("episode-a")?.hidden == true)
+    #expect(actions.continueListeningFeedbackMessage == ContinueListeningCopy.removed)
+    #expect(actions.actionErrorMessage == nil)
+  }
+
   // MARK: - Reset
+
+  @Test(arguments: Source.allCases)
+  func swipeResetSeeksExactlyOnceOnlyOnActiveSuccess(source: Source) async throws {
+    let harness = try await ContractHarness.make(source)
+    let swipe = PodcastEpisodeProgressActions(
+      actions: harness.itemActions(), playback: harness.playback)
+
+    await harness.start(episodeID: "episode-a")
+    let baseline = harness.player.intents
+    #expect(await swipe.resetProgress(itemID: harness.itemID, episodeID: "episode-b") == .succeeded)
+    #expect(harness.player.intents == baseline)
+    #expect(await swipe.resetProgress(itemID: harness.itemID, episodeID: "episode-a") == .succeeded)
+    #expect(harness.player.intents == baseline + [.seek(toGlobalOffset: 0)])
+
+    let missing = ContractHarness.missingEpisodeID
+    await harness.start(episodeID: missing)
+    let beforeFailure = harness.player.intents
+    #expect(await swipe.resetProgress(itemID: harness.itemID, episodeID: missing) == .failed)
+    #expect(harness.player.intents == beforeFailure)
+  }
 
   @Test(arguments: Source.allCases)
   func resettingTheActiveEpisodeSeeksToZeroAfterTheDurableReset(source: Source) async throws {
@@ -321,7 +430,7 @@ struct PodcastEpisodeIntentsContractTests {
 
     try await harness.intents.resetProgress(itemID: harness.itemID, episodeID: "episode-a")
 
-    #expect(harness.player.intents.last == .seek(toGlobalOffset: 0))
+    #expect(harness.player.intents == baseline + [.seek(toGlobalOffset: 0)])
     let state = try await harness.state("episode-a")
     #expect(state?.finished == false)
     #expect(state?.position == 0)
@@ -356,6 +465,52 @@ struct PodcastEpisodeIntentsContractTests {
     #expect(harness.player.intents == baseline)
   }
 
+  /// A selected reset on the show screen is the single reset, once per episode: a server episode
+  /// takes the row-deleting reset (ADR 0011) rather than a bulk position-zero write, and the
+  /// playing episode is rewound after its write so the next tick cannot restore the old position.
+  /// A followed-feed episode ends in the same zeroed, unfinished state it always did.
+  @Test(arguments: Source.allCases)
+  func selectedShowResetResetsEachEpisodeAndRewindsThePlayingOne(source: Source) async throws {
+    let harness = try await ContractHarness.make(source)
+    for episodeID in ["episode-a", "episode-b"] {
+      try await harness.intents.markAsFinished(
+        itemID: harness.itemID, episodeID: episodeID, duration: 120)
+    }
+    await harness.start(episodeID: "episode-a")
+    let baseline = harness.player.intents
+    let reading = PodcastShowFixtureReading()
+    let show = PodcastShowModel(
+      itemID: harness.itemID, reading: reading, episodeIntents: harness.intents)
+    reading.push(
+      [
+        PodcastShowModelTests.episode(id: "episode-a", isFinished: true),
+        PodcastShowModelTests.episode(id: "episode-b", isFinished: true),
+        PodcastShowModelTests.episode(id: "episode-c"),
+      ], itemID: harness.itemID)
+    await waitUntil { show.episodes.count == 3 }
+
+    let succeeded = await show.performSelectedAction(
+      .resetProgress, episodeIDs: ["episode-a", "episode-b", "episode-c"])
+
+    #expect(succeeded == ["episode-a", "episode-b"])
+    let reset = ContractHarness.EpisodeState(finished: false, position: 0, hidden: false)
+    #expect(try await harness.state("episode-a") == reset)
+    #expect(try await harness.state("episode-b") == reset)
+    #expect(harness.player.intents == baseline + [.seek(toGlobalOffset: 0)])
+    let progressWrites = await harness.absProgress.calls.filter {
+      if case .finish = $0 { false } else { true }
+    }
+    switch source {
+    case .abs:
+      #expect(
+        progressWrites == [
+          .reset(harness.itemID, "episode-a"), .reset(harness.itemID, "episode-b"),
+        ])
+    case .rss:
+      #expect(progressWrites.isEmpty)
+    }
+  }
+
   // MARK: - Continue Listening
 
   @Test(arguments: Source.allCases)
@@ -384,7 +539,12 @@ struct PodcastEpisodeIntentsContractTests {
       EpisodeProgressChange(episodeID: $0, currentTime: 120)
     }
 
+    let store = try #require(harness.playback.enhancements.timeSaved)
+    store[trimFor: harness.itemID, episode: "episode-b"] = 5
+    store[trimFor: harness.itemID, episode: "episode-c"] = 7
     try await harness.intents.markAll(itemID: harness.itemID, episodes: changes, isFinished: true)
+    #expect(store[trimFor: harness.itemID, episode: "episode-b"] == 0)
+    #expect(store[trimFor: harness.itemID, episode: "episode-c"] == 7)
     #expect(try await harness.state("episode-a")?.finished == true)
     #expect(try await harness.state("episode-b")?.finished == true)
     #expect(try await harness.state("episode-c")?.finished != true)
@@ -466,13 +626,19 @@ struct PodcastEpisodeIntentsContractTests {
     let operations: [(String, (String) async throws -> Void)] = [
       ("play", { try await intents.play(itemID: $0, episodeID: "episode-a") }),
       ("playNext", { try await intents.playNext(itemID: $0, episodeID: "episode-a") }),
-      ("addToUpNext", { try await intents.addToUpNext(itemID: $0, episodeID: "episode-a") }),
+      ("addToUpNext", { _ = try await intents.addToUpNext(itemID: $0, episodeID: "episode-a") }),
       ("saveForLater", { _ = try await intents.saveForLater(itemID: $0, episodeID: "episode-a") }),
       ("removeFromSaved", { try await intents.removeFromSaved(itemID: $0, episodeID: "episode-a") }),
       ("download", { try await intents.download(itemID: $0, episodeID: "episode-a") }),
       ("pauseDownload", { try await intents.pauseDownload(itemID: $0, episodeID: "episode-a") }),
       ("resumeDownload", { try await intents.resumeDownload(itemID: $0, episodeID: "episode-a") }),
-      ("removeDownload", { try await intents.removeDownload(itemID: $0, episodeID: "episode-a") }),
+      (
+        "removeDownload",
+        {
+          try await intents.removeDownload(
+            itemID: $0, episodeID: "episode-a", source: .podcastEpisodeRemoval)
+        }
+      ),
       (
         "markAsFinished",
         { try await intents.markAsFinished(itemID: $0, episodeID: "episode-a", duration: nil) }
@@ -582,7 +748,8 @@ private final class ContractHarness {
   static func make(_ source: PodcastEpisodeIntentsContractTests.Source) async throws -> ContractHarness {
     let queue = FakeListeningQueueStoring()
     let bookmarks = FakePlaybackBookmarkStoring()
-    let playbackHarness = PlaybackModelHarness(bookmarkStore: bookmarks, listeningQueue: queue)
+    let playbackHarness = PlaybackModelHarness(
+      bookmarkStore: bookmarks, listeningQueue: queue, timeSaved: FakeTimeSaved())
     let player = playbackHarness.player
     let sync = playbackHarness.sync
     let playback = playbackHarness.model
@@ -627,6 +794,16 @@ private final class ContractHarness {
           url: URL(string: "https://media.example/\(episodeID).mp3")!, mimeType: "audio/mpeg",
           title: episodeID)
       ], chapters: [])
+  }
+
+  /// The item-action model the swipe, menus and batches use, composed as `RootComposition` does:
+  /// whole titles on the shared stores, every episode through these intents.
+  func itemActions() -> ItemActionsModel {
+    ItemActionsModel(
+      downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
+      downloadIntents: downloads, progressIntents: absProgress,
+      extrasAccess: NoOpItemDetailExtrasAccess(), listeningQueue: queue, episodeIntents: intents,
+      savedShelf: savedShelf)
   }
 
   func start(episodeID: String) async {

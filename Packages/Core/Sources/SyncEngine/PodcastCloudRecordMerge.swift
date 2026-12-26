@@ -115,8 +115,12 @@ public enum PodcastCloudRecordMerge {
       return try mergeSubscription(local: local, server: server)
     case PodcastCloudRecordLayout.episodeIdentity.name:
       return try mergeIdentity(local: local, server: server)
+    case PodcastCloudRecordLayout.archivedEpisode.name:
+      return try mergeArchive(local: local, server: server)
+    case PodcastCloudRecordLayout.feedSettings.name:
+      return try mergeFeedSettings(local: local, server: server)
     default:
-      // Global settings, feed settings and the bookmark are whole LWW registers on one stamp.
+      // Global settings and the bookmark are whole LWW registers on one stamp.
       let localStamp = try governingStamp(of: local)
       let serverStamp = try governingStamp(of: server)
       guard let localStamp, let serverStamp else { return .keepServer }
@@ -183,6 +187,41 @@ public enum PodcastCloudRecordMerge {
     try builder.set(stamp: max(localStamp, serverStamp), prefix: "write")
     let merged = try builder.build()
     return merged == server ? .keepServer : .publish(merged)
+  }
+
+  /// A show's settings are a whole LWW register. A seed stamp leaves out every setting at its
+  /// default, so a build that writes a default and one that predates the setting mint the same
+  /// stamp for the same settings. An absent setting therefore equals its default here, and only a
+  /// real difference under one stamp is a collision.
+  private static func mergeFeedSettings(
+    local: PodcastCloudRecordFields, server: PodcastCloudRecordFields
+  ) throws -> Outcome {
+    let localStamp = try governingStamp(of: local)
+    let serverStamp = try governingStamp(of: server)
+    guard let localStamp, let serverStamp else { return .keepServer }
+    if localStamp != serverStamp { return localStamp > serverStamp ? .publish(local) : .keepServer }
+    let localValue = try PodcastCloudRecordCodec.decodeFeedSettings(local)
+    let serverValue = try PodcastCloudRecordCodec.decodeFeedSettings(server)
+    guard localValue.writingDefaults == serverValue.writingDefaults else { throw Failure.stampCollision }
+    return .keepServer
+  }
+
+  /// Archive membership is a whole LWW register on its write stamp. A backfilled archive's stamp
+  /// is seeded from its date, so two devices holding one archive from before sync existed mint
+  /// the same stamp while their identity fields reflect different feed copies. The same
+  /// membership under one stamp is therefore one mutation and keeps the server; identity
+  /// evidence converges through the episode's identity record, not this one.
+  private static func mergeArchive(
+    local: PodcastCloudRecordFields, server: PodcastCloudRecordFields
+  ) throws -> Outcome {
+    let localStamp = try governingStamp(of: local)
+    let serverStamp = try governingStamp(of: server)
+    guard let localStamp, let serverStamp else { return .keepServer }
+    if localStamp != serverStamp { return localStamp > serverStamp ? .publish(local) : .keepServer }
+    let localValue = try PodcastCloudRecordCodec.decodeArchivedEpisode(local)
+    let serverValue = try PodcastCloudRecordCodec.decodeArchivedEpisode(server)
+    guard localValue.archivedAt == serverValue.archivedAt else { throw Failure.stampCollision }
+    return .keepServer
   }
 
   /// True when `local` was produced as a tick (its explicit epoch is strictly older than its

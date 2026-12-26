@@ -82,6 +82,7 @@ actor PodcastShowFixtureEpisodeIntents: PodcastEpisodeIntents {
     case removeDownload(String, String)
     case markAsFinished(String, String, Double?)
     case resetProgress(String, String)
+    case removeFromContinueListening(String, String)
     case markAll(String, [EpisodeProgressChange], Bool)
   }
   private(set) var calls: [Call] = []
@@ -105,9 +106,11 @@ actor PodcastShowFixtureEpisodeIntents: PodcastEpisodeIntents {
     try checkFailure(episodeID: episodeID)
     calls.append(.playNext(itemID, episodeID))
   }
-  func addToUpNext(itemID: String, episodeID: String) async throws {
+  @discardableResult
+  func addToUpNext(itemID: String, episodeID: String) async throws -> ListeningQueueAppendOutcome {
     try checkFailure(episodeID: episodeID)
     calls.append(.addToUpNext(itemID, episodeID))
+    return .appended
   }
   @discardableResult
   func saveForLater(itemID: String, episodeID: String) async throws -> SavedShelfSaveOutcome {
@@ -131,7 +134,9 @@ actor PodcastShowFixtureEpisodeIntents: PodcastEpisodeIntents {
     try checkFailure(episodeID: episodeID)
     calls.append(.resumeDownload(itemID, episodeID))
   }
-  func removeDownload(itemID: String, episodeID: String) async throws {
+  func removeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws {
     try checkFailure(episodeID: episodeID)
     calls.append(.removeDownload(itemID, episodeID))
   }
@@ -142,6 +147,10 @@ actor PodcastShowFixtureEpisodeIntents: PodcastEpisodeIntents {
   func resetProgress(itemID: String, episodeID: String) async throws {
     try checkFailure(episodeID: episodeID)
     calls.append(.resetProgress(itemID, episodeID))
+  }
+  func removeFromContinueListening(itemID: String, episodeID: String) async throws {
+    try checkFailure(episodeID: episodeID)
+    calls.append(.removeFromContinueListening(itemID, episodeID))
   }
   func markAll(
     itemID: String, episodes: [EpisodeProgressChange], isFinished: Bool

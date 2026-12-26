@@ -12,6 +12,18 @@ final class FakeTimeSaved: TimeSavedRecording {
   private(set) var added: [(TimeSavedSource, Double)] = []
   private(set) var flushes = 0
 
+  private var savings: [String: [String: Double]] = [:]
+  /// Every write to an episode's trim total, so a test can count resets as well as read the value.
+  private(set) var trimWrites: [(itemID: String, episodeID: String, value: Double)] = []
+
+  subscript(trimFor itemID: String, episode episodeID: String) -> Double {
+    get { savings[itemID]?[episodeID] ?? 0 }
+    set {
+      savings[itemID, default: [:]][episodeID] = newValue
+      trimWrites.append((itemID, episodeID, newValue))
+    }
+  }
+
   func add(_ seconds: Double, to source: TimeSavedSource) { added.append((source, seconds)) }
   func flush() { flushes += 1 }
 

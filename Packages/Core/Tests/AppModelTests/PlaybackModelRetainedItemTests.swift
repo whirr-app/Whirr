@@ -183,7 +183,7 @@ extension PlaybackModelTests {
     // A late emission after logout must never resurrect the retained item. Pushing and then
     // finishing the stream lets a still-live observation task drain the emission and exit, so
     // awaiting it gives the emission every chance to land; a cancelled task has already stopped.
-    let observation = try #require(model.bookmarkTask)
+    let observation = try #require(model.presentation.bookmarkTask)
     bookmarkStore.push(bookmark)
     bookmarkStore.finishObservations()
     await observation.value
@@ -228,33 +228,61 @@ extension PlaybackModelTests {
     #expect(player.intents.contains(.toggle) == false)
   }
 
-  @Test func retainedPlayPreparesThenResumesFromTheSavedPosition() async {
+  /// A Watch that was playing hands over its place, and the server may hold a newer one. Either
+  /// reaches the load, and seeking back to this device's saved place afterwards would undo it.
+  @Test(arguments: [nil, 60.0])
+  func retainedPlayKeepsThePlaceTheStartChose(handedOver: Double?) async throws {
     let (model, player, sync, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
     let bookmark = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(bookmark)
     await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
+    let prepared = Self.preparedPlayback(startPosition: 40)
+    sync.stubStartSession(.success(prepared))
+    model.authorizePlaybackStart = { _, _ in .allowed(position: handedOver) }
+    try Self.adoptLoad(of: prepared, at: handedOver ?? 40, by: player)
 
     await model.play(itemID: bookmark.serverItemId)
 
     #expect(sync.calls.contains(.startSession(itemID: "item-1", episodeID: nil)))
     #expect(model.activeItemID == "item-1")
-    #expect(
-      player.intents.last == .seek(toGlobalOffset: bookmark.positionSeconds),
-      "resumes from the saved position, not wherever startSession's own manifest starts")
+    let loads = player.intents.compactMap { intent -> Double? in
+      if case .load(_, let position, _, _) = intent { return position } else { return nil }
+    }
+    #expect(loads == [handedOver ?? 40])
+    #expect(player.intents.last == .play, "no seek follows the start")
   }
 
-  @Test func retainedForwardPreparesThenSeeksThirtySecondsPastTheSavedPosition() async {
+  /// A feed can list an episode as shorter than it is, or as lasting no time at all. Being past that
+  /// end does not mean that the start was held back to it.
+  @Test(arguments: [0, 30.0])
+  func aPlaceHandedOverPastTheListedEndStands(listedEnd: Double) async throws {
+    let (model, player, sync, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
+    let bookmark = Self.bookmark(itemID: "item-1", positionSeconds: 45, durationSeconds: listedEnd)
+    bookmarkStore.push(bookmark)
+    await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
+    let prepared = Self.preparedPlayback(startPosition: 45)
+    sync.stubStartSession(.success(prepared))
+    model.authorizePlaybackStart = { _, _ in .allowed(position: 60) }
+    try Self.adoptLoad(of: prepared, at: 60, by: player)
+
+    await model.play(itemID: bookmark.serverItemId)
+
+    #expect(player.intents.last == .play, "no seek follows the start")
+  }
+
+  @Test func retainedForwardPreparesThenSeeksThirtySecondsPastWhereTheStartLanded() async throws {
     let (model, player, sync, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
     let bookmark = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(bookmark)
     await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-    sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0)))
+    let prepared = Self.preparedPlayback(startPosition: 40)
+    sync.stubStartSession(.success(prepared))
+    try Self.adoptLoad(of: prepared, at: 40, by: player)
 
     await model.skip(itemID: bookmark.serverItemId, by: Self.skipInterval)
 
     #expect(sync.calls.contains(.startSession(itemID: "item-1", episodeID: nil)))
-    #expect(player.intents.last == .seek(toGlobalOffset: bookmark.positionSeconds + Self.skipInterval))
+    #expect(player.intents.last == .seek(toGlobalOffset: 40 + Self.skipInterval))
   }
 
   @Test func retainedRewindClampsAtZero() async {
@@ -285,16 +313,27 @@ extension PlaybackModelTests {
     #expect(player.intents.last == .skip(by: Self.skipInterval))
   }
 
-  /// `play` resumes with an absolute seek, never the relative skip intent. A stored position can
-  /// sit past the declared duration when that duration under-ran the real audio (the podcast
-  /// case the duration correction covers). Routed as a skip, resuming such an episode would
-  /// finish it and consume an Up Next row instead of playing it.
-  @Test func resumingAPositionPastTheDeclaredDurationSeeksRatherThanFinishing() async {
+  /// `play` reaches a place past the end with an absolute seek, never the relative skip intent. A
+  /// stored position can sit past the declared duration when that duration under-ran the real audio
+  /// (the podcast case the duration correction covers). Routed as a skip, resuming such an episode
+  /// would finish it and consume an Up Next row instead of playing it. The player may have seen the
+  /// real length, and still be at the declared end, by the time the start returns.
+  @Test(arguments: [false, true])
+  func resumingAPositionPastTheDeclaredDurationSeeksRatherThanFinishing(lengthIsKnown: Bool) async throws {
     let (model, player, sync, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
     let bookmark = Self.bookmark(itemID: "item-1", positionSeconds: 118)
     bookmarkStore.push(bookmark)
     await Self.waitForDisplayState(model) { $0.displayedItem == bookmark }
-    sync.stubStartSession(.success(Self.preparedPlayback(itemID: "item-1", startPosition: 0)))
+    let prepared = Self.preparedPlayback(itemID: "item-1", startPosition: 118)
+    sync.stubStartSession(.success(prepared))
+    try Self.adoptLoad(of: prepared, at: 118, by: player)
+    if lengthIsKnown {
+      let item = try #require(player.state.item)
+      player.state.item = PlayerItem(
+        id: item.id, episodeID: item.episodeID,
+        timeline: try #require(item.timeline.grown(toObservedLocalExtent: 130)), chapters: item.chapters,
+        isStreaming: item.isStreaming)
+    }
 
     await model.play(itemID: "item-1", episodeID: nil)
 
@@ -379,7 +418,7 @@ extension PlaybackModelTests {
 
   /// Three rapid forward taps on a retained (not yet active) item must fold into exactly
   /// one `startSession` call and one seek of the accumulated total (+90), never three of either.
-  @Test func repeatedTapsDuringPreparationCoalesceIntoOnePreparationAndOneAccumulatedSeek() async {
+  @Test func repeatedTapsDuringPreparationCoalesceIntoOnePreparationAndOneAccumulatedSeek() async throws {
     let (model, player, sync, bookmarkStore, _, _) = Self.makeModelWithBookmarkStore()
     let bookmark = Self.bookmark(itemID: "item-1")
     bookmarkStore.push(bookmark)
@@ -395,7 +434,9 @@ extension PlaybackModelTests {
       Self.startSessionCount(sync.calls) == 1
     }
 
-    sync.releaseStartSession(with: .success(Self.preparedPlayback(startPosition: 0)))
+    let prepared = Self.preparedPlayback(startPosition: bookmark.positionSeconds)
+    try Self.adoptLoad(of: prepared, at: bookmark.positionSeconds, by: player)
+    sync.releaseStartSession(with: .success(prepared))
     await taskA.value
     await taskB.value
     await taskC.value

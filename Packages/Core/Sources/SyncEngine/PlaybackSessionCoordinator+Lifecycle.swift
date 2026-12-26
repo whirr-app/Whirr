@@ -5,7 +5,7 @@ import Persistence
 extension PlaybackSessionCoordinator {
   public func stopSession() async throws {
     try await serialized {
-      try await self.performStop()
+      try await self.performStop(waitForServer: false)
     }
   }
 
@@ -29,23 +29,25 @@ extension PlaybackSessionCoordinator {
     }
     _ = try? await serialized {
       guard await self.shouldCloseWhenBackgrounded() else {
-        await self.notifyImmediateSyncTrigger(.backgrounded)
+        await self.performDrainRequest(waitForCompletion: false)
         return
       }
-      try await self.performStop()
+      try await self.performStop(waitForServer: false)
     }
+    // Keep the lifecycle background task alive through delivery without holding the device
+    // chain if the listener returns and starts a download while the request is stalled.
+    await waitForDrainCompletion()
   }
 
   private func shouldCloseWhenBackgrounded() -> Bool {
     Self.closesWhenBackgrounded(cadencePhase)
   }
 
-  /// Fresh-process recovery (see the protocol doc comment). Serialized against `startSession`/
-  /// `stopSession` on the same device-keyed chain, so a caller that awaits this before calling
-  /// `startSession` is guaranteed the reconciliation has committed.
+  /// Only the local reconciliation holds the device chain, so a download can start while the
+  /// server probes run. The next online start waits for their result.
   public func recoverOpenSessions() async {
     _ = try? await serialized {
-      await self.performRecovery()
+      await self.beginRecovery()
     }
   }
 
@@ -54,6 +56,7 @@ extension PlaybackSessionCoordinator {
   /// that has not yet started its synchronous prefix, without waiting on what is queued ahead.
   public func quiesceForLogout() async {
     isQuiescedForLogout = true
+    onlineRecovery?.cancel()
     displacedPlaybackItem = nil
     networkSubscriberTask?.cancel()
     networkSubscriberTask = nil
@@ -66,6 +69,7 @@ extension PlaybackSessionCoordinator {
   /// issuing a close against whatever session is current in that database.
   public func retireForAccountChange() async {
     isQuiescedForLogout = true
+    onlineRecovery?.cancel()
     networkSubscriberTask?.cancel()
     networkSubscriberTask = nil
     activePlaybackItem = nil
@@ -103,13 +107,14 @@ extension PlaybackSessionCoordinator {
       return
     }
     _ = try? await serialized {
-      try await self.performStart(itemID: itemID, episodeID: episodeID)
+      try await self.performStartKeepingPhase(itemID: itemID, episodeID: episodeID)
     }
   }
 
   // MARK: - Stop
 
-  private func performStop() async throws {
+  private func performStop(waitForServer: Bool = true) async throws {
+    if waitForServer { await onlineRecovery?.value }
     // The close path freezes `globalPosition` as read from the database, so flush the
     // accumulated tick first to freeze the last ticked position.
     flushPendingProgressTick()
@@ -123,54 +128,67 @@ extension PlaybackSessionCoordinator {
     displacedPlaybackItem = nil
     guard let accountId = try await accountDAO.fetchAsync()?.id else { return }
     try await closeActiveLocalSessionIfPresent(accountId: accountId)
-    try await closeActiveSessionIfPresent(accountId: accountId)
+    try await closeActiveSessionIfPresent(accountId: accountId, waitForServer: waitForServer)
   }
 
   // MARK: - Fresh-process recovery
 
-  /// `/api/sessions/open` is opportunistic only: a `404` (route absent or not permitted) comes
-  /// back as an empty list from `fetchOpenPlaybackSessions` without error (API-CONVENTIONS
-  /// rule 6a), so this never depends on it finding anything. The reliable signal is this
-  /// device's own locally persisted session id, confirmed via `GET /api/session/{id}`.
-  private func performRecovery() async {
-    guard let accountRecord = try? await accountDAO.fetchAsync(), let accountId = accountRecord.id,
-      let account = try? tokenAccount(for: accountRecord)
+  private func beginRecovery() async {
+    await onlineRecovery?.value
+    guard !isQuiescedForLogout, let record = try? await accountDAO.fetchAsync(),
+      let accountId = record.id, let account = try? tokenAccount(for: record)
     else { return }
 
-    if let existing = try? await sessionStore.fetchActiveSessionAsync(accountId: accountId),
-      let existingId = existing.id
-    {
-      if let serverSessionId = existing.serverSessionId {
-        let stillOpen: Bool
-        do {
-          stillOpen = try await client.fetchPlaybackSession(account: account, sessionID: serverSessionId) != nil
-        } catch {
-          // Ambiguous (transport/5xx/decode/etc.): never guess gone. Leave it locally active, as
-          // close-ambiguity reconciliation does for an inconclusive check.
-          stillOpen = true
+    await closeLeftoverLocalSession(accountId: accountId)
+
+    let existing = try? await sessionStore.fetchActiveSessionAsync(accountId: accountId)
+    // A logout during either fetch found no probe task to cancel, so none may start after it.
+    guard !isQuiescedForLogout else { return }
+    // A crash before the server id was persisted leaves no address for a close. Free that
+    // slot locally before any start. The orphan sweep can still find the server copy.
+    if let id = existing?.id, existing?.serverSessionId == nil {
+      _ = try? sessionStore.markSessionGone(sessionId: id, now: clock.now())
+    }
+    recoveringSessionID = existing?.id
+    onlineRecovery = Task {
+      await self.probeServerSessions(
+        account: account, deviceID: record.clientUUID, trackedID: existing?.serverSessionId)
+    }
+  }
+
+  /// The app being killed leaves its local session open, and an open one keeps its place over any pulled
+  /// row but a reset. One the server has all of protects nothing, so it is closed here. One with unsent listening stays
+  /// open for the next start to resume.
+  private func closeLeftoverLocalSession(accountId: Int64) async {
+    guard activePlaybackItem == nil,
+      let leftover = try? await sessionStore.fetchActiveOfflineSessionAsync(accountId: accountId),
+      PlaybackSessionStore.hasUnacknowledgedActivity(leftover) == false
+    else { return }
+    _ = try? await closeActiveLocalSessionIfPresent(accountId: accountId)
+  }
+
+  private func probeServerSessions(account: TokenAccount, deviceID: String, trackedID: String?) async {
+    defer { recoveringSessionID = nil }
+    if let trackedID {
+      do {
+        let session = try await client.fetchPlaybackSession(account: account, sessionID: trackedID)
+        // Once a switch has claimed this row, its ordered outbox owns any gone response.
+        if session == nil, !Task.isCancelled, let id = recoveringSessionID {
+          _ = try? sessionStore.markSessionGone(sessionId: id, now: clock.now())
         }
-        if stillOpen == false {
-          _ = try? sessionStore.markSessionGone(sessionId: existingId, now: clock.now())
-        }
-      } else {
-        // Never confirmed server-side (a crash between `/play` returning and
-        // `setServerSessionId`'s write). With no id to call `/close` with, `close()` alone would
-        // leave `state == .active` forever, blocking a replacement `/play` against the schema's
-        // one-active-session constraint. So `markSessionGone` frees the slot, as for the 404 case.
-        _ = try? sessionStore.markSessionGone(sessionId: existingId, now: clock.now())
+      } catch {
+        // An ambiguous response never proves the session is gone.
       }
     }
-
-    // Best-effort supplement: closes a post-`/play` orphan this installation left open with no
-    // local record. Filtered to rows whose `deviceInfo.deviceId` echoes this installation's
-    // client UUID, so another device's session is never touched, and never closes the session
-    // this device still tracks as active (reconciled just above).
-    guard let openSessions = try? await client.fetchOpenPlaybackSessions(account: account) else { return }
-    let stillTrackedServerSessionId =
-      try? await sessionStore.fetchActiveSessionAsync(accountId: accountId)?.serverSessionId
-    for openSession in openSessions
-    where openSession.deviceID == accountRecord.clientUUID && openSession.id != stillTrackedServerSessionId {
-      _ = try? await client.closePlaybackSession(account: account, sessionID: openSession.id)
+    // Best effort: closes a post-`/play` orphan this installation left with no local record, and
+    // never another device's session. A 404 here reads as an empty list (API-CONVENTIONS rule 6a).
+    // Exclude the original tracked session even if its queued close completed during the GET.
+    guard !Task.isCancelled,
+      let sessions = try? await client.fetchOpenPlaybackSessions(account: account)
+    else { return }
+    for session in sessions where session.deviceID == deviceID && session.id != trackedID {
+      guard !Task.isCancelled else { return }
+      _ = try? await client.closePlaybackSession(account: account, sessionID: session.id)
     }
   }
 
@@ -181,7 +199,8 @@ extension PlaybackSessionCoordinator {
   /// `stopSession` and a switch's freeze-former-session step. Only the drainer may send or
   /// acknowledge the close: it first sends every earlier sync row and includes the frozen final
   /// position in the body. Failure leaves the durable queue for retry.
-  func closeActiveSessionIfPresent(accountId: Int64) async throws {
+  func closeActiveSessionIfPresent(accountId: Int64, waitForServer: Bool) async throws {
+    recoveringSessionID = nil
     // Whether or not anything gets closed, the locally active session's identity is changing
     // (stop, or a switch's freeze-former-session step). Cancel its cadence deadline before any
     // further `await` so it can never fire against whatever session replaces it.
@@ -202,13 +221,19 @@ extension PlaybackSessionCoordinator {
       _ = try await sessionStore.closeAsync(sessionId: existingId, tick: closeTick)
     }
 
-    await performFinalizationDrainRequest()
+    if waitForServer {
+      await performFinalizationDrainRequest()
+    } else {
+      // Local playback has its own unique slot. Only the durable freeze must precede it.
+      await performDrainRequest(waitForCompletion: false)
+    }
   }
 
   /// Local-session analogue of `closeActiveSessionIfPresent`. Freezes the active offline session
   /// (if any) to `.closedAwaitingUpload` and enqueues its one `localSessionUpload` outbox row,
-  /// entirely locally (rule 10). Returns whether a session was closed; `performStart` fires the
-  /// "offline-session close while non-offline" upload-drain trigger only then.
+  /// entirely locally (rule 10), or deletes it if the server lacks nothing. Returns
+  /// whether a session was closed; `performStart` fires the "offline-session close while
+  /// non-offline" upload-drain trigger only then.
   @discardableResult
   func closeActiveLocalSessionIfPresent(accountId: Int64) async throws -> Bool {
     await resetCadenceForSessionChange()

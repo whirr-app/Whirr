@@ -33,8 +33,15 @@ extension OutboxDrainer {
     guard let serverSessionId = session.serverSessionId else {
       // The session exists but `/play` was never confirmed for it. Transient, unlike the two cases
       // above: `setServerSessionId` can still land and give this row an endpoint. If it never does,
-      // `PlaybackSessionCoordinator.performRecovery` marks the session gone at next launch and
+      // `PlaybackSessionCoordinator.beginRecovery` marks the session gone at next launch and
       // deletes its rows, so retaining is bounded either way.
+      return .decodeAmbiguous
+    }
+    // A concurrent confirmation may have supplied a session id after preparation.
+    // Do not dispatch a positive additive delta until its evidence is durable.
+    if operation.operationKind == OutboxOperationKind.sessionSync.rawValue,
+      (operation.payloadAccumulatedDeltaSeconds ?? 0) > 0, operation.unverifiedSyncDelta == nil
+    {
       return .decodeAmbiguous
     }
     let update = SessionSyncUpdate(
@@ -95,24 +102,70 @@ extension OutboxDrainer {
     }
   }
 
-  /// The two outcomes that leave a `/sync` unknown: the transport never produced an answer, or the
-  /// attempt was cancelled mid-flight (backgrounding, app kill). Any `apiFailure` the server
-  /// actually returned proves the request was rejected, so nothing was added and the ordinary
-  /// policy handles it.
+  /// The outcomes that leave a `/sync` unknown: the transport never produced an answer, the
+  /// attempt was cancelled mid-flight (backgrounding, app kill), or a gateway answered for a
+  /// server it had already forwarded the request to (502, 504). Any other `apiFailure` proves
+  /// the request was rejected, so nothing was added and the ordinary policy handles it.
   func isAmbiguousSyncOutcome(
     _ operation: OutboxOperationRecord, _ outcome: OutboxAcknowledgementPolicy.AttemptOutcome
   ) -> Bool {
     guard operation.operationKind == OutboxOperationKind.sessionSync.rawValue else { return false }
     switch outcome {
     case .cancelled: return true
-    case .apiFailure(let error): return error == .transport
+    case .apiFailure(.serverFailure(let status)): return status == 502 || status == 504
+    case .apiFailure(let error): return error == .transport || error == .cancelled
     default: return false
     }
+  }
+
+  enum DispatchPreparation {
+    case send(OutboxOperationRecord)
+    /// Nothing to send, and the row is gone: the ledger proved it landed, or its session's close
+    /// supersedes it.
+    case acknowledged
+    /// The ledger could not be read. The row keeps its evidence and waits.
+    case undetermined
+  }
+
+  /// Claiming before the GET keeps concurrent ticks out of the row while we compare it with the
+  /// frozen prefix.
+  func prepareForDispatch(
+    _ row: OutboxOperationRecord, id: Int64
+  ) async throws -> DispatchPreparation {
+    if row.operationKind == OutboxOperationKind.localSessionProgress.rawValue, let sessionId = row.playbackSessionId,
+      try await sessionStore.deleteInProgressUploadSupersededByClose(operationId: id, sessionId: sessionId)
+    {
+      releasedLocalUploads = true
+      return .acknowledged
+    }
+    guard row.operationKind == OutboxOperationKind.sessionSync.rawValue,
+      (row.payloadAccumulatedDeltaSeconds ?? 0) > 0, let sessionId = row.playbackSessionId,
+      try await sessionStore.fetchSessionAsync(id: sessionId)?.serverSessionId != nil
+    else { return .send(row) }
+    var landed = false
+    if row.unverifiedSyncDelta != nil {
+      switch await reconcileAmbiguousSync(row) {
+      case .inconclusive: return .undetermined
+      // The send will meet the same 404 and take the session-gone path, which never replays.
+      case .didNotLand, .sessionGone: break
+      case .landedOnServer:
+        if row.unverifiedSyncSequence == row.localSequence,
+          row.unverifiedSyncDelta == row.payloadAccumulatedDeltaSeconds
+        {
+          try await sessionStore.acknowledgeSyncAsync(operationId: id, sessionId: sessionId)
+          return .acknowledged
+        }
+        landed = true
+      }
+    }
+    return .send(try await sessionStore.prepareSyncAttempt(operationId: id, landedPrefix: landed))
   }
 
   enum SyncReconciliation {
     case landedOnServer
     case didNotLand
+    /// The server no longer has the session, so a `/sync` can only answer `404`.
+    case sessionGone
     case inconclusive
   }
 
@@ -129,16 +182,16 @@ extension OutboxDrainer {
       let serverSessionId = session.serverSessionId
     else { return .inconclusive }
 
-    let delta = operation.payloadAccumulatedDeltaSeconds ?? 0
+    let delta = operation.unverifiedSyncDelta ?? operation.payloadAccumulatedDeltaSeconds ?? 0
     guard delta > 0 else { return .didNotLand }
 
     let serverTotal: Double
     do {
-      guard let remote = try await absClient.fetchPlaybackSession(account: account, sessionID: serverSessionId),
-        let reported = remote.timeListening
+      guard let remote = try await absClient.fetchPlaybackSession(account: account, sessionID: serverSessionId)
+      else { return .sessionGone }
+      guard remote.id == serverSessionId, let reported = remote.timeListening, reported.isFinite, reported >= 0
       else {
-        // The session is gone, or this server does not report the field. Either way there is no
-        // ledger to compare against.
+        // This server does not report the field, so there is no ledger to compare against.
         return .inconclusive
       }
       serverTotal = reported
@@ -147,11 +200,13 @@ extension OutboxDrainer {
     }
 
     // The server's total already includes this delta, so the request landed and only its response
-    // was lost. Below that, it did not. The tolerance absorbs fractional-second drift between a
-    // locally accumulated delta and the server's rounding.
+    // was lost. A total between the two expected readings is inconclusive. Cap the rounding
+    // tolerance so a short tick cannot be acknowledged against an unchanged ledger.
     let expectedAfterLanding = session.acknowledgedListenedSeconds + delta
-    return serverTotal >= expectedAfterLanding - Self.reconciliationTolerance
-      ? .landedOnServer : .didNotLand
+    let tolerance = min(Self.reconciliationTolerance, delta / 3)
+    if serverTotal >= expectedAfterLanding - tolerance { return .landedOnServer }
+    if abs(serverTotal - session.acknowledgedListenedSeconds) <= tolerance { return .didNotLand }
+    return .inconclusive
   }
 
   private enum CloseReconciliation {

@@ -137,12 +137,13 @@ extension ExpandedPlayerView {
 
   /// Which container edges the page spends: only the bottom, and not at accessibility Dynamic
   /// Type, where the chrome is taller (`quickActionMinHeight` 72, labels wrap) so crowding the
-  /// home indicator matters and the whole inset goes back. The modifier's argument, not a branch,
+  /// home indicator matters and the whole inset goes back. A compact-height page spends it at every
+  /// size: its chrome does not grow, and it has no height to give. The modifier's argument, not a branch,
   /// so a Dynamic Type change keeps view identity. A `GeometryProxy` ignoring an edge reports zero
   /// for it, so spending part of an inset would need a second feedback reader: ignore the edge or
   /// don't; `chromeBottomClearance` reads from whichever bottom results.
-  static func ignoredContainerEdges(isAccessibilitySize: Bool) -> Edge.Set {
-    isAccessibilitySize ? [] : .bottom
+  static func ignoredContainerEdges(isAccessibilitySize: Bool, isCompactHeight: Bool) -> Edge.Set {
+    isAccessibilitySize && !isCompactHeight ? [] : .bottom
   }
 
   static let bufferingBannerDelay: Double = 1.0

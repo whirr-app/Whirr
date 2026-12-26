@@ -22,6 +22,13 @@ extension DownloadCoordinator {
       }
     }
 
+    var admissionBytes: Int64 {
+      switch self {
+      case .abs(let row): row.expectedBytes
+      case .rss(let row): RSSFileStore.admissionBytes(expectedBytes: row.expectedBytes)
+      }
+    }
+
     var isRSS: Bool {
       if case .rss = self { return true }
       return false
@@ -32,7 +39,7 @@ extension DownloadCoordinator {
 
   /// `true` once a low-disk condition (proactive via `FreeSpaceReporting`, or reactive via a
   /// disk-full write failure) has paused the whole queue instead of failing rows one at a time.
-  /// Cleared only when a transfer actually starts again (see `schedule()`), not on a timer.
+  /// A later scheduling pass checks capacity again even when only retries remain.
   public func isQueuePausedForLowDisk() async -> Bool {
     queuePauseReason == .lowDisk
   }
@@ -60,15 +67,21 @@ extension DownloadCoordinator {
     // An account is optional: RSS rows are device-owned and transfer without one. The token is
     // resolved once and tolerated as absent, because only an Audiobookshelf row needs it.
     let accountRecord = try? await accountDAO.fetchAsync()
+    if queuePauseReason == .lowDisk { await reconsiderSpaceHold() }
+    await reconcileTransferPolicy()
     await requeueDueAutomaticRetries()
 
-    var rows = (try? await downloadStore.fetchAllAsync()) ?? []
-    var rssRows = (try? await rssDownloadStore?.fetchAllAsync()) ?? []
-    await enforceNetworkPolicy(on: rows, otherActiveCount: rssRows.filter { $0.state == .downloading }.count)
-    rows = (try? await downloadStore.fetchAllAsync()) ?? []
-    await enforceRSSNetworkPolicy(on: rssRows, otherActiveCount: rows.filter { $0.state == .downloading }.count)
-    rows = (try? await downloadStore.fetchAllAsync()) ?? []
-    rssRows = (try? await rssDownloadStore?.fetchAllAsync()) ?? []
+    var rows = (try? await downloadStore.fetchSchedulingRowsAsync()) ?? []
+    var rssRows = (try? await rssDownloadStore?.fetchSchedulingRowsAsync()) ?? []
+    // Only a disallowed link or a suspended live task can change slot ownership here.
+    // After ABS resumes, RSS must see the new count before it resumes any of its own.
+    if networkDisallowsTransfers || !liveTaskOwnedDownloadIds.isEmpty || !rssLiveTaskOwnedDownloadIds.isEmpty {
+      await enforceNetworkPolicy(on: rows, otherActiveCount: rssRows.filter { $0.state == .downloading }.count)
+      rows = (try? await downloadStore.fetchSchedulingRowsAsync()) ?? []
+      await enforceRSSNetworkPolicy(on: rssRows, otherActiveCount: rows.filter { $0.state == .downloading }.count)
+      rows = (try? await downloadStore.fetchSchedulingRowsAsync()) ?? []
+      rssRows = (try? await rssDownloadStore?.fetchSchedulingRowsAsync()) ?? []
+    }
 
     let activeCount =
       rows.filter { $0.state == .downloading }.count
@@ -84,6 +97,62 @@ extension DownloadCoordinator {
     await startPendingRows(pendingRows, availableSlots: availableSlots, account: account)
   }
 
+  /// Called on the serial chain. Never resume a superseded task. Active rows go through
+  /// ordinary admission again, paused rows wait for Resume and interrupted rows join at launch.
+  @discardableResult
+  func reconcileTransferPolicy(onLaunch: Bool = false) async -> Set<TransferIdentity> {
+    let allowed = downloadPreferences.allowCellular
+    guard onLaunch || appliedCellularPreference != allowed else { return [] }
+    // Retiring restarts a file from zero. A task barred from metered links still finishes on
+    // Wi-Fi, so it is kept until a metered path would stall it; leaving the applied value stale
+    // makes the first metered pass retire it. A task allowed on metered links is retired at once,
+    // since it could spend data while the app is suspended.
+    if allowed, onLaunch == false, networkConditions.isMetered == false { return [] }
+    appliedCellularPreference = allowed
+    let retired = await backgroundTransferring.retireIncompatibleTasks(allowCellular: allowed)
+    for identity in retired {
+      switch identity {
+      case .abs(let id):
+        liveTaskOwnedDownloadIds.remove(id)
+        suspendedTaskDownloadIds.remove(id)
+        if (try? await downloadStore.fetchAsync(downloadId: id))?.state == .downloading {
+          _ = try? await downloadStore.transitionAsync(downloadId: id, to: .pending, receivedBytes: 0)
+        }
+      case .rss(let id):
+        rssLiveTaskOwnedDownloadIds.remove(id)
+        rssSuspendedTaskDownloadIds.remove(id)
+        if (try? await rssDownloadStore?.fetchAsync(downloadId: id))?.state == .downloading {
+          _ = try? await rssDownloadStore?.transitionAsync(downloadId: id, to: .pending, actualBytes: 0)
+        }
+      }
+    }
+    return retired
+  }
+
+  /// The blocking file may have been cancelled. Waiting for a successful start to clear
+  /// the flag would deadlock a queue containing only failed rows with retry deadlines.
+  /// Clears when any waiting file fits: a due retry can sort ahead of a larger pending row,
+  /// and admission sets the hold again in this pass if the head still cannot fit.
+  private func reconsiderSpaceHold() async {
+    let capacity = freeSpaceReporting.availableCapacityBytes()
+    guard capacity > 0 else { return }
+    do {
+      let abs = try await downloadStore.fetchSchedulingRowsAsync(forSpaceCheck: true)
+      let rss = try await rssDownloadStore?.fetchSchedulingRowsAsync(forSpaceCheck: true) ?? []
+      let pendingSizes = pendingScheduleRows(abs: abs, rss: rss).map(\.admissionBytes)
+      let retrySizes =
+        abs.compactMap { $0.autoRetryNotBefore == nil ? nil : $0.expectedBytes }
+        + rss.compactMap {
+          $0.autoRetryNotBefore == nil ? nil : RSSFileStore.admissionBytes(expectedBytes: $0.expectedBytes)
+        }
+      if capacity >= ((pendingSizes + retrySizes).min() ?? 0) {
+        queuePauseReason = nil
+      }
+    } catch {
+      // Keep the hold until the next pass can read the queue.
+    }
+  }
+
   private func emitScheduleTrace(rows: [DownloadRecord], activeCount: Int, availableSlots: Int) {
     let skippedCount = rows.filter {
       guard $0.state == .pending, let id = $0.id else { return false }
@@ -94,7 +163,7 @@ extension DownloadCoordinator {
         DownloadDeviceTrace.Schedule(
           active: activeCount, pending: rows.filter { $0.state == .pending }.count,
           slots: max(0, availableSlots),
-          isConstrainedOrCellular: networkConditions.isConstrainedOrCellular,
+          isConstrainedOrCellular: networkConditions.isMetered,
           allowsCellular: downloadPreferences.allowCellular,
           isQueuePausedForLowDisk: queuePauseReason == .lowDisk, skipped: skippedCount)))
   }
@@ -134,7 +203,7 @@ extension DownloadCoordinator {
 
       if case .abs = scheduled, account == nil { continue }
 
-      if networkConditions.isConstrainedOrCellular, downloadPreferences.allowCellular == false {
+      if networkDisallowsTransfers {
         switch scheduled {
         case .abs(let row) where row.holdReason != .waitingForWiFi:
           await holdForWiFi(downloadId: downloadId)
@@ -160,12 +229,7 @@ extension DownloadCoordinator {
       // a transfer that cannot fit and fail at write time. Rows stay `.pending`; the next
       // `schedule()` (a condition change, a resume, a purge freeing space) resumes once there's
       // room.
-      let admissionBytes: Int64 =
-        switch scheduled {
-        case .abs(let row): row.expectedBytes
-        case .rss(let row): RSSFileStore.admissionBytes(expectedBytes: row.expectedBytes)
-        }
-      guard freeSpaceReporting.availableCapacityBytes() >= admissionBytes else {
+      guard freeSpaceReporting.availableCapacityBytes() >= scheduled.admissionBytes else {
         queuePauseReason = .lowDisk
         break
       }
@@ -186,18 +250,19 @@ extension DownloadCoordinator {
     }
   }
 
+  private var networkDisallowsTransfers: Bool {
+    networkConditions.isMetered && downloadPreferences.allowCellular == false
+  }
+
   /// Pauses live work as soon as cellular/constrained access becomes disallowed, even when both
   /// transfer slots are occupied. On Wi-Fi (or opt-in), only those suspended adapter tasks are
   /// resumed; pending rows continue through `startTransfer`.
   private func enforceNetworkPolicy(on rows: [DownloadRecord], otherActiveCount: Int = 0) async {
-    let isDisallowed =
-      networkConditions.isConstrainedOrCellular && downloadPreferences.allowCellular == false
-
-    if isDisallowed {
+    if networkDisallowsTransfers {
       for row in rows where row.state == .downloading {
         guard let downloadId = row.id else { continue }
         await backgroundTransferring.pause(identity: .abs(rowID: downloadId))
-        authRetriedDownloadIds.remove(downloadId)
+        authRenewedAt[downloadId] = nil
         if (try? await downloadStore.transitionAsync(
           downloadId: downloadId, to: .pending, holdReason: .waitingForWiFi)) != nil
         {
@@ -237,8 +302,7 @@ extension DownloadCoordinator {
 
   private func enforceRSSNetworkPolicy(on rows: [RSSDownloadRecord], otherActiveCount: Int) async {
     guard let rssDownloadStore else { return }
-    let isDisallowed = networkConditions.isConstrainedOrCellular && downloadPreferences.allowCellular == false
-    if isDisallowed {
+    if networkDisallowsTransfers {
       for row in rows where row.state == .downloading {
         guard let id = row.id else { continue }
         await backgroundTransferring.pause(identity: .rss(rowID: id))

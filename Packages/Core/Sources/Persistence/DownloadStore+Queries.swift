@@ -66,6 +66,20 @@ extension DownloadStore {
     try await database.readAsync { db in try DownloadRecord.fetchAll(db) }
   }
 
+  /// Restrict decoding to the queue. A space check needs armed retries even before they
+  /// become due, whereas a normal pass needs active transfers to account for occupied slots.
+  public func fetchSchedulingRowsAsync(forSpaceCheck: Bool = false) async throws -> [DownloadRecord] {
+    try await database.readAsync { db in
+      try DownloadRecord.filter(Self.schedulingFilter(forSpaceCheck: forSpaceCheck)).fetchAll(db)
+    }
+  }
+
+  static func schedulingFilter(forSpaceCheck: Bool) -> SQLExpression {
+    let pending = Column("state") == DownloadState.pending.rawValue
+    if forSpaceCheck { return pending || Column("autoRetryNotBefore") != nil }
+    return pending || Column("state") == DownloadState.downloading.rawValue
+  }
+
   /// The item's aggregate download state and progress fraction, derived in one query.
   /// `DefaultDownloadReading` wraps this same logic in a `ValueObservation`.
   public func aggregate(
@@ -139,6 +153,31 @@ extension DownloadStore {
         WHERE download.podcastEpisodeId IS NOT NULL AND \(EpisodeTombstoneSQL.server)
         ORDER BY download.id
         """)
+  }
+
+  /// The downloaded episodes, server and native, that "Reclaim removed episodes" would take.
+  public func tombstonedDownloadIdentitiesAsync() async throws -> Set<ListeningIdentity> {
+    try await database.readAsync { db in
+      let server = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT DISTINCT item.serverItemId, episode.serverEpisodeId FROM download
+          JOIN podcastEpisode AS episode ON episode.id = download.podcastEpisodeId
+          JOIN item ON item.id = episode.itemId
+          WHERE \(EpisodeTombstoneSQL.server)
+          """
+      ).compactMap { ListeningIdentity.podcastEpisode(itemID: $0[0], episodeID: $0[1]) }
+      let native = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT episode.feedId, episode.identityKey FROM rssDownload AS download
+          JOIN rssEpisode AS episode ON episode.id = download.episodeId
+          JOIN rssFeed AS feed ON feed.id = episode.feedId
+          WHERE \(EpisodeTombstoneSQL.rss)
+          """
+      ).compactMap { ListeningIdentity.rssEpisode(feedID: $0[0], episodeID: $0[1]) }
+      return Set(server + native)
+    }
   }
 }
 

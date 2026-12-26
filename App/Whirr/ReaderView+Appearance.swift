@@ -195,9 +195,12 @@ extension ReaderView {
       sample: sample,
       resetLabel: ReaderCopy.resetTypography,
       onReset: onReset,
+      autoTheme: autoThemeControl,
       identifierPrefix: ReaderAccessibilityID.appearancePanel
     )
     .onChange(of: draftTheme) { _, _ in submitAppearance() }
+    .onChange(of: draftAutoTheme) { _, _ in submitAppearance() }
+    .onChange(of: draftAutoDayTheme) { _, _ in submitAppearance() }
     .onChange(of: draftFontFamily) { _, _ in submitAppearance() }
     .onChange(of: draftAlignment) { _, _ in submitAppearance() }
     .onChange(of: draftFontSize) { _, _ in submitAppearance() }
@@ -234,9 +237,34 @@ extension ReaderView {
     )
   }
 
+  private var autoThemeControl: ReaderAutoThemeControl {
+    ReaderAutoThemeControl(
+      isOn: $draftAutoTheme,
+      dayTheme: $draftAutoDayTheme,
+      dayThemeOptions: [
+        ReaderThemeOption(
+          theme: .light, title: ReaderCopy.light, accessibilityLabel: ReaderCopy.lightPage),
+        ReaderThemeOption(
+          theme: .sepia, title: ReaderCopy.sepia, accessibilityLabel: ReaderCopy.sepiaPage),
+      ],
+      title: ReaderCopy.auto,
+      accessibilityLabel: ReaderCopy.autoTheme,
+      dayThemeLabel: ReaderCopy.daytimePage,
+      footer: ReaderCopy.autoThemeFooter)
+  }
+
+  /// The app's appearance changed under an open reader: an Auto page follows it, in the panel's
+  /// draft, the window scheme and the renderer alike.
+  func appColorSchemeChanged(to scheme: ColorScheme) {
+    syncAppearanceDraft(with: model.preferences)
+    onThemeChange(windowTheme)
+    (renderer as? ReadiumEPUBRenderer)?.setAppIsDark(scheme == .dark)
+  }
+
   func syncAppearanceDraft(with preferences: ReaderPreferences) {
-    draftTheme = ReaderPresentation.designTheme(
-      for: preferences.theme, systemScheme: systemColorScheme)
+    draftTheme = ReaderPresentation.designTheme(for: preferences, appScheme: appColorScheme)
+    draftAutoTheme = preferences.theme == .system
+    draftAutoDayTheme = ReaderPresentation.designDayTheme(for: preferences.autoDayTheme)
     draftFontFamily = ReaderPresentation.designFont(for: preferences.fontFamily)
     draftAlignment = ReaderPresentation.designAlignment(for: preferences.textAlignment)
     draftFontSize = Double(preferences.fontSizeStep)
@@ -251,7 +279,7 @@ extension ReaderView {
   }
 
   /// Submits one whole preference value. A theme tap must not reset margins, alignment or reading
-  /// mode, and it converts a `.system` reader to the swatch they just chose.
+  /// mode, and an Auto reader stays Auto through any other edit.
   private var typographySample: some View {
     ReaderTypographySample(
       text: sampleText ?? ReaderCopy.typographySampleFallback,
@@ -273,7 +301,8 @@ extension ReaderView {
   /// The panel's current choices as one whole preference value.
   private var draftPreferences: ReaderPreferences {
     ReaderPreferences(
-      theme: ReaderPresentation.coreTheme(for: draftTheme),
+      theme: ReaderPresentation.coreTheme(for: draftTheme, isAuto: draftAutoTheme),
+      autoDayTheme: ReaderPresentation.coreDayTheme(for: draftAutoDayTheme),
       fontFamily: ReaderPresentation.coreFont(for: draftFontFamily),
       fontSizeStep: Int(draftFontSize.rounded()),
       lineSpacingStep: Int(draftLineSpacing.rounded()),

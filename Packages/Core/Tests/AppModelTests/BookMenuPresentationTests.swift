@@ -54,15 +54,18 @@ import Testing
       playbackStatus: .inProgress, canSendToEreader: true)
     let sections = BookMenuPresentation.actionSections(state, surface: .browse)
 
-    #expect(sections.map(\.kind) == MediaItemMenuSection.allCases.filter { $0 != .destructive })
+    // A book has no server section: its one server action, Send to E-reader, sends a copy to a
+    // device, so it sits with the download and the Watch pair.
+    #expect(
+      sections.map(\.kind)
+        == MediaItemMenuSection.allCases.filter { $0 != .destructive && $0 != .server })
     #expect(
       sections.map(\.actions) == [
         [.playPause, .playNext, .addToUpNext, .read],
         [.saveForLater],
         [.moreFrom],
-        [.download],
+        [.download, .sendToEreader],
         [.markAsFinished, .resetProgress, .resetReadingProgress, .removeFromContinueListening],
-        [.sendToEreader],
       ])
   }
 
@@ -89,7 +92,7 @@ import Testing
     let sections = BookMenuPresentation.actionSections(state, surface: .browse)
 
     #expect(sections.map(\.actions) == [[.viewDetails], [.moreFrom], [.sendToEreader]])
-    #expect(sections.map(\.kind) == [.primary, .navigation, .server])
+    #expect(sections.map(\.kind) == [.primary, .navigation, .download])
   }
 
   @Test func absentInputsDrawNoEmptySection() {
@@ -135,9 +138,31 @@ import Testing
       playbackStatus: .inProgress, canSendToEreader: true)
     #expect(
       Self.actions(state, on: .itemDetail) == [
-        .playNext, .addToUpNext, .markAsFinished, .resetProgress, .resetReadingProgress,
-        .removeFromContinueListening, .sendToEreader,
+        .playNext, .addToUpNext, .sendToEreader, .markAsFinished, .resetProgress,
+        .resetReadingProgress, .removeFromContinueListening,
       ])
+  }
+
+  /// The two ways to send a copy elsewhere share one section on every surface, Send to Watch
+  /// first, so item detail draws them together rather than either side of Progress.
+  @Test func sendRowsShareTheDownloadSection() {
+    let state = State(
+      capability: .audioAndEbook, downloadAction: .download, canSendToEreader: true,
+      watchCopy: .notOnWatch)
+    #expect(
+      BookMenuPresentation.actionSections(state, surface: .browse)
+        .first { $0.kind == .download }?.actions == [.download, .sendToWatch, .sendToEreader])
+    let detail = BookMenuPresentation.actionSections(state, surface: .itemDetail)
+    #expect(detail.first { $0.kind == .download }?.actions == [.sendToWatch, .sendToEreader])
+    #expect(detail.map(\.kind) == [.download, .progress])
+
+    for state in Self.everyState {
+      for surface in BookMenuSurface.allCases {
+        #expect(
+          BookMenuPresentation.actionSections(state, surface: surface).contains { $0.kind == .server }
+            == false, "\(surface) \(state)")
+      }
+    }
   }
 
   /// A title with audio and an ebook keeps one position per medium, and the server resets each

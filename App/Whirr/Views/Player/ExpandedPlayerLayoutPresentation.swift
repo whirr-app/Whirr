@@ -96,10 +96,12 @@ nonisolated enum ExpandedPlayerLayoutPresentation {
   /// iPad landscape page (iPad mini, 744pt) is above it.
   nonisolated static let shortRegularPageMaximumHeight: CGFloat = 700
 
-  /// Orientation is not an input; vertical size class and page height are. A regular-height page
+  /// Vertical size class, page height and text size decide the composition. A regular-height page
   /// at least `shortRegularPageMaximumHeight` tall (every iPad, in either orientation) keeps one
   /// stacked arrangement and differs only through the shorter `upperRegionHeight` it passes, since
-  /// two columns on iPad landscape leave a void beside the capped cover. A compact-height page (an
+  /// two columns on iPad landscape leave a void beside the capped cover. The exception is
+  /// accessibility text on a page wider than it is tall: stacked, the cover's floor and the grown
+  /// chrome leave the metadata a sliver while both sides stand empty, so it goes beside the cover. A compact-height page (an
   /// iPhone in landscape) or a short regular-width page (an opened iPhone Duo) has no height to
   /// stack in, so it puts the cover beside the details whenever both columns fit their minimums.
   /// `pageHeight` is the whole page's; a caller that re-resolves only the stacked upper region
@@ -118,10 +120,15 @@ nonisolated enum ExpandedPlayerLayoutPresentation {
     let isShortRegularPage =
       widthClass == .regular
       && pageHeight.map { finiteNonnegative($0) < shortRegularPageMaximumHeight } == true
+    let isWideAccessibilityPage =
+      widthClass == .regular && isAccessibilitySize
+      && pageHeight.map { finiteNonnegative($0) < width } == true
 
-    if isCompactHeight || isShortRegularPage,
+    if isCompactHeight || isShortRegularPage || isWideAccessibilityPage,
       let side = sideBySidePlan(
-        pageWidth: width, regionHeight: upperHeight, isAccessibilitySize: isAccessibilitySize)
+        pageWidth: width, regionHeight: upperHeight,
+        // A compact-height page caps its chrome below the accessibility sizes.
+        hasAccessibilitySizedChrome: isAccessibilitySize && !isCompactHeight)
     {
       return .sideBySide(side)
     }
@@ -226,10 +233,12 @@ nonisolated enum ExpandedPlayerLayoutPresentation {
   private nonisolated static func sideBySidePlan(
     pageWidth: CGFloat,
     regionHeight: CGFloat,
-    isAccessibilitySize: Bool
+    hasAccessibilitySizedChrome: Bool
   ) -> SideBySidePlan? {
-    let horizontalPadding = WhirrSpacing.large
     let columnSpacing = WhirrSpacing.xLarge
+    // The widest pair of columns: past it the page centres them rather than stretching the details.
+    let contentMaximum = compactArtworkMaximumSize + columnSpacing + regularColumnMaximum
+    let horizontalPadding = max(WhirrSpacing.large, (pageWidth - contentMaximum) / 2)
     let contentWidth = pageWidth - (horizontalPadding * 2)
     let widthBound = contentWidth - columnSpacing - sideBySideDetailMinimumWidth
     let heightBound = regionHeight - (sideBySideVerticalInset * 2)
@@ -241,7 +250,8 @@ nonisolated enum ExpandedPlayerLayoutPresentation {
       artworkSize: artworkSize,
       columnSpacing: columnSpacing,
       detailColumnWidth: contentWidth - columnSpacing - artworkSize,
-      quickActionMinimumHeight: quickActionMinimumHeight(isAccessibilitySize: isAccessibilitySize))
+      quickActionMinimumHeight: quickActionMinimumHeight(
+        isAccessibilitySize: hasAccessibilitySizedChrome))
   }
 
   /// Whether the page scroll view clips to its bounds. While the content fits nothing scrolls, so

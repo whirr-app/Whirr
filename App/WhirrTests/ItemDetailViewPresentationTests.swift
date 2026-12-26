@@ -6,6 +6,20 @@ import Testing
 
 @Suite("Item detail sheet presentation")
 struct ItemDetailViewPresentationTests {
+  @Test("the regular book card supplies its own height after a fitted episode sheet")
+  @MainActor
+  func bookCardHasIndependentHeight() throws {
+    let card = ItemDetailCardSheet { ScrollView { Text("Book") } }
+    // Ask for the vertical ideal size as the fitted presentation does.
+    let host = UIHostingController(rootView: card.fixedSize(horizontal: false, vertical: true))
+    let proposal = CGSize(width: 620, height: 518)
+    #expect(host.sizeThatFits(in: proposal).height == 700)
+    #expect(UIHostingController(rootView: card).sizeThatFits(in: proposal).height <= proposal.height)
+
+    let text = try ViewSourceScan.executableText(declaring: "ItemDetailCardSheet")
+    #expect(text.contains(".presentationSizing(.form.fitted(horizontal: false, vertical: true))"))
+  }
+
   /// The Duration row and the "m left" beside the bar describe the same seconds: 230 s read as
   /// "3m" beside "4m left" before any listening. Both round to the nearest minute.
   @Test("the duration rounds to the nearest minute, as the remainder does")

@@ -44,6 +44,13 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
    and remains retryable. Adding or switching between addresses of the same server is not a
    switch in this sense: it keeps every local item and is admitted only by the proof in
    API-CONVENTIONS.md rule 23.
+   On iOS 27 and later also stop publication and clear the named Spotlight index, playback
+   donations and relevant entities on both removal paths before deleting local rows. Only
+   these system stores have a best-effort exception. Persist a pending-cleanup marker outside
+   account data before attempting deletion. A system-store error may leave titles visible
+   temporarily. Log the failure without payloads, finish local removal and retry at launch
+   and before republishing. Clear the marker only once all three deletions succeed. A missing
+   or empty index cannot attest to deletion in the other stores. Reject stale actions meanwhile.
 8a. **Automatic session rejection is not logout.** A failed or rejected token refresh — transport failure, rate limit, server failure, malformed response, or a definitive 401 — must never clear Keychain entries, delete account-owned database rows or downloaded media, or return the app to first-time setup (API-CONVENTIONS.md rules 3a/4a). The app enters a non-destructive **re-authentication required** state over the normal shell: completed downloads stay playable, durable local progress capture continues, and same-server/same-user re-authentication replaces the token pair in place. Only the explicit confirmed flow in rule 8 deletes local account data; re-authenticating as a *different* user is refused without local mutation and routed to that explicit flow. The server session that refused sign-in opened for the other user is revoked best-effort (`POST /logout` with its own refresh token) rather than left valid until it expires; an API token is that user's own key and is not revoked.
 8b. B7's release-candidate implementation now serializes removal as single-flight; drains foreground
     sync by awaiting `SyncEngine.shutdown()` after playback is quiesced and before the purge and the
@@ -81,9 +88,8 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
 
 9. Local database and downloaded media live in the app container with iOS file protection `completeUntilFirstUserAuthentication`; downloads are excluded from iCloud backup (`isExcludedFromBackup`) — they're re-fetchable and large.
 10. The `whirr` scheme has two uses. The single-sign-on callback (`whirr://oauth`, decided 2026-11-06) is accepted solely as an `ASWebAuthenticationSession` callback: the session matches its scheme itself and returns the callback to the attempt that started it, and a callback is used only if its `state` matches that attempt. Widget and Live Activity taps (decided 2026-11-06, WTD-OD1 in the tap destinations plan) need the scheme registered in `CFBundleURLTypes`, so any app or web page can now open a `whirr://` link. The app's one URL handler, `RootView.onOpenURL`, accepts only the five `whirr://widget/…` forms that `WidgetTapDestination` parses strictly (an item by its opaque token, the player, the Stats screen, Latest Episodes, a smart list by its positive local row id) and ignores every other URL, `whirr://oauth` included, without logging it. An accepted link only navigates: a token resolves through the binding-stamped token map (rule 21) or to nothing, and no link plays, changes, deletes, or reveals anything, or starts a request. The worst a hostile link can do is open the player, Stats, Latest Episodes, one of the listener's own smart lists (a guessable local id, which opens only a list the app last published for the signed-in account and otherwise goes nowhere), or the card of a title already on the listener's own widget shelf or smart list widget, whose salted token is not readable outside the App Group. Any future deep link or App Intent validates parameters against local database identities and never uses them to construct a request directly.
-10a. Current Siri/App Shortcut metadata is generic and contains no title, author, account, server,
-    or library value. Voice actions accept only direction or a finite sleep-timer choice, stay
-    payload-free, and resolve resume/skip against the validated local playback bookmark or the
+10a. Generic Siri transport and timer shortcuts carry no title, author, account, server,
+    or library value. Resume and skip resolve against the validated local playback bookmark or the
     loaded session. The weak intent bridge is bound in the connected runtime graph and in
     podcasts-only, and unbound in setup and removal; it is rebound or cleared on every account
     transition. Admission is one composition-supplied fact, "this graph can play"
@@ -91,6 +97,31 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     with `PlaybackModel.isQuiescedForLogout`; it is no longer `AccountLifecycle.isAuthenticated`.
     In podcasts-only the bridge reaches no server, because that graph composes no Audiobookshelf
     client. Add Bookmark stays book-only.
+
+    **Library discovery (iOS 27 and later).** Whirr has no switch of its own; the
+    listener's control is the system's Settings › Siri › Excluded Apps, which covers Siri, Search
+    and suggestions. Whirr runs no cleanup when it is excluded there, and Apple does not document
+    whether exclusion deletes its indexed entries or only hides them. After first
+    unlock the app may publish titles, authors, narrators, series and show names, book counts,
+    release dates, durations and small cover images (at most 168 px) to its named Spotlight
+    index (protected until first user authentication), schema entities, Siri donations and
+    Now Playing suggestions. Entity identifiers may carry ABS ids, feed fingerprints and
+    episode digests. Keep raw RSS keys, URLs, credentials, server addresses, account details,
+    library names, descriptions, show notes and listening progress out of the payload. A result's
+    subtitle is generated from its kind and the fields above, never from server text such as a
+    description. A
+    shortcut the listener saves may retain its title and entity id and sync via iCloud.
+    Whirr's cleanup controls its own publication only.
+
+    Resolve ids anew against included live libraries or followed feeds in the current graph.
+    Podcasts-only rejects ABS ids even when a tokenless account exists. Require authentication
+    for named playback and queue changes. Keep voice matching and seeded search local until
+    explicit search submission. Playing or queueing a locally resolved ABS show with no local
+    episode may use the normal online refresh for that show. Never build a request from spoken
+    text. Remove withdrawn content from publication. Signing out, changing or leaving a
+    binding (including leaving podcasts-only), or finding a pending, missing or mismatched
+    ownership record at launch requires the same system-store cleanup as rule 8.
+    Invalidate pending navigation and writes before publishing for another binding.
 11. **Implemented in phase 6, with explicit limits.** EPUB content is untrusted input:
     `ReadiumEPUBRenderer` accepts only an existing local file URL, delegates parsing/rendering to
     Readium/WebKit, does not start or own the deprecated external GCD web server, and shuts down
@@ -396,6 +427,8 @@ Out of scope: multi-user hostile-tenant scenarios and DRM. TestFlight signing, p
     named by a salted digest of their key. Lock Screen
     accessories and the sleep-timer Live Activity draw no title, show or cover, because they are
     visible without unlocking; Home Screen widgets mark titles and covers `privacySensitive()`.
+    Separately, iOS may show a title on the Lock Screen in its own Now Playing suggestions
+    from what library discovery publishes (rule 10a). Widget and Live Activity limits still apply.
     Stats come only from the snapshot already stored for the binding: the device's own native
     listening in podcasts-only, the account's figures otherwise; publishing never fetches them.
     Signing out of the connected app writes a signed-out snapshot and deletes the covers and the

@@ -32,8 +32,17 @@ extension NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaveBatchSaving
       return batchPreconditionFailure(
         request: request, episodeID: firstEpisodeID, category: .unknown)
     }
-    let fence = NativeEpisodeServerSaveAccountFence(account: account)
+    return await saveEpisodes(
+      request, fence: NativeEpisodeServerSaveAccountFence(account: account),
+      cancellation: cancellation, onEpisodeOutcome: onEpisodeOutcome)
+  }
 
+  private func saveEpisodes(
+    _ request: NativeEpisodeServerSaveBatchRequest,
+    fence: NativeEpisodeServerSaveAccountFence,
+    cancellation: NativeEpisodeServerSaveBatchCancellationToken,
+    onEpisodeOutcome: @Sendable (NativeEpisodeServerSaveBatchEpisodeOutcome) async -> Void
+  ) async -> NativeEpisodeServerSaveBatchResult {
     var outcomes = [NativeEpisodeServerSaveBatchEpisodeOutcome]()
     var establishedItemID: String?
     var pendingChoice = request.choice
@@ -55,49 +64,16 @@ extension NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaveBatchSaving
         break
       }
 
-      let current: NativeEpisodeServerSaveAccount
-      do {
-        current = try await accountReader.currentAccount()
-        guard NativeEpisodeServerSaveFencer.matchesFence(current, fence: fence) else {
-          let outcome = NativeEpisodeServerSaveOutcome.failed(
-            attemptID: nil, state: .failed, category: .accountReplaced)
-          let entry = NativeEpisodeServerSaveBatchEpisodeOutcome(
-            episodeId: episodeID, outcome: outcome)
-          outcomes.append(entry)
-          stop = .failed(episodeId: episodeID, category: .accountReplaced)
-          break
-        }
-      } catch let error as NativeEpisodeServerSaveAccountReadingError {
-        let category = NativeEpisodeServerSaveSupport.accountCategory(error)
-        let outcome = NativeEpisodeServerSaveOutcome.failed(
-          attemptID: nil, state: .failed, category: category)
-        let entry = NativeEpisodeServerSaveBatchEpisodeOutcome(
-          episodeId: episodeID, outcome: outcome)
-        outcomes.append(entry)
+      if let category = await batchAccountFailure(fence: fence) {
+        // No submission took place, so this failure belongs only in the final result.
+        outcomes.append(
+          NativeEpisodeServerSaveBatchEpisodeOutcome(
+            episodeId: episodeID, outcome: .failed(attemptID: nil, state: .failed, category: category)))
         stop = .failed(episodeId: episodeID, category: category)
-        break
-      } catch {
-        let outcome = NativeEpisodeServerSaveOutcome.failed(
-          attemptID: nil, state: .failed, category: .unknown)
-        let entry = NativeEpisodeServerSaveBatchEpisodeOutcome(
-          episodeId: episodeID, outcome: outcome)
-        outcomes.append(entry)
-        stop = .failed(episodeId: episodeID, category: .unknown)
         break
       }
 
-      let episodeChoice: ServerPodcastSaveChoice?
-      if let establishedItemID {
-        episodeChoice = .existing(serverItemID: establishedItemID)
-      } else {
-        episodeChoice = pendingChoice
-      }
-      let wasLibraryAndFolderChoice: Bool
-      if case .libraryAndFolder = episodeChoice {
-        wasLibraryAndFolderChoice = true
-      } else {
-        wasLibraryAndFolderChoice = false
-      }
+      let episodeChoice = establishedItemID.map { ServerPodcastSaveChoice.existing(serverItemID: $0) } ?? pendingChoice
       let outcome = await save(
         feedId: request.feedId,
         episodeId: episodeID,
@@ -109,63 +85,26 @@ extension NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaveBatchSaving
       await onEpisodeOutcome(entry)
 
       if knownShow == nil, let itemID = outcome.serverItemID, episodeID != request.episodeIds.last {
-        // One read of the show for every episode still to come. A failed read costs nothing but
-        // the saving: each remaining preflight then fetches for itself as before. The read keeps
-        // its diagnostics, so a lossy one fails each preflight it feeds instead of proving absence.
-        // Fenced again because the account may have changed while this episode saved.
-        let detail = try? await readItemDetail(
-          account: fencer.verifiedAccount(fence: fence, on: self).tokenAccount, itemID: itemID)
-        knownShow = NativeEpisodeServerSaveKnownShow(itemID: itemID, detail: detail)
+        knownShow = await readBatchShow(itemID: itemID, fence: fence)
       }
 
-      if wasLibraryAndFolderChoice {
+      if case .libraryAndFolder = episodeChoice {
         // A create choice may establish the shared show; the resolver rejects reusing that choice
         // after a match exists, so it is legal for only one episode in this batch.
         pendingChoice = nil
       }
-      if establishedItemID == nil, let itemID = outcome.serverItemID {
-        establishedItemID = itemID
-      }
+      establishedItemID = establishedItemID ?? outcome.serverItemID
       if case .accepted(let attemptID, _) = outcome {
         acceptedAttemptIDs.append(attemptID)
       }
 
-      switch outcome {
-      case .accepted, .alreadyPresent, .inProgress:
-        continue
-      case .failed(_, _, .missingEpisode):
-        continue
-      case .needsChoice(let attemptID, let prompt):
-        if establishedItemID == nil {
-          stop = .needsChoice(episodeId: episodeID, attemptID: attemptID, prompt: prompt)
-        } else {
-          stop = .failed(episodeId: episodeID, category: .invalidDestination)
-        }
-        break
-      case .uncertain(let attemptID, _, let category):
-        stop = .uncertain(episodeId: episodeID, attemptID: attemptID, category: category)
-        break
-      case .failed(_, _, let category):
-        stop = .failed(episodeId: episodeID, category: category)
+      if let reason = Self.batchStop(after: outcome, episodeID: episodeID, establishedItemID: establishedItemID) {
+        stop = reason
         break
       }
-      if case .completed = stop {
-        continue
-      }
-      break
     }
 
-    let notAttempted: [Int64]
-    if let last = outcomes.last, let index = request.episodeIds.firstIndex(of: last.episodeId) {
-      switch stop {
-      case .completed:
-        notAttempted = []
-      default:
-        notAttempted = Array(request.episodeIds.dropFirst(index + 1))
-      }
-    } else {
-      notAttempted = Array(request.episodeIds.dropFirst(outcomes.count))
-    }
+    let notAttempted = Self.unattemptedEpisodes(in: request, outcomes: outcomes, stop: stop)
     if acceptedAttemptIDs.isEmpty == false, let establishedItemID {
       lastBatchConvergence = Task { [self] in
         await convergeBatch(attemptIDs: acceptedAttemptIDs, serverItemID: establishedItemID, fence: fence)
@@ -176,6 +115,59 @@ extension NativeEpisodeServerSaveCoordinator: NativeEpisodeServerSaveBatchSaving
       stop: stop,
       notAttempted: notAttempted,
       serverItemID: establishedItemID)
+  }
+
+  /// A failed read leaves each remaining preflight to fetch for itself. A successful read
+  /// carries its diagnostics so a lossy response can never prove absence.
+  private func readBatchShow(
+    itemID: String, fence: NativeEpisodeServerSaveAccountFence
+  ) async -> NativeEpisodeServerSaveKnownShow {
+    // The account may have changed while the previous episode saved.
+    let detail = try? await readItemDetail(
+      account: fencer.verifiedAccount(fence: fence, on: self).tokenAccount, itemID: itemID)
+    return NativeEpisodeServerSaveKnownShow(itemID: itemID, detail: detail)
+  }
+
+  private func batchAccountFailure(
+    fence: NativeEpisodeServerSaveAccountFence
+  ) async -> NativeEpisodeServerSaveErrorCategory? {
+    do {
+      let current = try await accountReader.currentAccount()
+      return NativeEpisodeServerSaveFencer.matchesFence(current, fence: fence) ? nil : .accountReplaced
+    } catch let error as NativeEpisodeServerSaveAccountReadingError {
+      return NativeEpisodeServerSaveSupport.accountCategory(error)
+    } catch {
+      return .unknown
+    }
+  }
+
+  private static func batchStop(
+    after outcome: NativeEpisodeServerSaveOutcome, episodeID: Int64, establishedItemID: String?
+  ) -> NativeEpisodeServerSaveBatchStop? {
+    switch outcome {
+    case .accepted, .alreadyPresent, .inProgress, .failed(_, _, .missingEpisode):
+      return nil
+    case .needsChoice(let attemptID, let prompt):
+      guard establishedItemID == nil else {
+        return .failed(episodeId: episodeID, category: .invalidDestination)
+      }
+      return .needsChoice(episodeId: episodeID, attemptID: attemptID, prompt: prompt)
+    case .uncertain(let attemptID, _, let category):
+      return .uncertain(episodeId: episodeID, attemptID: attemptID, category: category)
+    case .failed(_, _, let category):
+      return .failed(episodeId: episodeID, category: category)
+    }
+  }
+
+  private static func unattemptedEpisodes(
+    in request: NativeEpisodeServerSaveBatchRequest, outcomes: [NativeEpisodeServerSaveBatchEpisodeOutcome],
+    stop: NativeEpisodeServerSaveBatchStop
+  ) -> [Int64] {
+    guard let last = outcomes.last, let index = request.episodeIds.firstIndex(of: last.episodeId) else {
+      return Array(request.episodeIds.dropFirst(outcomes.count))
+    }
+    if case .completed = stop { return [] }
+    return Array(request.episodeIds.dropFirst(index + 1))
   }
 
   private func batchPreconditionFailure(

@@ -23,7 +23,7 @@ final class WatchOfflineSyncController {
   private var activeRun: UUID?
   private var loggingOut: Bool { model.session.loggingOut }
   private var libraryClient: WatchLibraryClient? { context?.libraryClient }
-  private var service: ABSWatchLibraryService? { context?.service }
+  private var service: (any WatchLibraryService)? { context?.service }
   private var progressStore: WatchOfflineProgressStore? { context?.progressStore }
   private var offlineSessionID: UUID? { model.playback.offlineSessionID }
   private var reconciliationTask: Task<Void, Never>? {
@@ -91,13 +91,9 @@ final class WatchOfflineSyncController {
     case .awaitRunning(let limit):
       bound = limit
     }
+    // Sign-out cancels a run still going at the limit. Its rows stay on the Watch for the next sign-in.
     guard let task = reconciliationTask else { return }
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { await task.value }
-      group.addTask { try? await Task.sleep(for: bound) }
-      await group.next()
-      group.cancelAll()
-    }
+    await WatchBoundedWait.wait(for: task, atMost: bound)
   }
 
   private func startRun() {
@@ -208,7 +204,8 @@ final class WatchOfflineSyncController {
       let sessions = await progressStore.allSessions()
       // The row being written now is not settled yet; it uploads once it closes.
       let open = Set([offlineSessionID].compactMap { $0 })
-      let plan = WatchOfflineReconciliationPlan(local: sessions, remote: snapshot.progress, open: open)
+      let plan = WatchOfflineReconciliationPlan(
+        local: sessions, remote: snapshot.progress, open: open, uploaded: await progressStore.uploadedPositions)
       Self.recordDiagnostics(for: plan, sessions: sessions)
       var eligible = await progressStore.apply(plan)
       var uploaded = false
@@ -228,6 +225,13 @@ final class WatchOfflineSyncController {
         // own) always hears it: a row released instead would be sent again under the same UUID.
         try await progressStore.acknowledge(result)
         uploaded = true
+        let accepted = WatchAcceptedUploads(batch: batch, outcome: result)
+        // The read below may not arrive, and the uploaded rows are gone. Adopted before the finishes are
+        // sent, so it never replaces a read that arrives while they are.
+        if token == sessionEpoch { model.catalogue.adopt(accepted) }
+        for session in accepted.needingAFinish(after: snapshot.progress) {
+          try? await service.markFinished(account: account.tokenAccount(), session: session)
+        }
         guard token == sessionEpoch, !Task.isCancelled else { return .failed }
       }
       guard uploaded else { return .succeeded }

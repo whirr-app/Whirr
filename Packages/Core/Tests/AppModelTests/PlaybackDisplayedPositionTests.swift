@@ -111,6 +111,7 @@ import Testing
     #expect(model.displayedPositionSeconds(itemID: "show", episodeID: "episode-b", persisted: 3) == 3)
     #expect(model.displayedPositionSeconds(itemID: "show", episodeID: nil, persisted: 4) == 4)
     #expect(model.displayedPositionSeconds(itemID: "book", episodeID: nil, persisted: 5) == 5)
+    #expect(model.displayedPositionSeconds(itemID: "book", episodeID: nil) == nil)
   }
 
   @Test func aBookUsesTheSameResolverAsAnEpisode() async {
@@ -145,6 +146,31 @@ import Testing
     await waitUntil { model.displayedItemPositionSeconds == 25 }
 
     #expect(invalidations.count == 0)
+  }
+
+  @Test func nowPlayingAndRateIgnoreTicksButPublishChanges() async {
+    let (model, player, _) = await Self.startPlaying(startPosition: 100)
+    let identity = InvalidationCounter()
+    let rate = InvalidationCounter()
+    withObservationTracking {
+      _ = model.nowPlayingIdentity
+    } onChange: {
+      identity.count += 1
+    }
+    withObservationTracking {
+      _ = model.playbackRate
+    } onChange: {
+      rate.count += 1
+    }
+    player.pushProgress(Self.tick(sequence: 2, phase: .playing, at: 161))
+    await waitUntil { model.currentTime == 161 }
+    #expect(identity.count == 0)
+    #expect(rate.count == 0)
+
+    model.presentation.setPlaybackRate(model.playbackRate + 0.25)
+    model.setActive(itemID: "another-book", episodeID: nil)
+    #expect(identity.count == 1)
+    #expect(rate.count == 1)
   }
 
   // MARK: - List cadence

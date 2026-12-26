@@ -98,13 +98,22 @@ struct LibraryBrowseCollectionSnapshotTests {
     let queried = LibraryBrowseCollectionSnapshot.titles(
       rows: .queryEmpty(query: "zz", offersClearFilters: false), banner: nil, values: items,
       sections: sections)
-    let overlay = LibraryBrowseCollectionSnapshot.titles(
-      rows: .none, banner: nil, values: items, sections: sections)
+    let placeheld = LibraryBrowseCollectionSnapshot.titles(
+      rows: .none, banner: nil, values: items, sections: sections, hasPlaceholder: true)
+    let bare = LibraryBrowseCollectionSnapshot.titles(
+      rows: .none, banner: nil, values: items, sections: sections, hasPlaceholder: false)
+    let entities = LibraryBrowseCollectionSnapshot.entities(
+      mode: .authors, rows: .none, hasMore: false, values: [], sections: [], hasPlaceholder: true)
+    let rows = LibraryBrowseCollectionSnapshot.titles(
+      rows: .rows, banner: nil, values: [], sections: [], hasPlaceholder: true)
 
     #expect(filtered.sections.map(\.id) == [.controls, .state])
     #expect(filtered.banner == nil)
     #expect(queried.sections.map(\.id) == [.controls, .state])
-    #expect(overlay.sections.map(\.id) == [.controls])
+    #expect(placeheld.sections.map(\.id) == [.controls, .state])
+    #expect(bare.sections.map(\.id) == [.controls])
+    #expect(entities.sections.map(\.id) == [.controls, .state])
+    #expect(rows.sections.map(\.id) == [.controls])
   }
 
   @Test("the stale-offline banner sits between the controls and the first letter")
@@ -273,5 +282,16 @@ struct LibraryBrowseScrollPhaseMappingTests {
   @Test("a drag that hands over to deceleration reports nothing")
   func flingDoesNotIdle() {
     #expect(LibraryBrowseScrollEvent.didEndDragging(willDecelerate: true).phase == nil)
+  }
+}
+
+extension LibraryBrowseCollectionSnapshotTests {
+  @Test("Regular grids keep separate headings and jump targets for populated letters")
+  func letterGrid() {
+    let snapshot = Self.titles([Self.item("a", "Alpha"), Self.item("c", "Charlie")])
+    #expect(snapshot.sections.map(\.id) == [.controls, .letter(.titles, "A"), .letter(.titles, "C")])
+    #expect(snapshot.sections.last?.items == [.title("c")])
+    #expect(snapshot.firstItem(forTargetID: "library-section-titles-C") == .title("c"))
+    #expect(snapshot.firstItem(forTargetID: "library-section-titles-B") == nil)
   }
 }

@@ -277,7 +277,7 @@ func queueAutoDownloadAdmissionAllowed(
 ) -> Bool {
   switch policy {
   case .never: false
-  case .wifiOnly: networkConditions.isConstrainedOrCellular == false
+  case .wifiOnly: networkConditions.isMetered == false
   case .always: true
   }
 }

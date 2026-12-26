@@ -132,9 +132,12 @@ extension SyncEngine {
   private func upsertSearchHit(
     _ hit: SearchHit, mediaKindHint: String, accountId: Int64, libraryRowId: Int64
   ) async {
-    if let existing = try? await itemDAO.fetchOneAsync(
+    let existing = try? await itemDAO.fetchOneAsync(
       libraryId: libraryRowId, serverItemId: hit.libraryItem.id)
-    {
+    let names = Self.catalogueNames(
+      title: Self.title(for: hit.libraryItem), author: Self.author(for: hit.libraryItem),
+      priorTitle: existing?.title, priorAuthor: existing?.author, id: hit.libraryItem.id)
+    if let existing {
       let mediaKind = hit.libraryItem.mediaType ?? mediaKindHint
       // Search hits carry no traversal-only count. Preserve the prior valid signal regardless of
       // the hit's media kind so this non-destructive upsert cannot erase a complete projection.
@@ -146,8 +149,8 @@ extension SyncEngine {
         libraryId: existing.libraryId,
         serverItemId: existing.serverItemId,
         mediaKind: mediaKind,
-        title: Self.title(for: hit.libraryItem) ?? hit.libraryItem.id,
-        author: Self.author(for: hit.libraryItem),
+        title: names.title,
+        author: names.author,
         durationSeconds: Self.durationSeconds(for: hit.libraryItem),
         itemDescription: existing.itemDescription,
         addedAt: existing.addedAt,
@@ -171,6 +174,7 @@ extension SyncEngine {
           existing.podcastFeedFingerprint),
         podcastLanguage: existing.podcastLanguage,
         hasServerArtwork: existing.hasServerArtwork,
+        isMissing: existing.isMissing,
         softDeleted: existing.softDeleted)
       {
         _ = try? await itemDAO.upsertAsync(updated)
@@ -181,8 +185,8 @@ extension SyncEngine {
         libraryId: libraryRowId,
         serverItemId: hit.libraryItem.id,
         mediaKind: hit.libraryItem.mediaType ?? mediaKindHint,
-        title: Self.title(for: hit.libraryItem) ?? hit.libraryItem.id,
-        author: Self.author(for: hit.libraryItem),
+        title: names.title,
+        author: names.author,
         durationSeconds: Self.durationSeconds(for: hit.libraryItem),
         itemDescription: nil,
         addedAt: nil,
@@ -199,6 +203,7 @@ extension SyncEngine {
         podcastServerEpisodeCount: nil,
         podcastLanguage: nil,
         hasServerArtwork: nil,
+        isMissing: false,
         softDeleted: false)
       {
         _ = try? await itemDAO.upsertAsync(inserted)

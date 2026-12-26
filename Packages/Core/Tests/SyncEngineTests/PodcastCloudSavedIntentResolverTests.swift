@@ -143,6 +143,35 @@ import Testing
     #expect(Set(fields.plaintext.keys) == [PodcastCloudRecordLayout.schemaFieldName])
   }
 
+  /// The removal names the episode by its matching keys only, as a reconciled Saved register does:
+  /// the episode's descriptive metadata never travels on this record.
+  @Test func theRemovalCarriesTheMatchingKeysAndNoMetadata() async throws {
+    let fixture = try await fixture(duration: 42)
+    try await fixture.database.writeAsync { db in
+      try db.execute(
+        sql: """
+          UPDATE rssEpisode SET alternateIdentityKey = 'url:one', guid = 'one', title = 'Episode One',
+            publishedAt = ? WHERE id = ?
+          """, arguments: [Date(timeIntervalSince1970: 1_000), fixture.savedEpisodeId])
+    }
+    let store = RSSEpisodeStateStore(database: fixture.database, savedIntent: resolver())
+
+    _ = try await store.setFinished(
+      episodeId: fixture.savedEpisodeId, finished: true, now: Date(timeIntervalSince1970: 100))
+
+    let fields = try PodcastCloudRecordPayload.decode(
+      try #require(try await pending(fixture.database).first).payload)
+    let stamp = ["PhysicalMilliseconds", "LogicalCounter", "InstallationUUID", "MutationUUID"]
+      .map { "saved" + $0 }
+    #expect(
+      Set(fields.encrypted.keys)
+        == Set(["identityKey", "alternateIdentityKey", "guid", "enclosureURL", "isSaved"] + stamp))
+    #expect(fields.encrypted["identityKey"] == .string("guid:one"))
+    #expect(fields.encrypted["alternateIdentityKey"] == .string("url:one"))
+    #expect(fields.encrypted["guid"] == .string("one"))
+    #expect(fields.encrypted["enclosureURL"] == .string("https://example.com/1.mp3"))
+  }
+
   /// The clock advance has to land in the same transaction as the enqueue, or a backup could
   /// capture the row behind the outbox and the restored device would re-emit a published stamp.
   @Test func theClockAdvanceCommitsWithTheEnqueue() async throws {

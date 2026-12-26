@@ -28,7 +28,7 @@ public final class SetupFlowModel {
   /// The newest single-sign-on attempt this model began; only its browser may complete sign-in.
   @ObservationIgnored private var currentSingleSignOn: SingleSignOnAttempt?
 
-  /// True only while the discovery-failure escape route is removing the account. Logout leaves
+  /// True while setup is removing an account. Logout leaves
   /// the visible state in place while its lifecycle call suspends, so this guard stops a second
   /// tap starting another removal.
   public private(set) var isSigningOut = false
@@ -70,6 +70,7 @@ public final class SetupFlowModel {
   /// correct a mistyped URL in place. A no-op from any in-flight or post-validation state, so a
   /// double-tap can't restart or corrupt the running step.
   public func submitServerURL(_ url: URL, customHeaders: [String: String] = [:]) async {
+    guard !isSigningOut else { return }
     switch state {
     case .idle, .serverValidationFailed: break
     default: return
@@ -90,6 +91,7 @@ public final class SetupFlowModel {
   /// (idle | serverValidationFailed) → serverValidationFailed, for text `ServerAddressInput` could
   /// not read. Continue then says what is wrong instead of doing nothing.
   public func rejectServerAddress(customHeaders: [String: String] = [:]) {
+    guard !isSigningOut else { return }
     switch state {
     case .idle, .serverValidationFailed: break
     default: return
@@ -248,23 +250,28 @@ public final class SetupFlowModel {
     }
   }
 
-  /// Removes an account row whose token did not survive (a restore keeps the row but not the
-  /// device-only Keychain item) before setup leaves for podcasts-only. The composition never
-  /// applies the mode beside such a row, so without this the link would recompose straight back
-  /// into setup. With no token, logout makes no server call. Returns false when the removal
-  /// failed, so the caller stays in setup; true when there was nothing to remove.
-  public func clearStaleAccountForPodcastsOnly() async -> Bool {
-    // A second scene can have submitted the form since Welcome appeared.
-    guard case .idle = state, !isSigningOut, !accountLifecycle.isAuthenticated else { return false }
-    guard accountLifecycle.storedServerDisplayString != nil else { return true }
-    isSigningOut = true
-    defer { isSigningOut = false }
+  /// Only an empty store can bypass the recovery choice. Never infer absence from a failed read.
+  public func podcastsOnlyAccount() throws -> (server: String, clientUUID: String)? {
+    guard case .idle = state, !isSigningOut else { throw AccountLifecycleError.localPersistenceFailed }
+    return try accountLifecycle.tokenlessAccountForPodcasts()
+  }
+
+  /// Recheck the choice after the dialog. Confirmation for one installation cannot remove another.
+  public func clearStaleAccountForPodcastsOnly(confirming clientUUID: String? = nil) async -> Bool {
     do {
-      try await accountLifecycle.logout()
+      guard let account = try podcastsOnlyAccount() else { return true }
+      guard account.clientUUID == clientUUID else { return false }
+      isSigningOut = true
+      defer { isSigningOut = false }
+      try await accountLifecycle.removeTokenlessAccount(clientUUID: account.clientUUID)
       return true
     } catch {
       return false
     }
+  }
+
+  public func hasPendingRemoval() async -> Bool {
+    (try? await accountLifecycle.isRemovalPending()) == true
   }
 
   /// Re-runs whichever step failed: another `validateServer` call for a server-validation

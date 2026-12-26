@@ -10,6 +10,22 @@ import Testing
 @Suite("Reader UI harness configuration")
 struct ReaderUIHarnessConfigurationTests {
 
+  @MainActor
+  @Test func readerCoversOwnSeparateReadiumRenderers() {
+    let shared = ReadiumEPUBRenderer()
+    func reader(_ id: String) -> ReaderView {
+      ReaderView(
+        itemID: id, title: id, category: .ebook,
+        stateReading: HarnessReaderStateReading(scenario: .readingWithChrome),
+        progress: HarnessReaderProgressAccess(),
+        preferencesStore: HarnessReaderPreferencesStore(scenario: .readingWithChrome),
+        downloadIntents: HarnessDownloadIntents(), renderer: shared, appLifecycle: HarnessAppLifecycle())
+    }
+    let first = reader("first")
+    let second = reader("second")
+    #expect(first.renderer !== second.renderer)
+  }
+
   @Test("every reader scenario is reachable by its environment value")
   func everyScenarioIsReachable() {
     let rawValues = [

@@ -32,6 +32,19 @@ struct WatchOfflineReconciliationPlanTests {
     #expect(plan.decisions.first?.reason == .tieFurther)
   }
 
+  /// Within the tie window the server may only hold what this Watch sent a moment ago. That says nothing
+  /// about another device, so skipping back after a pause stands.
+  @Test(arguments: [0.0, 30]) func skippingBackStandsAgainstThisWatchsOwnUpload(_ position: Double) throws {
+    let session = try local(position: position, listenedAt: 9_950)
+    let shared = [remote(position: 80, at: 9_900)]
+    let own = WatchOfflineReconciliationPlan(local: [session], remote: shared, uploaded: [selection: 80], now: now)
+    #expect(own.decisions.map(\.position) == [position])
+    #expect(own.decisions.map(\.reason) == [.watchNewer])
+    let elsewhere = WatchOfflineReconciliationPlan(
+      local: [session], remote: shared, uploaded: [selection: 60], now: now)
+    #expect(elsewhere.decisions.map(\.position) == [80])
+  }
+
   @Test func theWatchSideIsTheRowListenedToLastNotTheRowSavedLast() throws {
     // The earlier listen was saved later (a paused tick or a rewrite moves `updatedAt` only).
     let listenedLast = try local(position: 70, listenedAt: 9_900, savedAt: 9_900)
@@ -62,6 +75,30 @@ struct WatchOfflineReconciliationPlanTests {
     #expect(plan([newer], [remote(position: 10, at: 9_000)]).decisions.map(\.needsFreshTimestamp) == [false])
     let losing = try local(position: 60, listenedAt: 9_000)
     #expect(plan([losing], [remote(position: 40, at: 9_900)]).decisions.map(\.needsFreshTimestamp) == [false])
+  }
+
+  /// Only the row whose listening won may be dated now. An older one dated now would look newer than
+  /// listening that another device has yet to send.
+  @Test func anOlderRowOfAWinningTitleKeepsItsDate() throws {
+    let older = try local(position: 20, listenedAt: 8_000)
+    let latest = try local(position: 40, listenedAt: 9_000)
+    let plan = plan([older, latest], [remote(position: 0, at: 9_900)])
+    #expect(plan.decisions.map(\.position) == [40, 40])
+    #expect(plan.decisions.map(\.needsFreshTimestamp) == [false, true])
+  }
+
+  /// The app can close after opening a row and before anything is heard. That row is never sent, so the
+  /// listening before it must be the one that carries the title's place and the new date.
+  @Test func anEmptyRowDoesNotSpeakForTheTitle() throws {
+    let listened = try local(position: 40, listenedAt: 9_000)
+    let empty = WatchOfflineProgressSession(
+      id: UUID(), accountStamp: listened.accountStamp, selection: selection,
+      startedAt: Date(timeIntervalSince1970: 9_100), updatedAt: Date(timeIntervalSince1970: 9_100),
+      startPosition: 45, currentPosition: 45, duration: 100, timeListening: 0, isFinished: false)
+    #expect(empty.hasProgressToSend == false)
+    let plan = plan([listened, empty], [remote(position: 0, at: 9_500)])
+    #expect(plan.decisions.map(\.position) == [40, 40])
+    #expect(plan.decisions.map(\.needsFreshTimestamp) == [true, false])
   }
 
   @Test func noSharedRowKeepsTheWatch() throws {

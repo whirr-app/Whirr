@@ -157,6 +157,7 @@ struct PlaybackLifecycleTests {
     await h.http.stub(path: LifecycleHarness.getSessionPath, responses: [LifecycleHarness.openSessionResponse()])
 
     await h.coordinator.recoverOpenSessions()
+    await h.coordinator.onlineRecovery?.value
 
     let session = try #require(try h.sessionStore.fetchSession(id: sessionId))
     #expect(session.state == .active)
@@ -171,6 +172,7 @@ struct PlaybackLifecycleTests {
       path: LifecycleHarness.getSessionPath, responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
     await h.coordinator.recoverOpenSessions()
+    await h.coordinator.onlineRecovery?.value
 
     let session = try #require(try h.sessionStore.fetchSession(id: sessionId))
     #expect(session.state == .gone)
@@ -191,6 +193,7 @@ struct PlaybackLifecycleTests {
     await h.http.stub(path: "/api/session/orphan-session/close", responses: [LifecycleHarness.okResponse()])
 
     await h.coordinator.recoverOpenSessions()
+    await h.coordinator.onlineRecovery?.value
 
     #expect(await h.http.requestCount(forPath: "/api/session/orphan-session/close") == 1)
     #expect(await h.http.requestCount(forPath: "/api/session/other-device-session/close") == 0)
@@ -205,6 +208,7 @@ struct PlaybackLifecycleTests {
       path: "/api/sessions/open", responses: [HTTPResponse(statusCode: 404, headers: [:], body: Data())])
 
     await h.coordinator.recoverOpenSessions()
+    await h.coordinator.onlineRecovery?.value
     let stale = try #require(try h.sessionStore.fetchSession(id: staleSessionId))
     #expect(stale.state == .gone, "freed before any replacement /play is attempted")
 

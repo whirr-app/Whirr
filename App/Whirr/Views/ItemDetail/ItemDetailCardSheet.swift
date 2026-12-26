@@ -21,7 +21,10 @@ struct ItemDetailCardSheet<Content: View>: View {
           }
         }
     }
-    .presentationSizing(.form)
+    // Supply the full book height on every presentation. After a fitted episode card the
+    // default form can open short. An ideal height still lets smaller windows constrain the scroll view.
+    .frame(idealHeight: 700)
+    .presentationSizing(.form.fitted(horizontal: false, vertical: true))
     // A card at `.form` sizing has no detents to drag between, so the indicator would advertise a
     // gesture that does nothing; the close button is the affordance. It uses the label-less
     // `Button(role:)` initializer because a title becomes the label and shows "Close" instead of

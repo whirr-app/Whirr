@@ -198,6 +198,17 @@ struct LibraryCollectionsPresentationTests {
       LibraryCollectionPresentation.accessibilityLabel(for: book)
         == "Dune, Frank Herbert, \(ItemFinishedCopy.badgeLabel)")
 
+    let missing = LibraryCollectionEntry.title(
+      ItemSummary(
+        serverItemId: "m", mediaKind: "book", title: "Dune", author: "Frank Herbert",
+        durationSeconds: 60, category: .audiobook, isMissing: true),
+      isFinished: false)
+    #expect(LibraryCollectionPresentation.notice(for: missing) == MissingItemCopy.label)
+    #expect(LibraryCollectionPresentation.notice(for: book) == nil)
+    #expect(
+      LibraryCollectionPresentation.accessibilityLabel(for: missing)
+        == "Dune, Frank Herbert, Missing from server")
+
     let episode = LibraryCollectionEntry.episode(
       HomePodcastEpisode(
         itemID: "show", showTitle: "The Show", showAuthor: nil, episodeID: "e", title: "Pilot",
@@ -254,6 +265,13 @@ struct LibraryCollectionsPresentationTests {
     ] {
       #expect(identifier.hasPrefix(root), Comment(rawValue: identifier))
     }
+  }
+
+  @Test("the header actions stack at accessibility sizes and only there")
+  func headerActionsStackAtAccessibilitySizes() {
+    #expect(LibraryCollectionPresentation.stacksActions(at: .accessibility1))
+    #expect(LibraryCollectionPresentation.stacksActions(at: .accessibility5))
+    #expect(LibraryCollectionPresentation.stacksActions(at: .xxxLarge) == false)
   }
 
   // MARK: Fixtures

@@ -37,6 +37,28 @@ struct ServerDateObservationTests {
     #expect(observations.first?.serverDate == Date(timeIntervalSince1970: 784_887_151))
   }
 
+  @Test("a client hands its clock to the authenticated transport it makes")
+  func clientClockTimesTheObservation() async throws {
+    let server = try makeServer()
+    let account = try TokenAccount(server: server, userID: "user_fixture")
+    let tokens = TokenPair(accessToken: "access", refreshToken: "refresh")
+    let store = InMemoryTokenStore()
+    try store.save(tokens, for: account)
+    let transport = FakeHTTPClient(responses: [
+      HTTPResponse(statusCode: 200, headers: ["Date": "Tue, 15 Nov 1994 08:12:31 GMT"], body: Data())
+    ])
+    let observer = RecordingServerDateObserver()
+    let receiptTime = Date(timeIntervalSince1970: 1_700_000_000)
+    let client = ABSClient(
+      server: server, httpClient: transport, tokenStore: store, serverDateObserving: observer,
+      now: { receiptTime })
+
+    _ = try await client.authenticatedSend(
+      try makeItemsRequest(server: server), account: account, initialTokens: tokens)
+
+    #expect(await observer.observations.map(\.receivedAt) == [receiptTime])
+  }
+
   @Test("4xx and 5xx authenticated responses still report their Date header, case-insensitively")
   func nonSuccessResponsesStillReportDate() async throws {
     let server = try makeServer()

@@ -226,6 +226,20 @@ import Testing
     #expect(copy.declineReason == .storageFull)
   }
 
+  @Test func aLateDeclineDoesNotBringBackATitleRemovedHere() async throws {
+    let fixture = try await Fixture()
+    _ = try await fixture.request(Self.book, at: 10)
+    _ = try await fixture.store.removeFromWatch(Self.book, title: "Book", subtitle: nil, now: Fixture.date(20))
+
+    _ = try await fixture.apply(
+      sequence: 1, acknowledged: 1, [fixture.phone(Self.book, revision: 1, .declined, decline: .storageFull)])
+
+    let copy = try #require(try await fixture.store.copy(Self.book))
+    #expect(copy.state == .removed)
+    #expect(copy.removedBy == .phone)
+    #expect(copy.removalGeneration == 2)
+  }
+
   @Test func anAcknowledgingInventoryThatOmitsACopySendsItAgain() async throws {
     let fixture = try await Fixture()
     _ = try await fixture.request(Self.book, at: 10)
@@ -362,6 +376,45 @@ import Testing
     let abs = try await fixture.store.setState()
     #expect(abs.budgetTotalBytes == 2000)
     #expect(abs.budgetUsedBytes == 500)
+  }
+
+  @Test func onlyANewerResetDemotesOmittedDeliveredAndSendingRows() async throws {
+    let f = try await Fixture()
+    _ = try await f.request(Self.book, at: 10)
+    _ = try await f.request(Self.episode, at: 11)
+    _ = try await f.apply(
+      sequence: 2, acknowledged: 2,
+      [
+        f.phone(Self.book, revision: 1, .ready, bytes: 100),
+        f.phone(Self.episode, revision: 1, .receiving),
+      ])
+    _ = try await f.request(ABSWatchCopyKey(itemId: "new", episodeId: nil), at: 12)
+    _ = try await f.apply(sequence: 3, acknowledged: 2, [])
+    _ = try await f.apply(sequence: 2, acknowledged: 0, [])
+    #expect(try await f.store.copy(Self.book)?.state == .delivered)
+    #expect(try await f.store.copy(Self.episode)?.state == .sending)
+    _ = try await f.apply(sequence: 4, acknowledged: 0, [])
+    #expect(try await f.store.copy(Self.book)?.state == .wanted)
+    #expect(try await f.store.copy(Self.book)?.sourceBytes == nil)
+    #expect(try await f.store.copy(Self.episode)?.state == .wanted)
+    #expect(try await f.store.setState().generation == 3)
+  }
+
+  @Test func onlyARealGroupFailureCanRevokeDelivery() async throws {
+    let f = try await Fixture()
+    _ = try await f.request(Self.book, at: 10)
+    _ = try await f.apply(sequence: 1, acknowledged: 1, [f.phone(Self.book, revision: 1, .ready, bytes: 100)])
+    let failure = ABSWatchInventory.Entry(
+      key: Self.book, revision: 1, state: .failed, trackCount: 2, failureReason: .invalidResponse, title: "Book")
+    _ = try await f.apply(sequence: 2, acknowledged: 1, [f.phone(Self.book, revision: 1, .receiving)])
+    _ = try await f.apply(sequence: 3, acknowledged: 1, [f.phone(Self.book, revision: 1, .failed, failure: .network)])
+    _ = try await f.apply(sequence: 2, acknowledged: 1, [failure])
+    #expect(try await f.store.copy(Self.book)?.state == .delivered)
+    _ = try await f.apply(sequence: 4, acknowledged: 1, [failure])
+    #expect(try await f.store.copy(Self.book)?.state == .failed)
+    #expect(try await f.store.copy(Self.book)?.sourceBytes == nil)
+    _ = try await f.apply(sequence: 5, acknowledged: 1, [f.phone(Self.book, revision: 1, .ready)])
+    #expect(try await f.store.copy(Self.book)?.state == .delivered)
   }
 
   // MARK: Fixture

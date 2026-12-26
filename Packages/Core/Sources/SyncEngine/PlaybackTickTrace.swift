@@ -37,6 +37,8 @@ public enum PlaybackTickTrace {
     /// A straggler for something this device is not playing, dropped on purpose (see
     /// `persistSessionlessTick`).
     case notPlayingThisItem = "not-playing"
+    /// With no session, a player at rest said again where it was last saved.
+    case placeUnchanged = "place-unchanged"
     /// The `ABS_VARIANT` device-experiment scaffolding suppressed the net's write.
     case suppressedByVariant = "variant-suppressed"
   }

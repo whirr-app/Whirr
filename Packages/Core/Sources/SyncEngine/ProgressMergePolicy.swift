@@ -1,4 +1,5 @@
 import Foundation
+import Persistence
 
 /// Deterministic conflict resolution between a persisted progress row for one identity and an
 /// incoming observation of that same identity: a pulled server row or a background player tick.
@@ -317,7 +318,7 @@ public struct ProgressMergePolicy: Sendable {
     }
 
     // Reset evidence is structural, not temporal: an absent row has no timestamp, and a recreated
-    // row is newer by construction. It therefore wins without the clock, and before the guard it
+    // row can carry the deleted row's own time (API-CONVENTIONS rule 11). It therefore wins without the clock, and before the guard it
     // exists to excuse.
     if hasResetEvidence {
       return .applyServer
@@ -335,7 +336,7 @@ public struct ProgressMergePolicy: Sendable {
   /// True only when both times are known and the local write was reached strictly earlier.
   private static func reached(_ reachedAt: Date?, before serverUpdatedAt: Date?) -> Bool {
     guard let reachedAt, let serverUpdatedAt else { return false }
-    return reachedAt < serverUpdatedAt
+    return reachedAt.epochMilliseconds < serverUpdatedAt.epochMilliseconds
   }
 
   private func candidateWins(
@@ -360,7 +361,7 @@ public struct ProgressMergePolicy: Sendable {
       let currentUpdate = current.serverUpdatedAt,
       let incomingUpdate = incoming.serverUpdatedAt
     else { return false }
-    return incomingUpdate > currentUpdate
+    return incomingUpdate.epochMilliseconds > currentUpdate.epochMilliseconds
   }
 
   private func audioZeroPositionGuardFires(
@@ -410,13 +411,13 @@ extension ProgressMergePolicy {
   /// `TieBreakKey`. `candidateWins` is exactly "the incoming key is greater", and duplicate-row
   /// resolution extends this same key rather than restating its prefix.
   struct MergeOrderKey: Comparable, Sendable, Equatable {
-    let serverUpdatedAt: Date?
+    private let serverMilliseconds: Double?
     private let tieBreak: TieBreakKey
 
     /// `position` is optional so a row that omits its audio position still orders below a row
     /// that reports one; the merge itself always supplies a value.
     init(serverUpdatedAt: Date?, isFinished: Bool, position: Double?, originKey: String) {
-      self.serverUpdatedAt = serverUpdatedAt
+      self.serverMilliseconds = serverUpdatedAt?.epochMilliseconds
       self.tieBreak = TieBreakKey(
         isFinished: isFinished, position: position, originKey: originKey)
     }
@@ -430,7 +431,7 @@ extension ProgressMergePolicy {
     }
 
     static func < (lhs: Self, rhs: Self) -> Bool {
-      switch (lhs.serverUpdatedAt, rhs.serverUpdatedAt) {
+      switch (lhs.serverMilliseconds, rhs.serverMilliseconds) {
       case (.some(let left), .some(let right)) where left != right:
         return left < right
       case (.none, .some):

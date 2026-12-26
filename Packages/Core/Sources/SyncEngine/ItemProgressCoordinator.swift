@@ -16,6 +16,7 @@ public actor ItemProgressCoordinator: ItemProgressIntents {
   private let requestDrain: @Sendable () async -> Void
   private let downloadPreferences: any DownloadPreferences
   private let requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void
+  private let now: @Sendable () -> Date
 
   public init(
     database: AppDatabase,
@@ -23,15 +24,17 @@ public actor ItemProgressCoordinator: ItemProgressIntents {
     downloadPreferences: any DownloadPreferences = NoOpDownloadPreferences(),
     requestFinishedDownloadDeletion: @escaping @Sendable (String, String?) async -> Void = {
       _, _ in
-    }
+    },
+    now: @escaping @Sendable () -> Date = Date.init
   ) throws {
     accountDAO = AccountDAO(database: database)
     itemDAO = ItemDAO(database: database)
     progressDAO = MediaProgressDAO(database: database)
-    store = try ItemProgressIntentStore(database: database)
+    store = try ItemProgressIntentStore(database: database, now: now)
     self.requestDrain = requestDrain
     self.downloadPreferences = downloadPreferences
     self.requestFinishedDownloadDeletion = requestFinishedDownloadDeletion
+    self.now = now
   }
 
   public func resetProgress(itemID: String, episodeID: String?) async throws {
@@ -70,7 +73,8 @@ public actor ItemProgressCoordinator: ItemProgressIntents {
       readingPositionJSON: readingPositionJSON,
       ebookProgress: ebookProgress,
       ebookLocation: ebookLocation,
-      originKey: account.clientUUID)
+      originKey: account.clientUUID,
+      now: now())
     startDrainWithoutWaiting()
   }
 
@@ -86,7 +90,8 @@ public actor ItemProgressCoordinator: ItemProgressIntents {
       accountId: accountID,
       identity: .item(itemId: localID),
       entityKey: itemID,
-      originKey: account.clientUUID)
+      originKey: account.clientUUID,
+      now: now())
     startDrainWithoutWaiting()
   }
 

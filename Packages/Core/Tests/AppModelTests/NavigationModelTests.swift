@@ -50,6 +50,14 @@ import Testing
         == .itemDetail(itemID: "abc", seed: seed))
   }
 
+  @Test("series name route identity and deep links ignore the author seed")
+  func seriesNameIgnoresAuthorSeed() {
+    let seeded = NavigationModel.Route.seriesName(name: "S", authorSeed: "A")
+    #expect(seeded == .seriesName(name: "S"))
+    #expect(Set([seeded, .seriesName(name: "S")]).count == 1)
+    #expect(seeded.deepLinkComponents == ["series-name", "S"])
+  }
+
   @Test("item detail route hashing ignores its display seed")
   func itemDetailRoutesHashIdenticallyRegardlessOfSeed() {
     let seed = ItemSummary(

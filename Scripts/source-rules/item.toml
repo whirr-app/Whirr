@@ -107,6 +107,7 @@ allow = [
   "Packages/Core/Sources/AppModel/MediaActionCopy.swift",
   "App/Whirr/Playback/SiriPlaybackIntents.swift",
   "App/Whirr/Playback/SiriPlaybackActions.swift",
+  "App/Whirr/Intents/LibraryPlaybackIntents.swift",
 ]
 example = 'Button("Play Next") { play() }'
 ok = ['Button(MediaActionCopy.playNext) { play() }']
@@ -207,3 +208,13 @@ escalates."""
 files = ["App/Whirr/**/ItemContextMenuFeedback.swift"]
 forbid = '\.success'
 example = '.sensoryFeedback(.success, trigger: message)'
+
+[[rule]]
+id = "item-detail-download-progress-stays-in-bubble"
+why = """\
+Reading transfer progress in the detail toolbar invalidates the open overflow menu on each \
+download update. Keep these reads, including the haptic trigger, inside the download bubble."""
+files = ["App/Whirr/**/ItemDetailView.swift"]
+forbid = '(?:downloadModel|models\.download)\.(?:status|formatStatus|statusText)\b'
+example = 'ItemDetailViewPresentation.controlKind(for: downloadModel.status)'
+ok = ['downloadModel.hasResolvedInitialStatus', 'downloadModel.hasResolvedFormatStatus']

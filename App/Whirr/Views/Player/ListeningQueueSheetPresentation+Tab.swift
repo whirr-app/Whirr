@@ -5,9 +5,17 @@ import Foundation
 /// header total moves from the bar into the list, the empty panel names episodes only and offers
 /// Latest Episodes, and the Cleared panel times out with the Undo it offers.
 extension ListeningQueueSheetPresentation {
-  /// The tab's root title sits large in the shell's bar, which has no room for the total beneath
-  /// it, so the total leads the list instead. The sheet and the inline queue keep it in their
-  /// title stacks.
+  static func tabPlayerColumn(page: CGSize, hasCard: Bool, accessibility: Bool) -> CGFloat? {
+    guard hasCard,
+      InlineUpNextPresentation.placement(
+        widthClass: .regular, isCompactHeight: false, isAccessibilitySize: accessibility,
+        pageHeight: page.height) == .inline
+    else { return nil }
+    return InlineUpNextPresentation.playerColumn(page: page, regular: true)
+  }
+
+  /// In a single column the total leads the tab's list. The split layout moves it into
+  /// the queue title stack alongside the player card.
   static func showsHeaderRow(style: ListeningQueueSheet.Style, summary: HeaderSummary?) -> Bool {
     style == .tab && summary != nil
   }
@@ -32,7 +40,7 @@ extension ListeningQueueSheetPresentation {
     style == .tab ? tabEmptyMessage : emptyMessage
   }
 
-  static let tabEmptyMessage = "Use Play Next or Add to Up Next from any episode."
+  static let tabEmptyMessage = "Use Play Next or Play Last from any episode."
   static let browseLatestLabel = "Browse Latest Episodes"
   static let browseLatestHint = "Opens the newest episodes from your shows."
 

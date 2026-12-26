@@ -127,7 +127,7 @@ extension AdSkipCoordinator {
   /// downloads' decodes changes nothing of this episode, and waits for the charger.
   func retireGrantIfSpent(_ row: AdSkipEpisodeRecord?) {
     guard let row, row.identity == grantedPriority, row.state == .analysed,
-      isRecomputePending == false || isRecomputeOwedOnlyToDecodes
+      pendingRecompute <= .decodesOnly
     else { return }
     grantedPriority = nil
   }
@@ -174,7 +174,7 @@ extension AdSkipCoordinator {
       try await dependencies.episodes.setRefreshPending(true, forEpisodeId: id)
       statusChanges.signal()
     } else if missing.isEmpty, row.refreshPending {
-      isRecomputePending = true
+      oweRecompute()
     }
     return missing
   }
@@ -185,7 +185,7 @@ extension AdSkipCoordinator {
     else { return [] }
     guard let coverage = plans.transcriptCoverage(fileName: name) else {
       // The recompute finds the transcript unreadable and has the episode decoded again.
-      isRecomputePending = true
+      oweRecompute()
       return []
     }
     let wanted = try await wantedWindows(of: row, coverage: coverage)

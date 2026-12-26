@@ -89,7 +89,10 @@ struct AddFeedSheetView: View {
     if model.isIdle {
       switch PodcastSearchInput(address) {
       case .empty:
-        PodcastDiscoveryIdle(model: model) { addressIsFocused = false }
+        PodcastDiscoveryIdle { genre in
+          addressIsFocused = false
+          model.startGenre(genre)
+        }
         opmlSection
       case .term:
         Section {
@@ -188,7 +191,8 @@ struct AddFeedSheetView: View {
             guard !model.isCommitting, value != address else { return }
             address = value
             model.clearQuery()
-          })
+          }),
+        prompt: Text(AddFeedSheetPresentation.addressFieldPrompt).foregroundColor(AppChrome.promptInk)
       )
       .focused($addressIsFocused)
       .submitLabel(.search)

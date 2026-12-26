@@ -18,7 +18,7 @@ struct PlaybackPositionReadsSourceTests {
   /// Row surfaces that read through the resolver. Each must keep resolving, or its playing row
   /// goes back to showing the last save.
   private static let resolvingRowSources = [
-    "PodcastShowContentView.swift",
+    "PodcastShowEpisodeRow.swift",
     "WideCompactCard.swift",
     "HomeItemShelfCard.swift",
     "HomePodcastEpisodeShelfCard.swift",
@@ -59,14 +59,9 @@ struct PlaybackPositionReadsSourceTests {
   /// The show page's parent body resolves the list and must not follow the playhead; its row does.
   @Test("the show page resolves position in its row, not its list")
   func theShowPageResolvesPositionInItsRow() throws {
-    let text = try ViewSourceScan.executableText(ofViewNamed: "PodcastShowContentView")
-    let rowStart = try #require(text.range(of: "private struct PodcastShowEpisodeRow"))
-
-    #expect(
-      ViewSourceScan.occurrences(
-        of: Self.resolverCalls, in: String(text[..<rowStart.lowerBound])) == 0)
-    #expect(
-      ViewSourceScan.occurrences(
-        of: Self.resolverCalls, in: String(text[rowStart.lowerBound...])) > 0)
+    let list = try ViewSourceScan.executableText(ofViewNamed: "PodcastShowContentView")
+    let row = try ViewSourceScan.executableText(ofViewNamed: "PodcastShowEpisodeRow")
+    #expect(ViewSourceScan.occurrences(of: Self.resolverCalls, in: list) == 0)
+    #expect(ViewSourceScan.occurrences(of: Self.resolverCalls, in: row) > 0)
   }
 }

@@ -37,10 +37,12 @@ struct BrowseFilterMenu<Model: BrowseFiltering>: View {
   #if DEBUG
     @Environment(\.renderProbe) private var renderProbe
   #endif
+  @State private var presentsFilters = false
   let model: Model
   /// True in the Library's Collections mode: the Downloaded and playback rows are shown disabled,
   /// and only the media kinds count as engaged.
   var appliesCategoriesOnly = false
+  var usesFilterSheet = false
 
   private var displayedFilters: BrowseFilters {
     BrowseFilterMenuPresentation.displayedFilters(
@@ -54,73 +56,105 @@ struct BrowseFilterMenu<Model: BrowseFiltering>: View {
     #if DEBUG
       let _ = renderProbe?.count("BrowseFilterMenu")
     #endif
-    FilterButton(
-      accessibilityLabel: LibraryFilterCopy.activeSummary(for: displayedFilters),
-      isActive: displayedFilters.isActive
-    ) {
-      Section(MediaFilterCopy.title) {
-        ForEach(Self.mediaFilters, id: \.self) { filter in
-          if let category = filter.category {
-            Toggle(
-              isOn: Binding(
-                get: { model.isMediaCategorySelected(category) },
-                set: { model.setMediaCategory(category, isOn: $0) })
-            ) {
-              if let symbolName = BrowseFilterMenuPresentation.mediaSymbolName(for: filter) {
-                Label(LibraryFilterCopy.mediaLabel(for: filter), systemImage: symbolName)
-              } else {
-                Text(LibraryFilterCopy.mediaLabel(for: filter))
-              }
+    if usesFilterSheet {
+      Button {
+        presentsFilters = true
+      } label: {
+        Label(
+          LibraryFilterCopy.activeSummary(for: displayedFilters),
+          systemImage: FilterButtonPresentation.symbolName(isActive: displayedFilters.isActive))
+      }
+      .accessibilityIdentifier(LibraryAccessibilityID.filterButton)
+      .accessibilityAddTraits(displayedFilters.isActive ? .isSelected : [])
+      .sheet(isPresented: $presentsFilters) {
+        NavigationStack {
+          Form { filterRows }
+            .navigationTitle("Filters")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+              Button(LibraryFilterCopy.applyFiltersLabel) { presentsFilters = false }
+                .appPrimaryCapsule()
+                .accessibilityIdentifier(LibraryAccessibilityID.applyFiltersButton)
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(.regularMaterial)
             }
-            .menuActionDismissBehavior(.disabled)
-          }
         }
+        .adaptiveSheetPresentation(role: .form, compactDetents: [.large])
       }
+    } else {
+      FilterButton(
+        accessibilityLabel: LibraryFilterCopy.activeSummary(for: displayedFilters),
+        isActive: displayedFilters.isActive
+      ) { filterRows }
+      .accessibilityIdentifier(LibraryAccessibilityID.filterButton)
+    }
+  }
 
-      Section {
-        Toggle(
-          isOn: Binding(get: { model.filters.downloadedOnly }, set: { model.updateDownloadedOnly($0) })
-        ) {
-          Label(
-            LibraryFilterCopy.downloadedTitle,
-            systemImage: BrowseFilterMenuPresentation.downloadedSymbolName)
-        }
-        .menuActionDismissBehavior(.disabled)
-        .disabled(appliesCategoriesOnly)
-      }
-
-      // A submenu for height: a UIKit menu scrolls whatever does not fit between its anchor and the
-      // screen edge, and inline rows pushed Clear All Filters below the fold. The submenu row
-      // carries the dimension's name (an inline `Picker` in a `Menu` draws no label), and
-      // `playbackMenuLabel` names the engaged state the collapsed row would hide.
-      Section {
-        Menu(LibraryFilterCopy.playbackMenuLabel(for: model.filters.playback)) {
-          Picker(
-            LibraryFilterCopy.playbackTitle,
-            selection: Binding(get: { model.filters.playback }, set: { model.updatePlayback($0) })
+  @ViewBuilder private var filterRows: some View {
+    Section(MediaFilterCopy.title) {
+      ForEach(Self.mediaFilters, id: \.self) { filter in
+        if let category = filter.category {
+          Toggle(
+            isOn: Binding(
+              get: { model.isMediaCategorySelected(category) },
+              set: { model.setMediaCategory(category, isOn: $0) })
           ) {
-            ForEach(PlaybackFilter.allCases, id: \.self) { playback in
-              Text(LibraryFilterCopy.playbackLabel(for: playback)).tag(playback)
+            if let symbolName = BrowseFilterMenuPresentation.mediaSymbolName(for: filter) {
+              Label(LibraryFilterCopy.mediaLabel(for: filter), systemImage: symbolName)
+            } else {
+              Text(LibraryFilterCopy.mediaLabel(for: filter))
             }
           }
-          .pickerStyle(.inline)
+          .menuActionDismissBehavior(.disabled)
         }
-        .disabled(appliesCategoriesOnly)
       }
+    }
 
+    Section {
+      Toggle(
+        isOn: Binding(get: { model.filters.downloadedOnly }, set: { model.updateDownloadedOnly($0) })
+      ) {
+        Label(
+          LibraryFilterCopy.downloadedTitle,
+          systemImage: BrowseFilterMenuPresentation.downloadedSymbolName)
+      }
+      .menuActionDismissBehavior(.disabled)
+      .disabled(appliesCategoriesOnly)
+    }
+
+    // A submenu for height: a UIKit menu scrolls whatever does not fit between its anchor and the
+    // screen edge, and inline rows pushed Clear All Filters below the fold. The submenu row
+    // carries the dimension's name (an inline `Picker` in a `Menu` draws no label), and
+    // `playbackMenuLabel` names the engaged state the collapsed row would hide.
+    Section {
+      Menu(LibraryFilterCopy.playbackMenuLabel(for: model.filters.playback)) {
+        Picker(
+          LibraryFilterCopy.playbackTitle,
+          selection: Binding(get: { model.filters.playback }, set: { model.updatePlayback($0) })
+        ) {
+          ForEach(PlaybackFilter.allCases, id: \.self) { playback in
+            Text(LibraryFilterCopy.playbackLabel(for: playback)).tag(playback)
+          }
+        }
+        .pickerStyle(.inline)
+      }
+      .disabled(appliesCategoriesOnly)
+    }
+
+    if !usesFilterSheet {
       Section {
         // Nothing to commit, the rows already did. The default dismiss behaviour closes the menu.
         Button(LibraryFilterCopy.applyFiltersLabel) {}
           .accessibilityIdentifier(LibraryAccessibilityID.applyFiltersButton)
       }
 
-      Section {
-        Button(LibraryFilterCopy.clearAllFiltersLabel, role: .destructive) {
-          model.clearFilters()
-        }
-        .disabled(displayedFilters.isActive == false)
-      }
     }
-    .accessibilityIdentifier(LibraryAccessibilityID.filterButton)
+    Section {
+      Button(LibraryFilterCopy.clearAllFiltersLabel, role: .destructive) {
+        model.clearFilters()
+      }
+      .disabled(displayedFilters.isActive == false)
+    }
   }
 }

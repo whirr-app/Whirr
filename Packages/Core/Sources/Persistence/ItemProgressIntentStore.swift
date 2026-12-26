@@ -25,9 +25,11 @@ public struct EpisodeProgressChange: Sendable, Equatable {
 /// another.
 public struct ItemProgressIntentStore: Sendable {
   private let database: AppDatabase
+  private let now: @Sendable () -> Date
 
-  public init(database: AppDatabase) throws {
+  public init(database: AppDatabase, now: @escaping @Sendable () -> Date = Date.init) throws {
     self.database = database
+    self.now = now
     _ = try OutboxStore(database: database)
   }
 
@@ -48,6 +50,7 @@ public struct ItemProgressIntentStore: Sendable {
         currentTime: currentTime,
         isFinished: isFinished,
         originKey: originKey,
+        now: now(),
         in: db)
     }
   }
@@ -66,6 +69,7 @@ public struct ItemProgressIntentStore: Sendable {
         currentTime: currentTime,
         isFinished: isFinished,
         originKey: originKey,
+        now: now(),
         in: db)
     }
   }
@@ -76,13 +80,14 @@ public struct ItemProgressIntentStore: Sendable {
     currentTime: Double,
     isFinished: Bool,
     originKey: String,
+    now: Date,
     in db: Database
   ) throws {
     let item = try Self.item(itemID, in: db)
     try Self.apply(
       db, item: item, itemID: itemID,
       episodeRowID: try Self.episodeRowID(episodeID, itemRowID: item.rowID, in: db),
-      currentTime: currentTime, isFinished: isFinished, originKey: originKey)
+      currentTime: currentTime, isFinished: isFinished, originKey: originKey, now: now)
   }
 
   /// Resets the audio position (or one episode's) to 0 and unfinished. The wire leg is a
@@ -91,7 +96,8 @@ public struct ItemProgressIntentStore: Sendable {
   /// server afterwards.
   public func resetProgress(itemID: String, episodeID: String? = nil, originKey: String) throws {
     try database.write { db in
-      try Self.resetProgress(itemID: itemID, episodeID: episodeID, originKey: originKey, in: db)
+      try Self.resetProgress(
+        itemID: itemID, episodeID: episodeID, originKey: originKey, now: now(), in: db)
     }
   }
 
@@ -99,18 +105,19 @@ public struct ItemProgressIntentStore: Sendable {
     itemID: String, episodeID: String? = nil, originKey: String
   ) async throws {
     try await database.writeAsync { db in
-      try Self.resetProgress(itemID: itemID, episodeID: episodeID, originKey: originKey, in: db)
+      try Self.resetProgress(
+        itemID: itemID, episodeID: episodeID, originKey: originKey, now: now(), in: db)
     }
   }
 
   private static func resetProgress(
-    itemID: String, episodeID: String?, originKey: String, in db: Database
+    itemID: String, episodeID: String?, originKey: String, now: Date, in db: Database
   ) throws {
     let item = try Self.item(itemID, in: db)
     try Self.apply(
       db, item: item, itemID: itemID,
       episodeRowID: try Self.episodeRowID(episodeID, itemRowID: item.rowID, in: db),
-      currentTime: 0, isFinished: false, originKey: originKey, resetsServerRow: true)
+      currentTime: 0, isFinished: false, originKey: originKey, now: now, resetsServerRow: true)
   }
 
   /// Clears only the ebook and shared-finish fields. The audio position is kept for mixed-format
@@ -118,13 +125,13 @@ public struct ItemProgressIntentStore: Sendable {
   /// audio position.
   public func resetEbookProgress(itemID: String, originKey: String) throws {
     try database.write { db in
-      try Self.resetEbookProgress(itemID: itemID, originKey: originKey, in: db)
+      try Self.resetEbookProgress(itemID: itemID, originKey: originKey, now: now(), in: db)
     }
   }
 
   public func resetEbookProgressAsync(itemID: String, originKey: String) async throws {
     try await database.writeAsync { db in
-      try Self.resetEbookProgress(itemID: itemID, originKey: originKey, in: db)
+      try Self.resetEbookProgress(itemID: itemID, originKey: originKey, now: now(), in: db)
     }
   }
 
@@ -208,7 +215,7 @@ public struct ItemProgressIntentStore: Sendable {
   }
 
   private static func resetEbookProgress(
-    itemID: String, originKey: String, in db: Database
+    itemID: String, originKey: String, now: Date, in db: Database
   ) throws {
     let item = try Self.item(itemID, in: db)
     let existing =
@@ -234,7 +241,7 @@ public struct ItemProgressIntentStore: Sendable {
     progress.readingPositionJSON = nil
     progress.readingAnchorJSON = nil
     progress.lastReadAt = nil
-    progress.setLocalFinish(false, at: Date())
+    progress.setLocalFinish(false, at: now)
     progress.localSequence = localSequence
     progress.origin = .local
     progress.originKey = originKey
@@ -245,7 +252,8 @@ public struct ItemProgressIntentStore: Sendable {
       entityKey: itemID,
       podcastEpisodeId: nil,
       medium: .ebook,
-      localSequence: localSequence)
+      localSequence: localSequence,
+      reachedAt: now)
     if progress.localSequence != operation.localSequence {
       progress.localSequence = operation.localSequence
       try progress.update(db)
@@ -265,7 +273,8 @@ public struct ItemProgressIntentStore: Sendable {
     guard episodes.isEmpty == false else { return }
     try database.write { db in
       try Self.setProgress(
-        itemID: itemID, episodes: episodes, isFinished: isFinished, originKey: originKey, in: db)
+        itemID: itemID, episodes: episodes, isFinished: isFinished, originKey: originKey,
+        now: now(), in: db)
     }
   }
 
@@ -278,7 +287,8 @@ public struct ItemProgressIntentStore: Sendable {
     guard episodes.isEmpty == false else { return }
     try await database.writeAsync { db in
       try Self.setProgress(
-        itemID: itemID, episodes: episodes, isFinished: isFinished, originKey: originKey, in: db)
+        itemID: itemID, episodes: episodes, isFinished: isFinished, originKey: originKey,
+        now: now(), in: db)
     }
   }
 
@@ -287,6 +297,7 @@ public struct ItemProgressIntentStore: Sendable {
     episodes: [EpisodeProgressChange],
     isFinished: Bool,
     originKey: String,
+    now: Date,
     in db: Database
   ) throws {
     let item = try Self.item(itemID, in: db)
@@ -295,7 +306,7 @@ public struct ItemProgressIntentStore: Sendable {
         db, item: item, itemID: itemID,
         episodeRowID: try Self.episodeRowID(
           change.episodeID, itemRowID: item.rowID, in: db),
-        currentTime: change.currentTime, isFinished: isFinished, originKey: originKey)
+        currentTime: change.currentTime, isFinished: isFinished, originKey: originKey, now: now)
     }
   }
 
@@ -343,6 +354,7 @@ public struct ItemProgressIntentStore: Sendable {
     currentTime: Double,
     isFinished: Bool,
     originKey: String,
+    now: Date,
     resetsServerRow: Bool = false
   ) throws {
     let clientOperationID = UUID().uuidString
@@ -369,7 +381,7 @@ public struct ItemProgressIntentStore: Sendable {
         origin: .local,
         originKey: originKey)
     progress.currentTime = currentTime
-    progress.setLocalFinish(isFinished, at: Date())
+    progress.setLocalFinish(isFinished, at: now)
     // Marking played or finished is not listening; a reset forgets it.
     if resetsServerRow { progress.lastListenedAt = nil }
     progress.hideFromContinueListening = false
@@ -388,7 +400,10 @@ public struct ItemProgressIntentStore: Sendable {
         podcastEpisodeId: episodeRowID,
         medium: .audio,
         localSequence: localSequence,
+        reachedAt: now,
         clientOperationId: clientOperationID)
+      try OutboxStore.moveUnsentSessionPositions(
+        db, accountId: accountID, itemId: itemRowID, podcastEpisodeId: episodeRowID, to: 0)
       return
     }
     _ = try OutboxStore.enqueueProgress(
@@ -402,7 +417,12 @@ public struct ItemProgressIntentStore: Sendable {
         currentTime: currentTime,
         isFinished: isFinished,
         accumulatedDeltaSeconds: 0,
-        reachedAt: Date()),
+        reachedAt: now),
       clientOperationId: clientOperationID)
+    // A finish at 0 means the length is unknown, and 0 would un-finish the server's row.
+    if isFinished == false || currentTime > 0 {
+      try OutboxStore.moveUnsentSessionPositions(
+        db, accountId: accountID, itemId: itemRowID, podcastEpisodeId: episodeRowID, to: currentTime)
+    }
   }
 }

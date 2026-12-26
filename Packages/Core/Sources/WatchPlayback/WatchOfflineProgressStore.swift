@@ -18,6 +18,9 @@ public actor WatchOfflineProgressStore {
   /// restart already requeues every reservation.
   private var revisions: [UUID: Int] = [:]
   private var reservedSnapshots: [UUID: ReservedSnapshot] = [:]
+  /// Where the last upload left each title, unless the server refused its place. In memory only: it
+  /// decides nothing beyond `WatchOfflineConflictPolicy.tieWindow`.
+  public private(set) var uploadedPositions: [WatchSelection: Double] = [:]
 
   private struct ReservedSnapshot {
     let revision: Int
@@ -204,14 +207,35 @@ public actor WatchOfflineProgressStore {
     var eligible: Set<UUID> = []
     for decision in plan.decisions {
       guard let row = session(id: decision.sessionID) else { continue }
-      if row.currentPosition != decision.position || decision.needsFreshTimestamp {
-        do {
+      do {
+        if decision.needsFreshTimestamp {
           try recordProgress(sessionID: decision.sessionID, currentPosition: decision.position, listenedDelta: 0)
-        } catch { continue }
-      }
+        } else if row.currentPosition != decision.position {
+          try move(row, to: decision.position)
+        }
+      } catch { continue }
       eligible.insert(decision.sessionID)
     }
     return eligible
+  }
+
+  /// Changes a row's place and leaves its date, since nothing was heard or chosen there.
+  private func move(_ row: WatchOfflineProgressSession, to position: Double) throws {
+    guard position.isFinite, position >= 0, position <= row.duration ?? .infinity else {
+      throw WatchOfflineProgressStoreError.invalidPosition
+    }
+    let previousRevision = revisions[row.id]
+    var moved = row
+    moved.currentPosition = position
+    sessionsByID[row.id] = moved
+    revisions[row.id, default: 0] += 1
+    do {
+      try persist()
+    } catch {
+      sessionsByID[row.id] = row
+      revisions[row.id] = previousRevision
+      throw error
+    }
   }
 
   public func pendingUploadBatch(limit: Int = 50, eligibleIDs: Set<UUID>? = nil) throws -> [LocalPlaybackSession] {
@@ -243,6 +267,13 @@ public actor WatchOfflineProgressStore {
   public func acknowledge(_ outcome: LocalSessionSyncOutcome) throws -> [UUID: UUID] {
     let acknowledgedIDs = outcome.acknowledged
     let successful = inFlightIDs.filter { acknowledgedIDs.contains($0.uuidString.lowercased()) }
+    let sent =
+      successful
+      .filter { !outcome.progressNotSynced.contains($0.uuidString.lowercased()) }
+      .compactMap { reservedSnapshots[$0]?.session }
+    for session in sent.sorted(by: { $0.updatedAt < $1.updatedAt }) {
+      uploadedPositions[session.selection] = session.currentPosition
+    }
     var remap: [UUID: UUID] = [:]
     for id in successful {
       guard let current = sessionsByID.removeValue(forKey: id) else { continue }
@@ -367,7 +398,8 @@ public actor WatchOfflineProgressStore {
   }
 
   private static func excludeFromBackup(_ url: URL) {
-    #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
+    // Not on a Mac, where only tests run: each mark wakes several system processes.
+    #if os(iOS) || os(tvOS) || os(watchOS)
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
       var mutableURL = url

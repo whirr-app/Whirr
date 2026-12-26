@@ -74,6 +74,20 @@ extension DownloadStore {
     }
   }
 
+  /// A surviving row means the entire plan exists. Roll back every insert on any failure.
+  public func enqueuePlanAsync(_ files: [DownloadRecord]) async throws {
+    try await database.writeAsync { db in
+      for file in files {
+        _ = try Self.enqueue(
+          accountId: file.accountId, itemId: file.itemId, podcastEpisodeId: file.podcastEpisodeId,
+          serverFileIno: file.serverFileIno, orderIndex: file.orderIndex,
+          destinationRelativePath: file.destinationRelativePath, expectedBytes: file.expectedBytes,
+          expectedMimeType: file.expectedMimeType, fileDurationSeconds: file.fileDurationSeconds,
+          origin: file.origin, mediaKind: file.mediaKind, requestSource: file.requestSource, in: db)
+      }
+    }
+  }
+
   private static func enqueue(
     accountId: Int64,
     itemId: Int64,

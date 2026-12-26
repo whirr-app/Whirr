@@ -5,6 +5,14 @@ import Persistence
 import PlayerCore
 import SyncEngine
 
+/// The same title can be reloaded or regain ownership after a failed feed removal.
+/// Read this from the session owner whenever asynchronous work returns.
+struct LoadedPlaybackContext: Equatable, Sendable {
+  let itemID: String
+  let episodeID: String?
+  let generation: Int
+}
+
 /// The playback coordinator and, together with `NavigationModel.PlayerPresentation`, the global
 /// presentation state the shell's mini-player renders (see ARCHITECTURE.md). The only AppModel
 /// type that sees both `PlaybackSyncing` (SyncEngine) and `PlaybackControlling` (PlayerCore). Maps
@@ -52,51 +60,14 @@ public final class PlaybackModel: LogoutPreflighting {
   /// Stored separately from PlayerCore's state so SwiftUI surfaces observe the source kind without
   /// becoming dependents of the player's position ticks.
   public private(set) var isStreamingSource = false
-  public private(set) var currentTime: Double = 0
-  /// `currentTime` at list cadence: follows the playhead only once it is a minute away, and
-  /// settles on it when playback is not running or a new identity loads. Rows draw progress no
-  /// finer than a minute, so reading this keeps their bodies off the two-per-second tick.
-  public private(set) var listPlayheadSeconds: Double = 0
-  /// The user's restored playback speed, projected from PlayerCore so presentation surfaces can
-  /// update their listening-time captions when the speed picker changes.
-  public private(set) var playbackRate: Double = 1.0
-  /// The retained "last played" item, independent of `activeItemID`; it stays set across `stop()`,
-  /// an item ending, and a cold launch that never called `start`. Projects
-  /// `PlaybackBookmarkStoring.observeBookmark()` as reported, including `nil` for a missing or
-  /// soft-deleted target (see `DefaultPlaybackBookmarkStoring`'s tombstone decision). Only
-  /// `logout()`, turning native subscriptions off over an RSS title, and `close()` reset it.
-  ///
-  /// It stays set when the item is finished: it is the metadata and position source every player
-  /// surface reads, and only `nowPlayingIdentity` decides presence. A finished bookmark is never
-  /// presented (see `refreshNowPlayingIdentity()`).
-  ///
-  /// Republished only when something other than the position changes, so the players do not
-  /// rebuild on every save. Its `positionSeconds` is therefore stale: read
-  /// `displayedItemPositionSeconds` or `displayedPositionSeconds(itemID:episodeID:persisted:)`.
-  public private(set) var displayedItem: PlaybackBookmark?
-  /// The retained bookmark's saved position, or `0` when there is none. Changes on every save of
-  /// the retained item, so only a leaf view that prints that item's position should read it.
-  public private(set) var displayedItemPositionSeconds: Double = 0
-  /// What another device reports playing, set by the phone's Watch glue and cleared at its
-  /// expiry, so a view reading it re-renders when the indicator lapses.
-  public internal(set) var companionDevicePlayback: CompanionDevicePlayback?
-  @ObservationIgnored var companionExpiryTask: Task<Void, Never>?
-  /// How the expiry waits; a seam so tests need no real time.
-  @ObservationIgnored var companionExpiryWait: @MainActor (TimeInterval) async -> Void = { seconds in
-    try? await Task.sleep(for: .seconds(seconds))
-  }
-
-  /// "Now Playing" for the queue-availability policy: the active session's identity, or once
-  /// nothing is active, the retained one the mini-player shows — but only while that bookmark is
-  /// unfinished. Keying to `activeItemID` alone would withdraw Play Next/Add to Up Next when
-  /// playback stopped, which is when a listener queues the next thing. A finished retained title
-  /// has no presence: `nil` here is the "nothing playing" state the mini player and expanded player
-  /// leave through and the queue menus fall back to Play for.
-  ///
-  /// Written only through `refreshNowPlayingIdentity()`, which drops no-change assignments.
-  /// `displayedItem` republishes on every position change and this is read from recycled list rows'
-  /// menus, so a computed property would make each reader a dependent of the playhead.
-  public private(set) var nowPlayingIdentity: ListeningIdentity?
+  let presentation = PlaybackPresentation()
+  public var currentTime: Double { presentation.currentTime }
+  public var listPlayheadSeconds: Double { presentation.listPlayheadSeconds }
+  public var playbackRate: Double { presentation.playbackRate }
+  public var displayedItem: PlaybackBookmark? { presentation.displayedItem }
+  public var displayedItemPositionSeconds: Double { presentation.displayedItemPositionSeconds }
+  public var companionDevicePlayback: CompanionDevicePlayback? { presentation.companionDevicePlayback }
+  public var nowPlayingIdentity: ListeningIdentity? { presentation.nowPlayingIdentity }
 
   /// Whether the user currently intends playback to be running (`PlayerState.isPlaybackIntended`).
   /// The play/pause affordances render this, not `phase`, which flaps through `buffering`/`seeking`
@@ -154,12 +125,18 @@ public final class PlaybackModel: LogoutPreflighting {
   /// Set only right after playback fails to prepare a session. A screen surfaces it once and
   /// dismisses it when the user acknowledges the reason; a fresh `start` also clears it.
   public private(set) var startFailure: PlaybackStartFailure?
+  /// Counts installed start failures, so a caller can tell a failure its own start raised from
+  /// one an earlier start left behind.
+  @ObservationIgnored internal private(set) var startFailureCount = 0
   /// The reason on its own, for callers that only need to know a start did not take, such as the
   /// sheet and player bindings that must not raise a surface for a title that never began.
   public var startFailureMessage: String? { startFailure?.message }
   /// Set once by `logout()` and never cleared. A fresh `PlaybackModel` (next launch, after a
   /// fresh login) does not carry it forward.
   public private(set) var isQuiescedForLogout = false
+
+  /// Sampled on demand. A reachability change alone must never restart a stream.
+  @ObservationIgnored public var serverReachability: @MainActor () -> ServerReachability = { .unknown }
 
   /// Whether a title cannot play right now because the device is offline and its audio is not on
   /// disk (`OfflinePlayability`). Composition binds it; `nil` gates nothing.
@@ -171,30 +148,30 @@ public final class PlaybackModel: LogoutPreflighting {
   internal let appLifecycle: any AppLifecycle
   internal let bookmarkStore: any PlaybackBookmarkStoring
   @ObservationIgnored internal var nativePodcastSubscriptions: any NativePodcastSubscriptionsReading
-  @ObservationIgnored internal var listeningQueue: any ListeningQueueStoring
-  /// The active smart list run, if any; consulted before Up Next (`PlaybackModel+SmartListRun.swift`).
-  @ObservationIgnored internal var continuation: any PlaybackContinuationSource
+  let queue: PlaybackQueueCoordinator
   @ObservationIgnored internal var requestReachabilityProbe: @Sendable () -> Void
-  @ObservationIgnored internal let downloadReading: (any DownloadReading)?
-  /// Detected ad ranges (`PlaybackModel+SkipRanges.swift`); nil when ad skipping is not composed.
-  @ObservationIgnored internal let skipRanges: (any PlaybackSkipRangeSource)?
-  @ObservationIgnored internal var loadedSkipRequest: PlaybackSkipRangeRequest?
-  /// The device's time-saved totals (`TimeSaved.swift`); nil when they are not composed.
-  @ObservationIgnored internal let timeSaved: (any TimeSavedRecording)?
-  /// The most recent skip of the loaded item, for the receipt; cleared by Undo and by a new load.
-  public internal(set) var lastSkip: PlaybackSkipReceipt?
-  /// Whether the loaded local file is being checked for ads, or why it waits; `.none` otherwise.
-  public internal(set) var adAnalysisStatus: PlaybackAdAnalysisStatus = .none
-  /// The loaded episode's ad breaks, as the player will skip them; nil when there are none, for a
-  /// stream, a book, or nothing loaded. Cleared on every change of source, so it is always the
-  /// loaded item's (`loadedItemID`, `loadedEpisodeID`). Only the in-app player draws them.
-  public internal(set) var adBreaks: AdSkipBreaks?
-  /// Keep the restored marks through preparation until the first file-specific answer, even
-  /// when that answer is empty. Subsequent range refreshes leave the live marks in charge.
-  internal var isAwaitingAdBreaks = false
+  let promotion: PlaybackDownloadPromotion
+  let enhancements: PlaybackAudioEnhancements
+
+  public var lastSkip: PlaybackSkipReceipt? { enhancements.lastSkip }
+  public var adAnalysisStatus: PlaybackAdAnalysisStatus { enhancements.adAnalysisStatus }
+  public var adBreaks: AdSkipBreaks? { enhancements.adBreaks }
+  public var trimStatus: PlaybackTrimStatus { enhancements.trimStatus }
+
+  public func skipsAd(itemID: String, episodeID: String?, forwardSeconds: Int) -> Bool {
+    episodeID != nil && isLoaded(itemID: itemID, episodeID: episodeID)
+      && player.skipsAd(forwardSeconds: forwardSeconds)
+  }
+
+  public func checkLoadedEpisodeForAds() { enhancements.checkLoadedEpisodeForAds() }
+  public func undoLastSkip() { enhancements.undoLastSkip() }
+
+  public func undoSkippedRange(_ range: TranscriptAdRange, itemID: String, episodeID: String?) {
+    enhancements.undoSkippedRange(range, itemID: itemID, episodeID: episodeID)
+  }
 
   public var adBreakPreviewIdentity: ListeningIdentity? {
-    guard loadedItemID == nil || isAwaitingAdBreaks,
+    guard loadedItemID == nil || enhancements.isAwaitingAdBreaks,
       let identity = nowPlayingIdentity, let episodeID = identity.episodeID,
       let bookmark = displayedItem, !bookmark.isFinished,
       bookmark.serverItemId == identity.itemID, bookmark.episodeID == episodeID
@@ -202,11 +179,6 @@ public final class PlaybackModel: LogoutPreflighting {
     return identity
   }
 
-  /// The ranges last sent to the player, and those undone since, from which `adBreaks` is built.
-  @ObservationIgnored internal var servedSkipRanges: [PlayerSkipRange] = []
-  @ObservationIgnored internal var undoneSkipRanges: [PlayerSkipRange] = []
-  /// What the speed card says about Trim Silences for the loaded episode.
-  public internal(set) var trimStatus: PlaybackTrimStatus = .off
   /// The loaded book's files and chapters, when it plays from a complete download. Means "local
   /// audio exists" to Read from here and read-along. Nil for an episode, a stream, or nothing
   /// loaded.
@@ -214,12 +186,8 @@ public final class PlaybackModel: LogoutPreflighting {
   /// The loaded book's session stream resources and chapters, when it streams. Only Look Back reads
   /// it, through `lookBackSource(for:)`. Nil for an episode, a local book, or nothing loaded.
   public internal(set) var loadedStreamedLookBack: LookBackSource?
-  /// Up Next starts when the playing chapter ends rather than when the book does: a one-shot the
-  /// listener chooses while an audiobook plays (`PlaybackModel+QueuedChapterStop.swift`).
-  public internal(set) var upNextAfterChapter = false
-  /// The queued chapter whose row started the loaded book and whose end PlayerCore stops at, while
-  /// the playhead is inside it. Up Next already starts at its end, so there is nothing to choose.
-  public internal(set) var playingQueueChapter: ListeningQueueChapter?
+  public var upNextAfterChapter: Bool { queue.upNextAfterChapter }
+  public var playingQueueChapter: ListeningQueueChapter? { queue.playingQueueChapter }
   /// Called when a sleep timer pauses an audiobook, the moment a listener has lost their place.
   /// The app's Look Back tip records it durably here rather than by observing state, because the
   /// app may not be foregrounded again before the system ends it.
@@ -228,20 +196,14 @@ public final class PlaybackModel: LogoutPreflighting {
   /// rewind's trace and offer (`SleepRewindOfferModel`). Separate from `onBookSleepTimerPause`,
   /// which is single-slot and belongs to the Look Back tip.
   @ObservationIgnored internal var onTraceEvent: (@MainActor (PlaybackProgressEvent, Double) -> Void)?
-  @ObservationIgnored internal var trim: PlaybackTrimDependencies?
-  /// Whether the loaded item has had its trim plan adopted; false between loads.
-  @ObservationIgnored internal var hasLoadedTrimTarget = false
-  /// The loaded file, when it is one Trim Silences can cut.
-  @ObservationIgnored internal var loadedTrimRequest: PlaybackSkipRangeRequest?
-  /// The map PlayerCore holds for the loaded item.
-  @ObservationIgnored internal var loadedTrimMap: PlayerTrimMap?
-  @ObservationIgnored internal var trimSavedThisEpisode: Double = 0
-  @ObservationIgnored internal var trimTask: Task<Void, Never>?
-  @ObservationIgnored internal var trimObservationTasks: [Task<Void, Never>] = []
   /// The owner of per-title and default playback speed. Optional only so tests can construct this
   /// model without one; production always supplies it. Without it every title resolves to
   /// whatever PlayerCore already holds.
   @ObservationIgnored internal var rateCoordinator: PlaybackRateCoordinator?
+  // An explicit choice can supersede a start before it owns a playback generation.
+  @ObservationIgnored internal var startRequest = 0
+  /// Starts asked for that have not finished. One owns no generation until it has been authorised.
+  @ObservationIgnored internal var startsUnderWay = 0
   internal var playbackGeneration = 0
   /// The model generation that installed the currently loaded PlayerCore item. Active and loaded
   /// identity can stay equal while a stalled same-item replacement awaits a fresh session; this
@@ -251,9 +213,6 @@ public final class PlaybackModel: LogoutPreflighting {
   /// Track auto-advance does not change this model generation, so it cannot accidentally turn a
   /// gapless next-track load into a whole-item swap.
   @ObservationIgnored internal var promotedGeneration: Int?
-  /// A completed download observed during a scrub is retried when the seek settles. It is cleared
-  /// with the loaded identity so a late phase transition can never promote a different item.
-  @ObservationIgnored internal var deferredPromotion: (itemID: String, episodeID: String?, generation: Int)?
   /// Serializes each `start` through its final durable cleanup. A newer request takes the visible
   /// generation immediately but cannot enter SyncEngine until a displaced successful request has
   /// closed its now-unplayable session. Without this ordering, SyncEngine could see old-start,
@@ -267,6 +226,8 @@ public final class PlaybackModel: LogoutPreflighting {
   /// server's position, not the tapped row. Generation-scoped so a late preparation for a
   /// displaced item cannot consume it.
   internal var pendingStartSeek: (itemID: String, episodeID: String?, generation: Int, offset: Double)?
+  /// Moves made while the loaded title is being opened again, in order (`keepMoveWhileReopening`).
+  internal var movesWhileReopening: (generation: Int, moves: [(intent: PlayerIntent, canFinish: Bool)])?
   /// The loaded, paused title's next play must prepare a new session instead of taking the
   /// resumable fast path. Set when a timer expiry closes a local session, and when a peer device
   /// takes the title over (`CompanionPlaybackHandoff`): the phone's in-memory position is then
@@ -294,20 +255,6 @@ public final class PlaybackModel: LogoutPreflighting {
 
   @ObservationIgnored internal var recoveryTask: Task<Void, Never>?
   @ObservationIgnored internal var stalledRecoveryTask: Task<Void, Never>?
-  @ObservationIgnored internal var bookmarkTask: Task<Void, Never>?
-  @ObservationIgnored internal var nativeSubscriptionsTask: Task<Void, Never>?
-  @ObservationIgnored internal var promotionObservationTask: Task<Void, Never>?
-  @ObservationIgnored internal var skipRangeTask: Task<Void, Never>?
-  @ObservationIgnored internal var skipRangeChangesTask: Task<Void, Never>?
-  @ObservationIgnored internal var analysisStatusTask: Task<Void, Never>?
-  @ObservationIgnored internal var analysisStatusChangesTask: Task<Void, Never>?
-  /// The first live Up Next row, which decides the playing chapter's stop
-  /// (`PlaybackModel+QueuedChapterStop.swift`).
-  @ObservationIgnored internal var upNextFront: ListeningQueueItem?
-  @ObservationIgnored internal var upNextFrontTask: Task<Void, Never>?
-  internal var latestBookmark: PlaybackBookmark?
-  internal var nativeSubscriptionsEnabled: Bool?
-
   /// Continuation decisions taken when nothing is presented have no surface to report to, so they
   /// are recorded here instead.
   static let log = CoreLogging.logger(category: "Playback")
@@ -328,7 +275,7 @@ public final class PlaybackModel: LogoutPreflighting {
     } else {
       eventBridge?.cancelBufferingProbe()
     }
-    handlePromotionPhaseChange(nextPhase)
+    promotion.phaseChanged(nextPhase)
   }
 
   /// A buffering stream that reaches `.paused` was paused by the listener before it recovered
@@ -347,6 +294,12 @@ public final class PlaybackModel: LogoutPreflighting {
     }
   }
 
+  private var loadedContext: LoadedPlaybackContext? {
+    guard !isQuiescedForLogout, let loadedItemID, let loadedPlaybackGeneration else { return nil }
+    return LoadedPlaybackContext(
+      itemID: loadedItemID, episodeID: loadedEpisodeID, generation: loadedPlaybackGeneration)
+  }
+
   /// The one place the loaded identity and source kind move. The rate coordinator must be told:
   /// whether a speed change is heard depends on which title PlayerCore holds, and three of four
   /// callers are stop/end/logout paths where forgetting would aim a later mutation at a title no
@@ -363,7 +316,7 @@ public final class PlaybackModel: LogoutPreflighting {
     let keepsHandOff =
       (itemID == loadedItemID && episodeID == loadedEpisodeID)
       || (itemID != nil && episodeID == nil && itemID == chapterHandOffItemID)
-    if keepsHandOff == false { forgetChapterHandOff() }
+    if keepsHandOff == false { queue.forgetChapterHandOff() }
     loadedItemID = itemID
     loadedEpisodeID = episodeID
     loadedPlaybackGeneration = itemID == nil ? nil : generation
@@ -371,13 +324,12 @@ public final class PlaybackModel: LogoutPreflighting {
     if isStreamingSource != nextIsStreamingSource {
       isStreamingSource = nextIsStreamingSource
     }
-    updatePromotionObservation(
-      itemID: itemID, episodeID: episodeID, isStreaming: nextIsStreamingSource)
-    resetSkipRanges(isUnload: itemID == nil)
-    resetTrim()
+    promotion.observe(streaming: nextIsStreamingSource ? loadedContext : nil) { [weak self] context in
+      await self?.handleCompletedDownload(context)
+    }
+    enhancements.reset(isUnload: itemID == nil)
     if loadedLookBack != nil { loadedLookBack = nil }
     if loadedStreamedLookBack != nil { loadedStreamedLookBack = nil }
-    timeSaved?.flush()
     rateCoordinator?.itemDidLoad(itemID)
   }
 
@@ -390,46 +342,16 @@ public final class PlaybackModel: LogoutPreflighting {
   }
 
   internal func refreshNowPlayingIdentity() {
-    let next: ListeningIdentity? =
-      if let activeItemID {
-        ListeningIdentity.resolving(itemID: activeItemID, episodeID: activeEpisodeID)
-      } else if let displayedItem, displayedItem.isFinished == false {
-        ListeningIdentity.resolving(itemID: displayedItem.serverItemId, episodeID: displayedItem.episodeID)
-      } else {
-        nil
-      }
-    guard next != nowPlayingIdentity else { return }
-    nowPlayingIdentity = next
+    let changed = presentation.refreshNowPlayingIdentity(itemID: activeItemID, episodeID: activeEpisodeID)
     // A choice made before the first play is for the title shown then.
-    if loadedItemID == nil { forgetChapterHandOff() }
+    if changed, loadedItemID == nil { queue.forgetChapterHandOff() }
   }
 
   /// The only path that assigns `startFailure`. Callers in the session and queue extensions cannot
   /// reach the setter directly, so failure presentation has one owner.
   internal func setStartFailure(_ failure: PlaybackStartFailure?) {
+    if failure != nil { startFailureCount += 1 }
     startFailure = failure
-  }
-
-  /// The only path that assigns `displayedItem` and its position. Each property is written only
-  /// when its own value changes, so a save moves the position without republishing the bookmark.
-  internal func setDisplayedItem(_ item: PlaybackBookmark?) {
-    let position = item?.positionSeconds ?? 0
-    if displayedItemPositionSeconds != position {
-      displayedItemPositionSeconds = position
-    }
-    if Self.bookmarkDiffersBeyondPosition(displayedItem, item) {
-      displayedItem = item
-    }
-  }
-
-  private static func bookmarkDiffersBeyondPosition(
-    _ lhs: PlaybackBookmark?, _ rhs: PlaybackBookmark?
-  ) -> Bool {
-    guard let lhs, let rhs else { return (lhs == nil) != (rhs == nil) }
-    return lhs.serverItemId != rhs.serverItemId || lhs.episodeID != rhs.episodeID
-      || lhs.episodeTitle != rhs.episodeTitle || lhs.showTitle != rhs.showTitle
-      || lhs.title != rhs.title || lhs.author != rhs.author
-      || lhs.durationSeconds != rhs.durationSeconds || lhs.isFinished != rhs.isFinished
   }
 
   /// The position a screen prints for an item or episode: the live playhead while PlayerCore has
@@ -441,6 +363,12 @@ public final class PlaybackModel: LogoutPreflighting {
   public func displayedPositionSeconds(
     itemID: String, episodeID: String?, persisted: Double
   ) -> Double {
+    displayedPositionSeconds(itemID: itemID, episodeID: episodeID) ?? persisted
+  }
+
+  /// The same position, or nil when the player neither has the identity loaded nor retains it, for
+  /// a reader that must tell "at the start" from "never started".
+  public func displayedPositionSeconds(itemID: String, episodeID: String?) -> Double? {
     if loadedItemID == itemID, loadedEpisodeID == episodeID {
       return currentTime
     }
@@ -449,7 +377,7 @@ public final class PlaybackModel: LogoutPreflighting {
     {
       return displayedItemPositionSeconds
     }
-    return persisted
+    return nil
   }
 
   /// `displayedPositionSeconds` for a list row, progress bar or remaining-time caption: the loaded
@@ -463,24 +391,6 @@ public final class PlaybackModel: LogoutPreflighting {
       return listPlayheadSeconds
     }
     return displayedPositionSeconds(itemID: itemID, episodeID: episodeID, persisted: persisted)
-  }
-
-  /// Projects the retained marker through the native-subscriptions visibility gate. The raw
-  /// bookmark remains cached while RSS is disabled so turning the feature back on can restore the
-  /// mini-player without starting playback or waiting for a database write. ABS markers remain
-  /// visible regardless of the native preference.
-  internal func refreshDisplayedBookmarkProjection() {
-    guard let nativeSubscriptionsEnabled else { return }
-    let nextDisplayedItem: PlaybackBookmark? =
-      if nativeSubscriptionsEnabled == false, let latestBookmark,
-        PodcastSourceIdentity(itemId: latestBookmark.serverItemId)?.rssFeedId != nil
-      {
-        nil
-      } else {
-        latestBookmark
-      }
-    setDisplayedItem(nextDisplayedItem)
-    refreshNowPlayingIdentity()
   }
 
   /// True while an RSS episode owns the active playback request, including preparation and
@@ -497,28 +407,6 @@ public final class PlaybackModel: LogoutPreflighting {
   /// Latches the terminal logout state. One-way by construction: there is no un-quiesce.
   internal func markQuiescedForLogout() {
     isQuiescedForLogout = true
-  }
-
-  /// Mirrors the equality guard the display path already applied, so a rate tick that changes
-  /// nothing still cannot invalidate `playbackRate` observers.
-  internal func setPlaybackRate(_ rate: Double) {
-    guard playbackRate != rate else { return }
-    playbackRate = rate
-  }
-
-  /// How far the playhead runs ahead of `listPlayheadSeconds` before list surfaces move.
-  internal static let listPlayheadGranularity: Double = 60
-
-  /// `currentTime` is unguarded: position ticks are expected to invalidate on every event.
-  /// `listPlayheadSeconds` is guarded; see its declaration.
-  internal func setCurrentTime(_ time: Double, settlesListPlayhead: Bool = false) {
-    currentTime = time
-    let settles =
-      settlesListPlayhead || phase != .playing
-      || abs(time - listPlayheadSeconds) >= Self.listPlayheadGranularity
-    if settles, listPlayheadSeconds != time {
-      listPlayheadSeconds = time
-    }
   }
 
   public init(
@@ -543,18 +431,21 @@ public final class PlaybackModel: LogoutPreflighting {
     self.appLifecycle = appLifecycle
     self.bookmarkStore = bookmarkStore
     self.nativePodcastSubscriptions = nativePodcastSubscriptions
-    self.listeningQueue = listeningQueue
-    self.continuation = continuation
+    queue = PlaybackQueueCoordinator(player: player, store: listeningQueue, continuation: continuation)
     self.rateCoordinator = rateCoordinator
     self.requestReachabilityProbe = requestReachabilityProbe
-    self.downloadReading = downloadReading
-    self.skipRanges = skipRanges
-    self.timeSaved = timeSaved
-    self.trim = trim
-    let rate = player.state.rate
-    if playbackRate != rate {
-      playbackRate = rate
+    promotion = PlaybackDownloadPromotion(downloadReading: downloadReading)
+    enhancements = PlaybackAudioEnhancements(
+      player: player, skipRanges: skipRanges, timeSaved: timeSaved, trim: trim)
+    queue.loadedItem = { [weak self] in
+      guard let self, !self.isQuiescedForLogout, let itemID = self.loadedItemID else { return nil }
+      return (itemID, self.loadedEpisodeID)
     }
+    queue.isUnplayableOffline = { [weak self] itemID, episodeID in
+      self?.isUnplayableOffline?(itemID, episodeID) ?? false
+    }
+    enhancements.loadedContext = { [weak self] in self?.loadedContext }
+    presentation.setPlaybackRate(player.state.rate)
 
     // Launch recovery must finish before any play intent is accepted. Kicked off once, up front,
     // so `start` can await it rather than every call site remembering to.
@@ -568,64 +459,33 @@ public final class PlaybackModel: LogoutPreflighting {
       isCurrent: { [weak self] envelope in self?.isCurrent(envelope) == true },
       onLocalTimerExpiry: { [weak self] envelope in self?.handleLocalTimerExpiry(envelope) },
       onCompletion: { [weak self, sync] envelope, shouldAdvance in
-        guard let listeningQueue = self?.listeningQueue, let continuation = self?.continuation else { return }
+        guard let queue = self?.queue else { return }
         await Self.driveCompletion(
-          model: { [weak self] in self }, sync: sync, listeningQueue: listeningQueue,
-          continuation: continuation, envelope: envelope, shouldAdvance: shouldAdvance)
+          model: { [weak self] in self }, sync: sync, queue: queue, envelope: envelope, shouldAdvance: shouldAdvance)
       },
       onSegmentEnd: { [weak self] envelope in
-        guard let listeningQueue = self?.listeningQueue else { return }
         await Self.driveSegmentAdvance(
-          model: { [weak self] in self }, listeningQueue: listeningQueue, envelope: envelope)
+          model: { [weak self] in self }, envelope: envelope)
       },
       onBufferingProbeElapsed: { [weak self] token in self?.handleBufferingProbeElapsed(token) })
     eventBridge = bridge
     bridge.start()
 
-    // The retained-item projection runs in its own task: a screen reading `displayedItem` must not
-    // wait behind this model's other I/O, and the DB observation must never be awaited inline
-    // inside `apply(displayEvent:)`.
-    let bookmarks = bookmarkStore.observeBookmark()
-    bookmarkTask = Task { [weak self] in
-      for await bookmark in bookmarks {
-        guard Task.isCancelled == false, let self else { return }
-        self.latestBookmark = bookmark
-        self.refreshDisplayedBookmarkProjection()
-        await self.reconcileQueueWithRetainedIdentityIfNeeded(bookmark)
-      }
+    presentation.onProjectionChange = { [weak self] in self?.refreshNowPlayingIdentity() }
+    presentation.observeBookmarks(bookmarkStore) { [weak self] bookmark in
+      await self?.queue.reconcileQueueWithRetainedIdentityIfNeeded(bookmark)
     }
-
     observeRuntimeSources(queueReading)
   }
 
   internal func observeRuntimeSources(_ queueReading: any ListeningQueueReading) {
-    nativeSubscriptionsTask?.cancel()
-    upNextFrontTask?.cancel()
-    let nativeSubscriptions = nativePodcastSubscriptions.observeEnabled()
-    nativeSubscriptionsTask = Task { [weak self] in
-      for await enabled in nativeSubscriptions {
-        guard Task.isCancelled == false, let self else { return }
-        self.nativeSubscriptionsEnabled = enabled
-        self.refreshDisplayedBookmarkProjection()
-      }
-    }
-
-    upNextFrontTask = observeUpNextFront(queueReading)
+    presentation.observeSubscriptions(nativePodcastSubscriptions)
+    queue.observeFront(queueReading)
   }
 
   deinit {
     recoveryTask?.cancel()
     stalledRecoveryTask?.cancel()
-    bookmarkTask?.cancel()
-    nativeSubscriptionsTask?.cancel()
-    upNextFrontTask?.cancel()
-    promotionObservationTask?.cancel()
-    skipRangeTask?.cancel()
-    skipRangeChangesTask?.cancel()
-    analysisStatusTask?.cancel()
-    analysisStatusChangesTask?.cancel()
-    trimTask?.cancel()
-    for task in trimObservationTasks { task.cancel() }
     startOperationTail?.cancel()
   }
 
@@ -641,10 +501,4 @@ public final class PlaybackModel: LogoutPreflighting {
   internal var retainedSkipPreparationItemID: String?
   internal var retainedSkipPreparationEpisodeID: String?
   internal var pendingRetainedSkipOffset: Double = 0
-
-  // MARK: - Queue reconciliation (start and row removal are not one transaction)
-
-  /// Whether this process has already settled the crash window below. Set by the first
-  /// reconciliation and by any `start`, since a start this process made consumes its own row.
-  internal var hasReconciledRetainedIdentity = false
 }

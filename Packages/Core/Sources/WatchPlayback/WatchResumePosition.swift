@@ -30,7 +30,15 @@ public enum WatchResumePosition {
     let newestLocal = local.max { ($0.listenedAt ?? .distantPast) < ($1.listenedAt ?? .distantPast) }
     guard let newestLocal else { return shared.map(replayPosition) ?? 0 }
     if let shared, sharedSupersedes(local: newestLocal, shared: shared) { return replayPosition(shared) }
+    if let shared, wasFinished(shared, since: newestLocal) { return 0 }
     return replayPosition(newestLocal)
+  }
+
+  /// Finishing a title need not move its place, so the place alone cannot tell it from the Watch's own
+  /// upload. A paused title that is still loaded carries on, so this is not part of `sharedSupersedes`.
+  private static func wasFinished(_ shared: Candidate, since local: Candidate) -> Bool {
+    guard shared.finished, let sharedAt = shared.listenedAt else { return false }
+    return sharedAt > (local.listenedAt ?? .distantPast)
   }
 
   private static func replayPosition(_ candidate: Candidate) -> Double {

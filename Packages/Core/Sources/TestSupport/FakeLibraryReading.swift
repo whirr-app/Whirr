@@ -278,6 +278,13 @@ public final class FakeLibraryReading: LibraryReading, @unchecked Sendable {
     }
   }
 
+  /// Test-only: ends every filtered subscription, as an observation that fails to start does.
+  public func finishBrowseSnapshots() {
+    for subscription in filteredContinuations.value.values.flatMap({ $0 }) {
+      subscription.continuation.finish()
+    }
+  }
+
   /// Test-only: every filter the browse list has been subscribed under, oldest first. One entry
   /// per subscribe, so a filter change appends rather than replaces.
   public var observedBrowseFilters: [BrowseFilters] { requestedBrowseFilters.value }

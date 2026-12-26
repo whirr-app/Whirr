@@ -66,33 +66,24 @@ public struct PodcastCloudClock: Sendable {
     self.monotonicAnchor = state.anchorServerMilliseconds == nil ? nil : monotonicAnchor
   }
 
-  /// Generates a local stamp. Once anchored, wall-clock jumps are ignored until a fresh server
-  /// anchor is observed; monotonic elapsed time is the only permitted advancement.
+  /// Generates a local stamp: the later of the device's own time and what the last server date
+  /// observed says the time is now. That date is only as recent as the newest record fetched, and
+  /// after a relaunch nothing measures the time since, so alone it puts later edits behind earlier
+  /// ones made elsewhere. The cost is a device set over a day ahead: others quarantine its stamps.
   public mutating func generate(
     wallClockMilliseconds: Int64, monotonicMilliseconds: Int64? = nil,
     mutationUUID: UUID = UUID()
   ) throws -> PodcastCloudMutationStamp {
     guard wallClockMilliseconds >= 0 else { throw Error.invalidState }
     guard state.repairRequired == false else { throw Error.quarantined }
-    let candidate: Int64
-    if let anchor = state.anchorServerMilliseconds {
-      if let monotonicMilliseconds {
-        guard monotonicMilliseconds >= 0 else { throw Error.invalidState }
-        guard let base = monotonicAnchor else {
-          // A persisted server anchor is not a process monotonic anchor.
-          return try generate(wallClockMilliseconds: wallClockMilliseconds, mutationUUID: mutationUUID)
-        }
-        guard monotonicMilliseconds >= base else { throw Error.invalidState }
-        let elapsed = monotonicMilliseconds - base
-        guard elapsed >= 0, anchor <= Int64.max - elapsed else { throw Error.invalidState }
-        candidate = anchor + elapsed
-      } else {
-        candidate = state.physicalMilliseconds
-      }
-    } else {
-      candidate = wallClockMilliseconds
+    if let monotonicMilliseconds, monotonicMilliseconds < 0 { throw Error.invalidState }
+    var physical = max(wallClockMilliseconds, state.physicalMilliseconds)
+    // A persisted server anchor is not a process monotonic anchor.
+    if let anchor = state.anchorServerMilliseconds, let base = monotonicAnchor, let monotonicMilliseconds {
+      let elapsed = monotonicMilliseconds - base
+      guard elapsed >= 0, anchor <= Int64.max - elapsed else { throw Error.invalidState }
+      physical = max(physical, anchor + elapsed)
     }
-    let physical = max(candidate, state.physicalMilliseconds)
     let counter: Int64
     if physical == state.physicalMilliseconds {
       guard state.logicalCounter < Int64.max else { throw Error.counterOverflow }

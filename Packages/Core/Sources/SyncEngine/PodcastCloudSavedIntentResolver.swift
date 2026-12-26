@@ -74,7 +74,9 @@ public struct PodcastCloudSavedIntentResolver: NativeSavedIntentResolving {
   /// with a republish debt, and `PodcastCloudClockRepair` re-stamps and sends it after repair.
   private func publishRemoval(episodeId: Int64, in db: Database) throws {
     guard let recordNameKey = recordNameKey(),
-      let identity = try Self.episodeIdentity(episodeId: episodeId, in: db),
+      // The identity material a remote device needs to match the same episode in its own copy of
+      // the feed. It travels with the register because the record name is an opaque keyed digest.
+      let identity = try PodcastCloudLocalCatalogue.episodeIdentity(episodeId: episodeId, in: db),
       let subscriptionUUID = PodcastCloudIdentity.subscriptionUUID(feedURL: identity.feedURL),
       let entry = try PodcastCloudRegistryStore.entry(
         in: db, subscriptionUUID: subscriptionUUID.uuidString.lowercased()),
@@ -94,8 +96,8 @@ public struct PodcastCloudSavedIntentResolver: NativeSavedIntentResolving {
         PodcastCloudRepublishDebt(
           recordKind: "saved", subscriptionUUID: entry.subscriptionUUID,
           identityKey: identity.identityKey,
-          alternateIdentityKey: identity.fields.alternateIdentityKey, guid: identity.fields.guid,
-          enclosureURL: identity.fields.enclosureURL, recordedAt: now()))
+          alternateIdentityKey: identity.alternateIdentityKey, guid: identity.guid,
+          enclosureURL: identity.enclosureURL, recordedAt: now()))
       return
     }
 
@@ -115,23 +117,5 @@ public struct PodcastCloudSavedIntentResolver: NativeSavedIntentResolving {
 
     try PodcastCloudInstallationStore.advance(in: db, clock: PodcastCloudClockFields(clock.state))
     try PodcastCloudLocalPublication.publish(fields, in: db)
-  }
-
-  private struct EpisodeIdentity {
-    let feedURL: String
-    let identityKey: String
-    let fields: PodcastCloudEpisodeIdentityFields
-  }
-
-  /// The identity material a remote device needs to match the same episode in its own copy of the
-  /// feed. It travels with the register because the record name is an opaque keyed digest.
-  private static func episodeIdentity(episodeId: Int64, in db: Database) throws -> EpisodeIdentity? {
-    guard let identity = try PodcastCloudLocalCatalogue.episodeIdentity(episodeId: episodeId, in: db)
-    else { return nil }
-    return EpisodeIdentity(
-      feedURL: identity.feedURL, identityKey: identity.identityKey,
-      fields: PodcastCloudEpisodeIdentityFields(
-        identityKey: identity.identityKey, alternateIdentityKey: identity.alternateIdentityKey,
-        guid: identity.guid, enclosureURL: identity.enclosureURL))
   }
 }

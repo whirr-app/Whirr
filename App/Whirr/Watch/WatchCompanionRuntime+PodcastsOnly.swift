@@ -11,8 +11,9 @@ extension WatchCompanionRuntime {
   /// `authorizePhoneStart`, where only the native gate is composed, and the phone's playback is
   /// followed so a resume asks the Watch to pause and a held Watch listen is applied once the phone
   /// stops.
-  func bindPodcastsOnly(playback: PlaybackModel) {
+  func bindPodcastsOnly(actions: CompanionPlaybackActions, playback: PlaybackModel) {
     self.playback = playback
+    companionHandoff = CompanionPlaybackHandoff(playback: playback, actions: actions)
     nativeStartGate = makeNativeStartGate()
     playback.authorizePlaybackStart = { [weak self] itemID, episodeID in
       guard let self else { return .allowed(position: nil) }
@@ -49,6 +50,7 @@ extension WatchCompanionRuntime {
       else { return }
       if let held = self.nativePlayingReport, held.observedAt > report.observedAt { return }
       self.nativePlayingReport = report
+      self.noteNativeTakeover(report)
     }
   }
 

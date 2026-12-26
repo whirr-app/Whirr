@@ -18,7 +18,7 @@ extension LibraryShellView {
     case .podcasts: podcastsOnlyHomeContent
     case .shows: podcastsOnlyLibraryContent
     case .upNext: podcastsOnlyUpNextContent
-    case .search: podcastsOnlySearchContent.safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
+    case .search: podcastsOnlySearchContent
     // Downloads is a row on the Library tab, not a tab: the mode redirects the section.
     case .home, .library, .downloads, .settings: EmptyView()
     }
@@ -233,6 +233,7 @@ extension LibraryShellView {
         PodcastSearchView(
           model: searchModel, discovery: searchDiscovery, paletteService: dependencies.paletteService,
           coverClient: dependencies.coverClient,
+          onSelectGenre: { navigation.navigate(to: .podcastGenre($0)) },
           onSelectShow: { navigation.navigate(to: PodcastNavigationPresentation.route(item: $0)) },
           onSelectEpisode: selectEpisode,
           onPreviewLink: { link in
@@ -240,6 +241,12 @@ extension LibraryShellView {
             presentAddFeedSheet()
           },
           onOpenFollowedShow: { navigation.navigate(to: .podcastShow(itemID: $0)) })
+      }
+    }
+    .onChange(of: navigation[pathFor: .search]) { _, path in
+      // Pushing a show or switching tabs keeps the genre alive. Only retire it on removal.
+      if let genre = searchDiscovery.directoryGenre, !path.contains(.podcastGenre(genre)) {
+        searchDiscovery.clearQueryAfterAnyCommit()
       }
     }
   }

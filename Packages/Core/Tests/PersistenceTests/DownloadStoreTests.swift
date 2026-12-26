@@ -693,6 +693,7 @@ import Testing
   /// or `interrupted`, must throw.
   private static let legalTransitions: Set<[DownloadState]> = [
     [.pending, .downloading],
+    [.pending, .paused],
     [.pending, .deleting],
     [.downloading, .pending],
     [.downloading, .paused],

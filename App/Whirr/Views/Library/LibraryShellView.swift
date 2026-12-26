@@ -7,48 +7,6 @@ import ReaderCore
 import SwiftUI
 import SyncEngine
 
-/// What the shell draws: the connected library shell, or the podcasts-only one. A Library or
-/// Search tab needs its browse and search models, so the type system rules out mounting one
-/// without them; the podcasts-only shell carries its own local `PodcastSearchModel` and no
-/// library browse model. The connected shell carries the same local model as `directFeeds`, read
-/// beside the library search for followed direct feeds.
-enum LibraryShellContent {
-  case library(browse: LibraryBrowseModel, search: SearchModel, directFeeds: PodcastSearchModel)
-  case podcastsOnly(search: PodcastSearchModel)
-
-  /// The models in a connected shell, and `nil` in the mode. The shell stores this value only, so
-  /// a dependency slot can never drift from the composition that built it.
-  var browseModel: LibraryBrowseModel? {
-    switch self {
-    case .library(let browse, _, _): browse
-    case .podcastsOnly: nil
-    }
-  }
-
-  var searchModel: SearchModel? {
-    switch self {
-    case .library(_, let search, _): search
-    case .podcastsOnly: nil
-    }
-  }
-
-  /// The mode's search model, and `nil` in the connected shell.
-  var podcastSearchModel: PodcastSearchModel? {
-    switch self {
-    case .library: nil
-    case .podcastsOnly(let search): search
-    }
-  }
-
-  /// The connected Search's direct-feed model, and `nil` in the mode (its Search is that model).
-  var directFeedSearchModel: PodcastSearchModel? {
-    switch self {
-    case .library(_, _, let directFeeds): directFeeds
-    case .podcastsOnly: nil
-    }
-  }
-}
-
 /// Every dependency composition hands `LibraryShellView`, in one value, grouped by where
 /// `RootView` reads it: `AppDependencies`, then `AppEnvironment`'s own boundaries, then
 /// `RootComposition`'s.
@@ -283,11 +241,16 @@ struct LibraryShellView: View {
   @State var libraryReselectRequests = LibraryReselectRequests()
   /// Keeps the `TabView` selection binding the same location across body evaluations.
   @State var tabSelectionRelay = LibraryTabSelectionRelay()
+  // Toolbar labels inherit a capped size. Choose the filter presentation
+  // using the size of the content instead.
+  @Environment(\.dynamicTypeSize) var contentTypeSize
   @Environment(\.displayScale) var displayScale
   @Environment(\.smartLists) var smartLists
   /// Handed to the mini player, whose accessory does not inherit this environment.
   @Environment(SleepRewindOfferModel.self) var sleepRewind: SleepRewindOfferModel?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
+  @Environment(\.episodeArchive) var episodeArchive
+  @State var tabPlacement: TabBarPlacement?
   /// The shell decides whether item detail pushes or is raised as a card (ADR 0008), so the
   /// size class is read here, once at the window, not inside item detail. A card's own content
   /// reports `.regular` regardless of the window, so the screen itself must not branch on it.
@@ -466,24 +429,7 @@ struct LibraryShellView: View {
         BottomAccessoryHost(
           isPresented: showsAccessory
         ) {
-          MiniPlayerContainerView(
-            playback: playback, connectivityModel: dependencies.connectivityModel, player: dependencies.player,
-            library: dependencies.library, nativePodcastShowsReading: dependencies.nativePodcastShowsReading,
-            coverClient: dependencies.coverClient,
-            onExpand: { presentExpandedPlayer(seed: $0) },
-            contentColorScheme: colorScheme,
-            paletteService: dependencies.paletteService,
-            followedShowArtworkSources: followedShowArtworkSources,
-            episodeArtwork: playerEpisodeArtwork,
-            metadataSeed: expandedPlayerPresentation.state.committed?.metadataSeed,
-            playbackRate: playbackRate,
-            sleepRewind: sleepRewind,
-            actions: actions
-          )
-          .environment(\.listenOfferStarts, listenOfferStarts)
-          .playerMorphAnchor(.bar)
-          .playerMorphTarget()
-          .environment(\.playerMorphGeometry, morphGeometry)
+          miniPlayer(morphGeometry: morphGeometry)
         }
       )
       .modifier(BottomAccessoryPresenceHost(shell: self, isShown: $showsAccessory))
@@ -539,6 +485,27 @@ struct LibraryShellView: View {
           navigation.collapsePlayer(style: .slide)
         }
       }
+  }
+
+  private func miniPlayer(morphGeometry: PlayerMorphGeometry) -> some View {
+    MiniPlayerContainerView(
+      playback: playback, connectivityModel: dependencies.connectivityModel, player: dependencies.player,
+      library: dependencies.library, nativePodcastShowsReading: dependencies.nativePodcastShowsReading,
+      coverClient: dependencies.coverClient,
+      onExpand: { presentExpandedPlayer(seed: $0) },
+      contentColorScheme: colorScheme,
+      paletteService: dependencies.paletteService,
+      followedShowArtworkSources: followedShowArtworkSources,
+      episodeArtwork: playerEpisodeArtwork,
+      metadataSeed: expandedPlayerPresentation.state.committed?.metadataSeed,
+      playbackRate: playbackRate,
+      sleepRewind: sleepRewind,
+      actions: actions
+    )
+    .environment(\.listenOfferStarts, listenOfferStarts)
+    .playerMorphAnchor(.bar)
+    .playerMorphTarget()
+    .environment(\.playerMorphGeometry, morphGeometry)
   }
 }
 

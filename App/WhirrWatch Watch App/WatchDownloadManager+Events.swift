@@ -170,7 +170,7 @@ extension WatchDownloadManager: WatchDownloadURLSessionEvents {
     }
     do {
       _ = try await store.commitDownloadedTemporaryFile(
-        preservedURL, for: token.id, responseBytes: responseBytes)
+        preservedURL, for: token.id, responseBytes: responseBytes, statusCode: statusCode)
       WatchDiagnostics.record(.downloadCompleted)
       if isCurrent(token.generation) { lastError = nil }
       await refresh()

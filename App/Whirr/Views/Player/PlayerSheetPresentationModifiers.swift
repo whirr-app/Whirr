@@ -22,7 +22,7 @@ extension View {
   }
 
   /// Compact width keeps the queue's own detents and initial-medium selection. Regular width uses a
-  /// fitted form with no resizable detent or drag indicator. No accent: the queue owns its colour
+  /// standard form sheet with no resizable detent or drag indicator. No accent: the queue owns its colour
   /// (`ListeningQueueSheet+Wash.swift`), so no presenter can paint it.
   func queueDetents(selection: Binding<PresentationDetent>) -> some View {
     modifier(PlayerQueueSheetPresentationModifier(selection: selection))
@@ -49,7 +49,9 @@ private struct PlayerQueueSheetPresentationModifier: ViewModifier {
         .presentationDragIndicator(.visible)
     case .formSheet:
       content
-        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        // Plain `.form`: the queue is a scrolling list whose ideal height is one row, so fitting
+        // the form to it collapsed the sheet to its toolbar.
+        .presentationSizing(.form)
         .presentationDragIndicator(.hidden)
     }
   }

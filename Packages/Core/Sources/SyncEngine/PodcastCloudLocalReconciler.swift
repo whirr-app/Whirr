@@ -13,8 +13,8 @@ import Persistence
 /// Stamps:
 ///
 /// - a register differing from an accepted value is a live edit, stamped by the installation
-///   clock, which advances once per drain by the monotonic time since its server anchor was
-///   observed, once it has one (`PodcastCloudMonotonicSource`);
+///   clock (`PodcastCloudClock.generate`): an episode's place with the time it was made, any
+///   other with the time of the drain;
 /// - in the bootstrap backfill (`seedingUnaccepted`), a register with no accepted value is local
 ///   history the cloud has never seen and carries a seed stamp: the entity's own date, the
 ///   reserved migration author, and a mutation UUID derived from the record and its value. The
@@ -22,7 +22,9 @@ import Persistence
 ///   it. Outside the backfill, such an entity was first touched while syncing: a live edit.
 ///
 /// Entries drain in dependency order, subscriptions first, since every child record is filed under
-/// the registry entry a subscription's drain may create.
+/// the registry entry a subscription's drain may create. Episode places come next: a stamp is never
+/// behind the one before it, so settings, stamped with the time of the drain, would make every place
+/// after them as new as that.
 ///
 /// Everything happens in the caller's transaction: the dirty entry, the registry, the accepted
 /// value and the outbox row commit together.
@@ -102,7 +104,8 @@ public enum PodcastCloudLocalReconciler {
   }
 
   private static let dependencyOrder: [PodcastCloudDirtyEntry.Kind: Int] = [
-    .subscription: 0, .feedSettings: 1, .globals: 2, .episodeState: 3, .saved: 4, .bookmark: 5,
+    .subscription: 0, .restoredEpisodeState: 1, .episodeState: 1, .feedSettings: 2, .globals: 3, .saved: 4,
+    .archive: 4, .bookmark: 5,
   ]
 
   /// A seed stamp for a register the cloud has never accepted.
@@ -137,6 +140,16 @@ public enum PodcastCloudLocalReconciler {
       return try PodcastCloudLocalReconciler.seedStamp(at: date, recordName: recordName, value: value)
     }
 
+    /// A stamp for a place made at `date`, which can be long before this drain: the app was
+    /// suspended or killed first, the listening was on the Watch, or a backup restored it. It is
+    /// never behind a stamp this device has already made or met, so it can still be the later.
+    mutating func fresh(madeAt date: Date) throws -> PodcastCloudMutationStamp {
+      advancedClock = true
+      let made = max(0, Int64((date.timeIntervalSince1970 * 1000).rounded(.down)))
+      return try clock.generate(
+        wallClockMilliseconds: min(made, wallClockMilliseconds), mutationUUID: newMutationUUID())
+    }
+
     mutating func fresh() throws -> PodcastCloudMutationStamp {
       advancedClock = true
       return try clock.generate(
@@ -164,6 +177,12 @@ public enum PodcastCloudLocalReconciler {
       case .episodeState:
         guard let episodeId = entry.rowID else { return nil }
         return try episodeState(episodeId: episodeId)
+      case .restoredEpisodeState:
+        guard let episodeId = entry.rowID else { return nil }
+        return try episodeState(episodeId: episodeId, restored: true)
+      case .archive:
+        guard let episodeId = entry.rowID else { return nil }
+        return try archive(episodeId: episodeId)
       case .saved:
         guard let episodeId = entry.rowID else { return nil }
         return try saved(episodeId: episodeId)
@@ -400,8 +419,7 @@ public enum PodcastCloudLocalReconciler {
 
     struct Episode {
       let entry: PodcastCloudRegistryEntry
-      let identityKey: String
-      let identity: PodcastCloudEpisodeIdentityFields
+      let identity: PodcastCloudLocalCatalogue.EpisodeIdentity
     }
 
     func episode(_ episodeId: Int64) throws -> Episode? {
@@ -409,8 +427,7 @@ public enum PodcastCloudLocalReconciler {
         let identity = try PodcastCloudLocalCatalogue.episodeIdentity(episodeId: episodeId, in: db),
         let entry = try followedEntry(feedURL: identity.feedURL)
       else { return nil }
-      return Episode(
-        entry: entry, identityKey: identity.identityKey, identity: identity.fields)
+      return Episode(entry: entry, identity: identity)
     }
 
     func childRecordName(_ kind: String, _ episode: Episode) throws -> String {
@@ -418,7 +435,7 @@ public enum PodcastCloudLocalReconciler {
         kind: kind,
         components: [
           episode.entry.subscriptionUUID, episode.entry.generationUUID,
-          PodcastCloudIdentity.episodeDigest(identityKey: episode.identityKey),
+          PodcastCloudIdentity.episodeDigest(identityKey: episode.identity.identityKey),
         ],
         key: key)
     }
@@ -426,7 +443,11 @@ public enum PodcastCloudLocalReconciler {
     /// A change to only the position is a playback tick and keeps the accepted explicit epoch. A
     /// change to finished or dismissed (completion included) or a drop to zero while unfinished,
     /// which is a reset, is an explicit action and opens a new epoch at its own stamp.
-    mutating func episodeState(episodeId: Int64) throws -> PodcastCloudRecordFields? {
+    ///
+    /// `restored` is a row a backup restore wrote with the backup's own `updatedAt`. One older than
+    /// the accepted value is not an edit: the accepted value is projected back and nothing is
+    /// published. A live edit never takes this path, so a slow wall clock cannot lose one.
+    mutating func episodeState(episodeId: Int64, restored: Bool = false) throws -> PodcastCloudRecordFields? {
       guard let episode = try episode(episodeId),
         let row = try Row.fetchOne(
           db,
@@ -446,7 +467,14 @@ public enum PodcastCloudLocalReconciler {
         if prior.position == position, prior.isFinished == finished, prior.isDismissed == dismissed {
           return nil
         }
-        let stamp = try fresh()
+        if restored, updatedAt < PodcastCloudProjectingApplier.date(of: prior.writeStamp) {
+          try RSSEpisodeStateStore.applyRemote(
+            episodeId: episodeId, position: prior.position, finished: prior.isFinished,
+            hideFromContinueListening: prior.isDismissed,
+            updatedAt: PodcastCloudProjectingApplier.date(of: prior.writeStamp), in: db)
+          return nil
+        }
+        let stamp = try fresh(madeAt: updatedAt)
         let explicit =
           prior.isFinished != finished || prior.isDismissed != dismissed
           || (position == 0 && prior.position > 0 && finished == false)
@@ -455,20 +483,43 @@ public enum PodcastCloudLocalReconciler {
           explicitEpoch: explicit ? stamp : prior.explicitEpoch, writeStamp: stamp)
       } else {
         guard position > 0 || finished || dismissed else { return nil }
-        let stamp = try unacceptedStamp(
-          at: updatedAt, recordName: recordName, value: "\(position)|\(finished)|\(dismissed)")
+        let stamp =
+          try seedsUnaccepted
+          ? PodcastCloudLocalReconciler.seedStamp(
+            at: updatedAt, recordName: recordName, value: "\(position)|\(finished)|\(dismissed)")
+          : fresh(madeAt: updatedAt)
         state = try PodcastCloudEpisodeState(
           position: position, isFinished: finished, isDismissed: dismissed,
           explicitEpoch: finished || dismissed ? stamp : .bottom, writeStamp: stamp)
       }
-      let identity = episode.identity
       return try PodcastCloudRecordCodec.encode(
-        episodeState: state,
-        identity: PodcastCloudEpisodeIdentityFields(
-          identityKey: identity.identityKey, alternateIdentityKey: identity.alternateIdentityKey,
-          guid: identity.guid, enclosureURL: identity.enclosureURL, title: identity.title,
-          publishedAt: identity.publishedAt, duration: identity.duration, updatedAt: updatedAt),
+        episodeState: state, identity: episode.identity.fields(updatedAt: updatedAt),
         recordName: recordName)
+    }
+
+    // A restore can outlive its temporary Undo row. An absent row is a removal only
+    // when we previously accepted an archive for this episode.
+    mutating func archive(episodeId: Int64) throws -> PodcastCloudRecordFields? {
+      guard let episode = try episode(episodeId) else { return nil }
+      let row = try Row.fetchOne(
+        db, sql: "SELECT archivedAt, revision FROM rssEpisodeArchive WHERE episodeId = ?", arguments: [episodeId])
+      let date: Date? = row?["archivedAt"]
+      let name = try childRecordName("archive", episode)
+      let stamp: PodcastCloudMutationStamp
+      if let prior = try accepted(name) {
+        let previous = try PodcastCloudRecordCodec.decodeArchivedEpisode(prior)
+        guard (previous.archivedAt != nil) != (date != nil) else { return nil }
+        stamp = try fresh()
+      } else {
+        guard let date else { return nil }
+        if row?["revision"] as String? == "legacy" {
+          stamp = try PodcastCloudLocalReconciler.seedStamp(at: date, recordName: name, value: "archive")
+        } else {
+          stamp = try unacceptedStamp(at: date, recordName: name, value: "archive")
+        }
+      }
+      return try PodcastCloudRecordCodec.encode(
+        archivedAt: date, stamp: stamp, identity: episode.identity.fields, recordName: name)
     }
 
     // MARK: Saved
@@ -489,13 +540,9 @@ public enum PodcastCloudLocalReconciler {
         guard let savedAt else { return nil }
         stamp = try unacceptedStamp(at: savedAt, recordName: recordName, value: "saved")
       }
-      let identity = episode.identity
       return try PodcastCloudRecordCodec.encode(
         savedRegister: try PodcastCloudSavedRegister(isSaved: savedAt != nil, savedAt: savedAt, stamp: stamp),
-        identity: PodcastCloudEpisodeIdentityFields(
-          identityKey: identity.identityKey, alternateIdentityKey: identity.alternateIdentityKey,
-          guid: identity.guid, enclosureURL: identity.enclosureURL),
-        recordName: recordName)
+        identity: episode.identity.fields, recordName: recordName)
     }
 
     // MARK: Bookmark
@@ -511,7 +558,7 @@ public enum PodcastCloudLocalReconciler {
       else { return nil }
       let reference = EpisodeReference(
         subscriptionUUID: subscriptionUUID, generationUUID: generationUUID,
-        representativeDigest: PodcastCloudIdentity.episodeDigest(identityKey: episode.identityKey))
+        representativeDigest: PodcastCloudIdentity.episodeDigest(identityKey: episode.identity.identityKey))
       let recordName = try PodcastCloudIdentity.recordName(kind: "bookmark", components: [], key: key)
 
       let stamp: PodcastCloudMutationStamp

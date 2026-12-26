@@ -47,6 +47,45 @@ import Testing
     #expect(engine.loadCalls.last?.generation == 2)
   }
 
+  /// The renewal takes a round trip, and its reload plays only if the listener still wants audio.
+  @Test func aPauseWhileTheCredentialIsRenewedIsKept() {
+    var reducer = PlayerReducer(now: 0)
+    let item = PlayerItem(
+      id: "book", timeline: try! PlaybackTimeline(tracks: [PlaybackTrack(index: 0, duration: 100)]),
+      isStreaming: true)
+    _ = reducer.handle(.load(item: item, initialGlobalPosition: 0, rate: 1), now: 0)
+    _ = reducer.handle(.play, now: 0)
+    _ = reducer.handle(.ready(generation: 1), now: 0)
+    _ = reducer.handle(.failed(generation: 1, Self.authFailure()), now: 5)
+
+    _ = reducer.handle(.pause, now: 6)
+    _ = reducer.handle(.retry, now: 7)
+    let ready = reducer.handle(.ready(generation: 2), now: 8)
+
+    #expect(reducer.state.phase == .paused)
+    #expect(ready.effects.contains(.play) == false)
+  }
+
+  @Test func playingAgainWhileTheCredentialIsRenewedForgetsThePause() {
+    var reducer = PlayerReducer(now: 0)
+    let item = Self.singleTrackItem()
+    _ = reducer.handle(.load(item: item, initialGlobalPosition: 0, rate: 1), now: 0)
+    _ = reducer.handle(.play, now: 0)
+    _ = reducer.handle(.failed(generation: 1, Self.authFailure()), now: 5)
+
+    _ = reducer.handle(.pause, now: 6)
+    _ = reducer.handle(.play, now: 7)
+
+    #expect(reducer.state.isPlaybackIntended)
+    #expect(reducer.state.pausedAt == nil)
+  }
+
+  @Test func losingTheOutputWhileTheCredentialIsRenewedPauses() {
+    let phase = PlayerPhase.failed(Self.authFailure())
+    #expect(RouteChangePolicy().handle(.oldDeviceUnavailable, phase: phase, isPlaybackIntended: true) == .pause)
+    #expect(RouteChangePolicy().handle(.oldDeviceUnavailable, phase: phase, isPlaybackIntended: false) == .none)
+  }
+
   @Test func nonAuthenticationFailureNeverRenews() async {
     let engine = FakeAudioEngine()
     let renewer = FakeStreamAuthorizationRenewer(result: true)

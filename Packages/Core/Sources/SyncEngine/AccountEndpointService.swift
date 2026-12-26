@@ -82,12 +82,7 @@ public actor AccountEndpointService {
       throw classifyCandidateFailure(error)
     }
 
-    return try persist(
-      normalizedURL: context.config.baseURL.absoluteString,
-      candidateURL: context.config.baseURL,
-      headers: context.config.customHeaders,
-      accountID: context.accountID
-    )
+    return try persist(context)
   }
 
   /// Adds an address by logging in to the candidate only when the account has no stored tokens.
@@ -130,54 +125,27 @@ public actor AccountEndpointService {
     }
 
     do {
-      try await context.client.commitLogin(session, storingUnder: context.tokenAccount)
+      return try persist(context, session: session)
     } catch {
       await context.client.discardLogin(session)
-      throw AccountEndpointError.localPersistenceFailed
+      throw error
     }
-
-    return try persist(
-      normalizedURL: context.config.baseURL.absoluteString,
-      candidateURL: context.config.baseURL,
-      headers: context.config.customHeaders,
-      accountID: context.accountID
-    )
   }
 
   public func remove(id: Int64) throws {
-    let accountID: Int64
+    let accountID = try requiredAccountID()
     do {
-      guard let account = try accountDAO.fetch(), let id = account.id else {
-        throw AccountEndpointError.noAccount
-      }
-      accountID = id
-    } catch let error as AccountEndpointError {
-      throw error
-    } catch {
-      throw AccountEndpointError.localPersistenceFailed
-    }
-    let endpoint: AccountEndpointRecord
-    do {
-      guard
-        let found = try accountEndpointDAO.fetchAll(accountId: accountID).first(where: {
-          $0.id == id
-        })
+      guard try accountEndpointDAO.fetchAll(accountId: accountID).contains(where: { $0.id == id })
       else { throw AccountEndpointError.endpointNotFound }
-      endpoint = found
-      try accountEndpointDAO.remove(id: id)
+      try accountEndpointDAO.remove(id: id) { [customHeaderStore] address in
+        guard let url = URL(string: address) else { throw AccountEndpointError.localPersistenceFailed }
+        try customHeaderStore.clear(for: url)
+        guard try customHeaderStore.load(for: url) == nil else { throw AccountEndpointError.localPersistenceFailed }
+      }
     } catch let error as AccountEndpointError {
       throw error
     } catch {
       throw mapDAOError(error)
-    }
-
-    guard let endpointURL = URL(string: endpoint.normalizedURL) else {
-      throw AccountEndpointError.localPersistenceFailed
-    }
-    do {
-      try customHeaderStore.clear(for: endpointURL)
-    } catch {
-      throw AccountEndpointError.localPersistenceFailed
     }
   }
 
@@ -232,8 +200,17 @@ public actor AccountEndpointService {
       }
 
       let normalizedURL = config.baseURL.absoluteString
+      // Header credentials are keyed by server identity, so an alias that differs only by a
+      // default port is the same address: persisting it would rewrite that address's headers.
+      let identity = try TokenAccount.normalizedServerIdentity(from: config.baseURL)
       let endpoints = try accountEndpointDAO.fetchAll(accountId: accountID)
-      guard endpoints.contains(where: { $0.normalizedURL == normalizedURL }) == false else {
+      guard
+        endpoints.contains(where: {
+          $0.normalizedURL == normalizedURL
+            || URL(string: $0.normalizedURL).flatMap { try? TokenAccount.normalizedServerIdentity(from: $0) }
+              == identity
+        }) == false
+      else {
         throw AccountEndpointError.duplicateAddress
       }
 
@@ -311,40 +288,30 @@ public actor AccountEndpointService {
     }
   }
 
-  private func persist(
-    normalizedURL: String,
-    candidateURL: URL,
-    headers: CustomHeaders,
-    accountID: Int64
-  ) throws -> AccountEndpointRecord {
+  private func persist(_ context: AddContext, session: LoginSession? = nil) throws -> AccountEndpointRecord {
+    let url = context.config.baseURL
+    let headers = context.config.customHeaders
     do {
-      if headers.headers.isEmpty == false {
-        try customHeaderStore.save(headers, for: candidateURL)
+      return try accountEndpointDAO.insert(
+        accountId: context.accountID, normalizedURL: url.absoluteString, preferred: false, reachedAt: now()
+      ) { [customHeaderStore] in
+        // A refused proof must never overwrite or clear a later owner's credentials.
+        if headers.headers.isEmpty {
+          try customHeaderStore.clear(for: url)
+        } else {
+          try customHeaderStore.save(headers, for: url)
+        }
+        if let session {
+          do {
+            try context.client.commitAddressProof(session, storingUnder: context.tokenAccount)
+          } catch {
+            try customHeaderStore.clear(for: url)
+            throw error
+          }
+        }
       }
-      let endpoint: AccountEndpointRecord
-      do {
-        endpoint = try accountEndpointDAO.insert(
-          accountId: accountID, normalizedURL: normalizedURL, preferred: false)
-      } catch {
-        throw mapDAOError(error)
-      }
-      do {
-        try accountEndpointDAO.markReached(id: endpoint.id ?? 0, at: now())
-      } catch {
-        throw AccountEndpointError.localPersistenceFailed
-      }
-      guard
-        let inserted = try accountEndpointDAO.fetchAll(accountId: accountID).first(where: {
-          $0.id == endpoint.id
-        })
-      else {
-        throw AccountEndpointError.localPersistenceFailed
-      }
-      return inserted
-    } catch let error as AccountEndpointError {
-      throw error
     } catch {
-      throw AccountEndpointError.localPersistenceFailed
+      throw mapDAOError(error)
     }
   }
 

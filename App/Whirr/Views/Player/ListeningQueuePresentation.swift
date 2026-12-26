@@ -5,8 +5,8 @@ import SwiftUI
 /// no source morph (it doesn't work for `tabViewBottomAccessory`).
 enum ListeningQueuePresentation {
 
-  /// Which system presentation the queue sheet uses. `.formSheet` is an anchored, self-sizing
-  /// form-style sheet on regular width, not a popover.
+  /// Which system presentation the queue sheet uses. `.formSheet` is a standard-size form sheet on
+  /// regular width, not a popover.
   enum Style: Equatable {
     case sheet
     case formSheet
@@ -25,8 +25,8 @@ enum ListeningQueuePresentation {
     horizontalSizeClass == .regular ? .formSheet : .sheet
   }
 
-  /// `compactDetents` for the compact sheet; a regular-width form sheet sizes itself and offers no
-  /// resizable detents.
+  /// `compactDetents` for the compact sheet; a regular-width form sheet takes the system form size
+  /// and offers no resizable detents.
   static func detents(for style: Style) -> [PresentationDetent] {
     switch style {
     case .sheet: compactDetents

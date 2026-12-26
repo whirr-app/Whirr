@@ -88,6 +88,8 @@ struct CoverImageView: View {
   /// Told the finished cover each body pass draws, for a caller that needs the picture on screen
   /// after the prepared cache has dropped it.
   var drawnArtwork: DrawnArtwork?
+  /// Reuse the displayed image for an ambient header without another artwork request.
+  var onArtworkChange: ((UIImage?) -> Void)?
 
   init(
     itemID: String,
@@ -109,7 +111,8 @@ struct CoverImageView: View {
     priority: ArtworkPriority = .visible,
     cache: any PreparedArtworkCaching = PreparedArtworkCache.shared,
     pipeline: ArtworkImagePipeline = .shared,
-    drawnArtwork: DrawnArtwork? = nil
+    drawnArtwork: DrawnArtwork? = nil,
+    onArtworkChange: ((UIImage?) -> Void)? = nil
   ) {
     self.itemID = itemID
     self.title = title
@@ -129,6 +132,7 @@ struct CoverImageView: View {
     self.revision = revision
     self.priority = priority
     self.drawnArtwork = drawnArtwork
+    self.onArtworkChange = onArtworkChange
     #if PERF_INVESTIGATION
       self.cache =
         MicrostutterAblation.coldArtwork
@@ -207,7 +211,9 @@ struct CoverImageView: View {
     let seed = primarySeed ?? standInImage
     let settledFallback = drawnArtwork?.noteDisplay(
       primary: primaryImage, fallback: fallback, standIn: standInImage, for: key,
-      fallbackSource: fallbackSource)
+      fallbackSource: fallbackSource,
+      generated: missingKey == key && image == nil && seed == nil
+        ? GeneratedCoverArt(title: title, author: author) : nil)
     let marks = HarnessSwitch.coverMarks(artworkMarks)
     #if PERF_INVESTIGATION
       // Every tile evaluates this body exactly twice on a device against a real library, and an
@@ -229,6 +235,9 @@ struct CoverImageView: View {
         $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
       }
       .background {
+        if let onArtworkChange {
+          Color.clear.onChange(of: image, initial: true) { _, image in onArtworkChange(image) }
+        }
         if let settledFallback {
           Color.clear.preference(key: FallbackPreference.self, value: settledFallback)
         }

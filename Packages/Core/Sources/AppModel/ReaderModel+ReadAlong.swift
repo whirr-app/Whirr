@@ -63,6 +63,13 @@ extension ReaderModel {
       readAlong
       ?? ReadAlongModel(itemID: itemID, text: text, renderer: renderer, dependencies: dependencies)
     readAlong = model
-    model.follow()
+    // The pages it turns to are the reader's from here.
+    landsUntil = nil
+    // The reader may have backgrounded while bookText() was still preparing the first run.
+    if isInBackground {
+      model.resumesInForeground = true
+    } else {
+      model.follow()
+    }
   }
 }

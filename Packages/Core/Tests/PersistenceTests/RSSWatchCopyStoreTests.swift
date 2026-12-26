@@ -281,6 +281,27 @@ import Testing
     #expect(try await fixture.store.copy(episodeId: episodeId)?.state == .delivered)
   }
 
+  @Test func aPlaceChangeMovesTheGenerationOnlyForAnOfferedEpisode() async throws {
+    let fixture = try await Fixture()
+    let episodeId = fixture.episodeID(0)
+    try fixture.completeDownload(episode: fixture.episodes[0])
+    try await fixture.sendSomewhere(episodeId: episodeId)
+    let sent = try await fixture.store.setState().generation
+
+    #expect(try await fixture.store.notePlaceChange(episodeIds: [fixture.episodeID(1)]) == false)
+    #expect(try await fixture.store.notePlaceChange(episodeIds: []) == false)
+    #expect(try await fixture.store.setState().generation == sent)
+
+    #expect(try await fixture.store.notePlaceChange(episodeIds: [episodeId, fixture.episodeID(1)]))
+    #expect(try await fixture.store.setState().generation == sent + 1)
+    #expect(try await fixture.store.copy(episodeId: episodeId)?.revision == 1)
+
+    _ = try await fixture.store.removeFromWatch(episodeId: episodeId, now: Fixture.date(50))
+    let removed = try await fixture.store.setState().generation
+    #expect(try await fixture.store.notePlaceChange(episodeIds: [episodeId]) == false)
+    #expect(try await fixture.store.setState().generation == removed)
+  }
+
   @Test func aStorageDeclineStaysInTheOfferAndMovesOnWhenTheWatchTakesItBack() async throws {
     let fixture = try await Fixture()
     let episodeId = fixture.episodeID(0)
@@ -320,6 +341,27 @@ import Testing
           .init(episodeId: episodeId, revision: 1, state: .ready, committedBytes: 57_790_052)
         ]), now: Fixture.date(42))
     #expect(try await fixture.store.copy(episodeId: episodeId)?.state == .delivered)
+  }
+
+  @Test func aLateDeclineDoesNotBringBackAnEpisodeRemovedHere() async throws {
+    let fixture = try await Fixture()
+    let episodeId = fixture.episodeID(0)
+    try await fixture.sendSomewhere(episodeId: episodeId)
+    _ = try await fixture.store.removeFromWatch(episodeId: episodeId, now: Fixture.date(39))
+
+    _ = try await fixture.store.applyInventory(
+      fixture.inventory(
+        sequence: 1, acknowledged: 1,
+        entries: [
+          .init(
+            episodeId: episodeId, revision: 1, state: .declined,
+            declineReason: .storageFull, committedBytes: 0)
+        ]), now: Fixture.date(40))
+
+    let copy = try #require(try await fixture.store.copy(episodeId: episodeId))
+    #expect(copy.state == .removed)
+    #expect(copy.removedBy == .phone)
+    #expect(try await fixture.store.desiredEpisodes().isEmpty)
   }
 
   @Test func anInvalidDeclineLeavesTheDesiredSetAndBumpsTheGeneration() async throws {

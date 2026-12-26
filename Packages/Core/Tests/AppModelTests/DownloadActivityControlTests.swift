@@ -17,7 +17,7 @@ struct DownloadActivityControlTests {
     subtitle: "Show", artworkURL: nil, status: .paused, source: .smartList, receivedBytes: 0,
     expectedBytes: nil)
 
-  @Test("a book pauses, resumes and cancels as a whole item")
+  @Test("a book uses the activity cancellation scope")
   func aBookUsesTheItemIntents() async throws {
     let intents = FakeDownloadIntents()
     for control in [DownloadActivityControl.pause, .resume, .cancel] {
@@ -26,7 +26,7 @@ struct DownloadActivityControlTests {
     #expect(
       intents.calls == [
         .pauseItemDownload(itemID: "book"), .resumeItemDownload(itemID: "book"),
-        .purgeItemDownload(itemID: "book", source: .storage),
+        .purgeItemDownload(itemID: "book", source: .activityCancel),
       ])
   }
 

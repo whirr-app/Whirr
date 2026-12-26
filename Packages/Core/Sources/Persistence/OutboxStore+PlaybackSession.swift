@@ -6,13 +6,13 @@ extension OutboxStore {
   /// mirrors and finished assertions). Used by the take-server resolution
   /// (`PlaybackSessionStore.discardHeldLocalUpload(applyingServerCurrentTime:…)`): a surviving
   /// local claim would push the abandoned value back on the next drain. `.sending` rows are left
-  /// for the drainer to acknowledge.
+  /// for the drainer to acknowledge. With `reachedBy`, a row reached later is kept.
   static func deleteUnsentLocalPlaybackProgress(
-    _ db: Database, accountId: Int64, entityKey: String, podcastEpisodeId: Int64?
+    _ db: Database, accountId: Int64, entityKey: String, podcastEpisodeId: Int64?, reachedBy: Date? = nil
   ) throws {
     let mergeableStateValues = Self.mergeableStates.map(\.rawValue)
-    _ =
-      try OutboxOperationRecord
+    var claims =
+      OutboxOperationRecord
       .filter(Column("accountId") == accountId)
       .filter(Column("entityKey") == entityKey)
       .filter(Column("podcastEpisodeId") == podcastEpisodeId)
@@ -26,7 +26,54 @@ extension OutboxStore {
         Column("coalescingKey") == Self.localSessionProgressCoalescingKey
           || Column("coalescingKey").like("\(Self.playbackFinishedCoalescingKeyPrefix)%")
       )
-      .deleteAll(db)
+    if let reachedBy {
+      claims = claims.filter(Column("reachedAt") == nil || Column("reachedAt") <= reachedBy)
+    }
+    _ = try claims.deleteAll(db)
+  }
+
+  /// Kinds whose payload carries a session position that reaches the server.
+  private static let sessionPositionKinds = [
+    OutboxOperationKind.sessionSync, .sessionClose, .localSessionUpload, .localSessionProgress, .sessionTailUpload,
+  ].map(\.rawValue)
+
+  /// Moves every unsent position of one identity's sessions to the place an explicit change set,
+  /// keeping every listening delta and the time it was heard: an unsent `/sync`, `/close`, local
+  /// upload, in-progress upload or tail upload, and a close built later from the session's own
+  /// `globalPosition`. Session rows drain beside the change, under their own keys, so any of them
+  /// can land after it.
+  ///
+  /// - A reset deletes the server's row, and an old position would recreate it there. 0 is the
+  ///   position a live session reports after `seek(0)`.
+  /// - Marking a title finished or unplayed is a PATCH, which a `/sync` or `/close` would undo
+  ///   whatever its age. `local-all` is newer-wins, but a PATCH that repeats what the server's row
+  ///   already says leaves the row's time alone, so listening from before the change can still be
+  ///   newer than the row.
+  ///
+  /// A `.sending` row is already on the wire and cannot be changed.
+  static func moveUnsentSessionPositions(
+    _ db: Database, accountId: Int64, itemId: Int64, podcastEpisodeId: Int64?, to position: Double
+  ) throws {
+    let sessions =
+      PlaybackSessionRecord
+      .filter(Column("accountId") == accountId)
+      .filter(Column("itemId") == itemId)
+      .filter(Column("podcastEpisodeId") == podcastEpisodeId)
+    let mergeableStateValues = Self.mergeableStates.map(\.rawValue)
+    let sessionIds = try sessions.select(Column("id"), as: Int64.self).fetchAll(db)
+    guard sessionIds.isEmpty == false else { return }
+    _ =
+      try OutboxOperationRecord
+      .filter(sessionIds.contains(Column("playbackSessionId")))
+      .filter(Self.sessionPositionKinds.contains(Column("operationKind")))
+      .filter(mergeableStateValues.contains(Column("state")))
+      .updateAll(db, Column("payloadCurrentTime").set(to: position), Column("resetPosition").set(to: true))
+    // Quarantined and gone sessions are never uploaded.
+    let uploadableStates = [PlaybackSessionState.active, .closedAwaitingUpload].map(\.rawValue)
+    _ =
+      try sessions
+      .filter(uploadableStates.contains(Column("state")))
+      .updateAll(db, Column("globalPosition").set(to: position))
   }
 
   /// Enqueues a `sessionSync`-kind mutation, coalescing it into an existing unsent operation for
@@ -82,6 +129,7 @@ extension OutboxStore {
       .filter(mergeableStateValues.contains(Column("state")))
       .fetchOne(db)
     {
+      existing.resetPosition = nil
       existing.payloadCurrentTime = payload.currentTime
       existing.payloadAccumulatedDeltaSeconds =
         (existing.payloadAccumulatedDeltaSeconds ?? 0) + payload.accumulatedDeltaSeconds
@@ -271,30 +319,34 @@ extension OutboxStore {
       .deleteAll(db)
   }
 
+  /// Deletes a closed session's unsent upload if it says only what `sent`, which the server has just
+  /// taken, already said. Returns whether it did.
+  static func deleteLocalUpload(_ db: Database, repeating sent: OutboxOperationRecord) throws -> Bool {
+    try OutboxOperationRecord
+      .filter(Column("playbackSessionId") == sent.playbackSessionId)
+      .filter(Column("operationKind") == OutboxOperationKind.localSessionUpload.rawValue)
+      .filter(Self.mergeableStates.map(\.rawValue).contains(Column("state")))
+      .filter(Column("payloadCurrentTime") == sent.payloadCurrentTime)
+      .filter(Column("payloadAccumulatedDeltaSeconds") == sent.payloadAccumulatedDeltaSeconds)
+      .filter(Column("reachedAt") == sent.reachedAt)
+      .deleteAll(db) > 0
+  }
+
   /// `progressSynced: false` (PSW.5): the server kept a session's listening but its progress was
-  /// newer, so this device's unsent automatic claims for the identity are superseded. Deletes the
-  /// legacy position mirror and finished assertions (`deleteUnsentLocalPlaybackProgress`) and every
-  /// unsent in-progress upload of a session for the same identity. The next pull then adopts the
-  /// server's value.
+  /// newer, so this device's unsent automatic claims up to `reachedBy`, the time that upload
+  /// carried, are superseded. Deletes the legacy position mirror and finished assertions
+  /// (`deleteUnsentLocalPlaybackProgress`). The next pull then adopts the server's value.
+  ///
+  /// Anything reached later stands: an older sitting is refused as a matter of course once a newer
+  /// one has been sent. So does every session's in-progress upload, which also carries listening
+  /// and which the server orders for itself.
   static func deleteSupersededLocalPlayback(
-    _ db: Database, accountId: Int64, itemId: Int64, podcastEpisodeId: Int64?
+    _ db: Database, session: PlaybackSessionRecord, reachedBy: Date
   ) throws {
-    if let item = try ItemRecord.fetchOne(db, key: itemId) {
-      try deleteUnsentLocalPlaybackProgress(
-        db, accountId: accountId, entityKey: item.serverItemId, podcastEpisodeId: podcastEpisodeId)
-    }
-    let sessionIds =
-      try Int64
-      .fetchAll(
-        db,
-        sql: """
-          SELECT id FROM playbackSession
-          WHERE accountId = ? AND itemId = ? AND podcastEpisodeId IS ?
-          """,
-        arguments: [accountId, itemId, podcastEpisodeId])
-    for sessionId in sessionIds {
-      try deleteUnsentLocalSessionProgress(db, playbackSessionId: sessionId)
-    }
+    guard let item = try ItemRecord.fetchOne(db, key: session.itemId) else { return }
+    try deleteUnsentLocalPlaybackProgress(
+      db, accountId: session.accountId, entityKey: item.serverItemId,
+      podcastEpisodeId: session.podcastEpisodeId, reachedBy: reachedBy)
   }
 
 }

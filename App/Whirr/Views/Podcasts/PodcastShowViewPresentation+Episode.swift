@@ -50,10 +50,12 @@ nonisolated extension PodcastShowViewPresentation {
     serverRemove: NativeEpisodeServerSaveAvailability = .hidden,
     offersTranscript: Bool = false,
     watchCopy: PodcastEpisodeWatchCopy? = nil,
-    shareURL: URL? = nil
+    shareURL: URL? = nil,
+    isNativeFeed: Bool = false
   ) -> Episode {
     let policy = PodcastShowPresentation.episode(
-      episode, surface: PodcastMenuBearingSurface.podcastShowEpisodeRow.menuSurface, isSaved: isSaved,
+      episode, surface: PodcastMenuBearingSurface.podcastShowEpisodeRow.menuSurface,
+      isNativeFeed: isNativeFeed, isSaved: isSaved,
       serverSave: serverSave, serverRemove: serverRemove, watchCopy: watchCopy)
     // The same derivation the cross-show card rows read, so the two rows cannot disagree.
     let listening = PodcastEpisodeListeningState(

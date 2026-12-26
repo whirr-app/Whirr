@@ -77,7 +77,7 @@ final class WatchArtworkStore {
     let previousClient = coverClient
     coverClient = context.map {
       CoverImageClient(
-        server: $0.service.server,
+        server: $0.server,
         memoryCapacity: 512 * 1024,
         artworkScope: ArtworkAccountScope($0.authenticatedStamp.accountIdentityHash),
         // watchOS cannot decode WebP, so `WatchArtworkThumbnail.prepare` would reject every cover.

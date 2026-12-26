@@ -10,6 +10,13 @@ import Testing
 
 @Suite("Library shell presentation", .timeLimit(.minutes(1)))
 struct LibraryShellPresentationTests {
+  @MainActor @Test func shortcutsFitTheLongestLabelInEveryColumn() {
+    let fits = PodcastsLibraryShortcutPresentation.fitsAcross
+    #expect(fits(900, 3, 240))
+    #expect(!fits(690, 3, 240))
+    #expect(!fits(900, 3, 320))
+  }
+
   @Test("reselecting the Library tab requests a scroll to its top edge")
   func libraryTabReselectionRequestsScrollToTop() {
     var requests = LibraryReselectRequests()

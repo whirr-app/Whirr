@@ -20,6 +20,7 @@ extension NavigationModel {
     case podcastShows
     /// The device-owned native subscription collection, distinct from the ABS all-shows page.
     case nativePodcastShows
+    case podcastGenre(String)
     /// A bounded expansion of one Home section, retaining the Home media filter that launched it.
     case homeMore(section: HomeMoreSection, filter: MediaFilter)
     /// The storage screen (per-item/account purgeable totals, `StorageModel`), pushed under the
@@ -40,7 +41,9 @@ extension NavigationModel {
     /// A series's navigable item list, the sibling of `.author`.
     case series(
       id: String, libraryID: String? = nil, seed: AuthorSeriesDestinationSeed? = nil)
-    case seriesName(name: String)
+    /// `authorSeed` is display data for the page's byline, absent from route identity and deep links,
+    /// so the byline is in the bar from the push's first frame.
+    case seriesName(name: String, authorSeed: String? = nil)
     /// Audiobookshelf exposes narrator strings rather than narrator entities, so this collection
     /// is name-keyed.
     case narrator(name: String)
@@ -84,6 +87,7 @@ extension NavigationModel {
     static let filteredPodcastShowPrefix = "podcast-filtered"
     static let podcastShowsToken = "podcast-shows"
     static let nativePodcastShowsToken = "your-shows"
+    static let podcastGenrePrefix = "podcast-genre"
     static let homeMorePrefix = "home-more"
     static let storageToken = "storage"
     static let resolutionCenterToken = "resolution"
@@ -115,6 +119,8 @@ extension NavigationModel {
         return [Self.podcastShowsToken]
       case .nativePodcastShows:
         return [Self.nativePodcastShowsToken]
+      case .podcastGenre(let genre):
+        return [Self.podcastGenrePrefix, escape(genre)]
       case .homeMore(let section, let filter):
         return [Self.homeMorePrefix, section.rawValue, filter.rawValue]
       case .storage:
@@ -136,7 +142,7 @@ extension NavigationModel {
       case .authorName(let name):
         let escaped = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? name
         return [Self.authorNamePrefix, escaped]
-      case .seriesName(let name):
+      case .seriesName(let name, _):
         let escaped = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? name
         return [Self.seriesNamePrefix, escaped]
       case .narrator(let name):
@@ -167,6 +173,7 @@ extension NavigationModel {
       case podcastShow(String, PodcastEpisodeFilter)
       case podcastShows
       case nativePodcastShows
+      case podcastGenre(String)
       case homeMore(HomeMoreSection, MediaFilter)
       case storage
       case resolutionCenter
@@ -193,6 +200,8 @@ extension NavigationModel {
         .podcastShows
       case .nativePodcastShows:
         .nativePodcastShows
+      case .podcastGenre(let genre):
+        .podcastGenre(genre)
       case .homeMore(let section, let filter):
         .homeMore(section, filter)
       case .storage:
@@ -205,7 +214,7 @@ extension NavigationModel {
         .series(id, libraryID)
       case .authorName(let name):
         .authorName(name)
-      case .seriesName(let name):
+      case .seriesName(let name, _):
         .seriesName(name)
       case .narrator(let name):
         .narrator(name)

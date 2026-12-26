@@ -28,4 +28,72 @@ enum ItemDetailBlurbPresentation {
   static func toggleHint(isExpanded: Bool) -> String {
     isExpanded ? "Shows less of the description" : "Shows the full description"
   }
+
+  /// Whether the line limit hides any of the text. The tolerance absorbs layout rounding.
+  static func isTruncated(collapsedHeight: CGFloat, fullHeight: CGFloat) -> Bool {
+    fullHeight - collapsedHeight > 0.5
+  }
+}
+
+extension View {
+  /// Reports whether `text` overflows `lineLimit` lines at this view's width, so apply it to a view
+  /// whose width does not depend on the answer, or layout loops.
+  func measuringTruncation(
+    of text: String, font: Font, lineLimit: Int, isTruncated: Binding<Bool>
+  ) -> some View {
+    modifier(
+      TruncationMeasure(text: text, font: font, lineLimit: lineLimit, isTruncated: isTruncated))
+  }
+}
+
+/// Two hidden copies, one line-limited and one full. The answer never comes from the visible text,
+/// which stops being limited once expanded.
+private struct TruncationMeasure: ViewModifier {
+  let text: String
+  let font: Font
+  let lineLimit: Int
+  @Binding var isTruncated: Bool
+
+  @State private var collapsedHeight: CGFloat = 0
+  @State private var fullHeight: CGFloat = 0
+
+  func body(content: Content) -> some View {
+    content.background(alignment: .topLeading) {
+      ZStack(alignment: .topLeading) {
+        copy(lineLimit: lineLimit)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            collapsedHeight = $0
+            report()
+          }
+        copy(lineLimit: nil)
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+          } action: {
+            fullHeight = $0
+            report()
+          }
+      }
+      .hidden()
+      .accessibilityHidden(true)
+      .allowsHitTesting(false)
+    }
+  }
+
+  /// `fixedSize` because a background is proposed the visible height, which would truncate the
+  /// full copy too.
+  private func copy(lineLimit: Int?) -> some View {
+    Text(text)
+      .font(font)
+      .lineLimit(lineLimit)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func report() {
+    // The two copies report separately, and the first alone would read as truncated.
+    guard collapsedHeight > 0, fullHeight > 0 else { return }
+    isTruncated = ItemDetailBlurbPresentation.isTruncated(
+      collapsedHeight: collapsedHeight, fullHeight: fullHeight)
+  }
 }

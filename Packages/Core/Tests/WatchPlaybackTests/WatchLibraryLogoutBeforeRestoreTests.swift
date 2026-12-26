@@ -83,6 +83,9 @@ private final class LogoutService: StubWatchLibraryService, @unchecked Sendable 
   {
     fatalError("unused in logout lifecycle tests")
   }
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    fatalError("unused in logout lifecycle tests")
+  }
 }
 
 private func logoutRecord() throws -> WatchAccountRecord {

@@ -33,7 +33,8 @@ extension PodcastsView {
   /// takes entries out of Continue Listening.
   var upNextRows: [ListeningQueueViewPresentation.Row] {
     guard let upNext, visibleRootSections.contains(.upNext) else { return [] }
-    return PodcastsViewPresentation.upNextPreview(upNext.model.items)
+    return PodcastsViewPresentation.upNextPreview(
+      upNext.model.items, presentedRows: presentedQueueRows)
   }
 
   var continueListeningItems: [HomeItem] {
@@ -47,6 +48,7 @@ extension PodcastsView {
       PodcastsUpNextSectionView(
         upNext: upNext,
         rows: upNextRows,
+        presentedRows: $presentedQueueRows,
         coverClient: coverClient,
         playback: playback,
         paletteService: paletteService,
@@ -62,6 +64,7 @@ extension PodcastsView {
 struct PodcastsUpNextSectionView: View {
   let upNext: PodcastsUpNext
   let rows: [ListeningQueueViewPresentation.Row]
+  @Binding var presentedRows: [ListeningQueueViewPresentation.Row]?
   let coverClient: any ArtworkServing
   let playback: PlaybackModel
   let paletteService: CoverPaletteService
@@ -76,7 +79,10 @@ struct PodcastsUpNextSectionView: View {
       BrowseSectionHeaderView(
         title: PodcastsViewPresentation.upNextTitle,
         accessibilityHint: PodcastsViewPresentation.upNextHeaderHint,
-        onSelect: { isQueuePresented = true }
+        onSelect: {
+          presentedRows = rows
+          isQueuePresented = true
+        }
       )
       .padding(.horizontal, horizontalInset)
       .padding(.bottom, HomePodcastsBrowseLayout.headerToContentSpacing)
@@ -86,7 +92,10 @@ struct PodcastsUpNextSectionView: View {
       }
     }
     .accessibilityIdentifier(PodcastsViewPresentation.upNextAccessibilityID)
-    .sheet(isPresented: $isQueuePresented) {
+    .onChange(of: upNext.model.items.contains { !$0.isTombstone }) { _, hasRows in
+      if !hasRows { isQueuePresented = false }
+    }
+    .sheet(isPresented: $isQueuePresented, onDismiss: releasePreview) {
       ListeningQueueSheet(
         model: upNext.model,
         coverClient: coverClient,
@@ -105,6 +114,10 @@ struct PodcastsUpNextSectionView: View {
       )
       .queueDetents(selection: $queueDetent)
     }
+  }
+
+  private func releasePreview() {
+    presentedRows = nil
   }
 
   private func rowView(_ row: ListeningQueueViewPresentation.Row) -> some View {

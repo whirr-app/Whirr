@@ -237,5 +237,67 @@ extension SchemaV1 {
     migrator.registerMigration("v123") { db in
       try AdSkipRefreshPendingMigration.migrate(db)
     }
+    // The server row an interrupted reset may still delete. See `OutboxOperationRecord`.
+    migrator.registerMigration("v124") { db in
+      try db.alter(table: "outboxOperation") { t in
+        t.add(column: "resetBaselineId", .text)
+        t.add(column: "resetBaselineLastUpdate", .integer)
+      }
+    }
+    migrator.registerMigration("v125") { db in
+      // Existing memberships predate sync. Keep their original dates for conflict resolution.
+      try db.execute(
+        sql: """
+          UPDATE rssEpisodeArchive SET revision = 'legacy' WHERE archivedAt IS NOT NULL;
+          INSERT INTO podcastCloudDirty (kind, key)
+            SELECT 'archive', CAST(episodeId AS TEXT) FROM rssEpisodeArchive WHERE archivedAt IS NOT NULL;
+          """)
+      // Restores write NULL. Deletions only expire Undo or cascade from a removed episode.
+      for event in ["INSERT", "UPDATE"] {
+        try PodcastCloudDirtyLogMigration.trigger(
+          "podcastCloudDirty_rssEpisodeArchive_\(event)", "AFTER \(event) ON rssEpisodeArchive",
+          "archive", "CAST(NEW.episodeId AS TEXT)", db)
+      }
+    }
+    migrator.registerMigration("v126") { db in
+      try db.alter(table: "outboxOperation") { t in
+        t.add(column: "unverifiedSyncDelta", .double)
+        t.add(column: "unverifiedSyncSequence", .integer)
+        t.add(column: "resetPosition", .boolean)
+      }
+      // Sending rows are frozen. An older pending row may already have coalesced more
+      // listening after losing a reply. Leave its sequence unknown for replacement upload.
+      try db.execute(
+        sql: """
+          UPDATE outboxOperation SET unverifiedSyncDelta = payloadAccumulatedDeltaSeconds,
+            unverifiedSyncSequence = CASE WHEN state = 'sending' THEN localSequence END
+          WHERE operationKind = 'sessionSync' AND payloadAccumulatedDeltaSeconds > 0
+            AND (state = 'sending' OR (state = 'pending' AND attempts > 0))
+          """)
+    }
+    migrator.registerMigration("v127") { db in
+      try db.create(table: "spotlightIndexDomain") { table in
+        table.primaryKey("domain", .text)
+        table.column("accountId", .integer).indexed().references("account", onDelete: .cascade)
+        table.column("digest", .text).notNull()
+        table.column("entryCount", .integer).notNull()
+        table.column("writtenAt", .datetime).notNull()
+      }
+    }
+    migrator.registerMigration("v128") { db in
+      try EpisodeSearchTextMigration.migrate(db)
+    }
+    migrator.registerMigration("v129") { db in
+      try ItemSearchTextMigration.migrate(db)
+    }
+    migrator.registerMigration("v130") { db in
+      // The default keeps the first sync from rewriting every row: only missing items differ from it.
+      try db.alter(table: "item") { t in
+        t.add(column: "isMissing", .boolean).notNull().defaults(to: false)
+      }
+    }
+    migrator.registerMigration("v131") { db in
+      try PodcastCloudHeldSettingsMigration.migrate(db)
+    }
   }
 }

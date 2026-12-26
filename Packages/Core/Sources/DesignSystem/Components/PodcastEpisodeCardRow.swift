@@ -2,6 +2,11 @@ import SwiftUI
 
 /// A selectable podcast episode row with a separate inline play control, as a card or a plain row.
 public struct PodcastEpisodeCardRow<Cover: View>: View {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  private let isFeatured: Bool
+  private let isRoomy: Bool
+
   public let title: String
   public let showTitle: String
   /// `nil` where the list already says the day. The Podcasts tab files episodes under day
@@ -47,7 +52,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
   /// is the matching chrome and passes `contentPadding: 0`.
   public static var cardContentPadding: CGFloat { PodcastEpisodeCardRowMetrics.contentPadding }
 
-  /// Every card is one height: the title always occupies two lines whether or not it needs them,
+  /// Compact cards share one height: the title always occupies two lines whether or not it needs them,
   /// so a one-word episode and a wrapping one sit on the same rhythm. The show line and the time
   /// line are held to one line each for the same reason. `PodcastEpisodeCardRowHeightTests`
   /// measures the result; change none of these without it.
@@ -62,10 +67,10 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     ArtworkLedRowMetrics.artworkAlignment
   }
 
-  public var reservesTitleSpace: Bool { true }
+  public var reservesTitleSpace: Bool { !isRoomy }
 
   /// The card names the show above the title; the plain row leads with the title and names the
-  /// show at the start of the time line, where it truncates before the time does.
+  /// show on its own line when roomy, or at the start of the time line when compact.
   public var showsShowTitleAsEyebrow: Bool { style == .card }
 
   /// The card pads every edge inside its fill. A plain row has no fill to inset from, so it sits
@@ -76,7 +81,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
       let padding = Self.cardContentPadding
       return EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)
     case .plain:
-      return EdgeInsets(top: WhirrSpacing.small, leading: 0, bottom: WhirrSpacing.small, trailing: 0)
+      let inset = isRoomy ? WhirrSpacing.medium : WhirrSpacing.small
+      return EdgeInsets(top: inset, leading: 0, bottom: inset, trailing: 0)
     }
   }
 
@@ -92,6 +98,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     coverSize: CGFloat,
     wash: CoverWash? = nil,
     isPlaying: Bool = false,
+    isFeatured: Bool = false,
+    isRoomy: Bool = false,
     isSelecting: Bool = false,
     progressText: String? = nil,
     progressFraction: Double? = nil,
@@ -111,6 +119,8 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     self.coverSize = coverSize
     self.wash = wash
     self.isPlaying = isPlaying
+    self.isFeatured = isFeatured
+    self.isRoomy = isRoomy && style == .plain
     self.isSelecting = isSelecting
     self.progressText = progressText
     self.progressFraction = progressFraction
@@ -217,36 +227,47 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
         }
 
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        if showsShowTitleAsEyebrow {
-          // Sentence case at subheadline weight: the artwork already names the show, so this line
-          // confirms it rather than announcing it.
-          Text(showTitle)
-            .font(WhirrTypeToken.subheadline.font.weight(.medium))
-            .foregroundStyle(WashInk.eyebrow(accentColor, wash: wash))
-            .lineLimit(Self.showTitleLineLimit)
-        }
-
-        // Every card keeps the height of a two-line title, but a one-line title keeps its time
-        // line directly under it: the hidden copy holds the height, and the spare line falls
-        // below the time line rather than between the two.
-        ZStack(alignment: .topLeading) {
-          VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-            titleText.lineLimit(Self.titleLineLimit, reservesSpace: true)
-            Text(verbatim: " ").font(WhirrTypeToken.caption.font)
-          }
-          .hidden()
-
-          VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-            titleText.lineLimit(Self.titleLineLimit)
-            timeLine
-          }
+        if isRoomy {
+          titleText.lineLimit(Self.titleLineLimit)
+          timeLine
+          Text(metadataText)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        } else {
+          compactCopy
         }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    // `.buttonStyle(.plain)` hit-tests the label's drawn content, not its frame: without this
-    // the blank space beside a short episode title was not part of the button at all.
     .contentShape(.rect)
+  }
+
+  @ViewBuilder private var compactCopy: some View {
+    if showsShowTitleAsEyebrow {
+      // Sentence case at subheadline weight: the artwork already names the show, so this line
+      // confirms it rather than announcing it.
+      Text(showTitle)
+        .font(WhirrTypeToken.subheadline.font.weight(.medium))
+        .foregroundStyle(showEyebrow)
+        .lineLimit(Self.showTitleLineLimit)
+    }
+
+    // Every card keeps the height of a two-line title, but a one-line title keeps its time
+    // line directly under it: the hidden copy holds the height, and the spare line falls
+    // below the time line rather than between the two.
+    ZStack(alignment: .topLeading) {
+      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+        titleText.lineLimit(Self.titleLineLimit, reservesSpace: true)
+        Text(verbatim: " ").font(WhirrTypeToken.caption.font)
+      }
+      .hidden()
+
+      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+        titleText.lineLimit(Self.titleLineLimit)
+        timeLine
+      }
+    }
   }
 
   private var titleText: some View {
@@ -256,7 +277,7 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
       .multilineTextAlignment(.leading)
   }
 
-  /// The downloaded mark, then the show and the time facts.
+  /// The download mark stays beside the show when the time facts move to a separate line.
   private var timeLine: some View {
     HStack(spacing: WhirrSpacing.xxSmall) {
       if showsCheckingForAds {
@@ -268,7 +289,12 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
       } else if showsDownloadedMark {
         Image(systemName: "arrow.down.circle.fill")
       }
-      if showsShowTitleAsEyebrow {
+      if isRoomy {
+        Text(showTitle)
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(showNameAccent ?? WhirrColorToken.textSecondary.color)
+          .lineLimit(1)
+      } else if showsShowTitleAsEyebrow {
         Text(metadataText)
           .lineLimit(Self.metadataLineLimit)
       } else {
@@ -279,12 +305,37 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     .foregroundStyle(WashInk.secondary)
   }
 
+  // Leave increased contrast and the other card surfaces on their existing ink policy.
+  private var softensShowName: Bool { colorScheme == .dark && contrast != .increased }
+
+  private var showEyebrow: some ShapeStyle {
+    if isFeatured, softensShowName, let tint = wash?.darkTint {
+      return AnyShapeStyle(tint.color.mix(with: WhirrColorToken.textSecondary.color, by: 0.3))
+    }
+    return AnyShapeStyle(WashInk.eyebrow(accentColor, wash: wash))
+  }
+
+  /// Only rows supplied with a palette accent the name. Metadata and the play disc stay neutral.
+  var showNameAccent: Color? {
+    guard style == .plain else { return nil }
+    return wash?.accentColor(on: .page, minimumRatio: 4.5)
+  }
+
   /// The plain row's time line: the show, then the card's metadata. Two texts so the show gives
   /// way first: a long show name truncates and the time stays whole.
   private var showAndMetadataLine: some View {
     HStack(spacing: 0) {
-      Text(showTitle)
-        .lineLimit(Self.metadataLineLimit)
+      let name = Text(showTitle).lineLimit(Self.metadataLineLimit)
+      if let showNameAccent {
+        if softensShowName {
+          name.fontWeight(.medium)
+            .foregroundStyle(showNameAccent.mix(with: WhirrColorToken.textSecondary.color, by: 0.4))
+        } else {
+          name.fontWeight(.semibold).foregroundStyle(showNameAccent)
+        }
+      } else {
+        name
+      }
       Text(" · " + metadataText)
         .lineLimit(Self.metadataLineLimit)
         .layoutPriority(1)
@@ -303,13 +354,11 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     case .plain:
       // Neutral, not the show's accent: the artwork beside it already carries the colour, and a
       // column of tinted discs is the stripe this style exists to remove.
+      let diameter: CGFloat = isRoomy ? 36 : PodcastEpisodeCardRowMetrics.plainPlayDiameter
       glyph
         .imageScale(.small)
         .foregroundStyle(.primary)
-        .frame(
-          width: PodcastEpisodeCardRowMetrics.plainPlayDiameter,
-          height: PodcastEpisodeCardRowMetrics.plainPlayDiameter
-        )
+        .frame(width: diameter, height: diameter)
         .background(.fill.tertiary, in: Circle())
         .frame(width: playTargetSize, height: playTargetSize)
     }
@@ -346,7 +395,9 @@ public struct PodcastEpisodeCardRow<Cover: View>: View {
     .padding(contentInsets)
     .contentShape(.rect)
     .modifier(RowSelectTap(onSelect: ownsRowSelection ? onSelect : nil))
-    .plainRowSeparator(isShown: style == .plain && showsSeparator)
+    .plainRowSeparator(
+      isShown: style == .plain && showsSeparator,
+      leadingInset: isRoomy ? coverSize + WhirrSpacing.small : ArtworkLedRowMetrics.plainSeparatorLeadingInset)
   }
 }
 

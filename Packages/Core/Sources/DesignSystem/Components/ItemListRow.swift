@@ -56,6 +56,9 @@ public struct ItemListRow<Cover: View, Progress: View>: View {
   /// `nil` omits the author text, while an empty string still claims a line's height. Progress
   /// content shares that second line and remains visible even when the author is `nil`.
   let author: String?
+  /// A state that needs words, on a line of its own under the author so that neither truncates the
+  /// other. The row grows to hold it.
+  let notice: String?
   let cover: Cover
   let progress: Progress
   let metrics: ItemListRowMetrics
@@ -70,17 +73,20 @@ public struct ItemListRow<Cover: View, Progress: View>: View {
   public init(
     title: String,
     author: String?,
+    notice: String? = nil,
     metrics: ItemListRowMetrics = .standard,
     @ViewBuilder cover: () -> Cover,
     @ViewBuilder progress: () -> Progress
   ) {
     self.title = title
     self.author = author
+    self.notice = notice
     self.metrics = metrics
     self.cover = cover()
     self.progress = progress()
   }
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   public var body: some View {
     HStack(spacing: WhirrSpacing.small) {
       cover
@@ -131,7 +137,7 @@ public struct ItemListRow<Cover: View, Progress: View>: View {
           Text(author)
             .font(WhirrTypeToken.caption.font)
             .foregroundStyle(WashInk.secondary)
-            .lineLimit(metrics.authorLineLimit)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : metrics.authorLineLimit)
         }
 
         Spacer(minLength: WhirrSpacing.small)
@@ -145,6 +151,12 @@ public struct ItemListRow<Cover: View, Progress: View>: View {
             progress.frame(height: 0)
           }
         }
+      }
+      if let notice {
+        Text(notice)
+          .font(WhirrTypeToken.caption.font)
+          .foregroundStyle(WashInk.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
   }

@@ -2,16 +2,22 @@ import DesignSystem
 import SwiftUI
 
 /// The capsule transient notes share (sleep-timer restart, bookmark saved, episodes archived): a
-/// glyph in a soft disc, one or two lines of copy, and an optional trailing action. Layout only;
-/// the caller owns when it shows, and in the expanded player `PlayerToastStack` owns where.
+/// glyph in a soft disc, one or two lines of copy (or a one-line title over a secondary detail),
+/// and an optional trailing action. Layout only; the caller owns when it shows, and in the
+/// expanded player `PlayerToastStack` owns where.
 struct PlayerToastBanner<Trailing: View>: View {
   let systemImage: String
   let message: String
+  /// A secondary line under the message. With one, the message keeps to a single line.
+  var detail: String?
   let trailing: Trailing
 
-  init(systemImage: String, message: String, @ViewBuilder trailing: () -> Trailing) {
+  init(
+    systemImage: String, message: String, detail: String? = nil, @ViewBuilder trailing: () -> Trailing
+  ) {
     self.systemImage = systemImage
     self.message = message
+    self.detail = detail
     self.trailing = trailing()
   }
 
@@ -23,20 +29,24 @@ struct PlayerToastBanner<Trailing: View>: View {
         .background(.primary.opacity(0.08), in: Circle())
         .accessibilityHidden(true)
 
-      Text(message)
-        .font(WhirrTypeToken.body.font.weight(.semibold))
-        .lineLimit(2)
+      VStack(alignment: .leading, spacing: 0) {
+        Text(message)
+          .font(WhirrTypeToken.body.font.weight(.semibold))
+          .lineLimit(detail == nil ? 2 : 1)
+        if let detail {
+          Text(detail)
+            .font(WhirrTypeToken.subheadline.font)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+      }
 
       trailing
     }
     .padding(.horizontal, WhirrSpacing.medium)
     .padding(.vertical, WhirrSpacing.xSmall)
     .frame(minHeight: WhirrMetric.minimumTouchTarget)
-    .background(.regularMaterial, in: Capsule())
-    .overlay {
-      Capsule().stroke(.primary.opacity(0.1), lineWidth: 0.5)
-    }
-    .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+    .glassEffect(.regular, in: .capsule)
   }
 }
 

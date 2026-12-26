@@ -46,6 +46,7 @@ extension ReaderModel {
     to target: ReadingPosition?,
     navigate: (any EPUBRendering) async throws -> Void
   ) async -> Bool {
+    landsUntil = nil
     withdrawPickUpOffer()
     readAlong?.userMoved()
     let previous = returnPoint

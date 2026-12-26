@@ -189,17 +189,22 @@ struct ProgressResetDrainTests {
     let reopenedDrainer = OutboxDrainer(
       outboxStore: harness.store, database: harness.database, absClient: harness.client,
       account: harness.account, accountId: harness.accountId, diagnostics: harness.diagnostics)
-    http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))  // restore PATCH succeeds
+    http.enqueue(
+      contentsOf: [
+        HTTPResponse(statusCode: 404, headers: [:], body: Data()),  // resumed GET: still empty
+        HTTPResponse(statusCode: 200, headers: [:], body: Data()),  // restore PATCH succeeds
+        HTTPResponse(statusCode: 200, headers: [:], body: Data()),  // and again, with the reset's time
+      ])
     await reopenedDrainer.drainOutbox(
       now: firstPass.addingTimeInterval(BackoffPolicy.baseDelay), randomUnit: { 1 })
 
     #expect(try harness.queuedOperations().isEmpty)
     #expect(http.requests.filter { $0.method == .delete }.count == 1, "no second DELETE")
-    #expect(http.requests.map(\.method) == [.get, .delete, .get, .patch, .patch])
+    #expect(http.requests.map(\.method) == [.get, .delete, .get, .patch, .get, .patch, .patch])
   }
 
-  @Test("duplicate server rows loop at most three DELETEs before dead-lettering")
-  func duplicateRowsLoopAtMostThreeTimes() async throws {
+  @Test("a different row after the DELETE is held for review, never deleted")
+  func aDifferentRowAfterTheDeleteIsHeld() async throws {
     let harness = try await makeProgressResetHarness()
     try await harness.intents.resetProgressAsync(
       itemID: ProgressResetHarness.serverItemID, originKey: "fixture-client")
@@ -207,12 +212,24 @@ struct ProgressResetDrainTests {
       contentsOf: [
         HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-1"}"#.utf8)),
         HTTPResponse(statusCode: 200, headers: [:], body: Data()),  // DELETE row-1
-        HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-2"}"#.utf8)),  // duplicate
-        HTTPResponse(statusCode: 200, headers: [:], body: Data()),  // DELETE row-2
-        HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-3"}"#.utf8)),  // duplicate
-        HTTPResponse(statusCode: 200, headers: [:], body: Data()),  // DELETE row-3 (the third)
-        HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-4"}"#.utf8)),  // still there
+        HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-2"}"#.utf8)),  // another row
       ])
+
+    await harness.drainer.drainOutbox(now: Date(timeIntervalSince1970: 1_700_000_000))
+
+    #expect(harness.http.requests.map(\.method) == [.get, .delete, .get])
+    let operation = try await harness.database.readAsync { db in try OutboxOperationRecord.fetchOne(db) }
+    #expect(operation?.state == .needsResolution)
+  }
+
+  @Test("the observed row surviving its DELETE is retried at most three times before dead-lettering")
+  func aSurvivingRowLoopsAtMostThreeTimes() async throws {
+    let harness = try await makeProgressResetHarness()
+    try await harness.intents.resetProgressAsync(
+      itemID: ProgressResetHarness.serverItemID, originKey: "fixture-client")
+    let row = HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"id":"row-1"}"#.utf8))
+    let deleted = HTTPResponse(statusCode: 200, headers: [:], body: Data())
+    harness.http.enqueue(contentsOf: [row, deleted, row, deleted, row, deleted, row])
 
     await harness.drainer.drainOutbox(now: Date(timeIntervalSince1970: 1_700_000_000))
 
@@ -274,7 +291,7 @@ struct ProgressResetDrainTests {
 /// leg of a multi-request `progressReset` attempt (GET, DELETE, confirming GET inside one `send`):
 /// its queue is consumed by whichever request comes first. The hook runs immediately before the
 /// request's own failure check, so injecting from it fails the named leg.
-private func failNextRequest(_ http: FakeHTTPClient, matching method: HTTPMethod) {
+func failNextRequest(_ http: FakeHTTPClient, matching method: HTTPMethod) {
   let armed = Locked(true)
   http.setRequestHook { request in
     guard request.method == method else { return }
@@ -288,7 +305,7 @@ private func failNextRequest(_ http: FakeHTTPClient, matching method: HTTPMethod
   }
 }
 
-private struct ProgressResetHarness: Sendable {
+struct ProgressResetHarness: Sendable {
   static let serverItemID = "reset-item"
 
   let database: AppDatabase
@@ -308,7 +325,7 @@ private struct ProgressResetHarness: Sendable {
   }
 }
 
-private func makeProgressResetHarness(
+func makeProgressResetHarness(
   http suppliedHTTP: FakeHTTPClient? = nil,
   seedCurrentTime: Double = 0,
   seedEbookProgress: Double? = nil,

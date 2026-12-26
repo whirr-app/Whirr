@@ -101,6 +101,7 @@ struct ExpandedPlayerView: View {
   @State private var isShowingChapters = false
   @State private var isShowingSleepTimer = false
   @State var isShowingUpNext = false
+  @State var queuePageHeight: CGFloat?
   @State var isShowingHistory = false
   /// The episode card View Details raised over this page, or `nil`. An item rather than a flag so
   /// the sheet is keyed by the episode it shows.
@@ -110,6 +111,8 @@ struct ExpandedPlayerView: View {
   @State var episodeCardAfterQueue: NavigationModel.PodcastEpisodeRef?
   @State var upNextDetent = ListeningQueuePresentation.initialDetent
   @State var deferredQueue = DeferredModel<ListeningQueueModel>()
+  /// Latched by the first inline open (`InlineUpNextPresentation.keepsInlineQueueMounted`).
+  @State var isInlineQueueMounted = false
   /// Built by `presentHistory()` and cleared whenever the page re-seeds onto another item, so it
   /// never answers for the previous title. Not a `DeferredModel`: that resolves once for the
   /// view's whole lifetime, and this page's lifetime spans more than one item.
@@ -182,19 +185,27 @@ struct ExpandedPlayerView: View {
   /// The shared page chrome, before any per-item work or sheet. Split from `pageSheets` and
   /// `pageTasks` so no single property carries the whole modifier chain.
   private var pageChrome: some View {
-    pageContent
+    // Resolve the latch before reading its selected palette, including a late adoption.
+    let canvas = ambientCanvas
+    let undoArtwork = canvasLatch.palette?.rawAccentHSB.map {
+      AdSkipUndoArtwork(accent: $0, background: canvas.backgroundRGB)
+    }
+    return
+      pageContent
+      .environment(\.adSkipUndoArtwork, undoArtwork)
       .tint(Self.neutralControlTint)
       .environment(\.coverAccent, Self.neutralControlTint)
-      .environment(\.ambientProgressFill, ambientCanvas.coverMark)
+      .environment(\.ambientProgressFill, canvas.coverMark)
       // Pinned from the canvas, as item detail pins it, so the page's ink and its semantic
       // colours are always read from the same answer.
-      .environment(\.colorScheme, ambientCanvas.mode.colorScheme)
-      .environment(\.whirrMetadataLadder, ambientCanvas.metadataLadder)
+      .environment(\.colorScheme, canvas.mode.colorScheme)
+      .environment(\.whirrMetadataLadder, canvas.metadataLadder)
       .itemActionErrorAlert(actions)
       .playerBookmarkConfirmation(bookmarks) {
         // Outside the finding banner, which takes no touches: the strip carries buttons. Idle,
         // it is zero-height, so the toasts below keep their foot position.
         VStack(spacing: 0) {
+          EpisodeArchiveNotice()
           SleepTimerEndedStrip(player: player, isEpisode: episodeID != nil) {
             Task { await playback.togglePlayPauseOrPlay(itemID: itemID, episodeID: episodeID) }
           }
@@ -363,6 +374,7 @@ struct ExpandedPlayerView: View {
           )
           // Same identity contract as the shell's card; see `LibraryShellView`'s note on why
           // `.sheet(item:)` alone does not give a re-presented card fresh `@State`.
+          .environment(\.episodeCardPresentation, $presentedEpisodeCard)
           .id(ref.id)
         }
       }
@@ -420,7 +432,10 @@ struct ExpandedPlayerView: View {
       isShowingSleepTimer: $isShowingSleepTimer,
       isShowingUpNext: $isShowingUpNext,
       isShowingInlineQueue: showsInlineQueue,
-      inlineQueue: showsInlineQueue ? upNextQueue(style: .inline) : nil,
+      queuePageHeight: $queuePageHeight,
+      inlineQueue: InlineUpNextPresentation.keepsInlineQueueMounted(
+        isInlineQueueMounted, showsInlineQueue, upNextPlacement)
+        ? upNextQueue(style: .inline, isShown: showsInlineQueue) : nil,
       loadedItemID: playback.loadedItemID,
       loadedEpisodeID: playback.loadedEpisodeID,
       pageBackground: canvas.background,

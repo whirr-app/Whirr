@@ -17,7 +17,7 @@ struct NativeEpisodeServerSavePresentationTests {
       (.confirmed, .saved),
       (.deleting, .removing),
       (.removed, .removed),
-      (.createUncertain, .uncertain(category, phase: .save)),
+      (.createUncertain, .uncertain(category, phase: .create)),
       (.deleteUncertain, .uncertain(category, phase: .remove)),
       (.uncertain, .uncertain(category, phase: .save)),
       (.failed, .failed(category, phase: .save)),
@@ -163,12 +163,17 @@ struct NativeEpisodeServerSavePresentationTests {
     }
   }
 
-  @Test("Save uncertainty is disabled and never offered as a plain retry")
+  @Test("An uncertain save offers a retry, never a plain save; an uncertain create waits")
   func saveUncertaintyIsGated() {
     #expect(
       NativeEpisodeServerSaveStatus.saveAvailability(
         capability: fullCapability, isNativeFeed: true, isCredentialedFeed: false,
         status: .uncertain(.transport, phase: .save))
+        == .retry)
+    #expect(
+      NativeEpisodeServerSaveStatus.saveAvailability(
+        capability: fullCapability, isNativeFeed: true, isCredentialedFeed: false,
+        status: .uncertain(.transport, phase: .create))
         == .disabled(.uncertainOutcome))
     #expect(
       NativeEpisodeServerSaveStatus.saveAvailability(
@@ -287,6 +292,12 @@ struct NativeEpisodeServerSavePresentationTests {
     // The affirmative disclaimer. Live evidence never established that removal reclaims storage.
     #expect(copy.contains("not known") || copy.contains("not proven"))
     #expect(copy.contains("storage"))
+    // The server attempts the file delete and can report success while the file stays.
+    #expect(
+      NativeEpisodeServerSaveCopy.removeConsequence
+        == "Removing this episode removes the episode, its progress, and its playlist references "
+        + "for everyone on the server. Audiobookshelf also tries to delete the audio file, but "
+        + "whether that succeeded is not known, so storage may not be reclaimed.")
   }
 
   @Test("A failed or uncertain save never exposes a Remove entry")

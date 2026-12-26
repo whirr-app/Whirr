@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Persistence
 import TestSupport
 import Testing
@@ -58,13 +59,46 @@ import Testing
     #expect(closedOnline.globalPosition == position)
     #expect(closedOnline.listenedDeltaSeconds == listenedDelta)
     #expect(local.startPosition == position)
-    #expect(local.globalPosition == 0)
+    #expect(local.globalPosition == position, "untouched, the new session is where it started")
     #expect(local.listenedDeltaSeconds == 0)
     #expect(closedOnline.listenedDeltaSeconds + local.listenedDeltaSeconds == listenedDelta)
 
     let progress = try #require(
       try fixture.harness.fetchProgress(itemRowId: fixture.itemRowId))
     #expect(progress.currentTime == position)
+  }
+
+  /// Another device moved the place on while the stream sat paused. The download's session opens
+  /// under a player that has not moved, and loading the file makes it say where it is.
+  @Test func promotionWhilePausedKeepsAPulledPlace() async throws {
+    let fixture = try await makeStreamingFixture()
+    let harness = fixture.harness
+    await fixture.coordinator.recordProgressTick(
+      itemID: Self.itemID, episodeID: nil, currentTime: 100, listenedDelta: 5, isFinished: false, isSeek: false)
+    await fixture.coordinator.notifyPlaybackPhase(.paused)
+    try await harness.database.writeAsync { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: 900.0))
+    }
+    try harness.completeDownload(
+      itemRowId: fixture.itemRowId, orderIndex: 0, fileDurationSeconds: Self.streamedDuration)
+
+    let promoted = await fixture.coordinator.promoteStreamingSessionToLocalDownload(
+      itemID: Self.itemID, episodeID: nil, currentPosition: 100, streamedDuration: nil)
+    #expect(promoted?.source == .local)
+    await fixture.coordinator.recordProgressTick(
+      itemID: Self.itemID, episodeID: nil, currentTime: 100, listenedDelta: 0, isFinished: false, isSeek: false)
+
+    let local = try #require(try harness.sessionStore.fetchActiveOfflineSession(accountId: harness.accountId))
+    #expect(local.lastActivityAt == nil)
+    #expect(local.startPosition == 100, "listening goes on from where the player is")
+    #expect(try harness.fetchProgress(itemRowId: fixture.itemRowId)?.currentTime == 900)
+
+    try await fixture.coordinator.stopSession()
+    let queued = try await harness.database.readAsync { db in
+      try OutboxOperationRecord.filter(Column("playbackSessionId") == local.id).fetchAll(db)
+    }
+    #expect(queued.isEmpty, "a sitting nobody listened in has nothing to upload")
+    #expect(try harness.fetchProgress(itemRowId: fixture.itemRowId)?.currentTime == 900)
   }
 
   @Test func incompleteDownloadDeclinesWithoutTouchingTheOnlineSession() async throws {
@@ -202,6 +236,10 @@ import Testing
       itemID: Self.itemID, episodeID: nil, currentPosition: 120, streamedDuration: nil)
 
     #expect(promoted?.source == .local)
+    await TestSupport.waitUntil("pause delivered during the asynchronous close") {
+      guard notificationSent.value else { return false }
+      return await fixture.coordinator.cadencePhase != .playing
+    }
     #expect(notificationSent.value)
     #expect(await fixture.coordinator.cadencePhase != .playing)
   }

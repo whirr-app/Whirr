@@ -29,11 +29,28 @@ import Testing
     #expect(CoverPaletteSource.cardKey(for: Self.thumbnail) == card)
   }
 
-  @Test("Only a cover at least the card's size stands in for it")
-  func standInNeedsTheCardsSize() {
-    #expect(CoverPaletteSource.canStandIn(Self.hero, for: Self.card))
-    #expect(CoverPaletteSource.canStandIn(Self.card, for: Self.card))
-    #expect(!CoverPaletteSource.canStandIn(Self.thumbnail, for: Self.card))
+  /// A 2x device that drew, warmed or seeded a 280px card would extract from other pixels than an
+  /// iPhone does, or never find the bytes it extracts from.
+  @Test("2x and 3x devices draw the card the palette reads", arguments: [2.0, 3.0])
+  func everyScaleDrawsThePaletteCard(scale: Double) {
+    let drawn = ArtworkVariant.homeCard(
+      displaySize: Double(HomeView.cardCoverSize), displayScale: scale)
+    #expect(drawn == Self.card.variant)
+    #expect(CoverImageView.seedVariants(displayScale: scale).contains(Self.card.variant))
+  }
+
+  @Test("Only the card fetch supplies canonical server bytes, while RSS shares one original")
+  func canonicalDisplayFetch() throws {
+    #expect(!CoverPaletteSource.suppliesCardBytes(Self.hero))
+    #expect(CoverPaletteSource.suppliesCardBytes(Self.card))
+    #expect(!CoverPaletteSource.suppliesCardBytes(Self.thumbnail))
+    let rss = try #require(
+      RSSArtworkSource(
+        feedIdentity: "rss:42", artworkURL: URL(string: "https://img.test/show.jpg")!))
+    for variant in [Self.thumbnail.variant, Self.hero.variant, Self.card.variant] {
+      let key = ArtworkKey(source: .rss(rss), itemID: "rss:42", variant: variant, revision: Self.revision)
+      #expect(CoverPaletteSource.suppliesCardBytes(key))
+    }
   }
 
   @Test("A thumbnail surface reads the cached card, never its own thumbnail")
@@ -49,7 +66,7 @@ import Testing
     #expect(await present.cached() == Data([2]))
   }
 
-  @Test("A large surface prefers the cached card and falls back to its own cover")
+  @Test("A large surface waits for the card even when its own cover is cached")
   func largeSurfacePrefersTheCard() async {
     let both = SourceArtworkProvider(cached: [Self.hero: Data([3]), Self.card: Data([2])])
     let preferred = CoverPaletteService.CoverBytes.paletteSource(
@@ -59,12 +76,10 @@ import Testing
     let heroOnly = SourceArtworkProvider(cached: [Self.hero: Data([3])])
     let fallback = CoverPaletteService.CoverBytes.paletteSource(
       displayed: Self.hero, coverClient: heroOnly)
-    #expect(await fallback.cached() == Data([3]))
+    #expect(await fallback.cached() == nil)
   }
 
-  /// The expanded player keys its palette on the cover it draws, so a cold open joins that
-  /// cover's own fetch instead of staying neutral until some other surface writes the row.
-  @Test("The expanded player's palette key is its drawn cover, which stands in for the card")
+  @Test("The expanded player's palette key identifies the drawn cover without using its larger pixels")
   func expandedPlayerPaletteKeyIsItsDrawnCover() {
     let client = SourceArtworkProvider(cached: [:])
     let source = ArtworkSource.audiobookshelf(Self.scope)
@@ -77,7 +92,7 @@ import Testing
         displaySize: ExpandedPlayerView.artworkRequestSize, displayScale: scale,
         role: .highFidelity, revision: Self.revision)
       #expect(key == drawn)
-      #expect(CoverPaletteSource.canStandIn(key, for: CoverPaletteSource.cardKey(for: key)))
+      #expect(!CoverPaletteSource.suppliesCardBytes(key))
     }
   }
 }

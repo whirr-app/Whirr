@@ -18,34 +18,22 @@ extension DownloadCoordinator {
     }
   }
 
-  /// A Wi-Fi-held row is durably `.pending` but owns a suspended adapter task, so item-, episode-
-  /// and ebook-scoped pauses must select it alongside `.downloading` rows; `performPause` then
-  /// applies the per-row held-transfer handling.
   private func isPausableABSRow(_ row: DownloadRecord) -> Bool {
-    row.state == .downloading
-      || (row.state == .pending && row.id.map(liveTaskOwnedDownloadIds.contains) == true)
+    row.state == .downloading || row.state == .pending
   }
 
   private func performPause(downloadId: Int64) async throws {
     guard let row = try await downloadStore.fetchAsync(downloadId: downloadId) else {
       throw DownloadIntentError.downloadNotFound(downloadId)
     }
-    // A network-held transfer is durably `.pending(.waitingForWiFi)` but still owns a suspended
-    // adapter task, so an explicit user pause must reach it too.
-    let isNetworkHeld = liveTaskOwnedDownloadIds.contains(downloadId)
-    guard row.state == .downloading || isNetworkHeld else { return }
-    await backgroundTransferring.pause(identity: .abs(rowID: downloadId))
-    authRetriedDownloadIds.remove(downloadId)
-    liveTaskOwnedDownloadIds.remove(downloadId)
-    // The pause reached a live task (`.downloading`, or held with its task suspended), so a later
-    // resume can hand that same task back instead of enqueuing a second one.
-    suspendedTaskDownloadIds.insert(downloadId)
-    if isNetworkHeld, row.state == .pending {
-      // `.pending` → `.paused` has no direct edge in `DownloadStore`'s matrix; go back out via
-      // `.downloading` (see `holdForWiFi`).
-      guard (try? await downloadStore.transitionAsync(downloadId: downloadId, to: .downloading)) != nil else {
-        return
-      }
+    guard isPausableABSRow(row) else { return }
+    // A network hold has already suspended the task. A queued track has no task to resume.
+    if row.state == .downloading {
+      await backgroundTransferring.pause(identity: .abs(rowID: downloadId))
+      authRenewedAt[downloadId] = nil
+      suspendedTaskDownloadIds.insert(downloadId)
+    } else if liveTaskOwnedDownloadIds.remove(downloadId) != nil {
+      suspendedTaskDownloadIds.insert(downloadId)
     }
     _ = try await downloadStore.transitionAsync(downloadId: downloadId, to: .paused)
   }
@@ -94,7 +82,7 @@ extension DownloadCoordinator {
     {
       await backgroundTransferring.cancel(identity: .abs(rowID: downloadId))
     }
-    authRetriedDownloadIds.remove(downloadId)
+    authRenewedAt[downloadId] = nil
     liveTaskOwnedDownloadIds.remove(downloadId)
     suspendedTaskDownloadIds.remove(downloadId)
     try downloadFileStore.delete(downloadId: downloadId)
@@ -114,7 +102,7 @@ extension DownloadCoordinator {
   /// trailing schedule.
   public func cancelStorageCeilingDownload(downloadId: Int64) async {
     await backgroundTransferring.cancel(identity: .abs(rowID: downloadId))
-    authRetriedDownloadIds.remove(downloadId)
+    authRenewedAt[downloadId] = nil
     liveTaskOwnedDownloadIds.remove(downloadId)
     suspendedTaskDownloadIds.remove(downloadId)
   }

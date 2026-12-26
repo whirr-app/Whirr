@@ -114,6 +114,10 @@ episode absent. Queue timing is not a correctness dependency and no fixed poll l
 a bounded foreground reconciliation may improve latency, while ordinary refresh supplies eventual
 convergence.
 
+An `accepted` request whose download fails on the server reports nothing. When ordinary recovery
+finds the episode proven absent an hour or more after acceptance, the attempt becomes `uncertain`,
+so the same explicit retry is available. Recovery itself still never resends.
+
 The attempt record belongs to the active ABS account even though the RSS episode is device-owned.
 It stores stable local feed/episode identity, the server item and episode ids when known, whether a
 complete preflight list found the episode absent/present, state, and timestamps; it does not

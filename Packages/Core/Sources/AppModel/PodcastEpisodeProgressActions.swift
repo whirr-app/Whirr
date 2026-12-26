@@ -1,11 +1,12 @@
 import CoreSupport
 import Persistence
 
-/// Coordinates episode progress intents with the live playback session.
+/// Coordinates an item action's progress write with the live playback session.
 ///
-/// The Podcasts tab uses `ItemActionsModel` for its durable progress writes, but those writes need
-/// the same playback interlocks as the show screen's episode intents. Book surfaces use it too, with
-/// no episode ID, so every swipe, menu and multi-select disturbs the live session in the same order.
+/// Every swipe, menu and multi-select finish stops the title under the playhead first, so a batch
+/// can capture one generation and prepare one continuation after its loop. An episode's trim and
+/// reset seek belong to `PodcastEpisodeIntents`, which every episode write passes through; this
+/// owns them only for a book.
 @MainActor
 public struct PodcastEpisodeProgressActions {
   private static let log = CoreLogging.logger(category: "ItemProgressActions")
@@ -43,6 +44,8 @@ public struct PodcastEpisodeProgressActions {
   ) async -> FinishedTarget {
     let identity = ListeningIdentity.resolving(itemID: itemID, episodeID: episodeID)
     var generation: Int?
+    // The stop stays here even for an episode, whose intents also stop an active one: a batch
+    // needs this generation, and after it the intents see nothing active and only write and trim.
     if isActive(itemID: itemID, episodeID: episodeID) {
       await playback.stop()
       generation = playback.playbackGeneration
@@ -64,7 +67,7 @@ public struct PodcastEpisodeProgressActions {
   ) async {
     for identity in alsoFinished where identity != finished {
       do {
-        try await playback.listeningQueue.remove(identity: identity)
+        try await playback.queue.remove(identity: identity)
       } catch {
         // Without the removal the peek could select a title this batch finished. Nothing is
         // presented before the start, so there is no surface to report it on; log and leave it.
@@ -78,14 +81,15 @@ public struct PodcastEpisodeProgressActions {
       after: finished, clearing: .everyRow, generation: generation)
   }
 
-  /// Persists first, then moves the live playhead so the screen and player agree on the reset.
+  /// Persists first, then moves the live playhead so the screen and player agree on the reset. An
+  /// episode's intents seek for it.
   @discardableResult
   public func resetProgress(
     itemID: String, episodeID: String?, category: ItemMediaCategory = .audiobook
   ) async -> ItemActionResult {
     let result = await actions.resetProgress(
       itemID: itemID, episodeID: episodeID, category: category)
-    if isActive(itemID: itemID, episodeID: episodeID) {
+    if result == .succeeded, episodeID == nil, isActive(itemID: itemID, episodeID: nil) {
       playback.seek(itemID: itemID, toGlobalOffset: 0)
     }
     return result

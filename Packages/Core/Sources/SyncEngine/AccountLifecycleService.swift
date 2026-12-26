@@ -79,6 +79,7 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
   let makeClient: ClientFactory
   let generateClientUUID: @Sendable () -> String
   let loginBackoffGate: LoginBackoffGate
+  private let clearSearchIndex: @Sendable () async -> Void
   let clearCachedArtwork: @Sendable () async -> Void
   /// When supplied, `logout()` routes entirely through the confirmed-removal sequence. When nil,
   /// `logout()` runs its own inline DB-removal-only path.
@@ -95,6 +96,7 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
     loginBackoffGate: LoginBackoffGate = LoginBackoffGate(),
     removalCoordinator: AccountRemovalCoordinator? = nil,
     accountRecordSaver: AccountRecordSaver? = nil,
+    clearSearchIndex: @escaping @Sendable () async -> Void = {},
     clearCachedArtwork: @escaping @Sendable () async -> Void = {}
   ) {
     self.tokenStore = tokenStore
@@ -116,6 +118,7 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
     self.generateClientUUID = clientUUIDGenerator
     self.loginBackoffGate = loginBackoffGate
     self.removalCoordinator = removalCoordinator
+    self.clearSearchIndex = clearSearchIndex
     self.clearCachedArtwork = clearCachedArtwork
   }
 
@@ -193,6 +196,19 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
     (try? accountDAO.fetch())?.serverBaseURL
   }
 
+  public func tokenlessAccountForPodcasts() throws -> (server: String, clientUUID: String)? {
+    guard let account = try accountDAO.fetch() else { return nil }
+    guard try tokenStore.load(for: account.credentialTokenAccount) == nil else {
+      throw AccountLifecycleError.localPersistenceFailed
+    }
+    return (try account.activeServerURL.absoluteString, account.clientUUID)
+  }
+
+  public func removeTokenlessAccount(clientUUID: String) async throws {
+    guard let removalCoordinator else { throw AccountRemovalError.deletionFailed }
+    try await removalCoordinator.confirmRemoval(tokenlessClientUUID: clientUUID)
+  }
+
   public func logout() async throws {
     if let removalCoordinator {
       try await removalCoordinator.confirmRemoval()
@@ -238,6 +254,7 @@ public final class AccountLifecycleService: AccountLifecycle, Sendable {
       throw AccountRemovalError.credentialClearFailed
     }
 
+    await clearSearchIndex()
     try accountRemover.removeAccount(accountId: accountId)
 
     if serverLogoutFailed {

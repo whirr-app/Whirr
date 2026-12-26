@@ -50,6 +50,7 @@ func makeAccountLifecycleService(
   customHeaderStore: any CustomHeaderStoring = InMemoryCustomHeaderStore(),
   clientUUIDGenerator: @escaping @Sendable () -> String = { UUID().uuidString },
   loginBackoffGate: LoginBackoffGate = LoginBackoffGate(),
+  clearSearchIndex: @escaping @Sendable () async -> Void = {},
   clearCachedArtwork: @escaping @Sendable () async -> Void = {},
   accountRecordSaver: (@Sendable (AccountRecord) throws -> AccountRecord)? = nil
 ) -> AccountLifecycleService {
@@ -69,6 +70,7 @@ func makeAccountLifecycleService(
     clientUUIDGenerator: clientUUIDGenerator,
     loginBackoffGate: loginBackoffGate,
     accountRecordSaver: accountRecordSaver,
+    clearSearchIndex: clearSearchIndex,
     clearCachedArtwork: clearCachedArtwork
   )
 }

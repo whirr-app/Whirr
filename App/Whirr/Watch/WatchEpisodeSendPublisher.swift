@@ -56,6 +56,18 @@ final class WatchEpisodeSendPublisher {
 
   nonisolated static let defaultDebounce: Duration = .seconds(1)
 
+  private struct OfferedPlace: Equatable {
+    let position: Double
+    let listenedAt: Date?
+    let finished: Bool
+
+    init(_ facts: WatchEpisodeOfferFacts) {
+      position = facts.position
+      listenedAt = facts.lastListenedAt
+      finished = facts.finished
+    }
+  }
+
   private struct SentOffer {
     let generation: UInt64
     let entries: [WatchEpisodeOfferEntry]
@@ -76,6 +88,9 @@ final class WatchEpisodeSendPublisher {
   /// the Watch lost its applied set (its copies moved to a new store, ADR 0022), so the offer it
   /// already received must be sent again.
   private var lastAcknowledgedGeneration: Int64?
+  /// The phone's place in each episode as this process last offered it, so a pause and the close
+  /// after it send one offer.
+  private var offeredPlaces: [Int64: OfferedPlace] = [:]
 
   init(
     copies: RSSWatchCopyStore, reader: Reader, sender: Sender,
@@ -91,8 +106,8 @@ final class WatchEpisodeSendPublisher {
     self.coalescer = WatchSendCoalescer(debounce: debounce)
   }
 
-  /// Coalesced planning. Every trigger (composition, install state, an applied inventory, and the
-  /// UI's own store writes) calls this.
+  /// Coalesced planning. Every trigger (composition, install state, an applied inventory, the UI's
+  /// own store writes, and a place that moved) calls this.
   func refresh() {
     coalescer.schedule { [weak self] token in
       await self?.runRefresh(token: token)
@@ -101,6 +116,22 @@ final class WatchEpisodeSendPublisher {
 
   /// The Watch app became installed (or the session activated): the offer may now be sent.
   func watchBecameAvailable() { refresh() }
+
+  /// The listener stopped, reset or finished these episodes on the phone. The Watch takes the place
+  /// only from a new generation, which is written at once: an app suspended before the offer goes
+  /// out still owes it at its next wake.
+  func placeSettled(episodeIds: Set<Int64>) async {
+    guard let rows = try? await copies.copies() else { return }
+    var moved: [Int64: OfferedPlace] = [:]
+    for row in rows where row.isOffered && episodeIds.contains(row.episodeId) {
+      guard let facts = await reader.facts(row.episodeId) else { continue }
+      let place = OfferedPlace(facts)
+      if offeredPlaces[row.episodeId] != place { moved[row.episodeId] = place }
+    }
+    guard (try? await copies.notePlaceChange(episodeIds: Set(moved.keys))) == true else { return }
+    offeredPlaces.merge(moved) { $1 }
+    refresh()
+  }
 
   /// Waits for the pending planning pass; tests observe the result through it.
   func settle() async {
@@ -158,7 +189,7 @@ final class WatchEpisodeSendPublisher {
     // A failed row stays a member at its current revision: the Watch ignores it until Try Again
     // requests a new revision, and dropping it would change membership without a new generation.
     var entries: [WatchEpisodeOfferEntry] = []
-    for row in rows where row.state != .removed && row.state != .declined {
+    for row in rows where row.isOffered {
       guard let episode = await facts(row.episodeId),
         let selection = WatchEpisodeSendEligibility.selection(
           feedId: episode.feedId, identityKey: episode.identityKey),
@@ -171,7 +202,9 @@ final class WatchEpisodeSendPublisher {
 
     let offer = fittedOffer(
       generation: set.generation, installID: set.watchInstallID, entries: entries, now: now)
-    sendIfNewer(offer, acknowledgedGeneration: set.acknowledgedGeneration)
+    if sendIfNewer(offer, acknowledgedGeneration: set.acknowledgedGeneration) {
+      offeredPlaces = factsByID.mapValues(OfferedPlace.init)
+    }
   }
 
   /// The whole desired set as one offer, trimmed from the tail only by the wire caps. `fitting`
@@ -190,21 +223,24 @@ final class WatchEpisodeSendPublisher {
   /// The Watch applies a generation at most once and ignores anything at or below it, so a
   /// same-generation resend only queues redundant user info. A new generation is still sent when it
   /// differs from the last one this process queued; the Watch must learn the new membership.
+  /// Returns whether a new generation went out, the only kind whose places the Watch is sure to take.
   private func sendIfNewer(
     _ offer: WatchEpisodeSendOffer?, acknowledgedGeneration: Int64
-  ) {
+  ) -> Bool {
     if let last = lastAcknowledgedGeneration, acknowledgedGeneration < last { lastSentOffer = nil }
     lastAcknowledgedGeneration = acknowledgedGeneration
     guard let offer, sender.isWatchInstalled(),
       offer.generation > UInt64(clamping: acknowledgedGeneration)
-    else { return }
+    else { return false }
     if let lastSentOffer, lastSentOffer.generation == offer.generation,
       lastSentOffer.entries == offer.entries
     {
-      return
+      return false
     }
-    guard let data = try? WatchWireCodec.encode(offer), sender.sendOffer(data) else { return }
+    guard let data = try? WatchWireCodec.encode(offer), sender.sendOffer(data) else { return false }
+    let isNewGeneration = lastSentOffer?.generation != offer.generation
     lastSentOffer = SentOffer(generation: offer.generation, entries: offer.entries)
+    return isNewGeneration
   }
 
   // MARK: - Offer entries

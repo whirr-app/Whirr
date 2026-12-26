@@ -70,9 +70,10 @@ struct SleepTimerSettingsSection: View {
         sleepRewindToggle(sleepRewind)
       }
     } header: {
-      Text(Copy.sleepTimerHeader)
+      Text(Copy.sleepTimerHeader).foregroundStyle(AppChrome.promptInk)
     } footer: {
-      Text(Copy.sleepTimerFooter(showsSleepRewind: showsSleepRewind, hasRecentSleep: hasRecentSleep))
+      Text(Copy.sleepTimerFooter(showsSleepRewind: showsSleepRewind, hasRecentSleep: hasRecentSleep)).foregroundStyle(
+        AppChrome.promptInk)
     }
     .task { await askForRecentSleep() }
     .alert(Copy.addTimerTitle, isPresented: $isAdding) {

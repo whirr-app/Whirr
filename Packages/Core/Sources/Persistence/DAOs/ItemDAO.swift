@@ -34,6 +34,8 @@ public struct ItemDAO: Sendable {
   }
 
   public struct PreservedMetadata: Sendable {
+    public let title: String?
+    public let author: String?
     public let addedAt: Date?
     public let seriesName: String?
     public let narratorName: String?
@@ -53,6 +55,8 @@ public struct ItemDAO: Sendable {
     /// SyncEngine preserves it.
     public let podcastLanguage: String?
     public let hasServerArtwork: Bool?
+    /// The last flag the server sent. A summary may omit it.
+    public let isMissing: Bool?
     /// The read-only podcast diagnostics, written only by the expanded show refresh. A minified
     /// summary never carries them, so SyncEngine must retain them across a traversal.
     public let podcastAutoDownloadEpisodes: Bool?
@@ -62,15 +66,18 @@ public struct ItemDAO: Sendable {
     public let podcastMaxNewEpisodesToDownload: Int?
 
     public init(
-      addedAt: Date?, seriesName: String?, narratorName: String?, expandedMetadataFetchedAt: Date?,
+      title: String? = nil, author: String? = nil, addedAt: Date?, seriesName: String?, narratorName: String?,
+      expandedMetadataFetchedAt: Date?,
       itemDescription: String?, ebookFileIno: String?, ebookFileExt: String?,
       audioDownloadExpectedBytes: Int64?, ebookDownloadExpectedBytes: Int64?,
-      hasServerArtwork: Bool?, podcastServerEpisodeCount: Int? = nil,
+      hasServerArtwork: Bool?, isMissing: Bool? = nil, podcastServerEpisodeCount: Int? = nil,
       podcastFeedFingerprint: String? = nil, podcastLanguage: String? = nil,
       podcastAutoDownloadEpisodes: Bool? = nil, podcastAutoDownloadSchedule: String? = nil,
       podcastLastEpisodeCheck: Date? = nil, podcastMaxEpisodesToKeep: Int? = nil,
       podcastMaxNewEpisodesToDownload: Int? = nil
     ) {
+      self.title = title
+      self.author = author
       self.addedAt = addedAt
       self.seriesName = seriesName
       self.narratorName = narratorName
@@ -84,6 +91,7 @@ public struct ItemDAO: Sendable {
       self.podcastFeedFingerprint = podcastFeedFingerprint
       self.podcastLanguage = podcastLanguage
       self.hasServerArtwork = hasServerArtwork
+      self.isMissing = isMissing
       self.podcastAutoDownloadEpisodes = podcastAutoDownloadEpisodes
       self.podcastAutoDownloadSchedule = podcastAutoDownloadSchedule
       self.podcastLastEpisodeCheck = podcastLastEpisodeCheck
@@ -131,7 +139,7 @@ public struct ItemDAO: Sendable {
           (
             record.serverItemId,
             PreservedMetadata(
-              addedAt: record.addedAt,
+              title: record.title, author: record.author, addedAt: record.addedAt,
               seriesName: record.seriesName,
               narratorName: record.narratorName,
               expandedMetadataFetchedAt: record.expandedMetadataFetchedAt,
@@ -141,6 +149,7 @@ public struct ItemDAO: Sendable {
               audioDownloadExpectedBytes: record.audioDownloadExpectedBytes,
               ebookDownloadExpectedBytes: record.ebookDownloadExpectedBytes,
               hasServerArtwork: record.hasServerArtwork,
+              isMissing: record.isMissing,
               podcastServerEpisodeCount: record.podcastServerEpisodeCount,
               podcastFeedFingerprint: PodcastFeedIdentity.validatedFingerprint(
                 record.podcastFeedFingerprint),
@@ -391,26 +400,17 @@ public struct ItemDAO: Sendable {
 
   @discardableResult
   public func upsert(_ record: ItemRecord) throws -> ItemRecord {
-    try database.write { db in
-      var record = record
-      if let existing =
-        try ItemRecord
-        .filter(Column("libraryId") == record.libraryId)
-        .filter(Column("serverItemId") == record.serverItemId)
-        .fetchOne(db)
-      {
-        record.id = existing.id
-        record.preserveEbookIdentity(from: existing)
-      }
-      record.ebookFileExt = ItemRecord.normalizedEbookFileExtension(record.ebookFileExt)
-      try record.save(db)
-      return record
-    }
+    try database.write { db in try Self.upsert(record, database: database, in: db) }
   }
 
   @discardableResult
   public func upsertAsync(_ record: ItemRecord) async throws -> ItemRecord {
-    try await database.writeAsync { db in
+    try await database.writeAsync { [database] db in try Self.upsert(record, database: database, in: db) }
+  }
+
+  /// Search results and detail loads save outside a pull: Spotlight hears only real changes.
+  private static func upsert(_ record: ItemRecord, database: AppDatabase, in db: Database) throws -> ItemRecord {
+    try database.signalingCatalogueChanges(account: record.accountId, items: [record.serverItemId], in: db) {
       var record = record
       if let existing =
         try ItemRecord

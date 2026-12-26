@@ -531,12 +531,10 @@ private final class PodcastAutoDownloadJourneyEnvironment: @unchecked Sendable {
   /// `DELETE FROM account`, so it proves the sequence reaches the settings tables and downloads,
   /// not only the schema's own `ON DELETE CASCADE`.
   func removeAccount(downloadCoordinator: DownloadCoordinator) async throws {
-    let accountDAO = AccountDAO(database: database)
     let journalStore = AccountRemovalJournalStore(database: database)
     let accountRemover = AccountRemover(database: database)
     let coordinator = AccountRemovalCoordinator(
-      tokenStore: tokenStore, accountDAO: accountDAO,
-      accountEndpointDAO: AccountEndpointDAO(database: database), journalStore: journalStore,
+      tokenStore: tokenStore, journalStore: journalStore,
       accountRemover: accountRemover,
       clientFactory: { server, tokenStore in
         let http = FakeHTTPClient()

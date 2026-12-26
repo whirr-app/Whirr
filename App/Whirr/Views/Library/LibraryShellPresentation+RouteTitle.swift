@@ -25,7 +25,7 @@ extension LibraryShellPresentation {
     switch route {
     // A smart list is a shelf in its own right and matches the shelf roots.
     case .smartList: .inlineLarge
-    case .itemDetail, .podcastShow, .podcastShows, .nativePodcastShows, .homeMore, .storage,
+    case .itemDetail, .podcastShow, .podcastShows, .nativePodcastShows, .podcastGenre, .homeMore, .storage,
       .resolutionCenter, .author, .authorName, .series, .seriesName, .narrator, .podcastSettings,
       .playbackSettings, .podcastShowSettings, .libraryCollection, .smartLists:
       .inline

@@ -276,6 +276,8 @@ public enum SetupFlowCopy {
   public static let useAPITokenTitle = "Use an API token instead"
 
   public static let welcomeTitle = "Welcome to Whirr"
+  /// The credentials step's title, for a first sign-in as much as a returning one.
+  public static let credentialsTitle = "Sign in"
   public static let serverTitle = "Audiobookshelf"
   public static let serverDetail = "Connect your server for audiobooks, ebooks and podcasts."
   public static let podcastsOnlyButton = "Podcasts"

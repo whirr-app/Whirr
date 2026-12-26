@@ -660,4 +660,50 @@ import Testing
     #expect(failedState == .emptyUnreachable)
     #expect(failedState != successfulModel.state)
   }
+
+  @MainActor
+  @Test("a library change re-runs the query over the rows already on screen")
+  func libraryChangeRerunKeepsRowsUntilNewOnesArrive() async {
+    let searchReading = FakeSearchReading()
+    let before = SearchResultRow(kind: .book, entityID: "a", title: "Dune", libraryID: "lib1")
+    await searchReading.stubItems(.success(SearchPage(rows: [before], hasMore: false)))
+    let sync = FakeSyncCoordinating()
+    sync.stubSearch(.success([]))
+    let clock = FakeSearchClock()
+    let model = SearchModel(
+      library: FakeLibraryReading(), searchReading: searchReading, sync: sync, clock: clock,
+      defaults: FakeBrowseFilterDefaults())
+    model.updateQuery("dune")
+    await clock.advance()
+    let settled = SearchModel.State.results(
+      sections: [SearchSection(kind: .book, rows: [before], hasMore: false)], completeness: .complete)
+    await waitUntil { model.state == settled }
+
+    let after = SearchResultRow(kind: .book, entityID: "b", title: "Dune Messiah", libraryID: "lib2")
+    await searchReading.stubItems(.success(SearchPage(rows: [after], hasMore: false)))
+    model.rerunForChangedLibraries()
+
+    #expect(model.state == settled)
+    await waitUntil {
+      model.state
+        == .results(
+          sections: [SearchSection(kind: .book, rows: [after], hasMore: false)], completeness: .complete)
+    }
+    #expect(sync.recordedSearches.count == 2)
+  }
+
+  @MainActor
+  @Test("a library change with no active query searches nothing")
+  func libraryChangeWithoutAQueryDoesNothing() async {
+    let sync = FakeSyncCoordinating()
+    let model = SearchModel(
+      library: FakeLibraryReading(), searchReading: FakeSearchReading(), sync: sync,
+      clock: FakeSearchClock(), defaults: FakeBrowseFilterDefaults())
+
+    model.rerunForChangedLibraries()
+
+    #expect(model.state == .idle)
+    await awaitQuiescence("no search requests") { "\(sync.recordedSearches.count)" }
+    #expect(sync.recordedSearches.isEmpty)
+  }
 }

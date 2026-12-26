@@ -81,6 +81,7 @@ text = "code-no-strings"
 forbid = 'ContinuousClock\(\)|SuspendingClock\(\)|\.measure \{'
 allow = [
   "Packages/Core/Tests/PersistenceTests/DefaultRSSSearchReadingBenchmarkTests.swift",
+  "Packages/Core/Tests/PersistenceTests/DefaultSearchReadingBenchmarkTests.swift",
   "Packages/Core/Tests/PersistenceTests/SmartListEpisodesReadingBenchmarkTests.swift",
 ]
 example = 'let elapsed = await clock.measure { await work() }'
@@ -372,3 +373,48 @@ exclude = ["Packages/Core/Sources/Persistence/Schema/**"]
 forbid = '(?i:(?:insert(?: or \w+)? into|update|delete from)\s+rssEpisodeArchive)'
 allow = ["Packages/Core/Sources/Persistence/EpisodeArchiveStore.swift"]
 example = 'DELETE FROM rssEpisodeArchive'
+
+[[rule]]
+id = "weak-self-task-never-holds-self-across-a-loop"
+why = """\
+A `Task { [weak self] in guard let self … for await … }` makes `self` strong before the loop, so \
+the loop keeps its owner alive for as long as the stream runs: `deinit` never fires and never \
+cancels the task (ItemDownloadModel, fixed in 5a7b92e86). Keep `self` weak across the loop and \
+rebind inside each iteration (`guard let self else { return }` as the loop body's first line), or \
+scope the binding with `if let self { … }` so it ends before the loop."""
+files = ["Packages/Core/Sources/**/*.swift", "App/**/*.swift"]
+exclude = ["App/WhirrTests/**", "App/WhirrPerformanceTests/**"]
+# A `guard let self` that opens a `[weak self]` Task closure's scope (every line between the Task
+# line and the guard is indented inside the closure) followed, at that scope's indent or deeper
+# and before the scope closes (a shallower line ends the match), by `for await` or an unbounded
+# `while true` / `while !Task.isCancelled`. A bounded `while` ends on its own.
+forbid = '''(?x)
+^(?P<o>[ ]*)[^\n]*\bTask\b[^\n]*\[weak\ self\b[^\n]*\bin\n
+(?:(?P=o)[ ]{2}[^\n]*\n|\n)*?
+(?P<g>(?P=o)[ ]{2}[ ]*)guard\ let\ (?:self|\w+\ =\ self)\b[^\n]*\n
+(?:(?P=g)[^\n]*\n|\n)*?
+(?P=g)[ ]*(?:for\ (?:try\ )?await\b|while\ (?:true|!Task\.isCancelled)\b)'''
+example = '''task = Task { [weak self, reading] in
+  guard let self else { return }
+  let seed = await reading.seed()
+  for await value in stream {
+    self.value = value
+  }
+}'''
+ok = [
+  '''task = Task { [weak self] in
+  for await value in stream {
+    guard let self else { return }
+    self.value = value
+  }
+}''',
+  '''task = Task { [weak self] in
+  if let self { self.adopt() } else { return }
+  for await value in stream { self?.value = value }
+}''',
+  '''task = Task { [weak self] in
+  guard let self else { return }
+  await self.reload()
+}
+for await value in other { print(value) }''',
+]

@@ -53,6 +53,8 @@ final class RootComposition {
   /// The one item-action model behind every long-press menu.
   let actions: ItemActionsModel
   let logoutPreflight: any LogoutPreflighting
+  let discoveryBinding: WidgetBindingIdentity?
+  let voiceQueue: VoiceQueueActions?
   /// The current account's AppModel facade for Siri playback controls. The process router holds
   /// this weakly, so the composition must retain it for exactly the authenticated graph's
   /// lifetime. Setup and interrupted-removal compositions keep it nil and explicitly unbind.
@@ -184,6 +186,15 @@ final class RootComposition {
     case .setup, .removalPending:
       widgetBinding = nil
     }
+    discoveryBinding = widgetBinding
+    if #available(iOS 27.0, *), widgetBinding != nil {
+      let queue = VoiceQueueActions(
+        listeningQueue: dependencies.listeningQueueStoring, episodeIntents: root.podcastEpisodeIntents)
+      voiceQueue = queue
+      hardware.siriPlaybackActionRouter.voiceQueue = queue
+    } else {
+      voiceQueue = nil
+    }
     if let widgetBinding {
       widgetSnapshotPublisher = widgetRuntime?.bind(
         identity: widgetBinding, dependencies: dependencies, playback: root.playback,
@@ -215,7 +226,11 @@ final class RootComposition {
       // Received episodes play on the Watch with no account (ADR 0022), so podcasts-only still
       // asks a playing Watch to pause before the phone starts.
       if environment.composition == .podcastsOnly {
-        watchCompanionRuntime?.bindPodcastsOnly(playback: root.playback)
+        watchCompanionRuntime?.bindPodcastsOnly(
+          actions: CompanionPlaybackActions(
+            playback: root.playback, player: dependencies.player,
+            canPlayPlayback: dependencies.canPlayPlayback),
+          playback: root.playback)
       }
     }
     launchMark("composition.bindings.end")
@@ -271,11 +286,11 @@ final class RootComposition {
     self.downloadStatus = downloadStatus
     // Refuses a start that has no network and no audio on disk before it closes the current
     // session. With no connectivity model, reachability stays `.unknown`, which refuses nothing.
+    root.playback.serverReachability = { [connectivity = environment.connectivityModel] in
+      connectivity?.reachability ?? .unknown
+    }
     root.playback.isUnplayableOffline = OfflinePlayability.startGate(
-      reachability: { [connectivity = environment.connectivityModel] in
-        connectivity?.reachability ?? .unknown
-      },
-      downloadStatus: downloadStatus)
+      reachability: root.playback.serverReachability, downloadStatus: downloadStatus)
     finishedStatus = FinishedStatusStore(library: dependencies.library)
     actions = ItemActionsModel(
       downloadStatus: downloadStatus,

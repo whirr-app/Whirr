@@ -13,7 +13,7 @@ import Testing
   /// `accountId` FK. Only the expected value an assertion compares against; the production sweep
   /// in `AccountRemover` must derive this set from the schema itself, never from a list like this.
   private static let expectedAccountOwnedTables: Set<String> = [
-    "library", "item", "podcastEpisode", "mediaProgress", "outboxOperation", "playbackSession",
+    "spotlightIndexDomain", "library", "item", "podcastEpisode", "mediaProgress", "outboxOperation", "playbackSession",
     "download", "syncRun", "syncPage", "diagnosticsEvent",
     // The PDFs that accompany an audiobook, with their device-local page memory.
     "itemSupplement",
@@ -384,6 +384,9 @@ import Testing
         serverUserId: serverUserId, serverVersion: "2.10.0")
       try account.insert(db)
       let accountId = account.id!
+      try db.execute(
+        sql: "INSERT INTO spotlightIndexDomain (domain,accountId,digest,entryCount,writtenAt) VALUES (?,?,?,1,0)",
+        arguments: [account.clientUUID, accountId, "digest"])
 
       var endpoint = AccountEndpointRecord(
         accountId: accountId, normalizedURL: account.serverBaseURL, isPreferred: true, sortOrder: 0,

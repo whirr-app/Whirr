@@ -38,6 +38,8 @@ final class ABSWatchSendPublisher {
   private let coalescer: WatchSendCoalescer
 
   private var lastSentOffer: SentOffer?
+  private var lastAcknowledgedGeneration: Int64?
+  var onOfferLimited: @MainActor (Bool) -> Void = { _ in }
 
   init(
     store: ABSWatchCopyStore, stamp: WatchAccountStamp,
@@ -95,7 +97,9 @@ final class ABSWatchSendPublisher {
       set = reloadedSet
     }
     guard !coalescer.isStopped, coalescer.isCurrent(token) else { return }
-    sendIfNewer(offer(rows: rows, set: set, now: now), acknowledged: set.acknowledgedGeneration)
+    let planned = offer(rows: rows, set: set, now: now)
+    onOfferLimited(planned?.omitsEntries ?? false)
+    sendIfNewer(planned?.offer, acknowledged: set.acknowledgedGeneration)
   }
 
   /// A phone-sent title leaves the Watch once the phone records it finished after the
@@ -115,8 +119,12 @@ final class ABSWatchSendPublisher {
 
   /// The whole desired set as one offer, newest request first, trimmed from the tail only by the
   /// wire caps. A failed row stays a member at its revision: the Watch retries it only when Try
-  /// Again requests a new one.
-  private func offer(rows: [ABSWatchCopy], set: ABSWatchCopySetState, now: Date) -> WatchABSSendOffer? {
+  /// Again requests a new one. A trimmed offer drops its inventory sequence: a partial set cannot
+  /// authorise removal by omission, but its explicit removals still apply (ADR 0021 decision 9).
+  /// `omitsEntries` says whether a wanted title was left out, which the screen explains.
+  private func offer(
+    rows: [ABSWatchCopy], set: ABSWatchCopySetState, now: Date
+  ) -> (offer: WatchABSSendOffer, omitsEntries: Bool)? {
     guard set.generation > 0 else { return nil }
     var entries: [WatchABSOfferEntry] = []
     var removals: [WatchABSSelection] = []
@@ -129,15 +137,29 @@ final class ABSWatchSendPublisher {
     }
     let boundedRemovals = Array(removals.prefix(WatchABSSendLimits.maxOfferRows))
     let boundedEntries = Array(entries.prefix(WatchABSSendLimits.maxOfferRows - boundedRemovals.count))
-    return try? WatchABSSendOffer.fitting(
-      generation: UInt64(clamping: set.generation), watchInstallID: set.watchInstallID,
-      accountStamp: stamp, entries: boundedEntries, removals: boundedRemovals, sentAt: now,
-      inventorySequence: UInt64(clamping: set.inventorySequence)
-    ).offer
+    guard
+      let fitted = try? WatchABSSendOffer.fitting(
+        generation: UInt64(clamping: set.generation), watchInstallID: set.watchInstallID,
+        accountStamp: stamp, entries: boundedEntries, removals: boundedRemovals, sentAt: now,
+        inventorySequence: UInt64(clamping: set.inventorySequence)
+      )
+    else { return nil }
+    let offer = fitted.offer
+    let omitsEntries = boundedEntries.count < entries.count || !fitted.omitted.isEmpty
+    let omitsRemovals = boundedRemovals.count < removals.count || !fitted.omittedRemovals.isEmpty
+    guard omitsEntries || omitsRemovals else { return (offer, false) }
+    guard
+      let partial = try? WatchABSSendOffer(
+        generation: offer.generation, watchInstallID: offer.watchInstallID, accountStamp: stamp,
+        entries: offer.entries, removals: offer.removals, sentAt: now, inventorySequence: nil)
+    else { return nil }
+    return (partial, omitsEntries)
   }
 
   /// The Watch applies a generation at most once, so an unchanged one is not queued again.
   private func sendIfNewer(_ offer: WatchABSSendOffer?, acknowledged: Int64) {
+    if let last = lastAcknowledgedGeneration, acknowledged < last { lastSentOffer = nil }
+    lastAcknowledgedGeneration = acknowledged
     guard let offer, sender.isWatchInstalled(), offer.generation > UInt64(clamping: acknowledged)
     else { return }
     let sent = SentOffer(

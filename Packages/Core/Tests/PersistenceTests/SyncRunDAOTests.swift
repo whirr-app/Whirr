@@ -375,6 +375,73 @@ import Testing
     #expect(syncResult == asyncResult)
   }
 
+  @Test func keepsTheNameOfAQueuedBookUntilItLeavesUpNext() async throws {
+    let database = try AppDatabase.inMemory()
+    let (accountId, libraryId) = try await Self.insertAccountAndLibrary(database)
+    let (itemId, serverItemId) = try await Self.insertItem(
+      database, accountId: accountId, libraryId: libraryId)
+    let queue = ListeningQueueStore(database: database, accountId: accountId)
+    let identity = try #require(ListeningIdentity.audiobook(itemID: serverItemId))
+    try await queue.append(identity: identity)
+    // A saved entry keeps the row referenced after it leaves the queue, so the later pass scrubs.
+    try await database.writeAsync { db in
+      var savedShelfEntry = SavedShelfEntryRecord(
+        accountId: accountId, itemId: itemId, savedAt: Date(timeIntervalSince1970: 1_700_000_000))
+      try savedShelfEntry.insert(db)
+      try ItemRecord.filter(key: itemId).updateAll(db, Column("author").set(to: "Author"))
+    }
+    let dao = SyncRunDAO(database: database)
+
+    _ = try dao.inferDeletions(libraryId: libraryId, generation: 2)
+    let queued = try dao.inferDeletions(libraryId: libraryId, generation: 3)
+
+    #expect(queued.tombstonedCount == 1)
+    let kept = try #require(try database.read { db in try ItemRecord.fetchOne(db, key: itemId) })
+    #expect(kept.softDeleted)
+    #expect(kept.title == "Title")
+    #expect(kept.sortTitle == "title")
+    #expect(kept.author == "Author")
+
+    try await queue.remove(identity: identity)
+    let later = try dao.inferDeletions(libraryId: libraryId, generation: 4)
+
+    #expect(later.tombstonedCount == 1)
+    let scrubbed = try #require(try database.read { db in try ItemRecord.fetchOne(db, key: itemId) })
+    #expect(scrubbed.title == "")
+    #expect(scrubbed.sortTitle == "")
+    #expect(scrubbed.author == nil)
+  }
+
+  @Test func keepsTheNameOfAShowWithAQueuedEpisodeAndReapsItOnceRemoved() async throws {
+    let database = try AppDatabase.inMemory()
+    let (accountId, libraryId) = try await Self.insertAccountAndLibrary(database)
+    let (itemId, serverItemId) = try await Self.insertItem(
+      database, accountId: accountId, libraryId: libraryId, mediaKind: "podcast")
+    try await database.writeAsync { db in
+      var episode = PodcastEpisodeRecord(
+        accountId: accountId, itemId: itemId, serverEpisodeId: "episode-1",
+        title: "Queued episode", lastSeenGeneration: 1)
+      try episode.insert(db)
+    }
+    let queue = ListeningQueueStore(database: database, accountId: accountId)
+    let identity = try #require(
+      ListeningIdentity.podcastEpisode(itemID: serverItemId, episodeID: "episode-1"))
+    try await queue.append(identity: identity)
+    let dao = SyncRunDAO(database: database)
+
+    _ = try dao.inferDeletions(libraryId: libraryId, generation: 2)
+    _ = try dao.inferDeletions(libraryId: libraryId, generation: 3)
+
+    let kept = try #require(try database.read { db in try ItemRecord.fetchOne(db, key: itemId) })
+    #expect(kept.title == "Title")
+
+    try await queue.remove(identity: identity)
+    let later = try dao.inferDeletions(libraryId: libraryId, generation: 4)
+
+    #expect(later.hardDeletedCount == 1)
+    #expect(try database.read { db in try ItemRecord.fetchOne(db, key: itemId) } == nil)
+  }
+
   // MARK: - Helpers
 
   private static func insertAccountAndLibrary(_ database: AppDatabase) async throws -> (

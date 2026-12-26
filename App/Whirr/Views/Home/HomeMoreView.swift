@@ -98,14 +98,30 @@ struct HomeMoreView: View {
     HomeMoreSelectionPolicy.offersSelection(section: model.section)
   }
 
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @State private var availableWidth: CGFloat = 0
+
+  private var readingWidth: CGFloat? {
+    guard sizeClass == .regular else { return nil }
+    return HomeMoreViewPresentation.readingWidth(section, available: availableWidth)
+  }
+
   var body: some View {
     content
+      .frame(width: readingWidth)
+      .frame(maxWidth: .infinity)
+      .background(WhirrColorToken.editorialBackground.color.ignoresSafeArea())
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        availableWidth = $0
+      }
       .disabled(offersSelection && (selection.isPerforming || archive?.isWorking == true))
-      .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
       .selectionChrome(
         isSelecting: offersSelection && selectionEditMode.isEditing,
         selectionTitle: selectionTitle,
-        title: HomeCopy.moreTitle(section: section, filter: filter),
+        title: readingWidth == nil || statePlaceholder != nil
+          ? HomeCopy.moreTitle(section: section, filter: filter) : "",
         titleDisplayMode: .inline
       )
       .toolbar { selectionToolbar }
@@ -439,24 +455,44 @@ struct HomeMoreView: View {
     let isPlaybackActive = playback.isPlaybackIntended
     return Group {
       if selectionEditMode.isEditing {
-        listCaption("Only followed RSS episodes can be archived. Progress and downloads stay unchanged.")
+        listCaption("Only followed RSS episodes can be archived. Downloads are removed. Progress is kept.")
+      } else if readingWidth != nil {
+        VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+          Text(HomeCopy.latestEpisodesTitle).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+          Text(HomeCopy.moreRecentWindow).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, WhirrSpacing.small)
+        .plainArtworkListRow()
       } else {
         listCaption(HomeCopy.moreRecentWindow)
       }
 
-      let lastID = model.podcastEpisodes.last?.id
-      ForEach(model.podcastEpisodes) { episode in
-        if selectionEditMode.isEditing {
-          VStack(alignment: .leading) {
-            Text(episode.showTitle).font(.caption).foregroundStyle(.secondary)
-            Text(episode.title)
+      if readingWidth != nil && !selectionEditMode.isEditing {
+        ForEach(HomePodcastEpisodeDaySection.sections(model.podcastEpisodes, now: .now, calendar: .current)) { day in
+          Text(day.title).font(.headline).foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .plainArtworkListRow()
+          ForEach(day.episodes) { episode in
+            podcastRow(
+              episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+              showsSeparator: episode.id != day.episodes.last?.id)
           }
-          .tag(episode.id)
-          .selectionDisabled(ListeningIdentity.archivable(episode.itemID, episode.episodeID) == nil)
-        } else {
-          podcastRow(
-            episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
-            showsSeparator: episode.id != lastID)
+        }
+      } else {
+        let lastID = model.podcastEpisodes.last?.id
+        ForEach(model.podcastEpisodes) { episode in
+          if selectionEditMode.isEditing {
+            VStack(alignment: .leading) {
+              Text(episode.showTitle).font(.caption).foregroundStyle(.secondary)
+              Text(episode.title)
+            }
+            .tag(episode.id)
+            .selectionDisabled(ListeningIdentity.archivable(episode.itemID, episode.episodeID) == nil)
+          } else {
+            podcastRow(
+              episode, nowPlaying: nowPlaying, isPlaybackActive: isPlaybackActive,
+              showsSeparator: episode.id != lastID)
+          }
         }
       }
     }
@@ -477,7 +513,9 @@ struct HomeMoreView: View {
       downloadStatus: downloadStatus,
       playback: playback,
       isPlaying: isPlaying,
+      showsDate: readingWidth == nil,
       dimsWhenUnavailableOffline: true,
+      isRoomy: readingWidth != nil,
       showsSeparator: showsSeparator,
       onSelect: {
         // This row's tap opens the episode itself, not the show.

@@ -16,6 +16,8 @@ enum ItemMenuSelection: Equatable {
   case closingAction
   /// A book's send past the Watch's last reported free space, confirmed in its submenu.
   case sendToWatchAnyway
+  /// Item detail's Listening History sheet, drawn at the head of the progress section.
+  case listeningHistory
 
   private static let devicePrefix = "send-to-ereader.device:"
 
@@ -30,6 +32,7 @@ enum ItemMenuSelection: Equatable {
     case .narratorLink: "more-from.narrator"
     case .closingAction: "closing-action"
     case .sendToWatchAnyway: "send-to-watch.anyway"
+    case .listeningHistory: "listening-history"
     }
   }
 
@@ -47,6 +50,7 @@ enum ItemMenuSelection: Equatable {
       case "more-from.narrator": self = .narratorLink
       case "closing-action": self = .closingAction
       case "send-to-watch.anyway": self = .sendToWatchAnyway
+      case "listening-history": self = .listeningHistory
       default: return nil
       }
     }
@@ -78,14 +82,28 @@ extension ItemContextMenuPresentation {
 
   /// The menu's sections as rows, an action with nothing to draw leaving no empty section behind.
   /// Progress entries fold into one submenu (`MediaItemMenuLayout`). A screen's own closing action
-  /// joins a trailing removal section rather than sitting under a divider of its own.
+  /// joins a trailing removal section rather than sitting under a divider of its own. A screen's
+  /// `progressLead` heads the progress section, or takes that section's place when there is none.
   static func menuSections(
-    _ sections: [MediaItemActionSection], context: RowContext, closing: MediaContextAction? = nil
+    _ sections: [MediaItemActionSection], context: RowContext, closing: MediaContextAction? = nil,
+    progressLead: MediaContextAction? = nil
   ) -> [[MediaContextAction]] {
     var drawn = sections.compactMap { section -> (MediaItemMenuSection, [MediaContextAction])? in
       let rows = foldedRows(
         section.actions.compactMap { action in row(action, context: context).map { (action, $0) } })
       return rows.isEmpty ? nil : (section.kind, rows)
+    }
+    if let progressLead {
+      if let index = drawn.firstIndex(where: { $0.0 == .progress }) {
+        drawn[index].1.insert(progressLead, at: 0)
+      } else {
+        let order = MediaItemMenuSection.allCases
+        let progressRank = order.firstIndex(of: .progress) ?? order.endIndex
+        let index =
+          drawn.firstIndex { (order.firstIndex(of: $0.0) ?? order.endIndex) > progressRank }
+          ?? drawn.endIndex
+        drawn.insert((.progress, [progressLead]), at: index)
+      }
     }
     if let closing {
       if drawn.last?.0 == .destructive {
@@ -127,6 +145,13 @@ extension ItemContextMenuPresentation {
         }
       }
     ).map(\.row)
+  }
+
+  /// Item detail's Listening History as a row; the sheet it opens is the screen's.
+  static var listeningHistoryRow: MediaContextAction {
+    MediaContextAction(
+      id: ItemMenuSelection.listeningHistory.id, label: MediaActionCopy.listeningHistory.title,
+      hint: "", systemImage: MediaActionCopy.listeningHistory.systemImage)
   }
 
   /// A screen's `ItemMenuClosingAction` as a row; its closure stays with the menu that runs it.

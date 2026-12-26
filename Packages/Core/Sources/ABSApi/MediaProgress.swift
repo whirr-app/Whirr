@@ -19,6 +19,8 @@ public struct MediaProgress: Sendable, Equatable {
   public let hideFromContinueListening: Bool
   public let ebookLocation: String?
   public let ebookProgress: Double?
+  /// A rejected fraction is not evidence that a recreated row has no ebook position.
+  package private(set) var invalidEbookProgress = false
   public let lastUpdate: Date?
   public let startedAt: Date?
   public let finishedAt: Date?
@@ -79,6 +81,7 @@ public struct MediaProgress: Sendable, Equatable {
       finishedAt: dto.finishedAt,
       serverProgressID: dto.id
     )
+    invalidEbookProgress = dto.invalidEbookProgress
   }
 }
 
@@ -399,6 +402,7 @@ struct MediaProgressDTO: Decodable {
   let hideFromContinueListening: Bool
   let ebookLocation: String?
   let ebookProgress: Double?
+  let invalidEbookProgress: Bool
   let lastUpdate: Date?
   let startedAt: Date?
   let finishedAt: Date?
@@ -439,6 +443,8 @@ struct MediaProgressDTO: Decodable {
     ebookProgress = Self.sanitizeUnitInterval(
       try container.decode(LossyOptional<Double>.self, forKey: .ebookProgress).wrappedValue
     )
+    let missingFraction = try !container.contains(.ebookProgress) || container.decodeNil(forKey: .ebookProgress)
+    invalidEbookProgress = !missingFraction && ebookProgress == nil
     lastUpdate = try container.decodeEpochMillisDate(forKey: .lastUpdate)
     startedAt = try container.decodeEpochMillisDate(forKey: .startedAt)
     finishedAt = try container.decodeEpochMillisDate(forKey: .finishedAt)

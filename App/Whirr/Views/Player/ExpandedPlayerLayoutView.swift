@@ -56,6 +56,9 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
   /// The stacked compact page's queue mode: the cover and title shrink into a header and
   /// `inlineQueue` takes the rest of the upper region (`InlineUpNextPresentation`).
   var isShowingInlineQueue = false
+  @Binding var queuePageHeight: CGFloat?
+  /// Present from the first open until the placement leaves inline, shown or not: closing hides it
+  /// in place (`InlineUpNextPresentation.keepsInlineQueueMounted`).
   let inlineQueue: InlineQueue?
   let loadedItemID: String?
   let loadedEpisodeID: String?
@@ -81,19 +84,21 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
   }
 
   var body: some View {
-    ZStack {
-      PlayerAmbientBackground(
-        background: pageBackground, adoptionGeneration: pageBackgroundAdoptionGeneration)
+    GeometryReader { pageProxy in
+      let plan = ExpandedPlayerLayoutPresentation.resolve(
+        widthClass: widthClass,
+        isCompactHeight: isCompactHeight,
+        pageWidth: pageProxy.size.width,
+        pageHeight: pageProxy.size.height,
+        upperRegionHeight: pageProxy.size.height,
+        measuredMetadataHeight: upperContentHeight,
+        isAccessibilitySize: isAccessibilitySize)
 
-      GeometryReader { pageProxy in
-        let plan = ExpandedPlayerLayoutPresentation.resolve(
-          widthClass: widthClass,
-          isCompactHeight: isCompactHeight,
-          pageWidth: pageProxy.size.width,
-          pageHeight: pageProxy.size.height,
-          upperRegionHeight: pageProxy.size.height,
-          measuredMetadataHeight: upperContentHeight,
-          isAccessibilitySize: isAccessibilitySize)
+      ZStack {
+        PlayerAmbientBackground(
+          background: pageBackground,
+          isSideBySide: plan.sideBySidePlan != nil,
+          adoptionGeneration: pageBackgroundAdoptionGeneration)
 
         switch plan {
         case .compactStacked(let stackedPlan), .regularStacked(let stackedPlan):
@@ -102,13 +107,19 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
           sideBySidePage(pageProxy: pageProxy, initialPlan: sideBySidePlan)
         }
       }
-      // The page takes the bottom inset back and the chrome sets its own clearance from the edge
-      // it then has. Only this edge: the top inset, the dismiss handle, and the upper region are
-      // untouched, and `.container` leaves the keyboard's own inset alone.
-      .ignoresSafeArea(
-        .container,
-        edges: ExpandedPlayerView.ignoredContainerEdges(isAccessibilitySize: isAccessibilitySize))
     }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.height
+    } action: {
+      queuePageHeight = $0
+    }
+    // The page takes the bottom inset back and the chrome sets its own clearance from the edge
+    // it then has. Only this edge: the top inset, the dismiss handle, and the upper region are
+    // untouched, and `.container` leaves the keyboard's own inset alone.
+    .ignoresSafeArea(
+      .container,
+      edges: ExpandedPlayerView.ignoredContainerEdges(
+        isAccessibilitySize: isAccessibilitySize, isCompactHeight: isCompactHeight))
   }
 
   /// The compact-height and short-page composition. The cover stays outside the page's one scroll view, which
@@ -171,8 +182,14 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
             }
 
             playerChrome
-              .padding(.top, WhirrSpacing.medium)
-              .padding(.bottom, PlayerMetric.chromeBottomClearance)
+              // The column is too short for the chrome to grow with the text as well. Capped, its
+              // controls keep their size and the metadata above keeps room to scroll.
+              .dynamicTypeSize(
+                isCompactHeight
+                  ? ...DynamicTypeSize.xxxLarge : ...DynamicTypeSize.accessibility5
+              )
+              .padding(.top, isCompactHeight ? WhirrSpacing.xSmall : WhirrSpacing.medium)
+              .padding(.bottom, chromeSeams.bottomClearance)
           }
           .frame(width: plan.detailColumnWidth)
         }
@@ -201,49 +218,112 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
           measuredMetadataHeight: upperContentHeight,
           isAccessibilitySize: isAccessibilitySize)
         let plan = measuredPlan.stackedPlan ?? initialPlan
-        let header = InlineUpNextPresentation.header
-
-        VStack(spacing: 0) {
-          stackedScrollView(
-            plan: plan,
-            upperRegionHeight: isShowingInlineQueue ? header.height : upperProxy.size.height
-          )
-          .frame(height: isShowingInlineQueue ? header.height : upperProxy.size.height)
-
-          if isShowingInlineQueue, let inlineQueue {
-            inlineQueue
-              .mask { queueBottomFade }
-              .transition(.opacity)
-          }
-        }
-        .animation(queueModeAnimation, value: isShowingInlineQueue)
+        upperRegion(plan: plan, page: pageProxy.size, region: upperProxy.size)
       }
 
       playerChrome
         .padding(.horizontal, initialPlan.horizontalPadding)
-        .padding(.bottom, PlayerMetric.chromeBottomClearance)
+        .padding(.bottom, chromeSeams.bottomClearance)
     }
+  }
+
+  private var queueHeader: InlineUpNextPresentation.Header {
+    widthClass == .regular ? InlineUpNextPresentation.tabletHeader : InlineUpNextPresentation.header
+  }
+
+  /// The queue's own fade and slide, in place of a transition now that closing hides it rather
+  /// than removing it. Beside the player it gives the artwork a head start so the list never paints
+  /// text across the moving cover; under the header it fades with the cover's flight.
+  /// The first open inserts the queue already shown, so it arrives with the reveal as a transition.
+  private var firstOpenTransition: AnyTransition {
+    guard !reduceMotion else { return .identity }
+    return AnyTransition.offset(x: 28).combined(with: .opacity)
+      .animation(.easeOut(duration: 0.22).delay(0.12))
+  }
+
+  private func queueRevealAnimation(slides: Bool) -> Animation? {
+    guard !reduceMotion else { return nil }
+    guard slides else { return queueModeAnimation }
+    return isShowingInlineQueue ? .easeOut(duration: 0.22).delay(0.12) : .easeIn(duration: 0.12)
+  }
+
+  private func upperRegion(
+    plan: ExpandedPlayerLayoutPresentation.StackedPlan, page: CGSize, region: CGSize
+  ) -> some View {
+    let height = region.height
+    let column = InlineUpNextPresentation.playerColumn(
+      page: page, regular: widthClass == .regular && isShowingInlineQueue)
+    let gap = InlineUpNextPresentation.columnGap
+    let layout =
+      column == nil
+      ? AnyLayout(VStackLayout(spacing: 0))
+      : AnyLayout(HStackLayout(alignment: .center, spacing: gap))
+    let thumbnail = isShowingInlineQueue && column == nil
+    let playerHeight = thumbnail ? queueHeader.height : height
+    let queueFrame = InlineUpNextPresentation.queueFrame(
+      region: region, page: page, regular: widthClass == .regular, header: queueHeader)
+    let slides = InlineUpNextPresentation.playerColumn(page: page, regular: widthClass == .regular) != nil
+    return layout {
+      stackedScrollView(plan: plan, upperRegionHeight: playerHeight, column: column)
+        .frame(width: column, height: playerHeight)
+      // Holds the queue's place in the stack; the queue itself is drawn over it below.
+      if isShowingInlineQueue, inlineQueue != nil {
+        Color.clear
+          .frame(width: queueFrame.width, height: queueFrame.height)
+      }
+    }
+    .frame(width: column.map { $0 / InlineUpNextPresentation.playerShare + gap }, height: height)
+    .frame(maxWidth: .infinity)
+    // A fixed frame that does not depend on whether the queue is shown, so neither the swap
+    // between stacks nor the spring ever resizes the list.
+    .overlay(alignment: .topLeading) {
+      if let inlineQueue {
+        inlineQueue
+          .frame(width: queueFrame.width, height: queueFrame.height)
+          // Faded through the mask, never to zero: `.opacity` sets the list's UIView alpha, and a
+          // fully clear mask makes SwiftUI remove the list's views. UIKit answers either change
+          // of visibility with a whole-page focus scan (about 40 ms on an iPad with a hardware
+          // keyboard) that lands mid-slide.
+          .mask { queueBottomFade.opacity(isShowingInlineQueue ? 1 : InlineUpNextPresentation.hiddenQueueMaskOpacity) }
+          .offset(x: isShowingInlineQueue || !slides ? 0 : 28)
+          .animation(queueRevealAnimation(slides: slides), value: isShowingInlineQueue)
+          .allowsHitTesting(isShowingInlineQueue)
+          .accessibilityHidden(!isShowingInlineQueue)
+          // Keeps a closed queue's rows out of keyboard focus: Tab must not land on invisible rows.
+          .disabled(!isShowingInlineQueue)
+          .offset(x: queueFrame.minX, y: queueFrame.minY)
+          .transition(slides ? firstOpenTransition : .opacity)
+      }
+    }
+    .animation(queueModeAnimation, value: isShowingInlineQueue)
   }
 
   private func stackedScrollView(
     plan: ExpandedPlayerLayoutPresentation.StackedPlan,
-    upperRegionHeight: CGFloat
+    upperRegionHeight: CGFloat, column: CGFloat?
   ) -> some View {
-    let header = InlineUpNextPresentation.header
+    let header = queueHeader
+    let thumbnail = isShowingInlineQueue && column == nil
+    let artwork = min(plan.artworkSize, column ?? plan.artworkSize)
+    let extraSlack = (plan.artworkSize - artwork) / 2
+    // A width, not side padding. The scroll view's bounds animate between the queue's column and
+    // the page while padding lands at once, so padded content was proposed almost no width early
+    // in the collapse and the title rewrapped letter by letter.
+    let contentWidth = column ?? plan.contentWidth
     // One cover in one container for both modes, so it keeps its identity and animates between
     // the page's subject and the queue header's thumbnail.
     let arrangement =
-      isShowingInlineQueue
+      thumbnail
       ? AnyLayout(HStackLayout(alignment: .center, spacing: header.artworkToTitleSpacing))
       : AnyLayout(VStackLayout(spacing: 0))
 
-    return playerPageScrollView(isInlineQueueHeader: isShowingInlineQueue) {
+    return playerPageScrollView(isInlineQueueHeader: thumbnail) {
       VStack(spacing: 0) {
         arrangement {
           ExpandedPlayerArtwork(
             itemID: itemID,
             title: title,
-            coverSize: isShowingInlineQueue ? header.artworkSize : plan.artworkSize,
+            coverSize: thumbnail ? header.artworkSize : artwork,
             coverClient: coverClient,
             source: artworkSource,
             fallbackSource: artworkFallbackSource,
@@ -261,7 +341,7 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
           #endif
           .playerLayoutProbed(.cover)
 
-          if isShowingInlineQueue {
+          if thumbnail {
             queueHeaderTitle
               .transition(.opacity)
           } else {
@@ -273,9 +353,9 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
 
         keyboardShortcuts
       }
-      .padding(.top, isShowingInlineQueue ? header.verticalPadding : plan.upperSlackAbove)
-      .padding(.bottom, isShowingInlineQueue ? header.verticalPadding : plan.upperSlackBelow)
-      .padding(.horizontal, plan.horizontalPadding)
+      .padding(.top, thumbnail ? header.verticalPadding : plan.upperSlackAbove + extraSlack)
+      .padding(.bottom, thumbnail ? header.verticalPadding : plan.upperSlackBelow + extraSlack)
+      .frame(width: contentWidth)
       .frame(maxWidth: .infinity, minHeight: upperRegionHeight, alignment: .top)
     }
   }
@@ -380,6 +460,10 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
     }
   }
 
+  private var chromeSeams: PlayerChromeRegion.Seams {
+    isCompactHeight ? .compactHeight : .standard
+  }
+
   private var playerChrome: some View {
     PlayerChromeRegion(
       player: player,
@@ -396,7 +480,8 @@ struct ExpandedPlayerLayoutView<DismissHandle: View, KeyboardShortcuts: View, In
       isShowingSleepTimer: $isShowingSleepTimer,
       isShowingUpNext: $isShowingUpNext,
       loadedItemID: loadedItemID,
-      loadedEpisodeID: loadedEpisodeID
+      loadedEpisodeID: loadedEpisodeID,
+      seams: chromeSeams
     )
     // Floats over the metadata rather than joining the layout, so the cover never resizes for it.
     .modifier(AdSkipStatusOverlay(playback: playback))
@@ -415,7 +500,7 @@ private struct PlayerPageScrollView<Content: View>: View {
     ScrollView {
       content
     }
-    .scrollIndicators(.hidden)
+    .scrollIndicators(.automatic)
     .scrollBounceBehavior(.basedOnSize, axes: .vertical)
     .scrollClipDisabled(!clipsContent)
     .onScrollGeometryChange(for: Bool.self) { [isInlineQueueHeader] geometry in

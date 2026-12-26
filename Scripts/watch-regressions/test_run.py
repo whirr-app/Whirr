@@ -114,5 +114,79 @@ class RunnerTests(unittest.TestCase):
                 self.assertTrue(Path(env[key]).is_dir())
 
 
+
+    def test_cache_invalidates_inputs_and_verifies_products(self):
+        source = self.build / "source.swift"
+        source.write_text("a")
+        obj = self.build / "Core.o"
+        obj.write_text("first")
+        product = self.build / "executable"
+        calls = []
+
+        def build(name, command, env):
+            calls.append(command)
+            product.write_text("product")
+            product.chmod(0o755)
+
+        def compile_program(sdk="sdk"):
+            runner.compile_step("example", ["swiftc"], {}, [source, obj], [product], sdk)
+
+        with patch.object(runner, "run_step", side_effect=build):
+            compile_program()
+            compile_program()
+            self.assertEqual(len(calls), 1)
+            source.write_text("b")
+            compile_program()
+            obj.write_text("second")
+            compile_program()
+            product.write_text("broken")
+            compile_program()
+            compile_program("sdk2")
+            self.assertEqual(len(calls), 5)
+            with patch.object(runner, "run_step", side_effect=RuntimeError("aborted")):
+                with self.assertRaisesRegex(RuntimeError, "aborted"):
+                    compile_program()
+            compile_program("sdk2")
+            self.assertEqual(len(calls), 6)
+
+    def test_warm_cache_runs_every_program_and_propagates_failure(self):
+        objects = self.make_build()
+        (self.build / "Package.swift").touch()
+        (self.build / "WatchConnectivityStub.swift").touch()
+        calls = []
+
+        def record(name, command, env):
+            calls.append(name)
+            if name.endswith(" compile"):
+                for flag in ("-o", "-emit-module-path"):
+                    if flag in command:
+                        product = Path(command[command.index(flag) + 1])
+                        product.write_text(name)
+                        product.chmod(0o755)
+
+        with patch.object(runner, "CORE", self.build), patch.object(runner, "HERE", self.build), \
+             patch.dict(runner.os.environ, WHIRR_WATCH_CACHE="1"), \
+             patch.object(runner, "toolchain", return_value="stable"), \
+             patch.object(runner, "core_build_directory", return_value=self.build), \
+             patch.object(runner, "core_objects", return_value=objects), \
+             patch.object(runner, "program_sources", return_value=[]), \
+             patch.object(runner, "run_step", side_effect=record):
+            runner.main()
+            calls.clear()
+            runner.main()
+            self.assertEqual(calls, list(runner.MANIFEST["programs"]))
+            calls.clear()
+            (self.build / "Modules/AppModel.swiftmodule").write_text("unrelated")
+            runner.main()
+            self.assertEqual(calls, list(runner.MANIFEST["programs"]))
+            calls.clear()
+            (self.build / "Modules/PlayerCore.swiftmodule").write_text("changed")
+            runner.main()
+            self.assertIn("DownloadRegression compile", calls)
+            with patch.object(runner, "run_step", side_effect=RuntimeError("regression failed")):
+                with self.assertRaisesRegex(RuntimeError, "regression failed"):
+                    runner.main()
+
+
 if __name__ == "__main__":
     unittest.main()

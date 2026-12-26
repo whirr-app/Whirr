@@ -162,6 +162,7 @@ struct DownloadsInProgressPresentationTests {
     #expect(DownloadsInProgressPresentation.primaryAction(for: .pausedAuth) == .resume)
     #expect(DownloadsInProgressPresentation.primaryAction(for: .interrupted) == .resume)
     #expect(DownloadsInProgressPresentation.primaryAction(for: .failed(category: .transport)) == .resume)
+    #expect(DownloadsInProgressPresentation.primaryAction(for: .failed(category: .sizeMismatch)) == nil)
     // Nothing to pause yet: cancelling, from the menu, is the only action.
     #expect(DownloadsInProgressPresentation.primaryAction(for: .queued) == nil)
     #expect(DownloadsInProgressPresentation.primaryAction(for: .waitingForWiFi) == nil)

@@ -1236,6 +1236,19 @@ struct AVAudioEngineAdapterTests {
     #expect(queue.rate == 0)
   }
 
+  @Test("a dip scales the volume asked for, and a fade made during it survives")
+  func dipComposesWithTheSleepFade() {
+    let (engine, queue, _, _) = makeSUT()
+
+    engine.setVolume(0.8)
+    engine.setDip(0.5)
+    #expect(queue.volume == 0.4)
+    engine.setVolume(0.6)
+    #expect(queue.volume == 0.3)
+    engine.setDip(1)
+    #expect(queue.volume == 0.6)
+  }
+
   // MARK: - Fixtures
 
   /// An engine whose session handshake waits for `work.runNext()`, as on a real device.

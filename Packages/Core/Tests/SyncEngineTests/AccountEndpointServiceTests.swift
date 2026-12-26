@@ -61,6 +61,39 @@ import Testing
     #expect(requests[1].headers["Authorization"] == "Bearer new-access")
   }
 
+  @Test("a proof that ends after somebody else signed in saves nothing")
+  func proofOutlivesItsAccount() async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(path: "/status", response: makeStatusResponse(serverVersion: "2.36.0"))
+    await transport.stub(path: "/api/me", response: profileResponse(userID: userID))
+    let headers = InMemoryCustomHeaderStore()
+    let phone = Locked<AppDatabase?>(nil)
+    let replacement = activeURL.absoluteString
+    let fixture = try makeFixture(
+      transport: transport, headers: headers,
+      storedTokens: TokenPair(
+        accessToken: "old-access", refreshToken: "old-refresh", accessExpiry: Date(timeIntervalSince1970: 60)),
+      refreshLiveTokens: { _ in
+        // The account is signed out and replaced while its address is still being proved.
+        let database = try #require(phone.value)
+        try database.write { db in _ = try AccountRecord.deleteAll(db) }
+        _ = try AccountDAO(database: database).save(
+          AccountRecord(
+            clientUUID: "next-client", credentialNamespace: "account:next-client", serverBaseURL: replacement,
+            serverUserId: "user-2", serverVersion: "2.36.0"))
+        return TokenPair(accessToken: "new-access", refreshToken: "new-refresh")
+      })
+    phone.value = fixture.database
+
+    await #expect(throws: AccountEndpointError.noAccount) {
+      try await fixture.service.add(url: candidateURL, customHeaders: ["X-Candidate-Proxy": "candidate-secret"])
+    }
+
+    #expect(await transport.requests.map(\.url.path) == ["/status", "/api/me"], "the proof itself passed")
+    #expect(try fixture.database.read { db in try AccountEndpointRecord.fetchCount(db) } == 0)
+    #expect(try headers.load(for: candidateURL) == nil)
+  }
+
   @Test("a candidate 401 is a mismatch and the candidate never receives a second token")
   func candidateUnauthorizedSendsNoSecondToken() async throws {
     let transport = ScriptedAccountTransport()
@@ -209,6 +242,24 @@ import Testing
     await #expect(throws: AccountEndpointError.duplicateAddress) {
       try await duplicate.service.add(url: activeURL.appendingPathComponent(""), customHeaders: [:])
     }
+  }
+
+  @Test("an explicit default port is the active address and keeps its headers")
+  func defaultPortAliasIsDuplicate() async throws {
+    let transport = ScriptedAccountTransport()
+    await transport.stub(path: "/status", response: makeStatusResponse(serverVersion: "2.36.0"))
+    await transport.stub(path: "/api/me", response: profileResponse(userID: userID))
+    let headers = InMemoryCustomHeaderStore()
+    let existing = try CustomHeaders(["X-Existing-Proxy": "existing-secret"])
+    try headers.save(existing, for: activeURL)
+    let fixture = try makeFixture(transport: transport, headers: headers)
+    let alias = try #require(URL(string: "https://active.example.test:443"))
+
+    await #expect(throws: AccountEndpointError.duplicateAddress) {
+      try await fixture.service.add(url: alias, customHeaders: [:])
+    }
+    #expect(try headers.load(for: activeURL) == existing)
+    #expect(try fixture.endpointDAO.fetchAll(accountId: fixture.accountID).count == 1)
   }
 
   @Test("a proxy refusal or refused redirect on status is named and inserts nothing")

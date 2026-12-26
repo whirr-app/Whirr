@@ -114,6 +114,23 @@ import Testing
     #expect(mapped?.podcastLanguage == nil)
   }
 
+  @Test func missingFlagFollowsTheServerAndSurvivesOmission() {
+    func mapped(_ flag: Bool?, stored: Bool?) -> Bool? {
+      SyncEngine.mapItem(
+        LibraryItemSummary(
+          id: "book", libraryID: "library", mediaType: "book", title: "Book", authorName: nil,
+          seriesName: nil, isMissing: flag),
+        library: bookLibrary, accountId: 1, libraryId: 2,
+        existingMetadata: stored.map { preservedMetadata(podcastEpisodeCount: nil, isMissing: $0) }
+      )?.isMissing
+    }
+    #expect(mapped(true, stored: nil) == true)
+    #expect(mapped(true, stored: false) == true)
+    #expect(mapped(false, stored: true) == false)
+    #expect(mapped(nil, stored: true) == true)
+    #expect(mapped(nil, stored: nil) == false)
+  }
+
   private var podcastLibrary: Library {
     Library(
       id: "library", name: "Podcasts", mediaType: "podcast",
@@ -138,13 +155,14 @@ import Testing
   }
 
   private func preservedMetadata(
-    podcastEpisodeCount: Int?, podcastFeedFingerprint: String? = nil, podcastLanguage: String? = nil
+    podcastEpisodeCount: Int?, podcastFeedFingerprint: String? = nil, podcastLanguage: String? = nil,
+    isMissing: Bool? = nil
   ) -> ItemDAO.PreservedMetadata {
     ItemDAO.PreservedMetadata(
       addedAt: nil, seriesName: nil, narratorName: nil, expandedMetadataFetchedAt: nil,
       itemDescription: nil, ebookFileIno: nil, ebookFileExt: nil,
       audioDownloadExpectedBytes: nil, ebookDownloadExpectedBytes: nil,
-      hasServerArtwork: nil, podcastServerEpisodeCount: podcastEpisodeCount,
+      hasServerArtwork: nil, isMissing: isMissing, podcastServerEpisodeCount: podcastEpisodeCount,
       podcastFeedFingerprint: podcastFeedFingerprint, podcastLanguage: podcastLanguage)
   }
 }

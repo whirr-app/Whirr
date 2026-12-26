@@ -16,6 +16,7 @@ public struct EpisodeArchiveChange: Sendable {
     let previous: Date?
   }
   fileprivate var entries: [Entry] = []
+  public fileprivate(set) var downloadsToRemove: [ListeningIdentity] = []
   public var count: Int { entries.count }
   public fileprivate(set) var skipped = 0
 }
@@ -72,7 +73,9 @@ public struct EpisodeArchiveStore: Sendable {
         let matches = try Row.fetchAll(
           db,
           sql: """
-            SELECT e.id, a.archivedAt FROM rssEpisode e
+            SELECT e.id, e.identityKey, a.archivedAt,
+                   EXISTS(SELECT 1 FROM rssDownload WHERE episodeId = e.id) AS hasDownload
+            FROM rssEpisode e
             LEFT JOIN rssEpisodeArchive a ON a.episodeId = e.id
             WHERE (e.feedId = ? AND e.identityKey = ?) OR (e.feedId = ? AND e.alternateIdentityKey = ?) LIMIT 2
             """, arguments: [feed, key, feed, key])
@@ -81,6 +84,11 @@ public struct EpisodeArchiveStore: Sendable {
         let previous: Date? = matches[0]["archivedAt"]
         guard seen.insert(row).inserted, (previous != nil) != archived else { continue }
         let revision = try Self.write(row, date: date, in: db)
+        if archived, matches[0]["hasDownload"] as Bool,
+          let canonical = ListeningIdentity.rssEpisode(feedID: feed, episodeID: matches[0]["identityKey"])
+        {
+          result.downloadsToRemove.append(canonical)
+        }
         result.entries.append(.init(row: row, revision: revision, previous: previous))
       }
       result.skipped = ids.count - result.count
@@ -124,7 +132,7 @@ public struct EpisodeArchiveStore: Sendable {
   }
 
   @discardableResult
-  static func write(_ row: Int64, date: Date?, in db: Database) throws -> String {
+  public static func write(_ row: Int64, date: Date?, in db: Database) throws -> String {
     let revision = session + UUID().uuidString
     try db.execute(
       sql: """

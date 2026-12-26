@@ -29,16 +29,16 @@ public struct PlaybackInterruptionPolicy: Sendable, Equatable {
 
   public init() {}
 
-  public mutating func handle(_ event: PlaybackInterruptionEvent, phase: PlayerPhase, itemId: String?)
+  public mutating func handle(
+    _ event: PlaybackInterruptionEvent, phase: PlayerPhase, itemId: String?, isPlaybackIntended: Bool = false
+  )
     -> Action
   {
     switch event {
     case .began:
-      // A nested/duplicate `.began` before any `.ended` is a no-op: by the time it arrives the
-      // first `.began`'s pause has already moved `phase` to `.paused`, so this must not be read as
-      // "began while paused" and clear the interruption already being tracked.
-      guard interruptedItemId == nil else { return .none }
-      guard phase == .playing, let itemId else { return .none }
+      // A duplicate finds playback already paused, and leaves the first one's resume decision alone.
+      // Playing again since then makes this a new one: the system may never have ended the last.
+      guard phase.shouldPauseForAudioLoss(isPlaybackIntended: isPlaybackIntended), let itemId else { return .none }
       interruptedItemId = itemId
       shouldResumeOnEnd = true
       return .pause
@@ -65,5 +65,23 @@ public struct PlaybackInterruptionPolicy: Sendable, Equatable {
   /// resume out of the phone speaker. Only affects the interruption in progress.
   public mutating func outputRouteWasLost() {
     shouldResumeOnEnd = false
+  }
+}
+
+extension PlayerPhase {
+  /// Waiting for audio is interruptible only while a play request remains outstanding.
+  func shouldPauseForAudioLoss(isPlaybackIntended: Bool) -> Bool {
+    switch self {
+    case .playing: true
+    case .preparing, .buffering, .seeking: isPlaybackIntended
+    default: mayRecoverUnasked && isPlaybackIntended
+    }
+  }
+
+  /// A refused credential is renewed and the item reloaded without the listener doing anything, so
+  /// what they ask for meanwhile has to count.
+  var mayRecoverUnasked: Bool {
+    guard case .failed(let failure) = self else { return false }
+    return failure.isAuthenticationFailure
   }
 }

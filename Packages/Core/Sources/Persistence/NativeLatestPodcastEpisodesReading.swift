@@ -52,6 +52,7 @@ public struct RSSLatestPodcastEpisodesReading: NativeLatestPodcastEpisodesReadin
               episode.artworkURL AS episodeArtworkURL,
               episode.identityKey AS episodeID,
               episode.title AS episodeTitle,
+              episode.synopsisLine AS synopsisLine,
               episode.publishedAt AS publishedAt,
               episode.durationSeconds AS durationSeconds,
               state.position AS progressCurrentTime,
@@ -86,6 +87,7 @@ public struct RSSLatestPodcastEpisodesReading: NativeLatestPodcastEpisodesReadin
             episodeID: row["episodeID"],
             title: (row["episodeTitle"] as String?) ?? "",
             subtitle: nil,
+            synopsisLine: row["synopsisLine"],
             publishedAt: row["publishedAt"],
             durationSeconds: row["durationSeconds"],
             progressSeconds: PlaybackPositionListProjection.quantizedSeconds(

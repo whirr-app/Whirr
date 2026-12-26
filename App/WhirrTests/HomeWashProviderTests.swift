@@ -587,6 +587,27 @@ struct HomeWashProviderTests {
     #expect(await fixtures.pipeline.joinCalls == 2)
   }
 
+  @Test("A bulk episode thumbnail cannot downgrade the visible feature's cold cover request")
+  func featuredCoverSurvivesBulkThumbnail() async {
+    let fixtures = EditorialWashTestFixtures()
+    await fixtures.bytes.clearDefault()
+    await fixtures.pipeline.setArrival { [bytes = fixtures.bytes, data = fixtures.sampleData] key in
+      await bytes.seed(key: key, data: data)
+    }
+    let observer = EditorialWashBatchObserver()
+    let provider = HomeWashProvider(
+      service: fixtures.service(), displaySize: HomeView.cardCoverSize,
+      displayScale: EditorialWashTestFixtures.cardScale, onBatchResolved: observer.receive)
+    let subject = EditorialWashSubject.audiobookshelf(fixtures.itemID, revision: .unversioned)
+    provider.request(
+      [subject], intent: .visible, displaySize: HomeView.cardCoverSize, artworkRole: .homeCard)
+    provider.request(
+      [subject], intent: .bulk, displaySize: PodcastEpisodeCardRowMetrics.coverSize,
+      artworkRole: .libraryThumbnail)
+    #expect((await observer.nextBatch())[fixtures.itemID] != nil)
+    #expect(await fixtures.pipeline.joinCalls == 1)
+  }
+
   @Test("a satisfied pending upgrade does not republish the wash")
   func drainedSatisfiedUpgradeDoesNotRepublishWash() async {
     let fixtures = EditorialWashTestFixtures(gatedExtraction: true)

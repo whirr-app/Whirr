@@ -281,7 +281,7 @@ struct PlaybackPrivacyCanaryTests {
       case .deadLetter(_, let reason):
         #expect(reason?.contains(Self.canaryAccessToken) != true)
         #expect(reason?.contains(Self.canaryRefreshToken) != true)
-      case .progressConflict, .skewConfirmation, .pausedAuthDownload:
+      case .progressConflict, .skewConfirmation, .pausedAuthDownload, .heldReset:
         break
       }
     }

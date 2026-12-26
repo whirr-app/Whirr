@@ -43,6 +43,93 @@ import Testing
       "requeued to pending, then immediately restarted by the ordinary scheduler since a slot is free")
   }
 
+  /// Swiping the app away cancels its transfers, and the cancellation can be heard before launch
+  /// reconciliation. The listener asked for the download, so the next launch carries on with it.
+  @Test func aDownloadTheListenersForceQuitCancelledStartsAgainAtLaunch() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    let freshStore = try DownloadStore(database: harness.database)
+    let relaunched = harness.makeCoordinator(downloadStore: freshStore)
+
+    await relaunched.handleTransferEvent(
+      .failed(
+        identity: .abs(rowID: downloadId), errorDomain: NSURLErrorDomain, errorCode: NSURLErrorCancelled))
+    await relaunched.reconcileAfterLaunch()
+
+    let row = try #require(try freshStore.fetch(downloadId: downloadId))
+    #expect(row.state == .downloading)
+    #expect(row.autoRetryCount == 0)
+  }
+
+  @Test func anRSSDownloadTheListenersForceQuitCancelledStartsAgainAtLaunch() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let rssID = try #require(try await harness.seedRSSDownload(bytes: 50).id)
+    _ = try harness.rssDownloadStore.transition(downloadId: rssID, to: .downloading)
+    _ = try RSSDownloadStore(database: harness.database)
+    #expect(try harness.rssDownloadStore.fetch(downloadId: rssID)?.state == .interrupted)
+
+    await harness.coordinator.handleTransferEvent(
+      .failed(identity: .rss(rowID: rssID), errorDomain: NSURLErrorDomain, errorCode: NSURLErrorCancelled))
+    await harness.coordinator.reconcileAfterLaunch()
+
+    #expect(try harness.rssDownloadStore.fetch(downloadId: rssID)?.state == .downloading)
+  }
+
+  /// The app can die after the system suspends a task and before the pause is recorded.
+  @Test func aReattachedTaskIsResumed() async throws {
+    let harness = try await DownloadCoordinatorHarness()
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    let freshStore = try DownloadStore(database: harness.database)
+    harness.backgroundTransferring.setCurrentTasks([BackgroundTransferSnapshot(identity: .abs(rowID: downloadId))])
+
+    await harness.makeCoordinator(downloadStore: freshStore).reconcileAfterLaunch()
+
+    #expect(try freshStore.fetch(downloadId: downloadId)?.state == .downloading)
+    #expect(harness.backgroundTransferring.calls.contains(.resume(identity: .abs(rowID: downloadId))))
+  }
+
+  /// A second task can be left suspended beside the one that finished. Running it would spend the data again.
+  @Test func aTaskBesideAnUndeliveredFinishIsNotResumed() async throws {
+    let harness = try await DownloadCoordinatorHarness()
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let downloadId = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    let freshStore = try DownloadStore(database: harness.database)
+    harness.backgroundTransferring.setCurrentTasks([BackgroundTransferSnapshot(identity: .abs(rowID: downloadId))])
+    harness.backgroundTransferring.setUndeliveredFinishes([.abs(rowID: downloadId)])
+
+    await harness.makeCoordinator(downloadStore: freshStore).reconcileAfterLaunch()
+
+    #expect(try freshStore.fetch(downloadId: downloadId)?.state == .downloading)
+    #expect(harness.backgroundTransferring.calls.contains(.resume(identity: .abs(rowID: downloadId))) == false)
+  }
+
+  /// A transfer left behind by an earlier run can fail days later, when its download is long done.
+  @Test func aLeftoverTransferFailingLeavesAFinishedDownloadAlone() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    harness.enqueueBookItemDetail(audioFiles: [(index: 0, ino: 100, size: 50, mimeType: "audio/mp4", duration: 5)])
+    try await harness.coordinator.requestDownload(itemID: DownloadCoordinatorHarness.itemID)
+    let absID = try #require(try harness.fetchDownloads(itemId: harness.itemRowId).first?.id)
+    _ = try harness.downloadStore.complete(downloadId: absID, finalSizeBytes: 50)
+    let rssID = try #require(try await harness.seedRSSDownload(bytes: 50).id)
+    _ = try harness.rssDownloadStore.transition(downloadId: rssID, to: .downloading)
+    _ = try harness.rssDownloadStore.complete(downloadId: rssID, actualBytes: 50)
+
+    for identity in [TransferIdentity.abs(rowID: absID), .rss(rowID: rssID)] {
+      for code in [NSURLErrorCancelled, NSURLErrorTimedOut] {
+        await harness.coordinator.handleTransferEvent(
+          .failed(identity: identity, errorDomain: NSURLErrorDomain, errorCode: code))
+      }
+    }
+
+    #expect(try harness.downloadStore.fetch(downloadId: absID)?.state == .completed)
+    #expect(try harness.rssDownloadStore.fetch(downloadId: rssID)?.state == .completed)
+  }
+
   @Test func aLiveTaskWithoutARowIsCancelled() async throws {
     let harness = try await DownloadCoordinatorHarness()
     harness.backgroundTransferring.setCurrentTasks([BackgroundTransferSnapshot(identity: .abs(rowID: 999_999))])
@@ -137,13 +224,13 @@ import Testing
     harness.backgroundTransferring.setCurrentTasks([
       BackgroundTransferSnapshot(identity: .abs(rowID: downloadId))
     ])
-    let callsBeforeReconciliation = harness.backgroundTransferring.calls
+    let expected = harness.backgroundTransferring.calls + [.resume(identity: .abs(rowID: downloadId))]
     let freshCoordinator = harness.makeCoordinator(downloadStore: freshStore)
 
     await freshCoordinator.reconcileAfterLaunch()
 
     #expect(try freshStore.fetch(downloadId: downloadId)?.state == .downloading)
-    #expect(harness.backgroundTransferring.calls == callsBeforeReconciliation)
+    #expect(harness.backgroundTransferring.calls == expected)
   }
 
   @Test func forceQuitShapedCancellationsReconcileInterruptedRowsAndOrphanTasksTheSameWay() async throws {

@@ -307,6 +307,17 @@ import Testing
     #expect(world.requests.purged.map(\.episode) == ["e1", "e2"])
   }
 
+  /// An episode in use, such as the one playing, keeps its file, so it plays on without streaming.
+  @Test func deletingAListKeepsAnEpisodeInUse() async throws {
+    let world = World()
+    world.store.claims = [claim(1, "rss:1", "playing"), claim(1, "rss:1", "free")]
+    world.store.kept = ["rss:1/playing"]
+    try await world.reconciler().deleteList(1)
+
+    #expect(world.store.deletedLists == [1])
+    #expect(world.requests.purged == [.init("rss:1", "free", .smartListRelease)])
+  }
+
   /// Another list's claim on the same episode keeps the file.
   @Test func deletingAListKeepsAnEpisodeAnotherListClaims() async throws {
     let world = World()

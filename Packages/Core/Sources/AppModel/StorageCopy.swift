@@ -14,7 +14,8 @@ public enum StorageCopy {
   /// begins the flow reads as a command, not a question the user cannot answer inline.
   public static let purgeAllAction = "Remove All Downloads"
   public static let purgeAllMessage =
-    "This removes all downloads from your server and from podcasts you follow on this device."
+    "This removes all downloads from this device, both from your server's library and from "
+    + "podcasts you follow. Nothing is deleted from the server."
 
   /// Every download removal's confirm button: the item stays on the server, so not "Delete".
   public static let confirmRemove = MediaActionCopy.removeSwipeTitle

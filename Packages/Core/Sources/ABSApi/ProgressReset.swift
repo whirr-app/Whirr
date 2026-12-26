@@ -71,12 +71,13 @@ extension ABSClient {
     }
     let tokens = try loadTokens(for: account)
     let routeTemplate = "/api/me/progress/:progressId"
-    let request = try requestBuilder.makeRequest(
+    var request = try requestBuilder.makeRequest(
       method: .delete,
       path: "/api/me/progress/\(progressID)",
       routeTemplate: routeTemplate,
       transportClass: .progressSync
     )
+    request.replaysAfterRefresh = false
     let response = try await authenticatedSend(request, account: account, initialTokens: tokens)
     guard response.statusCode != 404 else { return .alreadyGone }
     try validateSuccess(response)

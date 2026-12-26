@@ -32,9 +32,11 @@ extension SchemaV1 {
     db.add(function: searchPlainTextFunction)
   }
 
-  /// Query-time canonical spelling, separate from the FTS write-path fold. The original index
-  /// stays the literal candidate and ranking source; this supplies the lower-ranked
-  /// punctuation/initialism fallback over the same bounded SQL query.
+  /// Canonical spelling, separate from the FTS write-path fold. The original index stays the
+  /// literal candidate and ranking source; this supplies the lower-ranked punctuation/initialism
+  /// fallback over the same bounded SQL query. Since `v128` (episodes) and `v129` (items) it is also
+  /// stored, in `search…Canonical` columns, so changing what it returns needs a migration that recomputes
+  /// them, as `searchFold` does for the FTS index.
   static let searchCanonicalFunction = DatabaseFunction(
     "searchCanonical", argumentCount: 1, pure: true
   ) { values in
@@ -44,8 +46,8 @@ extension SchemaV1 {
 
   /// `searchFuzzyDistance(text, token, budget)`: the closest word of `text` to one canonical query
   /// token, as `FuzzyTokenMatch.bestDistance`, or `NULL` when no word is within `budget`. Used by
-  /// Search's close-match fallback on the read path only. Unlike `searchFold` and
-  /// `searchPlainText` it is in no trigger, index or migration, so changing it needs no schema
+  /// Search's close-match fallback on the read path only. Unlike `searchFold`, `searchCanonical`
+  /// and `searchPlainText` it is in no trigger, index or migration, so changing it needs no schema
   /// change.
   ///
   /// `NULL` is the common answer and scalar `min()` is `NULL` if any argument is, so callers wrap

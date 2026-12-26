@@ -795,6 +795,128 @@ import Testing
     #expect(model.rows.isEmpty)
   }
 
+  // MARK: - Local rows and the first server pages
+
+  private static let twoLibraryAuthor = AuthorSeriesEntity(
+    kind: .author, name: "Author",
+    identities: [
+      AuthorSeriesEntity.Identity(entityID: "author-audio", libraryID: "audiobooks"),
+      AuthorSeriesEntity.Identity(entityID: "author-ebook", libraryID: "ebooks"),
+    ])
+
+  @MainActor
+  @Test("a title-only seed paints local books while the server is stalled")
+  func titleOnlySeedPaintsLocalRows() async {
+    let entity = AuthorSeriesEntity(
+      kind: .author, entityID: "author-1", name: "Author", libraryID: "lib")
+    let reading = SuspendedAuthorSeriesReading(entity: entity)
+    let library = FakeLibraryReading()
+    let model = AuthorSeriesModel(
+      target: .author(id: "author-1", libraryID: "lib"), reading: reading, library: library,
+      seed: AuthorSeriesDestinationSeed(entity: entity))
+
+    library.pushBrowseSnapshot(
+      LibraryBrowseSnapshot(items: [Self.item(id: "book", category: .audiobook)], unfilteredItemCount: 1))
+    await waitUntil { model.state == .loaded }
+
+    #expect(model.rows.map(\.entityID) == ["book"])
+    #expect(model.hasMore == false)
+    await reading.resolveNext(SearchPage(rows: [], hasMore: false))
+  }
+
+  @MainActor
+  @Test("paging waits until every library's first page has settled")
+  func pagingWaitsForEveryFirstPage() async {
+    let reading = SuspendedAuthorSeriesReading(entity: Self.twoLibraryAuthor)
+    let library = FakeLibraryReading()
+    let model = AuthorSeriesModel(
+      target: .author(id: "author-audio", libraryID: "audiobooks"), reading: reading, library: library,
+      seed: AuthorSeriesDestinationSeed(entity: Self.twoLibraryAuthor))
+    library.pushBrowseSnapshot(
+      LibraryBrowseSnapshot(
+        items: [Self.item(id: "audio", category: .audiobook), Self.item(id: "ebook", category: .ebook)],
+        unfilteredItemCount: 2))
+    await waitUntil { model.state == .loaded }
+    await reading.waitUntilItemsRequested(count: 1)
+    await reading.resolveNext(
+      SearchPage(rows: [Self.row(id: "audio", libraryID: "audiobooks")], hasMore: true))
+    await reading.waitUntilItemsRequested(count: 2)
+
+    #expect(model.hasMore == false, "the footer must not appear while a first page is loading")
+    let early = Task { await model.loadMore() }
+    await awaitQuiescence("no early page request", of: { "\(await reading.itemsCallCount)" })
+    #expect(await reading.itemsCalls.map(\.offset) == [0, 0], "the second library's first page was asked for twice")
+
+    await reading.resolveNext(
+      SearchPage(rows: [Self.row(id: "ebook", libraryID: "ebooks")], hasMore: true))
+    await early.value
+    await waitUntil { model.hasMore }
+    #expect(model.rows.map(\.entityID).sorted() == ["audio", "ebook"], "local copies must not repeat")
+
+    let next = Task { await model.loadMore() }
+    await reading.waitUntilItemsRequested(count: 4)
+    #expect(await reading.itemsCalls.map(\.offset) == [0, 0, 50, 50])
+    await reading.resolveNext(SearchPage(rows: [], hasMore: false))
+    await reading.resolveNext(SearchPage(rows: [], hasMore: false))
+    await next.value
+    #expect(model.hasMore == false)
+  }
+
+  @MainActor
+  private static func offlineModel(
+    library: FakeLibraryReading, filters: BrowseFilters = .unfiltered
+  ) async -> AuthorSeriesModel {
+    let entity = AuthorSeriesEntity(
+      kind: .author, entityID: "author-1", name: "Author", libraryID: "lib")
+    let reading = FakeAuthorSeriesReading(
+      entity: nil, failingRequests: [.init(entityID: "author-1", libraryID: "lib", offset: 0)])
+    let model = AuthorSeriesModel(
+      target: .author(id: "author-1", libraryID: "lib"), reading: reading, library: library,
+      filters: filters, seed: AuthorSeriesDestinationSeed(entity: entity))
+    await waitUntil { reading.itemsCalls.isEmpty == false }
+    await awaitQuiescence("the failed load to settle", of: { "\(model.state)" })
+    return model
+  }
+
+  @MainActor
+  @Test("a fast offline failure never calls a shelf empty before local books are read")
+  func offlineFailureWaitsForLocalBooks() async {
+    let library = FakeLibraryReading()
+    let model = await Self.offlineModel(library: library)
+    #expect(model.state == .loading)
+
+    library.pushBrowseSnapshot(
+      LibraryBrowseSnapshot(items: [Self.item(id: "book", category: .ebook)], unfilteredItemCount: 1))
+    await waitUntil { model.state != .loading }
+    #expect(model.state == .loaded)
+    #expect(model.rows.map(\.entityID) == ["book"])
+  }
+
+  @MainActor
+  @Test("offline with no local match settles on empty")
+  func offlineWithoutLocalBooksIsEmpty() async {
+    let library = FakeLibraryReading()
+    let model = await Self.offlineModel(library: library)
+    library.pushBrowseSnapshot(LibraryBrowseSnapshot(items: [], unfilteredItemCount: 0))
+    await waitUntil { model.state != .loading }
+    #expect(model.state == .empty)
+  }
+
+  @MainActor
+  @Test(
+    "an observation that ends without a snapshot leaves the server's answer",
+    arguments: [
+      (BrowseFilters.unfiltered, AuthorSeriesModel.State.empty),
+      (BrowseFilters(categories: [.ebook]), .filteredEmpty),
+    ])
+  func endedObservationSettles(filters: BrowseFilters, expected: AuthorSeriesModel.State) async {
+    let library = FakeLibraryReading()
+    let model = await Self.offlineModel(library: library, filters: filters)
+    library.finishBrowseSnapshots()
+    await waitUntil { model.state != .loading }
+    #expect(model.state == expected)
+  }
+
   private static func item(id: String, category: ItemMediaCategory) -> ItemSummary {
     ItemSummary(
       serverItemId: id, mediaKind: "book", title: id, author: "Author", durationSeconds: nil,
@@ -962,7 +1084,8 @@ private final class FakeAuthorSeriesReading: AuthorSeriesReading, @unchecked Sen
 /// call is coalesced rather than duplicated while one is already in flight.
 private actor SuspendedAuthorSeriesReading: AuthorSeriesReading {
   private let entityResult: AuthorSeriesEntity?
-  private(set) var itemsCallCount = 0
+  private(set) var itemsCalls: [FakeAuthorSeriesReading.ItemsCall] = []
+  var itemsCallCount: Int { itemsCalls.count }
   private(set) var entityCallCount = 0
   // Stays parked on task cancellation, as the request it stands in for runs to completion.
   private nonisolated let gate = TestGate<SearchPage>(
@@ -983,7 +1106,7 @@ private actor SuspendedAuthorSeriesReading: AuthorSeriesReading {
   func items(
     kind: SearchResultKind, entityID: String, libraryID: String?, limit: Int, offset: Int
   ) async throws -> SearchPage {
-    itemsCallCount += 1
+    itemsCalls.append(.init(limit: limit, offset: offset, entityID: entityID, libraryID: libraryID))
     return await gate.pass(otherwise: { SearchPage(rows: [], hasMore: false) })
   }
 

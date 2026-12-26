@@ -77,17 +77,19 @@ struct HomePodcastEpisodeShelfCard: View {
       itemID: episode.itemID, episodeID: episode.episodeID)
     HomeCardView(
       title: presentation.title,
-      subtitle: presentation.subtitle,
+      subtitle: surfaceMixesSources
+        ? "\(presentation.sourceMark == nil ? "Followed" : "Server") · \(episode.showTitle)"
+        : presentation.subtitle,
       badgeKind: presentation.badgeKind,
       badgeLabel: presentation.badgeLabel,
       sourceMarkSymbol: presentation.sourceMark?.symbolName,
-      sourceMarkLabel: presentation.sourceMark?.accessibilityLabel,
+      sourceMarkLabel: surfaceMixesSources ? nil : presentation.sourceMark?.accessibilityLabel,
       progressFraction: presentation.progressFraction,
       reservesProgressLine: reservesProgressLine,
       showsEmptyProgressTrack: HomeViewPresentation.episodeShelfShowsEmptyProgressTrack,
       trailingCaption: presentation.trailingCaption,
       titleLineLimit: layout.textPolicy.titleLineLimit,
-      subtitleLineLimit: layout.textPolicy.subtitleLineLimit,
+      subtitleLineLimit: surfaceMixesSources ? nil : layout.textPolicy.subtitleLineLimit,
       wash: context.washProvider.wash(for: episode.washSubject),
       cover: {
         HomeShelfCover(

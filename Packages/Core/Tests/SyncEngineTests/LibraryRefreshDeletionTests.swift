@@ -54,10 +54,36 @@ struct LibraryRefreshDeletionTests {
 
     let missing = try #require(try h.fetchItem(libraryRowId: libraryRowId, serverItemId: "missing-item"))
     #expect(missing.softDeleted == false)
+    #expect(try h.fetchSyncRuns().last?.state == .completed, "deletion is unproven, but the walk is current")
   }
 
-  @Test("a clean short page still soft-deletes unseen rows")
-  func cleanShortPageStillSoftDeletesUnseenRows() async throws {
+  @Test func droppedIdentityStillAllowsLaterPagesAndImmediateRepair() async throws {
+    let h = try await Harness(pageLimit: 2)
+    let library = try await h.seedLibrary(serverLibraryId: "lib1")
+    let row = try #require(library.id)
+    try await h.seedItem(libraryRowId: row, serverItemId: "old", generation: 1)
+
+    for (index, malformed) in [true, true, false].enumerated() {
+      h.enqueueLibraries([("lib1", "Books", "book")])
+      h.enqueueEmptyProgress()
+      h.http.enqueue(
+        Harness.jsonResponse(object: [
+          "results": [["id": "a"], malformed ? [:] : ["id": "b"]],
+          "total": 3, "limit": 2, "page": 0,
+        ]))
+      h.enqueuePage(items: [("c", "Later", nil)], total: 3, limit: 2, page: 1)
+      await h.engine.refresh()
+
+      let requests = h.http.requests.filter { $0.routeTemplate == "/api/libraries/:id/items" }
+      #expect(requests.count == 2 * (index + 1))
+      #expect(try h.fetchItem(libraryRowId: row, serverItemId: "c")?.title == "Later")
+      #expect(try h.fetchItem(libraryRowId: row, serverItemId: "old")?.softDeleted == !malformed)
+      #expect(try h.fetchSyncRuns().last?.state == .completed)
+    }
+  }
+
+  @Test("a clean short page below total retains unseen rows")
+  func shortfallRetainsUnseenRows() async throws {
     let h = try await Harness()
     let library = try await h.seedLibrary(serverLibraryId: "lib1")
     let libraryRowId = try #require(library.id)
@@ -71,7 +97,9 @@ struct LibraryRefreshDeletionTests {
     await h.engine.refresh()
 
     let missing = try #require(try h.fetchItem(libraryRowId: libraryRowId, serverItemId: "missing-item"))
-    #expect(missing.softDeleted)
+    #expect(missing.softDeleted == false)
+    #expect(try h.fetchSyncRuns().last?.state == .completed, "deletion is unproven, but the walk is current")
+    #expect(h.diagnostics.recorded.contains { $0.category == .libraryItemShortfall })
   }
 
   @Test("a second completed traversal hard-deletes an unreferenced tombstoned row")
@@ -142,7 +170,8 @@ struct LibraryRefreshDeletionTests {
       try h.fetchItem(serverItemId: "referenced-item"),
       "the referenced item remains as a tombstone for \(referenceKind.rawValue)")
     #expect(tombstone.softDeleted == true)
-    #expect(tombstone.title == "")
+    // Up Next still draws the row, so a queued item keeps its name; every other reference is scrubbed.
+    #expect(tombstone.title == (referenceKind == .listeningQueue ? "Keep Me" : ""))
     #expect(tombstone.author == nil)
     #expect(
       try h.fetchItem(serverItemId: "unreferenced-sibling") == nil,

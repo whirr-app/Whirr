@@ -56,6 +56,7 @@ public struct DirectoryPodcastDisplay: Sendable, Equatable, Identifiable {
   public let title: String
   public let author: String?
   public let artworkURL: URL?
+  public let episodeCountText: String?
   /// Genre and episode count, whichever the directory supplied.
   public let metadataText: String?
 
@@ -64,6 +65,7 @@ public struct DirectoryPodcastDisplay: Sendable, Equatable, Identifiable {
     title = result.title
     author = result.author
     artworkURL = result.artworkURL
+    episodeCountText = result.episodeCount.map(AddFeedSheetPresentation.episodeCountText)
     metadataText = AddFeedSheetPresentation.directoryMetadataText(
       genre: result.genre, episodeCount: result.episodeCount)
   }

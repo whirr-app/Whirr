@@ -50,17 +50,20 @@ import Testing
     #expect(record.carriesPageEvidence)
   }
 
-  @Test("Only a visible request on a cover that stands in for the card may wait for its fetch")
+  @Test("Visible requests can join the canonical fetch only")
   func onlyAVisibleStandInMayJoinItsFetch() {
     let thumbnail = Self.key(.libraryThumbnail(pixelWidth: 132))
     let hero = Self.key(.highFidelity(pixelWidth: 4_096))
 
-    #expect(CoverPaletteWriter.mayJoinDisplayFetch(hero, requestClass: .visible))
+    let card = CoverPaletteSource.cardKey(for: hero)
+    #expect(CoverPaletteWriter.mayJoinDisplayFetch(card, requestClass: .visible))
+    #expect(!CoverPaletteWriter.mayJoinDisplayFetch(card, requestClass: .background))
+    #expect(!CoverPaletteWriter.mayJoinDisplayFetch(hero, requestClass: .visible))
     #expect(!CoverPaletteWriter.mayJoinDisplayFetch(hero, requestClass: .background))
     #expect(!CoverPaletteWriter.mayJoinDisplayFetch(thumbnail, requestClass: .visible))
   }
 
-  @Test("Cached source bytes are the card's, else a stand-in's, never a thumbnail's")
+  @Test("All server variants read the same card bytes or miss")
   func cachedSourceBytesFollowThePaletteSource() async {
     let thumbnail = Self.key(.libraryThumbnail(pixelWidth: 132))
     let hero = Self.key(.highFidelity(pixelWidth: 4_096))
@@ -68,7 +71,7 @@ import Testing
     let onDisk: [ArtworkKey: Data] = [thumbnail: Data([1]), hero: Data([3])]
 
     #expect(await CoverPaletteWriter.cachedSourceBytes(displayed: thumbnail) { onDisk[$0] } == nil)
-    #expect(await CoverPaletteWriter.cachedSourceBytes(displayed: hero) { onDisk[$0] } == Data([3]))
+    #expect(await CoverPaletteWriter.cachedSourceBytes(displayed: hero) { onDisk[$0] } == nil)
     let withCard = onDisk.merging([card: Data([2])]) { $1 }
     #expect(
       await CoverPaletteWriter.cachedSourceBytes(displayed: thumbnail) { withCard[$0] } == Data([2]))

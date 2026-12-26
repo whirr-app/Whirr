@@ -37,6 +37,10 @@ public struct NoOpNativeEpisodeServerSaving: NativeEpisodeServerSaving, Sendable
     .failed(attemptID: nil, state: .failed, category: .permissionChanged)
   }
 
+  public func retry(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome {
+    .failed(attemptID: attemptID, state: .failed, category: .permissionChanged)
+  }
+
   public func remove(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome {
     .failed(attemptID: attemptID, state: .deleteFailed, category: .permissionChanged)
   }

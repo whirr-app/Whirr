@@ -83,7 +83,8 @@ nonisolated enum LibraryCollectionsPresentation {
     }
   }
 
-  /// The overlay states. `filteredEmpty` is drawn in the list, beside the way out of it.
+  /// The states with no rows of their own. `filteredEmpty` is drawn by the list, beside the way
+  /// out of it.
   static func placeholder(
     for state: LibraryCollectionsBrowseModel.State
   ) -> LibraryBrowsePresentation.Placeholder? {
@@ -97,9 +98,8 @@ nonisolated enum LibraryCollectionsPresentation {
 }
 
 /// The Collections mode's rows for the root's `List`: a Collections section, then Playlists, each
-/// omitted when empty. Loading and empty states are the root's overlay
-/// (`LibraryCollectionsPresentation.placeholder`); the two recovery states stay in the list so
-/// their buttons stay live.
+/// omitted when empty. The root draws the loading and empty states as their own row
+/// (`LibraryCollectionsPresentation.placeholder`); the two recovery states are drawn here.
 struct LibraryBrowseCollectionsView: View {
   @Bindable var model: LibraryCollectionsBrowseModel
   let query: String
@@ -157,6 +157,8 @@ struct LibraryBrowseCollectionsView: View {
         Image(systemName: LibraryCollectionsPresentation.symbol(for: row.listing.key.kind))
           .font(.title3)
           .foregroundStyle(WhirrColorToken.brandInk.color)
+          // The tile is fixed, so the glyph stops growing before it spills out.
+          .dynamicTypeSize(...DynamicTypeSize.xLarge)
           .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
           .background(
             WhirrColorToken.surfaceSecondary.color,

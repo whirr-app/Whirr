@@ -21,6 +21,27 @@ struct PlayerChromeRegion: View {
   @Binding var isShowingUpNext: Bool
   let loadedItemID: String?
   let loadedEpisodeID: String?
+  var seams: Seams = .standard
+
+  /// The vertical gaps between the chrome's rows, and below it.
+  struct Seams {
+    let top: CGFloat
+    let scrubberToTransport: CGFloat
+    let transportToQuickActions: CGFloat
+    let bottomClearance: CGFloat
+
+    static let standard = Seams(
+      top: PlayerMetric.chromeTopSeam,
+      scrubberToTransport: PlayerMetric.chromeScrubberToTransportSpacing,
+      transportToQuickActions: PlayerMetric.chromeTransportToQuickActionsSpacing,
+      bottomClearance: PlayerMetric.chromeBottomClearance)
+
+    static let compactHeight = Seams(
+      top: PlayerMetric.compactChromeTopSeam,
+      scrubberToTransport: PlayerMetric.compactChromeScrubberToTransportSpacing,
+      transportToQuickActions: PlayerMetric.compactChromeTransportToQuickActionsSpacing,
+      bottomClearance: PlayerMetric.compactChromeBottomClearance)
+  }
 
   var body: some View {
     // Explicit seams rather than one uniform `VStack` spacing: the gaps are different sizes, and
@@ -42,7 +63,7 @@ struct PlayerChromeRegion: View {
         seekFeedback: seekFeedback, playPauseFill: playPauseFill
       )
       .playerLayoutProbed(.transport)
-      .padding(.top, PlayerMetric.chromeScrubberToTransportSpacing)
+      .padding(.top, seams.scrubberToTransport)
 
       QuickActionsRow(
         player: player,
@@ -57,9 +78,9 @@ struct PlayerChromeRegion: View {
         isShowingUpNext: $isShowingUpNext
       )
       .playerLayoutProbed(.quickActions)
-      .padding(.top, PlayerMetric.chromeTransportToQuickActionsSpacing)
+      .padding(.top, seams.transportToQuickActions)
     }
-    .padding(.top, PlayerMetric.chromeTopSeam)
+    .padding(.top, seams.top)
     .playerLayoutProbed(.chrome)
   }
 }

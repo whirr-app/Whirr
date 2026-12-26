@@ -191,25 +191,41 @@ public func legibleAccentPair(
   public func legibleAccentColors(
     for accent: Color, minimumRatio: Double = 4.5
   ) -> (fill: Color, ink: Color) {
-    func pair(for traits: UITraitCollection) -> WhirrAccentPair {
-      var red: CGFloat = 0
-      var green: CGFloat = 0
-      var blue: CGFloat = 0
-      var alpha: CGFloat = 0
-      UIColor(accent).resolvedColor(with: traits)
-        .getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-      return legibleAccentPair(
-        for: WhirrRGBColor(Double(red), Double(green), Double(blue)),
-        minimumRatio: minimumRatio)
-    }
     func uiColor(_ component: @escaping (WhirrAccentPair) -> WhirrRGBColor) -> Color {
       Color(
         uiColor: UIColor { traits in
-          let value = component(pair(for: traits))
+          let value = component(
+            legibleAccentPair(for: accent, traits: traits, minimumRatio: minimumRatio))
           return UIColor(red: value.red, green: value.green, blue: value.blue, alpha: 1)
         })
     }
     return (uiColor(\.fill), uiColor(\.ink))
+  }
+
+  /// The pair fixed to one appearance, for a button on Liquid Glass. Glass can give its label the
+  /// opposite appearance to its fill, which would split a dynamic pair into two dark halves.
+  public func legibleAccentColors(
+    for accent: Color, in colorScheme: ColorScheme, minimumRatio: Double = 4.5
+  ) -> (fill: Color, ink: Color) {
+    let traits = UITraitCollection.current.modifyingTraits {
+      $0.userInterfaceStyle = colorScheme == .dark ? .dark : .light
+    }
+    let pair = legibleAccentPair(for: accent, traits: traits, minimumRatio: minimumRatio)
+    return (pair.fill.color, pair.ink.color)
+  }
+
+  private func legibleAccentPair(
+    for accent: Color, traits: UITraitCollection, minimumRatio: Double
+  ) -> WhirrAccentPair {
+    var red: CGFloat = 0
+    var green: CGFloat = 0
+    var blue: CGFloat = 0
+    var alpha: CGFloat = 0
+    UIColor(accent).resolvedColor(with: traits)
+      .getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+    return legibleAccentPair(
+      for: WhirrRGBColor(Double(red), Double(green), Double(blue)),
+      minimumRatio: minimumRatio)
   }
 #elseif canImport(AppKit)
   /// AppKit cannot resolve an arbitrary `Color` for an appearance other than the current one,

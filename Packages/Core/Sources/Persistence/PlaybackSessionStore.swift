@@ -42,6 +42,10 @@ public struct PlaybackSessionGoneOutcome: Sendable, Equatable {
 /// One accepted playback tick: a position/listening-time observation to apply atomically
 /// to `MediaProgress`, the owning session, and its `sessionSync` outbox row.
 public struct PlaybackTick: Sendable {
+  /// Player positions jitter by fractions of a second around a pause or resume, which is not the
+  /// listener moving.
+  public static let activityMoveTolerance: Double = 1
+
   /// Position on the book's global timeline.
   public var globalPosition: Double
   public var isFinished: Bool

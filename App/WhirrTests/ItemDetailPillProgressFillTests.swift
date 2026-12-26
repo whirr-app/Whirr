@@ -10,9 +10,13 @@ import Testing
 @Suite struct ItemDetailPillProgressFillTests {
   /// Every page a cover can produce, at each pole and contrast setting, around the hue circle.
   private static var canvases: [(label: String, pair: WhirrAccentPair)] {
-    var result: [(String, WhirrAccentPair)] = []
+    var result: [(String, WhirrAccentPair)] = [
+      ("black on gold", WhirrAccentPair(fill: WhirrRGBColor(0, 0, 0), ink: WhirrRGBColor(0.7, 0.53, 0.27))),
+      ("neutral light", CoverAmbientPalette.fallbackCanvas(for: .light).primaryAction),
+      ("neutral dark", CoverAmbientPalette.fallbackCanvas(for: .dark).primaryAction),
+    ]
     for hue in stride(from: 0.0, to: 360.0, by: 6.0) {
-      for lightness in [0.3, 0.5, 0.7, 0.86, 0.95] {
+      for lightness in [0.3, 0.5, 0.7, 0.72, 0.86, 0.95] {
         let chroma = OKLab.displayableChroma(
           lightness: lightness, hueRadians: hue * .pi / 180, upTo: 0.4)
         let cluster = CoverWashValue(
@@ -31,31 +35,22 @@ import Testing
     return result
   }
 
-  @Test("the ink clears AA on the progress shade on every canvas")
-  func inkClearsAAOnTheShade() {
+  @Test("progress contrast is consistent and the label clears AA on both fills")
+  func progressContrast() {
     for (label, pair) in Self.canvases {
-      let shade = ItemDetailPillProgressFill.shade(for: pair)
-      #expect(
-        contrastRatio(shade, pair.ink) >= ItemDetailPillProgressFill.minimumInkContrast, "\(label)")
-    }
-  }
-
-  /// A step-back to the AA floor must not leave a shade indistinguishable from the fill, or the
-  /// capsule would carry no visible progress.
-  @Test("the progress shade differs visibly from the capsule fill on every canvas")
-  func shadeIsVisiblyDifferent() {
-    for (label, pair) in Self.canvases {
-      let shade = ItemDetailPillProgressFill.shade(for: pair)
-      #expect(contrastRatio(shade, pair.fill) >= 1.1, "\(label)")
+      let (shade, ink) = ItemDetailPillProgressFill.colors(for: pair)
+      #expect(abs(contrastRatio(shade, pair.fill) - 1.55) < 0.001, "\(label)")
+      #expect(contrastRatio(shade, ink) >= 4.5, "\(label)")
+      #expect(contrastRatio(pair.fill, ink) >= 4.5, "\(label)")
     }
   }
 
   @Test("the shade blends toward the ink")
   func shadeMovesTowardInk() {
     let pair = WhirrAccentPair(fill: WhirrRGBColor(0.8, 0.8, 1), ink: WhirrRGBColor(0, 0, 0))
-    let shade = ItemDetailPillProgressFill.shade(for: pair)
+    let (shade, ink) = ItemDetailPillProgressFill.colors(for: pair)
     #expect(shade.blue < pair.fill.blue)
-    #expect(contrastRatio(shade, pair.ink) >= ItemDetailPillProgressFill.minimumInkContrast)
+    #expect(contrastRatio(shade, ink) >= ItemDetailPillProgressFill.minimumInkContrast)
   }
 
   @Test("the Listen capsule speaks whole percents and nothing below one")

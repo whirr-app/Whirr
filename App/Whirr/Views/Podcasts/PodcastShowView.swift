@@ -30,7 +30,8 @@ struct PodcastShowView: View {
   /// Set while the state glyph's explanation is up. The glyph says "something is off"; the
   /// sentence behind it says what.
   @State var isShowingStateExplanation = false
-  /// Whether the header's title is on screen. A reference read only by `PodcastShowBarTitle`: it
+  @State private var backdrop = PodcastShowBackdropState()
+  /// Whether the header's title is on screen. Read by the bar title: it
   /// flips mid scroll, and a `@State Bool` here would rebuild the whole list at each crossing.
   @State private var barTitleState = PodcastShowBarTitleState()
   /// False for a beat after the page appears, so the first load's Continue card does not slide the
@@ -47,7 +48,6 @@ struct PodcastShowView: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.verticalSizeClass) private var verticalSizeClass
-  @State private var availableWidth: CGFloat = 0
 
   let itemID: String
   let seed: ItemSummary?
@@ -73,6 +73,14 @@ struct PodcastShowView: View {
   @Environment(\.displayScale) var displayScale
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  @State private var paneWidth: CGFloat = 0
+
+  var columnWidth: CGFloat? {
+    PodcastShowViewPresentation.infoColumnWidth(
+      width: paneWidth, regular: horizontalSizeClass == .regular && verticalSizeClass == .regular,
+      typeSize: dynamicTypeSize)
+  }
 
   private var coverSize: CGFloat {
     PodcastsViewPresentation.headerArtworkSize(
@@ -143,18 +151,20 @@ struct PodcastShowView: View {
       let _ = renderProbe?.count("PodcastShowView")
     #endif
     pageFeedbackAndTasks(serverSaveSheets(pageSelectionAlerts(pageSelection)))
+      .libraryOpenMilestones(
+        .show(itemID), isTitled: loadedItem != nil || seed != nil, isPopulated: !model.episodes.isEmpty)
   }
 
   /// The selection chrome and the two selection resets, before any alert or task.
   private var pageSelection: some View {
     content
       .disabled(selection.isPerforming)
-      .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
       .selectionChrome(
         isSelecting: editMode.isEditing,
         selectionTitle: selectionTitle,
-        title: PodcastShowViewPresentation.navigationTitle(
-          showTitle: (loadedItem ?? seed)?.title),
+        title: columnWidth == nil
+          ? PodcastShowViewPresentation.navigationTitle(
+            showTitle: (loadedItem ?? seed)?.title) : "",
         titleDisplayMode: .inline
       )
       .toolbar { screenToolbar }
@@ -214,7 +224,20 @@ struct PodcastShowView: View {
     let placeholder = PodcastShowViewPresentation.screenPlaceholder(for: itemModel.state)
 
     return
-      episodeList
+      HStack(alignment: .top, spacing: WhirrSpacing.medium) {
+        if let columnWidth, let item = loadedItem {
+          showInformation(item, width: columnWidth)
+        }
+        episodeList
+          .frame(maxWidth: horizontalSizeClass == .regular ? PodcastsViewPresentation.episodeReadingMeasure : .infinity)
+      }
+      .frame(maxWidth: .infinity)
+      .background(pageBackground)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        paneWidth = $0
+      }
       // An overlay, not content: the screen placeholder must never add height to the scroll host.
       .overlay {
         if let placeholder {
@@ -243,17 +266,36 @@ struct PodcastShowView: View {
     // A nil binding in browsing mode preserves the row's ordinary long-press context menu.
     List(selection: editMode.isEditing ? $selection.selected : nil) {
       if case .loaded(let item) = itemModel.state {
+        if columnWidth != nil {
+          HStack {
+            Text("Episodes").font(.title.bold()).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if let order = model.sortOrder {
+              sortPicker(selected: order)
+                .labelsHidden()
+                .accessibilityLabel(PodcastShowViewPresentation.sortPickerTitle)
+                .tint(showPalette.pageText)
+            }
+          }
+          .padding(.vertical, WhirrSpacing.small)
+          .listRowInsets(
+            EdgeInsets(top: 0, leading: WhirrSpacing.medium, bottom: 0, trailing: WhirrSpacing.medium)
+          )
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+          .selectionDisabled()
+        }
         PodcastShowContentView(
+          showsHeader: columnWidth == nil,
           model: model,
           item: item,
           palette: showPalette,
           itemID: itemID,
-          availableWidth: availableWidth,
-          horizontalSizeClass: horizontalSizeClass,
           coverClient: coverClient,
           playback: playback,
           artworkDisplaySize: artworkDisplaySize,
           coverSize: coverSize,
+          backdrop: backdrop,
           onSearch: onSearch,
           onPresentEpisode: onPresentEpisode,
           onOpenShowSettings: onOpenShowSettings,
@@ -284,17 +326,11 @@ struct PodcastShowView: View {
     .environment(\.defaultMinListRowHeight, 0)
     .scrollDismissesKeyboard(.interactively)
     .scrollContentBackground(.hidden)
-    .background(pageBackground)
     // Completion is observed on the List so the list can remain scrollable during the batch;
     // attaching this to the long outer modifier chain can exceed SwiftUI's type-checker limit.
     .onChange(of: model.serverSave.batchServerSaveCompletionVersion) { _, _ in
       selection.selected.removeAll()
       withAnimation(StateMotion.modeChange(reduceMotion: reduceMotion)) { editMode = .inactive }
-    }
-    .onGeometryChange(for: CGFloat.self) { geometry in
-      geometry.size.width
-    } action: { _, width in
-      availableWidth = width
     }
     .primaryScrollEdgeEffect(isSelecting: editMode.isEditing)
     .selectionMarkTint(isSelecting: editMode.isEditing)
@@ -313,16 +349,20 @@ struct PodcastShowView: View {
   /// Resolved once per body pass and read by both the page background and the content. A miss
   /// (no record yet, or a cover too grey to yield one) is the neutral wash, whose palette paints
   /// no region, so the uncoloured page is an ordinary path.
-  private var showPalette: PodcastShowViewPresentation.ShowPalette {
+  var showPalette: PodcastShowViewPresentation.ShowPalette {
     let wash = homeWashProvider.wash(for: pageWashSubject)
     return PodcastShowViewPresentation.palette(for: wash)
   }
 
-  /// The show's wash, flat behind the whole page and the navigation bar, as the book detail page
-  /// paints its canvas. Flat, it needs nothing from the scroll. A cover too grey to yield an
-  /// accent (`headerWash` nil) leaves the plain editorial page.
   private var pageBackground: some View {
-    (showPalette.headerWash?.pageColor ?? WhirrColorToken.editorialBackground.color)
+    let wash = showPalette.headerWash
+    return WhirrColorToken.editorialBackground.color
+      .overlay {
+        if let wash {
+          wash.pageColor.opacity(columnWidth == nil ? 1 : 0.25)
+        }
+      }
+      .overlay(alignment: .top) { PodcastShowBackdrop(state: backdrop, wash: wash) }
       .ignoresSafeArea()
   }
 
@@ -332,7 +372,7 @@ struct PodcastShowView: View {
   ) -> some View {
     switch placeholder {
     case .loading:
-      LoadingStateView(message: "Loading podcast…")
+      DelayedLoadingView(message: "Loading podcast…")
     case .notFound:
       EmptyStateView(
         title: "Podcast Not Found",
@@ -346,7 +386,7 @@ struct PodcastShowView: View {
   /// opacity following the header, so the bar never re-lays-out as the header crosses it and has
   /// nothing to clip while the toolbar group morphs during the push.
   @ToolbarContentBuilder private var barTitle: some ToolbarContent {
-    if !editMode.isEditing {
+    if !editMode.isEditing, columnWidth == nil {
       ToolbarItem(placement: .principal) {
         PodcastShowBarTitle(
           title: PodcastShowViewPresentation.navigationTitle(
@@ -399,7 +439,7 @@ struct PodcastShowView: View {
 ///
 /// A value in `@State` would rebuild the screen's `body` (here, a whole `List`) each time it
 /// changes mid-scroll. Observation is per-property, so putting the value behind a reference and
-/// reading it only in `PodcastShowBarTitle` confines invalidation to the view that depends on it.
+/// reading it only in the bar title keeps the list out of the update.
 /// Starts true: the header draws on the first frame, so the bar stays empty through the push.
 @Observable final class PodcastShowBarTitleState {
   private(set) var isHeaderTitleVisible = true

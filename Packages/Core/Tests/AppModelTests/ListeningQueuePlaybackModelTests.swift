@@ -101,6 +101,29 @@ struct ListeningQueuePlaybackModelTests {
       }.count == 1)
   }
 
+  /// The listener chose a title before the last one's ending was dealt with. The countdown carries
+  /// into it, as it would into a queued one.
+  @MainActor
+  @Test func aCountdownOutlivesTheLastTitleWhenAnotherIsAlreadyChosen() async {
+    let queue = RecordingListeningQueue()
+    let choice = HeldContinuationSource()
+    let playback = PlaybackModelHarness(listeningQueue: queue, continuation: choice)
+    await playback.startStreaming(Self.prepared(itemID: "book-1"))
+    playback.stubPrepared(Self.prepared(itemID: "book-2"))
+    choice.gate.hold()
+    async let chosen: Void = playback.model.start(itemID: "book-2")
+    await waitUntil { choice.gate.parkedCount == 1 }
+
+    playback.player.pushProgress(Self.ended(itemID: "book-1"))
+    await queue.waitForPeek()
+    await waitUntil { playback.model.phase == .idle }
+    choice.gate.release(())
+    await chosen
+
+    #expect(playback.model.loadedItemID == "book-2")
+    #expect(playback.player.intents.contains(.endSleepTimer) == false)
+  }
+
   // MARK: - Preparing a continuation paused (D3, D4, D8)
 
   @MainActor
@@ -784,6 +807,24 @@ struct ListeningQueuePlaybackModelTests {
   }
 
   @MainActor
+  @Test("a continuation decision clears only the finished row and leaves the candidate until start succeeds")
+  func decisionLeavesNextRowForStart() async throws {
+    let store = RecordingListeningQueue()
+    let finished = try #require(ListeningIdentity.audiobook(itemID: "finished"))
+    let next = try #require(ListeningIdentity.audiobook(itemID: "next"))
+    await store.configure(rows: [Self.row(1, finished), Self.row(2, next)])
+    let queue = PlaybackQueueCoordinator(
+      player: FakePlaybackControlling(), store: store, continuation: NoOpPlaybackContinuationSource())
+    let decision = await queue.decide(after: finished, clearing: .wholeBookRow, using: queue.sources) { true }
+    guard case .row(let row) = decision else {
+      Issue.record("Expected the next Up Next row")
+      return
+    }
+    #expect(row.identity == next)
+    #expect(await store.identities == [next])
+  }
+
+  @MainActor
   private static func makeModel() -> (
     PlaybackModel, FakePlaybackControlling, FakePlaybackSyncing, RecordingListeningQueue
   ) {
@@ -848,6 +889,22 @@ private final class InvalidationCounter: @unchecked Sendable {
 /// later `peekNextLive` cannot return the identity that just finished.
 // Kept: shared across many other test files, and it probes the sync fake's calls at peek time
 // (`sawCloseBeforePeek`), which `FakeListeningQueueStoring` has no seam for.
+/// Holds a start the listener chose where it ends any smart-list run, before it owns a generation.
+private struct HeldContinuationSource: PlaybackContinuationSource {
+  let gate = TestGate<Void>(label: "ending the run")
+
+  func currentRun() async -> SmartListRunState? { nil }
+  func nextEpisode(after run: SmartListRunState, excluding: ListeningIdentity) async throws -> SmartListCandidate? {
+    nil
+  }
+  func nextEpisodes(
+    after run: SmartListRunState, excluding: ListeningIdentity, count: Int
+  ) async throws -> [SmartListCandidate] { [] }
+  func endRun(reason: SmartListRunEndReason) async {}
+  func endRunUnlessAnchored(itemID: String, episodeID: String?) async { await gate.pass(otherwise: {}) }
+  func recordListStart(itemID: String, episodeID: String, listID: Int64?) async -> Bool { false }
+}
+
 actor RecordingListeningQueue: ListeningQueueStoring {
   private var rows: [ListeningQueueItem] = []
   private(set) var acknowledged: [ListeningIdentity] = []

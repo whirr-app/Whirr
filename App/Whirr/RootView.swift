@@ -1,5 +1,6 @@
 import AppModel
 import Combine
+import CoreSpotlight
 import DesignSystem
 import Persistence
 import ReaderCore
@@ -242,6 +243,104 @@ struct RootView: View {
 
   var body: some View {
     let _ = launchMark("rootView.body presentation=\(root.navigation.presentation)")
+    presentedContent
+      .onAppear {
+        sceneAppeared()
+      }
+      .onChange(of: displayScale) { _, newScale in
+        hardware.updateDisplayScale(newScale)
+      }
+      .onChange(of: scenePhase) { _, newPhase in
+        scenePhaseChanged(newPhase)
+        processLibraryOpen()
+      }
+      .background { deviceStyleReader }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+        PreparedArtworkCache.shared.removeAll()
+      }
+      .onReceive(
+        NotificationCenter.default.publisher(
+          for: PodcastNotificationRouteMailbox.receivedNotification)
+      ) { _ in
+        Task { await processPendingPodcastNotificationRoute() }
+      }
+      .task(id: root.navigation.presentation) {
+        await processPendingPodcastNotificationRoute()
+      }
+      .onContinueUserActivity(CSSearchableItemActionType) { activity in
+        guard #available(iOS 27.0, *),
+          let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+        else { return }
+        LibraryDiscovery.shared.openSpotlight(identifier: identifier)
+      }
+      .onChange(of: LibraryOpenMailbox.shared.generation) { _, _ in
+        processLibraryOpen()
+      }
+      .onOpenURL { url in
+        // Only the widgets' own links are accepted; any other URL, including the sign-in
+        // callback's scheme, is ignored without being logged (SECURITY.md rules 10 and 21).
+        guard let destination = WidgetTapDestination(url: url) else { return }
+        widgetTaps.receive(destination)
+        processWidgetTap()
+      }
+      .onChange(of: isLibraryShellMounted, initial: true) { _, _ in
+        processWidgetTap()
+        processLibraryOpen()
+      }
+      .onChange(of: root.setupFlow.state) { _, newValue in
+        if case .authenticated = newValue {
+          rebuildAfterSetupSuccess()
+        }
+      }
+      .task {
+        startRuntime()
+      }
+      .onChange(of: runtime.generation) { _, _ in
+        // A replacement the runtime made itself (an endpoint switch, or a removal completing at
+        // launch) reaches this scene only here. A held widget tap's token belongs to the outgoing
+        // graph.
+        widgetTaps.clear()
+      }
+      .windowHorizontalSizeClass(horizontalSizeClass)
+  }
+
+  private var deviceStyleReader: some View {
+    DeviceInterfaceStyleReader { style in
+      deviceInterfaceStyle = style
+    }
+    .frame(width: 0, height: 0)
+  }
+
+  private var presentedContent: some View {
+    presentationStack
+      .environment(\.isReaderPresented, presentedReader != nil)
+      .playbackStartFailureAlert(root.playback)
+      // The Look Back tip's trigger, recorded durably the moment a sleep timer pauses a book: the
+      // app may not come to the foreground again before the system ends it. Rebound per container.
+      .task(id: ObjectIdentifier(root.playback)) {
+        root.playback.onBookSleepTimerPause = { LookBackTipTrigger.recordSleepTimerPause() }
+      }
+      .playbackRateWriteFailureAlert(root.playbackRate)
+      .fullScreenCover(
+        item: $presentedReader,
+        onDismiss: {
+          presentedReaderTheme = nil
+        }
+      ) { reader in
+        // A full-screen cover can detach the presenting view from its window. Keep observing
+        // the scene here so Auto follows system changes while the book is open.
+        readerView(reader)
+          .background { deviceStyleReader }
+      }
+      // App appearance owns navigation and player chrome. Only the reader has an independent theme.
+      .preferredColorScheme(
+        CoverAmbientPresentation.windowColorScheme(
+          appPreference: appearanceStore.appearance.preferredColorScheme,
+          presentedReaderTheme: presentedReaderTheme)
+      )
+  }
+
+  private var presentationStack: some View {
     // The ZStack holds both surfaces while one fades into the next. The phase identity, not the
     // branch, decides when that happens, so a rebuild on the same surface stays a plain swap.
     ZStack {
@@ -277,139 +376,90 @@ struct RootView: View {
       .transition(RootPresentationMotion.transition)
     }
     .animation(RootPresentationMotion.animation(reduceMotion: reduceMotion), value: presentationPhase)
-    .playbackStartFailureAlert(root.playback)
-    // The Look Back tip's trigger, recorded durably the moment a sleep timer pauses a book: the
-    // app may not come to the foreground again before the system ends it. Rebound per container.
-    .task(id: ObjectIdentifier(root.playback)) {
-      root.playback.onBookSleepTimerPause = { LookBackTipTrigger.recordSleepTimerPause() }
-    }
-    .playbackRateWriteFailureAlert(root.playbackRate)
-    .fullScreenCover(
-      item: $presentedReader,
-      onDismiss: {
-        presentedReaderTheme = nil
-      }
-    ) { reader in
-      ReaderView(
-        itemID: reader.itemID,
-        title: reader.title,
-        category: reader.category,
-        stateReading: environment.readerStateReading,
-        progress: environment.readerProgress,
-        extrasAccess: environment.dependencies.extrasAccess,
-        preferencesStore: environment.readerPreferencesStore,
-        downloadIntents: environment.dependencies.downloadIntents,
-        renderer: environment.dependencies.reader,
-        appLifecycle: environment.dependencies.appLifecycle,
-        playback: root.playback,
-        onThemeChange: { theme in presentedReaderTheme = theme },
-        initialTarget: reader.initialTarget,
-        pickUp: ReaderPickUpDependencies(
-          lookBack: LookBackComposition.dependencies(),
-          audio: PlaybackPickUpAudio(
-            playback: root.playback, downloads: environment.dependencies.downloadReading,
-            library: environment.dependencies.library),
-          offerPreference: UserDefaultsPickUpOfferPreference(),
-          readAlong: ReadAlongComposition.dependencies(playback: root.playback)),
-        pickUpRequest: reader.pickUp,
-        mayOfferPickUp: reader.mayOfferPickUp,
-        goesToAudio: reader.goesToAudio,
-        followsAudio: reader.followsAudio,
-        readsFromAudio: reader.readsFromAudio
-      )
-    }
-    // App appearance owns navigation and player chrome. Only the reader has an independent theme.
-    .preferredColorScheme(
-      CoverAmbientPresentation.windowColorScheme(
-        appPreference: appearanceStore.appearance.preferredColorScheme,
-        presentedReaderTheme: presentedReaderTheme)
-    )
-    .onAppear {
-      launchMark("rootView.onAppear")
-      launchMarkCommit("firstCommit")
-      hardware.updateDisplayScale(displayScale)
-      // Not only `.onChange`: a background App Intent can have started this process with no scene
-      // at all and claimed the backgrounded tick cadence for it (`noteHeadlessEntry`). The phase
-      // this scene launches with is not a change, so this is the only place that undoes it.
-      SceneRegistry.shared.report(scenePhase, for: sceneID)
-      noteForegroundForEpisodeBadges(scenePhase)
-    }
-    .onChange(of: displayScale) { _, newScale in
-      hardware.updateDisplayScale(newScale)
-    }
-    .onChange(of: scenePhase) { _, newPhase in
-      #if PERF_INVESTIGATION
-        let isActivation = newPhase == .active
-        let activeStart = isActivation ? CACurrentMediaTime() : 0
-      #endif
-      SceneRegistry.shared.report(newPhase, for: sceneID)
-      noteForegroundForEpisodeBadges(newPhase)
-      #if PERF_INVESTIGATION
-        if isActivation {
-          MicrostutterProbe.shared.noteActivation(
-            "RootView.scenePhase.active-callbacks",
-            elapsed: CACurrentMediaTime() - activeStart,
-            startedAt: activeStart)
-        }
-      #endif
-    }
-    .background {
-      DeviceInterfaceStyleReader { style in
-        deviceInterfaceStyle = style
-      }
-      .frame(width: 0, height: 0)
-    }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
-      PreparedArtworkCache.shared.removeAll()
-    }
-    .onReceive(
-      NotificationCenter.default.publisher(
-        for: PodcastNotificationRouteMailbox.receivedNotification)
-    ) { _ in
-      Task { await processPendingPodcastNotificationRoute() }
-    }
-    .task(id: root.navigation.presentation) {
-      await processPendingPodcastNotificationRoute()
-    }
-    .onOpenURL { url in
-      // Only the widgets' own links are accepted; any other URL, including the sign-in
-      // callback's scheme, is ignored without being logged (SECURITY.md rules 10 and 21).
-      guard let destination = WidgetTapDestination(url: url) else { return }
-      widgetTaps.receive(destination)
-      processWidgetTap()
-    }
-    .onChange(of: isLibraryShellMounted, initial: true) { _, _ in
-      processWidgetTap()
-    }
-    .onChange(of: root.setupFlow.state) { _, newValue in
-      if case .authenticated = newValue {
-        rebuildAfterSetupSuccess()
-      }
-    }
-    .task {
-      if let screen = SystemScreenBrightness() {
-        ReaderBrightnessController(
-          screen: screen,
-          store: DefaultsReaderBrightnessStore()
-        ).recoverStrandedBrightness()
-      }
-      WatchCopies.shared.start()
-      runtime.start()
-    }
-    .onChange(of: runtime.generation) { _, _ in
-      // A replacement the runtime made itself (an endpoint switch, or a removal completing at
-      // launch) reaches this scene only here. A held widget tap's token belongs to the outgoing
-      // graph.
-      widgetTaps.clear()
-    }
-    .windowHorizontalSizeClass(horizontalSizeClass)
   }
 
-  private var openPodcasts: () async -> Bool {
-    { [setup = root.setupFlow] in
-      guard root.setupFlow === setup,
-        await setup.clearStaleAccountForPodcastsOnly()
-      else { return false }
+  private func readerView(_ reader: ReaderPresentationItem) -> some View {
+    ReaderView(
+      itemID: reader.itemID,
+      title: reader.title,
+      category: reader.category,
+      stateReading: environment.readerStateReading,
+      progress: environment.readerProgress,
+      extrasAccess: environment.dependencies.extrasAccess,
+      preferencesStore: environment.readerPreferencesStore,
+      downloadIntents: environment.dependencies.downloadIntents,
+      renderer: environment.dependencies.reader,
+      appLifecycle: environment.dependencies.appLifecycle,
+      playback: root.playback,
+      onThemeChange: { theme in presentedReaderTheme = theme },
+      appColorScheme: effectiveAppColorScheme,
+      initialTarget: reader.initialTarget,
+      pickUp: ReaderPickUpDependencies(
+        lookBack: LookBackComposition.dependencies(),
+        audio: PlaybackPickUpAudio(
+          playback: root.playback, downloads: environment.dependencies.downloadReading,
+          library: environment.dependencies.library),
+        offerPreference: UserDefaultsPickUpOfferPreference(),
+        readAlong: ReadAlongComposition.dependencies(playback: root.playback)),
+      pickUpRequest: reader.pickUp,
+      mayOfferPickUp: reader.mayOfferPickUp,
+      goesToAudio: reader.goesToAudio,
+      followsAudio: reader.followsAudio,
+      readsFromAudio: reader.readsFromAudio
+    )
+  }
+
+  private func sceneAppeared() {
+    launchMark("rootView.onAppear")
+    launchMarkCommit("firstCommit")
+    hardware.updateDisplayScale(displayScale)
+    // Not only `.onChange`: a background App Intent can have started this process with no scene
+    // at all and claimed the backgrounded tick cadence for it (`noteHeadlessEntry`). The phase
+    // this scene launches with is not a change, so this is the only place that undoes it.
+    SceneRegistry.shared.report(scenePhase, for: sceneID)
+    noteForegroundForEpisodeBadges(scenePhase)
+  }
+
+  private func scenePhaseChanged(_ newPhase: ScenePhase) {
+    #if PERF_INVESTIGATION
+      let isActivation = newPhase == .active
+      let activeStart = isActivation ? CACurrentMediaTime() : 0
+    #endif
+    SceneRegistry.shared.report(newPhase, for: sceneID)
+    if #available(iOS 27.0, *), newPhase == .active { LibraryDiscovery.shared.foreground() }
+    noteForegroundForEpisodeBadges(newPhase)
+    #if PERF_INVESTIGATION
+      if isActivation {
+        MicrostutterProbe.shared.noteActivation(
+          "RootView.scenePhase.active-callbacks",
+          elapsed: CACurrentMediaTime() - activeStart,
+          startedAt: activeStart)
+      }
+    #endif
+  }
+
+  private func startRuntime() {
+    if let screen = SystemScreenBrightness() {
+      ReaderBrightnessController(
+        screen: screen,
+        store: DefaultsReaderBrightnessStore()
+      ).recoverStrandedBrightness()
+    }
+    WatchCopies.shared.start()
+    runtime.start()
+  }
+
+  private var openPodcasts: (String?) async -> Bool {
+    { [setup = root.setupFlow] confirmedClientUUID in
+      guard root.setupFlow === setup else { return false }
+      guard await setup.clearStaleAccountForPodcastsOnly(confirming: confirmedClientUUID) else {
+        // Another scene's removal still in flight owns its own outcome; only a stranded journal
+        // needs the gate.
+        if await setup.hasPendingRemoval(), !setup.isSigningOut, root.setupFlow === setup {
+          root.navigation.enterRemovalPendingGate()
+        }
+        return false
+      }
       return runtime.enterPodcastsOnly(from: setup)
     }
   }
@@ -465,6 +515,31 @@ struct RootView: View {
       true
     case .setup, .removalPending:
       false
+    }
+  }
+
+  private func processLibraryOpen() {
+    guard #available(iOS 27.0, *), scenePhase == .active,
+      let request = LibraryOpenMailbox.shared.take(mounted: isLibraryShellMounted)
+    else { return }
+    presentedReader = nil
+    var transaction = Transaction()
+    transaction.disablesAnimations = request.skipsAnimation(in: root.navigation)
+    withTransaction(transaction) {
+      request.apply(to: root.navigation, showsPodcastsTab: root.showsPodcastsTab, seed: seedLibrarySearch)
+    }
+  }
+
+  private func seedLibrarySearch(_ query: String) {
+    // Withdraw any previous directory opt-in even if the spoken query is identical.
+    composition.searchDiscovery.clearQueryAfterAnyCommit()
+    // A voice seed starts a fresh search. Discard any interactive rows held during debounce.
+    composition.podcastSearchModel.updateQuery("")
+    if root.nativeSubscriptionsEnabled || root.navigation.presentation == .podcastsOnly {
+      composition.podcastSearchModel.updateQuery(query)
+    }
+    if root.navigation.presentation != .podcastsOnly {
+      root.searchModel?.seedLocalSearch(query)
     }
   }
 

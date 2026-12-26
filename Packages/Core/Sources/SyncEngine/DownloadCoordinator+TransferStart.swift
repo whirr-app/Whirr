@@ -16,7 +16,7 @@ extension DownloadCoordinator {
       let authorized = try? await makeAuthorizedTransferRequest(
         for: row, itemID: itemRecord.serverItemId, account: account, renewing: false)
     else { return false }
-    authRetriedDownloadIds.remove(downloadId)
+    authRenewedAt[downloadId] = nil
     guard (try? await downloadStore.transitionAsync(downloadId: downloadId, to: .downloading)) != nil else {
       return false
     }
@@ -50,7 +50,7 @@ extension DownloadCoordinator {
       request.setValue(credential.authorization, forHTTPHeaderField: "Authorization")
     }
     let authorized = AuthorizedTransferRequest(
-      request: request, expectedMIMEType: mimeType, expectedBytes: details.download.expectedBytes,
+      request: networkRestricted(request), expectedMIMEType: mimeType, expectedBytes: details.download.expectedBytes,
       redirectPolicy: .feed)
     guard let rssFileStore,
       let destination = try? rssFileStore.transferDestinationURL(
@@ -113,9 +113,19 @@ extension DownloadCoordinator {
       }
     }
     return AuthorizedTransferRequest(
-      request: authorized.makeURLRequest(), expectedMIMEType: authorized.expectedMIMEType,
+      request: networkRestricted(authorized.makeURLRequest()), expectedMIMEType: authorized.expectedMIMEType,
       expectedBytes: Int64(authorized.expectedSize), redirectPolicy: .abs,
       itemID: authorized.itemID, fileID: authorized.fileID)
+  }
+
+  /// The daemon can keep downloading while the app cannot observe path changes.
+  private func networkRestricted(_ original: URLRequest) -> URLRequest {
+    var request = original
+    let allowed = downloadPreferences.allowCellular
+    request.allowsCellularAccess = allowed
+    request.allowsExpensiveNetworkAccess = allowed
+    request.allowsConstrainedNetworkAccess = allowed
+    return request
   }
 
   /// The background adapter receives one already-authorized value for every media kind, so

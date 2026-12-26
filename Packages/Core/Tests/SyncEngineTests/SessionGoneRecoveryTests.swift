@@ -265,6 +265,30 @@ struct SessionGoneRecoveryTests {
     #expect(harness.diagnostics.recorded.first?.endpointTemplate?.path == "/api/session/:id/close")
   }
 
+  /// Another device reset the item, then the server restarted. The server had already taken this
+  /// device's last position, so sending it again would only recreate the deleted row.
+  @Test func aGoneSessionTheServerHadFullyReceivedDoesNotUndoAReset() async throws {
+    let harness = try await GoneRecoveryHarness()
+    let sessionId = try harness.seedActiveSession()
+    _ = try harness.recordTick(sessionId: sessionId, position: 50, delta: 10, localSequence: 1)
+    await harness.http.stub(path: Self.syncPath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
+    #expect(try harness.sessionRows(sessionId).isEmpty, "everything heard is acknowledged")
+
+    let notFound = HTTPResponse(statusCode: 404, headers: [:], body: Data())
+    await harness.http.stub(path: Self.closePath, responses: [notFound])
+    await harness.http.stub(path: Self.getSessionPath, responses: [notFound])
+    await harness.http.stub(path: Self.mePath, responses: [harness.meResponse(itemID: nil, currentTime: nil)])
+    await harness.http.stub(
+      path: Self.itemProgressPath, responses: [HTTPResponse(statusCode: 200, headers: [:], body: Data())])
+    _ = try harness.recordClose(sessionId: sessionId, position: 50, delta: 0, localSequence: 2)
+    await harness.drainer.drainOutbox(now: SessionDrainHarness.liveNow)
+
+    #expect(try harness.sessionStore.fetchSession(id: sessionId)?.state == .gone)
+    #expect(await harness.http.requests(forPath: Self.itemProgressPath).isEmpty)
+    #expect(try harness.database.read { db in try OutboxOperationRecord.fetchCount(db) } == 0)
+  }
+
   // MARK: - Restricted to session endpoints
 
   @Test func anUnrelatedProgressNotFoundStillDeadLettersWhileASessionNotFoundInTheSameDrainGoesGone() async throws {

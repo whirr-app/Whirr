@@ -5,7 +5,7 @@ import WatchProtocol
 /// What one Audiobookshelf download needs from the session, read once when the request starts.
 @MainActor
 struct WatchABSEnqueueContext {
-  let service: ABSWatchLibraryService
+  let service: any WatchLibraryService
   let account: WatchAccountRecord
   let store: WatchDownloadStore
   let manager: WatchDownloadManager

@@ -10,7 +10,125 @@ import Testing
     #expect(notes.supplementary == nil)
   }
 
-  @Test("everything after the first divider folds, and divider lines are dropped")
+  @Test("a survey above a divider leaves the episode visible and the footer folded")
+  func surveyBeforeEpisode() {
+    let survey =
+      "You know Goalhanger better than anyone, and we always love to hear from you. "
+      + "Tell us how we can make it better in this audience survey. "
+      + "It only takes around 10 minutes: https://www.questionpro.com/t/example?custom3=TRIS"
+    let episode = "Can light spoil white wine?\n\nWine bottles might seem like simple containers."
+    let appeal = "For more information about how you can support them, visit example.org/show"
+    let notes = PodcastShowNotes(
+      "\(survey)\n\n__________\n\n\(episode)\n\n\(appeal)\n\n---\n\nProducer: Someone")
+    #expect(notes.primary == episode)
+    #expect(notes.supplementary == "\(survey)\n\n\(appeal)\n\nProducer: Someone")
+  }
+
+  @Test("dividers around a sponsor and episode can share a paragraph")
+  func inlineSponsorBeforeEpisode() {
+    let notes = PodcastShowNotes("Sponsored by Acme.\n---\nThe episode.\n---\nCredits.")
+    #expect(notes.primary == "The episode.")
+    #expect(notes.supplementary == "Sponsored by Acme.\n\nCredits.")
+  }
+
+  @Test("standalone audience invitations fold without a divider")
+  func audienceInvitations() {
+    let episode = "Follow us into the lab to see how glass is made."
+    let survey = "Please take our short listener survey."
+    let notes = PodcastShowNotes("\(survey)\n\n\(episode)\n\nFollow us!")
+    #expect(notes.primary == episode)
+    #expect(notes.supplementary == "\(survey)\n\nFollow us!")
+  }
+
+  @Test("flattened feed dividers preserve linked sources and credits")
+  func flattenedDividers() {
+    var text = Self.linked("Read the study", to: "https://example.org/--------")
+    text += AttributedString(" -------- Sponsored by Acme. __________ ")
+    text += Self.linked("Credits", to: "https://example.org/team")
+    let notes = PodcastShowNotes(text)
+    #expect(notes.primary == "Read the study")
+    #expect(notes.supplementary == "Sponsored by Acme.\n\nCredits")
+    #expect(Self.linkedText(notes.primaryText) == ["Read the study→https://example.org/--------"])
+    #expect(Self.linkedText(notes.supplementaryText) == ["Credits→https://example.org/team"])
+    #expect(PodcastShowNotes("A --- B").primary == "A --- B")
+  }
+
+  @Test("a recurring citations heading stays with its sources after a credit list")
+  func creditListEndsAtCitations() {
+    let credits = "EPISODE CREDITS:\n\nReported by - Sam\n\nwith help from - Alex"
+    let sources = "EPISODE CITATIONS:\n\nBooks -\n\nA book on snowflakes"
+    let history = ShowNotesBoilerplate(descriptions: Array(repeating: "EPISODE CITATIONS:", count: 5))
+    let notes = PodcastShowNotes("Snow.\n\n\(credits)\n\n\(sources)", boilerplate: history)
+    #expect(notes.primary == "Snow.\n\n\(sources)")
+    #expect(notes.supplementary == credits)
+  }
+
+  @Test("short social labels and production credits fold without swallowing a correction")
+  func socialLinksAndCredits() {
+    let book = "Our weekly newsletter and book"
+    let history = ShowNotesBoilerplate(descriptions: Array(repeating: book, count: 5))
+    let links = "Read:\n\n\(book)\n\nFollow:\n\n— Instagram\n\n— TikTok\n\nMerch:\n\nShow Shop\n\nSupport:\n\nShow+"
+    let production = "This episode of A Show was hosted by Alex.\n\nMusic: Summer"
+    let correction = "Correction: The figure was 12%."
+    let notes = PodcastShowNotes(
+      "The story.\n\n\(links)\n\n\(correction)\n\n\(production)", boilerplate: history)
+    #expect(notes.primary == "The story.\n\n\(correction)")
+    #expect(notes.supplementary == "\(links)\n\n\(production)")
+  }
+
+  @Test("a list of production roles can start without a divider")
+  func productionRoles() {
+    let roles = "Producer: Jo\n\nAssistant producer: Alex\n\nVideo Editor: Sam"
+    let notes = PodcastShowNotes("The story.\n\n\(roles)")
+    #expect(notes.primary == "The story.")
+    #expect(notes.supplementary == roles)
+  }
+
+  @Test("a linked source list can sit between the description and a sponsor section")
+  func resourcesBetweenDividers() {
+    var text = AttributedString("The scale of the universe.\n\n---\n\nFind the discussion thread here: ")
+    text += Self.linked("diagram", to: "https://example.org/diagram")
+    text += AttributedString("\n\nMore reading:\n\n- A reference\n\n---\n\nOur newsletter")
+    let notes = PodcastShowNotes(text)
+    #expect(notes.primary.hasSuffix("More reading:\n\n- A reference"))
+    #expect(Self.linkedText(notes.primaryText) == ["diagram→https://example.org/diagram"])
+    #expect(notes.supplementary == "Our newsletter")
+  }
+
+  @Test("a video in citations survives the plug rule but explicit ads still fold")
+  func citedVideo() {
+    let citation = "Check out the video and bonus Q&A at example.org/watch"
+    let body = "The story.\n\nEPISODE CITATIONS:\n\nVideos -\n\n\(citation)"
+    let ads = "Check out example.org/deal with code DEAL.\n\nCheck out example.org/sponsor"
+    let notes = PodcastShowNotes("\(body)\n\n\(ads)")
+    #expect(notes.primary == body)
+    #expect(notes.supplementary == ads)
+  }
+
+  @Test("a named guest in the middle of a repeated introduction stays visible")
+  func namedGuestInRecurringIntro() {
+    let ending = "as they answer all these questions and more in this week's edition of Question Time."
+    let template = "Join Rory and Alastair \(ending)"
+    let guest = "Rory and Alastair are joined by Alan \(ending)"
+    let history = ShowNotesBoilerplate(descriptions: Array(repeating: template, count: 5))
+    #expect(history.contains(paragraph: guest))
+    let notes = PodcastShowNotes("The story.\n\n\(guest)\n\n---\n\nCredits", boilerplate: history)
+    #expect(notes.primary == "The story.\n\n\(guest)")
+  }
+
+  @Test("a guest introduction survives similar recurring host copy")
+  func guestIntroduction() {
+    let template = "Join Tim and Jo as they answer all these questions and more in this week's show."
+    let guest = "Join Tim and guest host Alex as they answer all these questions and more in this week's show."
+    let history = ShowNotesBoilerplate(descriptions: Array(repeating: template, count: 5))
+    #expect(history.contains(paragraph: guest))
+    let repeated = PodcastShowNotes("The story.\n\n\(template)", boilerplate: history)
+    #expect(repeated.supplementary == template)
+    let notes = PodcastShowNotes("The story.\n\n\(guest)\n\n---\n\nCredits", boilerplate: history)
+    #expect(notes.primary == "The story.\n\n\(guest)")
+  }
+
+  @Test("everything after the first content divider folds, and divider lines are dropped")
   func dividerFoldsTheRest() {
     let notes = PodcastShowNotes(
       "The episode.\n\nMore about it.\n\n__________\n\nJoin our newsletter.\n\n- - -\n\n"
@@ -139,6 +257,8 @@ import Testing
   @Test("content that mentions codes, links, or a call to action stays up front")
   func contentLookalikesStay() {
     let paragraphs = [
+      "What did we learn from this audience survey? Read the results at example.org/report.",
+      "For more information about the study, visit example.org/research.",
       "Can a junior developer be replaced with code an AI wrote? We put it to the test.",
       "Read Jessica's original reporting at https://radiolab.org/stories/four-track-mind.",
       "Visit any ragtime festival and you will hear Bob Milne's name. Usually, Bob sticks to "
@@ -183,6 +303,78 @@ import Testing
       "The episode.\n\nSponsored by Plaud.\n\nEditor: Oli Ortega\n\nProducer: Anouska Lewis\n\n"
         + "Sponsored by Attio.")
     #expect(notes.primary == "The episode.\n\nEditor: Oli Ortega\n\nProducer: Anouska Lewis")
+  }
+}
+
+// MARK: - Publisher sections
+
+extension PodcastShowNotesTests {
+  @Test("recurring resource links and timestamps survive both history and credit heuristics")
+  func editorialSections() {
+    let link = "Alex's book: https://example.org/books"
+    let chapter = "(00:00) – Introduction"
+    let history = ShowNotesBoilerplate(
+      descriptions: Array(repeating: "EPISODE LINKS:\n\n\(link)\n\n\(chapter)", count: 20))
+    let resources = "EPISODE LINKS:\n\n\(link)"
+    let sponsors = "Sponsors:\n\nAcme: A new offer.\n\nGo to example.org/podcast"
+    let chapters = "OUTLINE:\n\n\(chapter)\n\n(1:05:42) – Q&A"
+    let contact = "Social links:\n\n– Twitter: https://example.org/feed"
+    let text = "The story.\n\n---\n\n\(resources)\n\n\(sponsors)\n\n\(chapters)\n\n\(contact)"
+    for sample in [ShowNotesBoilerplate.none, history] {
+      let notes = PodcastShowNotes(text, boilerplate: sample)
+      #expect(notes.primary == "The story.\n\n\(resources)\n\n\(chapters)")
+      #expect(notes.supplementary == "\(sponsors)\n\n\(contact)")
+    }
+  }
+
+  @Test("an opening sponsor block ends at ordinary prose even without a closing heading")
+  func openingSponsorList() {
+    let sponsors =
+      "Sponsored by:\n\nCompany: A rotating offer.\n\nGo to https://example.org"
+      + "\n\nAcme Tools\n\nBrand: Another offer."
+    let story = "A story about the technology behind shopping."
+    let notes = PodcastShowNotes("\(sponsors)\n\n\(story)")
+    #expect(notes.primary == story)
+    #expect(notes.supplementary == sponsors)
+  }
+
+  @Test("a single-line-break list keeps guest and sponsor hyperlinks on their own sides")
+  func linkedSections() {
+    var text = AttributedString("Guest resources:\n")
+    text += Self.linked("Visit the archive", to: "https://example.org/guest")
+    text += AttributedString("\nSponsored by:\n")
+    text += Self.linked("Acme: Special offer", to: "https://example.org/ad")
+    let notes = PodcastShowNotes(text)
+    #expect(Self.linkedText(notes.primaryText) == ["Visit the archive→https://example.org/guest"])
+    #expect(Self.linkedText(notes.supplementaryText) == ["Acme: Special offer→https://example.org/ad"])
+  }
+
+  @Test("recurring context, cautions and sources stay visible even in a footer")
+  func importantContext() {
+    let lines = [
+      "This is episode five of the ocean series.",
+      "Correction: The distance was 12 miles.",
+      "Content warning: Strong language.",
+      "Read the independent committee report here.",
+      "Find out more about the emergency briefing here.",
+      "00:00 Introduction",
+      "Previously on the show",
+    ]
+    let content = lines.joined(separator: "\n\n")
+    let history = ShowNotesBoilerplate(descriptions: Array(repeating: content, count: 20))
+    let notes = PodcastShowNotes(
+      "The story.\n\n---\n\nSponsored by Acme.\n\n\(content)\n\nFollow us!", boilerplate: history)
+    #expect(notes.primary == "The story.\n\n\(content)")
+    #expect(notes.supplementary == "Sponsored by Acme.\n\nFollow us!")
+  }
+
+  @Test("a full episode guest matters even when introduced in a sign-up paragraph")
+  func guestInPromotion() {
+    let guest = "To hear the full episode, which includes an interview with Sue, sign up here."
+    let offer = "To hear the full episode, sign up here."
+    let notes = PodcastShowNotes("The story.\n\n\(guest)\n\n\(offer)")
+    #expect(notes.primary == "The story.\n\n\(guest)")
+    #expect(notes.supplementary == offer)
   }
 }
 

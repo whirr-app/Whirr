@@ -12,17 +12,22 @@ public struct RSSEpisodeProgressBackend: PodcastEpisodeProgressBackend {
   private let stateStore: RSSEpisodeStateStore
   private let downloadPreferences: any DownloadPreferences
   private let requestFinishedDownloadDeletion: @Sendable (String, String?) async -> Void
+  private let placeChanged: @Sendable (Set<Int64>) -> Void
 
+  /// `placeChanged` hears each episode whose place this moved, once the write has landed: no
+  /// playback session settles for a reset or finish made from a list.
   public init(
     episodeStore: RSSEpisodeStore,
     stateStore: RSSEpisodeStateStore,
     downloadPreferences: any DownloadPreferences,
-    requestFinishedDownloadDeletion: @escaping @Sendable (String, String?) async -> Void
+    requestFinishedDownloadDeletion: @escaping @Sendable (String, String?) async -> Void,
+    placeChanged: @escaping @Sendable (Set<Int64>) -> Void = { _ in }
   ) {
     self.episodeStore = episodeStore
     self.stateStore = stateStore
     self.downloadPreferences = downloadPreferences
     self.requestFinishedDownloadDeletion = requestFinishedDownloadDeletion
+    self.placeChanged = placeChanged
   }
 
   public func markFinished(itemID: String, episodeID: String, duration: Double?) async throws {
@@ -34,6 +39,7 @@ public struct RSSEpisodeProgressBackend: PodcastEpisodeProgressBackend {
     // does not leave the episode on that shelf.
     _ = duration
     _ = try await stateStore.setFinished(episodeId: rssEpisodeID, finished: true, now: Date())
+    placeChanged([rssEpisodeID])
     // Cleanup only after the durable finish: a failed write above throws before this line, so a
     // download is never removed for a finish that did not land.
     guard downloadPreferences.deleteWhenFinished else { return }
@@ -43,6 +49,7 @@ public struct RSSEpisodeProgressBackend: PodcastEpisodeProgressBackend {
   public func resetProgress(itemID: String, episodeID: String) async throws {
     let rssEpisodeID = try await rssEpisodeID(itemID: itemID, episodeID: episodeID)
     _ = try await stateStore.resetProgress(episodeId: rssEpisodeID, now: Date())
+    placeChanged([rssEpisodeID])
   }
 
   public func hideFromContinueListening(itemID: String, episodeID: String) async throws {
@@ -62,6 +69,7 @@ public struct RSSEpisodeProgressBackend: PodcastEpisodeProgressBackend {
     // while the caller is told the action failed outright.
     try await stateStore.setFinished(
       episodeIds: rssEpisodeIDs, finished: isFinished, now: Date())
+    placeChanged(Set(rssEpisodeIDs))
     guard isFinished, downloadPreferences.deleteWhenFinished else { return }
     for episode in episodes {
       await requestFinishedDownloadDeletion(itemID, episode.episodeID)

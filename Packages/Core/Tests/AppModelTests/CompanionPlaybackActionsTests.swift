@@ -10,6 +10,21 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct CompanionPlaybackActionsTests {
 
+  @Test func resumeRetriesUnreachableBufferWithoutSendingBarePlay() async {
+    let harness = Self.makeHarness()
+    harness.sync.stubStartSession(.success(Self.preparedPlayback(itemID: "book-1")))
+    await harness.playback.start(itemID: "book-1")
+    harness.player.state.isPlaybackIntended = true
+    harness.playback.setPhase(.buffering)
+    harness.playback.serverReachability = { .unreachable(.serverUnreachable, since: .distantPast) }
+    let intents = harness.player.intents
+
+    #expect(harness.actions.resume() == .accepted)
+    #expect(harness.player.intents == intents)
+    #expect(await waitUntil { Self.startCalls(harness.sync).count == 2 })
+    #expect(harness.sync.calls.contains(.stopSession))
+  }
+
   @Test func graphThatCannotPlayRejectsWithoutStarting() async throws {
     let harness = Self.makeHarness(canPlayPlayback: false)
     let selection = try #require(PodcastSourceIdentity.abs(itemId: "book-1"))

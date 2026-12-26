@@ -87,33 +87,34 @@ public final class ItemDownloadModel {
     }
 
     // Subscribed synchronously in `init`, so no emission is missed before the `Task` below runs.
+    // Keep self weak across the seed and each wait for a value so deinit can cancel both tasks.
     let stream = downloadReading.observeItemDownloadStatus(itemId: itemID)
     task = Task { [weak self, downloadReading, itemID] in
-      guard let self else { return }
+      guard Task.isCancelled == false else { return }
 
       // The stream is subscribed before this task starts and buffers its newest snapshot. Apply
       // the async seed first; any status emitted while the read was suspended is then consumed
       // by the loop and wins over this provisional value.
       let seed = await downloadReading.currentItemDownloadStatusAsync(itemId: itemID)
       guard Task.isCancelled == false else { return }
-      self.status = seed
-      self.hasResolvedInitialStatus = true
+      self?.status = seed
+      self?.hasResolvedInitialStatus = true
 
       for await status in stream {
-        self.status = status
+        self?.status = status
       }
     }
 
     let formatStream = downloadReading.observeItemFormatDownloadStatus(itemId: itemID)
     formatTask = Task { [weak self, downloadReading, itemID] in
-      guard let self else { return }
+      guard Task.isCancelled == false else { return }
       let seed = await downloadReading.currentItemFormatDownloadStatusAsync(itemId: itemID)
       guard Task.isCancelled == false else { return }
-      self.formatStatus = seed
-      self.hasResolvedFormatStatus = true
+      self?.formatStatus = seed
+      self?.hasResolvedFormatStatus = true
 
       for await formatStatus in formatStream {
-        self.formatStatus = formatStatus
+        self?.formatStatus = formatStatus
       }
     }
   }

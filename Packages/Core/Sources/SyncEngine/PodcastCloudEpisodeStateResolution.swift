@@ -108,6 +108,9 @@ public enum PodcastCloudEpisodeStateResolution {
                 recordName: state.recordName, episodeId: episodeId, state: value,
                 identity: decoded.identity),
               in: db)
+          case .archive(let date):
+            projected = try applier.applyResolvedArchive(
+              recordName: state.recordName, episodeId: episodeId, archivedAt: date, in: db)
           case .saved(let register):
             projected = try applier.applyResolvedSaved(
               PodcastCloudResolvedSaved(recordName: state.recordName, episodeId: episodeId, register: register),
@@ -128,6 +131,7 @@ public enum PodcastCloudEpisodeStateResolution {
 
   enum HeldValue {
     case state(PodcastCloudEpisodeState)
+    case archive(Date?)
     case saved(PodcastCloudSavedRegister)
   }
 
@@ -137,6 +141,9 @@ public enum PodcastCloudEpisodeStateResolution {
     case PodcastCloudRecordLayout.episodeState.name:
       guard let decoded = try? PodcastCloudRecordCodec.decodeEpisodeState(fields) else { return nil }
       return (.state(decoded.state), decoded.identity)
+    case PodcastCloudRecordLayout.archivedEpisode.name:
+      guard let decoded = try? PodcastCloudRecordCodec.decodeArchivedEpisode(fields) else { return nil }
+      return (.archive(decoded.archivedAt), decoded.identity)
     case PodcastCloudRecordLayout.savedEpisode.name:
       guard let decoded = try? PodcastCloudRecordCodec.decodeSavedEpisode(fields) else { return nil }
       return (.saved(decoded.register), decoded.identity)
@@ -192,6 +199,26 @@ public enum PodcastCloudEpisodeStateResolution {
   }
 
   // MARK: - Keyed names
+
+  /// The followed registry entry whose keyed form names a child record. Child names carry keyed
+  /// components that cannot be reversed, so each followed entry's keyed form is computed and
+  /// compared. This resolves a name to an entry; it is not a restatement of the
+  /// subscription/generation fence, which `PodcastCloudChildReference.isAdmitted(by:)` decides for
+  /// values that carry UUIDs.
+  static func followedEntry(
+    forChildRecordName recordName: String, key: PodcastCloudRecordNameKey, in db: Database
+  ) throws -> PodcastCloudRegistryEntry? {
+    let parts = recordName.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    guard parts.count >= 4, parts[0] == PodcastCloudIdentity.version else { return nil }
+    for entry in try PodcastCloudRegistryStore.allEntries(in: db) where entry.isFollowed {
+      guard
+        let keyed = try keyedParent(
+          subscriptionUUID: entry.subscriptionUUID, generationUUID: entry.generationUUID, key: key)
+      else { continue }
+      if keyed.subscription == parts[2], keyed.generation == parts[3] { return entry }
+    }
+    return nil
+  }
 
   /// The keyed forms of a subscription and generation, taken from a record name the identity
   /// module mints, so there is exactly one implementation of the keying.

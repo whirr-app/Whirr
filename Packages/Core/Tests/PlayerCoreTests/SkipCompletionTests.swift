@@ -146,6 +146,32 @@ import Testing
     #expect(result.progressEvents.first?.endBehavior == .advanceQueue)
   }
 
+  /// "Stop in 30 minutes" is about the listener, so finishing an episode early leaves it running
+  /// for the next one, as a natural finish does.
+  @Test func aCountdownSurvivesSkippingPastTheEnd() throws {
+    var reducer = Self.playingReducer(duration: 100)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 80), now: 80)
+    _ = reducer.handle(.setSleepTimer(.thirtyMinutes), now: 80)
+
+    let result = reducer.handle(.skip(by: 30), now: 80)
+
+    #expect(result.progressEvents.first?.endBehavior == .advanceQueue)
+    #expect(reducer.state.sleepTimer.mode == .countdown(remainingSeconds: 1_800))
+  }
+
+  @Test func aCountdownSurvivesAnAdThatRunsToTheEnd() throws {
+    var reducer = Self.playingReducer(duration: 100)
+    let postRoll = PlayerSkipRange(start: 90, end: 100, endsItem: true)
+    _ = reducer.handle(.setSkipRanges(itemID: "episode-1", episodeID: "ep-1", ranges: [postRoll]), now: 0)
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 89.5), now: 89.5)
+    _ = reducer.handle(.setSleepTimer(.thirtyMinutes), now: 89.5)
+
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 90.5), now: 90.5)
+
+    #expect(reducer.state.phase == .ended)
+    #expect(reducer.state.sleepTimer.mode == .countdown(remainingSeconds: 1_799))
+  }
+
   // MARK: - Terminal phases refuse the playhead
 
   @Test func neitherSkipNorSeekMovesAnEndedItem() throws {

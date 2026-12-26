@@ -86,12 +86,11 @@ extension ReadiumEPUBRenderer {
 
   static func epubPreferences(
     for preferences: ReaderPreferences,
-    systemTheme: Theme
+    appIsDark: Bool
   ) -> EPUBPreferences {
     let theme: Theme =
-      switch preferences.theme {
-      case .system: systemTheme
-      case .light: .light
+      switch preferences.resolvedTheme(appIsDark: appIsDark) {
+      case .system, .light: .light
       case .sepia: .sepia
       case .dark: .dark
       }

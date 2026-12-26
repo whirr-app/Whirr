@@ -9,7 +9,7 @@ extension PodcastEpisodeCardView {
   /// where the decision is made. `isSaved` is `nil` only until membership resolves; the control
   /// renders unsaved and inert rather than flickering into a filled glyph a moment later.
   @ViewBuilder
-  func savedControl() -> some View {
+  func savedControl(inToolbar: Bool) -> some View {
     let motion = PodcastEpisodeCardViewPresentation.motion(reduceMotion: reduceMotion)
     let isSaved = model.isSaved
     let entry = ItemContextMenuPresentation.savedEntry(isSaved: isSaved ?? false)
@@ -18,7 +18,7 @@ extension PodcastEpisodeCardView {
     } label: {
       Image(systemName: entry.systemImage)
         .contentTransition(motion.symbolTransition)
-        .episodeCardControlChrome()
+        .episodeCardControlChrome(inToolbar: inToolbar)
     }
     .buttonStyle(.plain)
     .disabled(isSaved == nil)
@@ -41,7 +41,7 @@ extension PodcastEpisodeCardView {
   }
 
   @ViewBuilder
-  func downloadControl(_ presentation: PodcastEpisodeCardPresentation) -> some View {
+  func downloadControl(_ presentation: PodcastEpisodeCardPresentation, inToolbar: Bool) -> some View {
     let control = PodcastEpisodeCardViewPresentation.downloadControl(for: presentation)
     Group {
       if let action = control.action, let episodeAction = control.episodeAction {
@@ -53,7 +53,7 @@ extension PodcastEpisodeCardView {
           Button {
             isConfirmingRemove = true
           } label: {
-            downloadGlyph(control)
+            downloadGlyph(control, inToolbar: inToolbar)
           }
           .accessibilityLabel(action.label)
           .accessibilityHint(action.hint)
@@ -80,13 +80,13 @@ extension PodcastEpisodeCardView {
               Task { await model.performAction(episodeAction) }
             }
           } label: {
-            downloadGlyph(control)
+            downloadGlyph(control, inToolbar: inToolbar)
           }
           .accessibilityLabel(action.label)
           .accessibilityHint(action.hint)
         }
       } else {
-        downloadGlyph(control)
+        downloadGlyph(control, inToolbar: inToolbar)
           .accessibilityLabel(presentation.deviceDownloadText)
       }
     }
@@ -98,26 +98,26 @@ extension PodcastEpisodeCardView {
   /// as the audiobook bubble rather than a glyph that says only "downloading".
   @ViewBuilder
   func downloadGlyph(
-    _ control: PodcastEpisodeCardViewPresentation.DownloadControl
+    _ control: PodcastEpisodeCardViewPresentation.DownloadControl, inToolbar: Bool
   ) -> some View {
     let motion = PodcastEpisodeCardViewPresentation.motion(reduceMotion: reduceMotion)
     if control.deviceStatus.isIndeterminate {
       ProgressView()
         .progressViewStyle(.circular)
         .frame(width: Metric.progressRingSize, height: Metric.progressRingSize)
-        .episodeCardControlChrome()
+        .episodeCardControlChrome(inToolbar: inToolbar)
     } else if let fraction = control.deviceStatus.clampedProgressFraction {
       DownloadProgressRing(
         progressFraction: fraction, systemImage: control.systemImage
       )
       .frame(width: Metric.progressRingSize, height: Metric.progressRingSize)
-      .episodeCardControlChrome()
+      .episodeCardControlChrome(inToolbar: inToolbar)
     } else {
       // The glyph says only where the file is. Whether its ads will be skipped is said in words,
       // beside the "Show notes" heading.
       Image(systemName: control.systemImage)
         .contentTransition(motion.symbolTransition)
-        .episodeCardControlChrome()
+        .episodeCardControlChrome(inToolbar: inToolbar)
     }
   }
 }

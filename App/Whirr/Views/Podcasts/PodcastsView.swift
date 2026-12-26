@@ -85,6 +85,8 @@ struct PodcastsView: View {
   let feedRefreshFailed: Bool
   /// Refreshes followed feeds and answers whether the pass failed outright.
   let refreshFeeds: @MainActor () async -> Bool
+  // Keep the started feature out of the day groups for this visit, including after handoff.
+  @State var startedFeatureID: String?
   @State var retryingFeeds = false
   /// Set by a pull or Retry whose feed pass failed; cleared by the next that succeeds, or when a
   /// later automatic pass succeeds.
@@ -92,6 +94,7 @@ struct PodcastsView: View {
   /// Up Next's inputs, on both the connected Podcasts tab and the mode's Home. The whole queue,
   /// books included: it is the listener's one queue, and the sheet it opens is the player's.
   let upNext: PodcastsUpNext?
+  @State var presentedQueueRows: [ListeningQueueViewPresentation.Row]?
   /// Saved for Later's heading route; the shell owns navigation.
   let onOpenSavedForLater: () -> Void
   /// The mode's caught-up state selects the Library tab; the shell owns tab selection.
@@ -252,7 +255,6 @@ struct PodcastsView: View {
     CleanRoomPerformanceSignposts.withInterval("PodcastsView.body") {
       content
         .itemActionErrorAlert(actions)
-        .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
         .smartListEditorSheet(request: $smartListEditorRequest)
         .sheet(isPresented: $isEditingHomeSections) {
           NavigationStack {
@@ -293,6 +295,7 @@ struct PodcastsView: View {
         }
         .task(id: showsListeningStats) { await followListeningStats() }
         .onDisappear {
+          startedFeatureID = nil
           homeWashProvider.retireAllScrollSources()
           artworkPrefetchController.cancelAll()
         }
@@ -348,6 +351,10 @@ struct PodcastsView: View {
           shows: shows, totalShowCount: totalShowCount,
           showsSectionIsReachable: showsSectionIsReachable)
       }
+      .animation(
+        reduceMotion ? nil : .easeInOut(duration: 0.3),
+        value: startedFeatureID != nil && visibleRootSections.contains(.continueListening)
+          && !continueListeningItems.isEmpty)
     case .yourShows:
       if showsSectionIsReachable {
         showsGridSection(
@@ -393,19 +400,11 @@ struct PodcastsView: View {
       case .continueListening:
         if let shelf = PodcastsViewPresentation.continueListeningSection(continueListeningItems) {
           continueListeningShelf(shelf)
+            .transition(.opacity)
             .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: index == 0))
         }
       case .latestEpisodes:
-        BrowseSectionHeaderView(
-          title: HomeCopy.latestEpisodesTitle,
-          accessibilityHint: HomeCopy.detailHint(section: .newEpisodes, filter: .podcasts),
-          onSelect: onOpenLatestEpisodes
-        )
-        .padding(.horizontal, latestEpisodeInset)
-        .padding(.top, HomePodcastsBrowseLayout.shelfTopSpacing(isFirst: index == 0))
-        .padding(.bottom, HomePodcastsBrowseLayout.headerToContentSpacing)
-
-        latestEpisodesSection
+        latestEpisodesSection(drawn: drawn)
       case .smartLists:
         smartListsSection(isFirst: index == 0)
       case .yourShows:

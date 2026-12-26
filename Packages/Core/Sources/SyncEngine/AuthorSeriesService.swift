@@ -13,11 +13,11 @@ public actor AuthorSeriesService: AuthorSeriesReading {
   private let accountDAO: AccountDAO
   private let libraryDAO: LibraryDAO
   private let entityStore: AuthorSeriesEntityStore
-  private var refreshFlights: [String: Task<[AuthorSeriesSnapshotEntry], Error>] = [:]
+  private var refreshFlights: [String: Task<Void, Error>] = [:]
   /// Before the first library traversal there may be no FK row to persist against. Keep that
   /// narrow bootstrap case useful for this service instance; the next normal sync creates the
   /// library row and a forced refresh makes it durable.
-  private var transientSnapshots: [String: [AuthorSeriesSnapshotEntry]] = [:]
+  private var transientSnapshots: [String: (entries: [AuthorSeriesSnapshotEntry], complete: Bool)] = [:]
 
   public init(database: AppDatabase, client: ABSClient) {
     self.accountDAO = AccountDAO(database: database)
@@ -128,7 +128,7 @@ public actor AuthorSeriesService: AuthorSeriesReading {
         accountID: accountID, kind: kind, libraryIDs: [libraryID])
       let entities: [AuthorSeriesEntity]
       if persisted.isEmpty, let transient = transientSnapshots[libraryID] {
-        entities = transient.filter { $0.kind == kind }.map {
+        entities = transient.entries.filter { $0.kind == kind }.map {
           AuthorSeriesEntity(
             kind: kind, entityID: $0.entityID, name: $0.name, libraryID: libraryID,
             bookCount: $0.bookCount)
@@ -174,7 +174,7 @@ public actor AuthorSeriesService: AuthorSeriesReading {
     for libraryID in libraryIDs {
       if force == false,
         await entityStore.hasSnapshot(accountID: accountID, libraryID: libraryID)
-          || transientSnapshots[libraryID] != nil
+          || transientSnapshots[libraryID]?.complete == true
       {
         continue
       }
@@ -193,13 +193,15 @@ public actor AuthorSeriesService: AuthorSeriesReading {
   ) async throws {
     let key = "\(accountID)#\(libraryID)"
     if let flight = refreshFlights[key] {
-      transientSnapshots[libraryID] = try await flight.value
+      try await flight.value
       return
     }
     let client = self.client
     let store = entityStore
     let flight = Task {
-      let filterData = try await client.getLibraryFilterData(account: account, library: libraryID)
+      let diagnostics = DecodeDiagnostics()
+      let filterData = try await client.getLibraryFilterData(
+        account: account, library: libraryID, diagnostics: diagnostics)
       let authors = filterData.authors.map { author in
         AuthorSeriesSnapshotEntry(
           kind: .author, entityID: author.id,
@@ -212,13 +214,21 @@ public actor AuthorSeriesService: AuthorSeriesReading {
           name: Self.displayName(series.name, fallback: "Untitled series"))
       }
       let entries = authors + series
-      try await store.replaceSnapshot(
-        accountID: accountID, libraryID: libraryID, entries: entries)
-      return entries
+      if filterData.hasBothIndexes && diagnostics.entries.isEmpty {
+        try await store.replaceSnapshot(
+          accountID: accountID, libraryID: libraryID, entries: entries)
+        transientSnapshots[libraryID] = (entries, true)
+      } else if transientSnapshots[libraryID]?.complete != true,
+        await !store.hasSnapshot(accountID: accountID, libraryID: libraryID)
+      {
+        // Give a first browse the usable rows, but retry on the next browse. Even an
+        // explicitly empty complete index takes precedence over a later partial response.
+        transientSnapshots[libraryID] = (entries, false)
+      }
     }
     refreshFlights[key] = flight
     defer { refreshFlights[key] = nil }
-    transientSnapshots[libraryID] = try await flight.value
+    try await flight.value
   }
 
   public func items(

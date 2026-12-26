@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import TestSupport
 import Testing
 
 @testable import Persistence
@@ -397,11 +398,11 @@ import Testing
       accountId: account.id!, serverLibraryId: "library-\(suffix)", mediaType: "podcast",
       name: "Podcasts")
     try library.insert(db)
-    var item = ItemRecord(
+    let item = ItemRecord(
       accountId: account.id!, libraryId: library.id!, serverItemId: "show-\(suffix)",
       mediaKind: "podcast", title: "Show \(suffix)", sortTitle: "show \(suffix)")
-    try item.insert(db)
-    return Show(accountId: account.id!, itemRowId: item.id!, serverItemID: "show-\(suffix)")
+    let itemRowId = try PersistenceFixtures.insertItem(item, inOlderSchema: db)
+    return Show(accountId: account.id!, itemRowId: itemRowId, serverItemID: "show-\(suffix)")
   }
 
   private static func insertFeed(_ db: Database, name: String) throws -> Int64 {

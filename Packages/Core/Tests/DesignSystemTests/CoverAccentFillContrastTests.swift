@@ -33,6 +33,40 @@ struct CoverAccentFillContrastTests {
     }
   }
 
+  @Test("The selected light chip shades the cover accent without desaturating it")
+  func lightChipHue() {
+    for hue in Self.hues {
+      let wash = Self.wash(hue)
+      let accent = wash.lightAccent!.rgbColor
+      let chip = wash.lightSelectedChipFill!
+      // Scaling each channel equally towards black preserves the artwork hue and saturation.
+      let scale = chip.red / accent.red
+      #expect(scale <= 1 && scale > 0)
+      #expect(abs(chip.green - scale * accent.green) < 0.0001)
+      #expect(abs(chip.blue - scale * accent.blue) < 0.0001)
+      #expect(contrastRatio(chip, WhirrRGBColor(1, 1, 1)) >= 4.5)
+    }
+  }
+
+  @Test("Selected light filters stay visible on the page and over the fading artwork")
+  func lightSelectedChipFills() {
+    // sRGB samples beside the filters on Founding Fathers, Empire and Real Dictators.
+    let backgrounds: [(Double, WhirrRGBColor)] = [
+      (220, WhirrRGBColor(137 / 255, 146 / 255, 188 / 255)),
+      (30, WhirrRGBColor(201 / 255, 170 / 255, 124 / 255)),
+      (15, WhirrRGBColor(171 / 255, 135 / 255, 112 / 255)),
+    ]
+    for (degrees, background) in backgrounds {
+      let wash = Self.wash(degrees / 360)
+      #expect(contrastRatio(wash.lightSelectedChipFill!, background) >= 3)
+    }
+    let worst = Self.worst { wash in
+      contrastRatio(wash.lightSelectedChipFill!, wash.lightPage.rgbColor)
+    }
+    #expect(worst.ratio >= 3)
+    #expect(CoverWash.neutral.lightSelectedChipFill == nil)
+  }
+
   // MARK: - The accent as a fill, under a fixed ink
 
   @Test("a chip's own ink clears AA on the accent it is laid over")

@@ -66,7 +66,7 @@ extension PodcastRefreshCoordinator {
           serverUpdatedAt: current.serverUpdatedAt,
           localSequence: current.localSequence,
           originKey: current.originKey,
-          hasUnacknowledgedLocalOperation: context.hasUnacknowledgedLocalOperation,
+          hasUnacknowledgedLocalOperation: ProgressResetEvidence.protectsLocal(context),
           pendingAudioReachedAt: context.pendingReachedAt,
           pendingFinishReachedAt: context.pendingReachedAt),
         incoming: ProgressMergePolicy.IncomingObservation(

@@ -268,6 +268,25 @@ struct LibrarySearchFanOutTests {
     #expect(item.podcastLanguage == "en-GB")
   }
 
+  @Test("a search upsert keeps the missing flag a sync stored")
+  func aSearchUpsertKeepsTheMissingFlag() async throws {
+    let h = try await Harness()
+    let library = try await h.seedLibrary(serverLibraryId: "book-library", mediaType: "book")
+    let libraryRowId = try #require(library.id)
+    var seeded = try await h.seedItem(libraryRowId: libraryRowId, serverItemId: "book-1", generation: 1)
+    seeded.isMissing = true
+    _ = try await ItemDAO(database: h.database).upsertAsync(seeded)
+
+    h.enqueueSearchResponse(
+      book: [(id: "book-1", title: "Found", author: nil, matchKey: "title", matchText: "Found")],
+      podcast: [])
+    _ = try await h.engine.search(libraryIDs: ["book-library"], query: "found", limit: 25)
+
+    let item = try #require(try h.fetchItem(libraryRowId: libraryRowId, serverItemId: "book-1"))
+    #expect(item.title == "Found")
+    #expect(item.isMissing)
+  }
+
   @Test("a search upsert does not clobber fields only traversal populates")
   func aSearchUpsertDoesNotClobberFieldsOnlyTraversalPopulates() async throws {
     let h = try await Harness()

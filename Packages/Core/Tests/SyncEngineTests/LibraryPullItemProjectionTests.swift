@@ -13,6 +13,36 @@ struct LibraryPullItemProjectionTests {
 
   // MARK: - addedAt/duration/media-signal mapping
 
+  @Test(arguments: [true, false])
+  func partialMetadataPreservesKnownNamesAcrossPullAndSearch(search: Bool) async throws {
+    let h = try await Harness()
+    let library = try await h.seedLibrary(serverLibraryId: "lib1")
+    let row = try #require(library.id)
+    func apply(_ media: [String: Any]) async throws -> ItemRecord {
+      let item: [String: Any] = ["id": "id1", "libraryId": "lib1", "mediaType": "book", "media": media]
+      if search {
+        h.http.enqueue(Harness.jsonResponse(object: ["book": [["libraryItem": item]]]))
+        _ = try await h.engine.search(libraryIDs: ["lib1"], query: "Book", limit: 10)
+      } else {
+        h.enqueueLibraries([("lib1", "Books", "book")])
+        h.enqueueEmptyProgress()
+        h.http.enqueue(Harness.jsonResponse(object: ["results": [item], "total": 1, "limit": 100, "page": 0]))
+        await h.engine.refresh()
+      }
+      return try #require(try h.fetchItem(libraryRowId: row, serverItemId: "id1"))
+    }
+    let initial = try await apply(["metadata": ["title": "Book", "authorName": "Author"]])
+    #expect(initial.author == "Author")
+    for media in [[:], ["metadata": [:]], ["metadata": ["title": 42]]] as [[String: Any]] {
+      let retained = try await apply(media)
+      #expect(retained.title == "Book")
+      #expect(retained.author == "Author")
+    }
+    let renamed = try await apply(["metadata": ["title": "Revised"]])
+    #expect(renamed.title == "Revised")
+    #expect(renamed.author == nil)
+  }
+
   @Test("a library pull persists series from minified metadata")
   func libraryPullPersistsMinifiedSeries() async throws {
     let h = try await Harness()

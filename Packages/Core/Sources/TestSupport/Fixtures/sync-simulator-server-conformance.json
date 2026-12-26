@@ -1,0 +1,5688 @@
+{
+  "duration": 7200,
+  "measuredOn": [
+    "2.35.1",
+    "2.39.0"
+  ],
+  "scenarios": [
+    {
+      "name": "a position PATCH overwrites and is stamped on arrival",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repeated identical PATCH",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a PATCH with lastUpdate takes the sent stamp",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600
+            },
+            "stampOffset": -14400
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "lastUpdate is ignored on a new row",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            },
+            "stampOffset": -14400
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a position un-finishes a finished row",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 5000,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "isFinished false zeroes a finished row",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "isFinished false leaves an unfinished row's position",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 5000,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new row near the end is not finished until written again",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7195,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7196
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7196,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a near-end PATCH keeps a finished row finished",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7195
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "ten seconds remaining is not near enough to finish",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7190
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7190,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7190.5
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7190.5,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a zero on the same row keeps its id",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "play and a body-less close leave progress alone",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 600,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "play and a body-less close create no row",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "play starts a finished book at zero",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 5000,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync adds its listening",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 60,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync with nothing new leaves the row alone",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 600,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 0,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync with nothing new stamps when the client's duration differs",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7199.5
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7199.5,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 600,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7199.5,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 0,
+              "duration": 7199.5
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7199.5,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7199.5,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync overwrites a newer position",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync un-finishes and finishes",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 5000,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 20,
+              "timeListened": 20,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 20,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 20.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 7195,
+              "timeListened": 15,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 35.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 35.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "close with a body writes progress and adds listening",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a",
+            "body": {
+              "currentTime": 100,
+              "timeListened": 20,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 20.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 20.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a second play on one device closes the first session",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 30,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "b"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 0,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "b"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a play on another device leaves the first session open",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "tablet"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 30,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 30,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "b"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a restart forgets open sessions and keeps synced listening",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "restart"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 90,
+              "timeListening": 90
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 90,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a session never synced leaves nothing after a restart",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "restart"
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -120,
+            "body": {
+              "currentTime": 30,
+              "timeListening": 30
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all with no row creates one",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a first local-all at the end is not finished until a finish follows",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 7200,
+              "timeListening": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 7200.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 7200.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 7200.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a second offline session loses to the row the first created",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "first",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 600
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 600.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "second",
+            "stampOffset": -1800,
+            "body": {
+              "currentTime": 1800,
+              "timeListening": 1200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 1800.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all older than the row counts listening only",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all newer than the row applies its position",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000,
+              "duration": 7200
+            },
+            "stampOffset": -7200
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 6000,
+              "duration": 7200
+            },
+            "stampOffset": -7200
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 6000,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a smaller local-all resend lowers the total",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3000,
+            "body": {
+              "currentTime": 400,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all replaces a session's total",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3000,
+            "body": {
+              "currentTime": 700,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all un-finishes and finishes",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 5000,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            },
+            "stampOffset": -7200
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5000,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": -3000,
+            "body": {
+              "currentTime": 7195,
+              "timeListening": 150
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 150.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a newer local-all under a closed online session's id",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an older local-all under a closed online session's id",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a newer local-all under an open session's id, then sync",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 60,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 630,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an older local-all under an open session's id, then sync",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 60,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 630,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a body-less close after local-all restores the open session's total",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a replacing play after local-all restores the open session's total",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 600,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "b"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all under an unsaved open session's id, then close",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 0,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 300.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-all under an unsaved open session's id, then sync",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 600,
+              "timeListening": 300
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 300.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 630,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 630,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a future local-all stamp is stored",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "local",
+            "stampOffset": 3600,
+            "body": {
+              "currentTime": 700,
+              "timeListening": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 700,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 800
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 800,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "DELETE takes the row id and a new row differs",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "get"
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync after a DELETE creates a new row",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 330,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 330,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 90.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "timeListening": 90,
+            "row": {
+              "number": 1,
+              "currentTime": 330,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 330,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a body-less close after a DELETE creates nothing",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 300,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's PATCH creates a row with no duration",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7195,
+              "progress": 0.9993055555555556
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's PATCH repeated on a row with a duration",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 660,
+              "progress": 0.09166666666666666
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 660,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 660,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's stale PATCH takes the sent stamp",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300,
+              "progress": 0.041666666666666664
+            },
+            "stampOffset": -14400
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's finish on a new row, then a position",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 300,
+              "progress": 0.041666666666666664
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 300,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's finish on a synced row, repeated",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's un-finish",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "progress": 0.0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync without a duration gives a PATCH-created row one",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 600,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 7195,
+              "timeListened": 30
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7195,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync without a duration on a new row",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's finish does not stick on a row with no duration",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Whirr's finish, un-finish and finish on an unplayed book",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "progress": 0.0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish without a position sticks on a row with no duration",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish at a position short of the row's end does not stick",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 600,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7100,
+              "progress": 0.9861111111111112,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish with a duration sticks on a row with no duration",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "progress": 0.08333333333333333
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "finish with a duration, un-finish and finish on an unplayed book",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "progress": 0.0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish with its own duration sticks short of the row's end",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7100,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7100,
+              "duration": 7100,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish at zero does not stick on a row with a duration",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish alone sticks on a row at zero",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a late sync and close at the end keep a finish and add their listening",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 30,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1.0,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 30.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 7200,
+              "timeListened": 6,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 36.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a",
+            "body": {
+              "currentTime": 7200,
+              "timeListened": 4,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 40.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "playing a second book on one device closes the first book's session",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "phone",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "getSession",
+            "session": "a"
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "b",
+            "body": {
+              "currentTime": 40,
+              "timeListened": 40,
+              "duration": 7200
+            },
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 40,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "get"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unsynced session closed by playing a second book leaves no row",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "phone",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 30,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "two devices play two books at once",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "a",
+            "device": "phone"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "b",
+            "device": "tablet",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "b",
+            "body": {
+              "currentTime": 40,
+              "timeListened": 40,
+              "duration": 7200
+            },
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 40,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "a",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 90,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 130.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 40,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 130.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "a"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 90,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 130.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "b",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 40,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 130.0
+          }
+        },
+        {
+          "send": {
+            "op": "get"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 90,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 130.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish and a DELETE leave the other book's row alone",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 600,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "on": "second",
+            "body": {
+              "currentTime": 900,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 900,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 600,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 900,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 900,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "get"
+          },
+          "observed": {
+            "status": 404,
+            "row": null,
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "one local-all carries a session of each book",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -600,
+            "body": {
+              "currentTime": 60,
+              "timeListening": 60
+            },
+            "secondBody": {
+              "currentTime": 40,
+              "timeListening": 40
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 40,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "one local-all moves one book on and is refused by the other's newer row",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "on": "second",
+            "body": {
+              "currentTime": 900,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 900,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 10,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 10,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 20
+            },
+            "stampOffset": -7200
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 20,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -600,
+            "body": {
+              "currentTime": 60,
+              "timeListening": 60
+            },
+            "secondBody": {
+              "currentTime": 40,
+              "timeListening": 40
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 1,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        },
+        {
+          "send": {
+            "op": "get",
+            "on": "second"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 900,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 100.0
+          }
+        }
+      ]
+    }
+  ]
+}

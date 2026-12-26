@@ -15,7 +15,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "excluded-show", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "excluded-show", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -29,7 +29,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -48,7 +48,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -64,7 +64,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -83,8 +83,8 @@ struct PodcastProgressHydrationStoreTests {
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
       identities: [
-        PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1"),
-        PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-2"),
+        EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"),
+        EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-2"),
       ],
       now: Self.now,
       limit: 10)
@@ -102,7 +102,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -117,8 +117,8 @@ struct PodcastProgressHydrationStoreTests {
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
       identities: [
-        PodcastProgressIdentity(serverItemID: "deleted-show", serverEpisodeID: "ep-1"),
-        PodcastProgressIdentity(serverItemID: "never-pulled", serverEpisodeID: "ep-2"),
+        EpisodeDownloadKey(itemID: "deleted-show", episodeID: "ep-1"),
+        EpisodeDownloadKey(itemID: "never-pulled", episodeID: "ep-2"),
       ],
       now: Self.now,
       limit: 10)
@@ -135,7 +135,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "a-book", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "a-book", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -150,7 +150,7 @@ struct PodcastProgressHydrationStoreTests {
     let showID = try await harness.insertShow("show-1")
     try await harness.insertRefreshState(
       itemID: showID, nextEligibleAttemptAt: Self.now.addingTimeInterval(60))
-    let identities = [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")]
+    let identities = [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")]
 
     let blocked = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID, identities: identities, now: Self.now, limit: 10)
@@ -172,10 +172,10 @@ struct PodcastProgressHydrationStoreTests {
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
       identities: [
-        PodcastProgressIdentity(serverItemID: "show-c", serverEpisodeID: "ep-1"),
-        PodcastProgressIdentity(serverItemID: "show-a", serverEpisodeID: "ep-2"),
-        PodcastProgressIdentity(serverItemID: "show-c", serverEpisodeID: "ep-3"),
-        PodcastProgressIdentity(serverItemID: "show-b", serverEpisodeID: "ep-4"),
+        EpisodeDownloadKey(itemID: "show-c", episodeID: "ep-1"),
+        EpisodeDownloadKey(itemID: "show-a", episodeID: "ep-2"),
+        EpisodeDownloadKey(itemID: "show-c", episodeID: "ep-3"),
+        EpisodeDownloadKey(itemID: "show-b", episodeID: "ep-4"),
       ],
       now: Self.now,
       limit: 2)
@@ -191,7 +191,7 @@ struct PodcastProgressHydrationStoreTests {
 
     let needs = try await harness.store.showsNeedingHydration(
       accountId: harness.accountID,
-      identities: [PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1")],
+      identities: [EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1")],
       now: Self.now,
       limit: 10)
 
@@ -217,7 +217,7 @@ struct PodcastProgressHydrationStoreTests {
       accountId: harness.accountID,
       observations: [
         PodcastProgressReconciliationObservation(
-          identity: PodcastProgressIdentity(serverItemID: "show-1", serverEpisodeID: "ep-1"),
+          identity: EpisodeDownloadKey(itemID: "show-1", episodeID: "ep-1"),
           currentTime: 240, isFinished: false, hideFromContinueListening: false,
           serverUpdatedAt: Self.now.addingTimeInterval(10))
       ]

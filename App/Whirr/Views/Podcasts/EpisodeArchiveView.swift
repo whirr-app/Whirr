@@ -4,6 +4,7 @@ import Persistence
 import SwiftUI
 
 extension EnvironmentValues {
+  @Entry var episodeCardPresentation: Binding<NavigationModel.PodcastEpisodeRef?>? = nil
   @Entry var episodeArchive: EpisodeArchiveModel? = nil
 }
 
@@ -35,6 +36,7 @@ extension ItemContextMenuPresentation {
 }
 
 struct ArchivableMenuItems: View {
+  @Environment(\.episodeCardPresentation) private var episodeCard
   @Environment(\.episodeArchive) private var archive
   let itemID: String
   let episodeID: String?
@@ -47,7 +49,17 @@ struct ArchivableMenuItems: View {
       let row = EpisodeArchiveButton.row(archived: archived, enabled: archive.loaded && !archive.isWorking)
       MediaActionMenuItems(sections: ItemContextMenuPresentation.addingArchive(row, to: sections)) { selected in
         if selected.id == row.id {
-          Task { await archive.set([id], archived: !archived) }
+          Task {
+            let succeeded = await archive.set([id], archived: !archived)
+            // A skipped write also succeeds but has no change to undo.
+            if let episodeCard, episodeCard.wrappedValue == .init(itemID: itemID, episodeID: episodeID),
+              PodcastEpisodeCardViewPresentation.dismissesAfterArchive(
+                restoring: archived, succeeded: succeeded, canUndo: archive.notice?.canUndo == true
+              )
+            {
+              episodeCard.wrappedValue = nil
+            }
+          }
         } else {
           onSelect(selected)
         }
@@ -111,6 +123,7 @@ struct EpisodeArchiveHost: ViewModifier {
 }
 
 struct EpisodeArchiveNotice: View {
+  @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.episodeArchive) private var archive
   var body: some View {
     if let archive, let notice = archive.notice {
@@ -121,7 +134,7 @@ struct EpisodeArchiveNotice: View {
         if notice.canUndo {
           Button("Undo") { Task { await archive.undo() } }
             .fontWeight(.semibold)
-            .tint(AppChrome.brandTint)
+            .tint(.primary)
             .frame(minHeight: WhirrMetric.minimumTouchTarget)
             .disabled(archive.isWorking)
         }
@@ -131,6 +144,8 @@ struct EpisodeArchiveNotice: View {
           .frame(minWidth: WhirrMetric.minimumTouchTarget, minHeight: WhirrMetric.minimumTouchTarget)
       }
       .buttonStyle(.borderless)
+      .frame(maxWidth: MiniPlayerAccessoryPresentation.contentMaxWidth(for: sizeClass))
+      .frame(maxWidth: .infinity)
       .padding(.horizontal, WhirrSpacing.medium)
       .padding(.bottom, WhirrSpacing.xSmall)
     }

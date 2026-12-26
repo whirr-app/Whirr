@@ -28,6 +28,35 @@ import Testing
     #expect(try h.fetchSyncRuns().map(\.reason) == ["foreground"], "a skipped library records no run")
   }
 
+  @Test(arguments: [true, false])
+  func incompleteInventoryOnlyGatesForeground(droppedIdentity: Bool) async throws {
+    let h = try await Harness()
+    func enqueueDiscovery() {
+      h.enqueueLibraries([("lib1", "Books", "book")])
+      h.enqueueEmptyProgress()
+    }
+    enqueueDiscovery()
+    if droppedIdentity {
+      h.http.enqueue(
+        Harness.jsonResponse(object: [
+          "results": [["title": "Missing ID"]], "total": 1, "limit": 100, "page": 0,
+        ]))
+    } else {
+      h.enqueuePage(items: [], total: 1, limit: 100, page: 0)
+    }
+    await h.engine.refresh()
+    #expect(try h.fetchSyncRuns().last?.state == .completed)
+    enqueueDiscovery()
+    await h.engine.handleLifecycleTransition(.foreground)
+    #expect(Self.itemRequests(h) == 1)
+
+    enqueueDiscovery()
+    h.enqueuePage(items: [("a", "Recovered", nil)], total: 1, limit: 100, page: 0)
+    await h.engine.refresh()
+    #expect(Self.itemRequests(h) == 2)
+    #expect(try h.fetchSyncRuns().last?.state == .completed)
+  }
+
   @Test func aForegroundAfterTheIntervalTraversesAgain() async throws {
     let h = try await Harness()
     _ = try await h.seedLibrary(serverLibraryId: "lib1")
@@ -60,9 +89,8 @@ import Testing
     #expect(Self.itemRequests(h) == 2)
   }
 
-  /// The interval is recorded only on a completed run. An incomplete traversal leaves its deletion
-  /// inference unfinished, so it must never be the reason a later pass is skipped.
-  @Test func anIncompleteTraversalDoesNotStartTheInterval() async throws {
+  /// Total drift still uses failure backoff even if the last page also ends short.
+  @Test func aChangingTotalDoesNotStartTheInterval() async throws {
     let h = try await Harness(pageLimit: 2, randomUnit: 1.0)
     _ = try await h.seedLibrary(serverLibraryId: "lib1")
     h.enqueueLibraries([(id: "lib1", name: "Library One", mediaType: "book")])

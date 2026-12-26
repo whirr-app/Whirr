@@ -6,9 +6,15 @@ import Testing
 
 @testable import Whirr
 
-/// The phone layout of the author and series destinations: an author lists each series as one row
+/// The row layout of the author and series destinations: an author lists each series as one row
 /// that opens it, then its loose books; a series lists its books in reading order.
 @Suite struct AuthorSeriesRowsPresentationTests {
+  @Test func directoryReflows() {
+    typealias Rows = AuthorSeriesRowsPresentation
+    #expect(Rows.authorColumns(width: 799, typeSize: .large) == 1)
+    #expect(Rows.authorColumns(width: 800, typeSize: .large) == 2)
+    #expect(Rows.authorColumns(width: 1600, typeSize: .accessibility1) == 1)
+  }
 
   // MARK: - Which layout
 
@@ -91,18 +97,12 @@ import Testing
   }
 
   /// A narrator's series row would open the whole series, not the narrator's share of it, so the
-  /// narrator page keeps its cards. Regular width keeps the editorial grid.
-  @Test("rows draw on a compact author or series page, and nowhere else")
-  func rowsAreForCompactAuthorAndSeriesPages() {
-    #expect(AuthorSeriesRowsPresentation.drawsRows(target: .author(id: "a"), sizeClass: .compact))
-    #expect(
-      AuthorSeriesRowsPresentation.drawsRows(target: .seriesName(name: "s"), sizeClass: .compact))
-    #expect(
-      AuthorSeriesRowsPresentation.drawsRows(target: .narrator(name: "n"), sizeClass: .compact)
-        == false)
-    #expect(
-      AuthorSeriesRowsPresentation.drawsRows(target: .author(id: "a"), sizeClass: .regular)
-        == false)
+  /// narrator page keeps its cards.
+  @Test("author and series pages use rows at both widths")
+  func rowsAreForAuthorAndSeriesPages() {
+    #expect(AuthorSeriesRowsPresentation.drawsRows(target: .author(id: "a")))
+    #expect(AuthorSeriesRowsPresentation.drawsRows(target: .seriesName(name: "s")))
+    #expect(!AuthorSeriesRowsPresentation.drawsRows(target: .narrator(name: "n")))
   }
 
   // MARK: - Book rows
@@ -169,6 +169,13 @@ import Testing
     #expect(
       AuthorSeriesRowsPresentation.seriesRoute(for: section)
         == .seriesName(name: "Children of Time"))
+    // Route equality ignores the seed, so read it out.
+    guard case .seriesName(_, let authorSeed) = AuthorSeriesRowsPresentation.seriesRoute(for: section)
+    else {
+      Issue.record("Expected a series route")
+      return
+    }
+    #expect(authorSeed == "Adrian Tchaikovsky")
   }
 
   @Test("a series row lists the kinds its books come in, audiobooks first")

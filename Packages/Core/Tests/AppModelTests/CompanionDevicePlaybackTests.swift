@@ -68,7 +68,7 @@ import Testing
     let wait = await waits.next()
     #expect(wait.seconds == 120)
     wait.finish()
-    await model.companionExpiryTask?.value
+    await model.presentation.companionExpiryTask?.value
     #expect(model.companionDevicePlayback == nil)
   }
 
@@ -78,7 +78,7 @@ import Testing
     let first = CompanionDevicePlayback(itemID: "book-1", episodeID: nil, observedAt: now)
     model.setCompanionDevicePlayback(first, now: now)
     let firstWait = await waits.next()
-    let firstTask = model.companionExpiryTask
+    let firstTask = model.presentation.companionExpiryTask
 
     let second = CompanionDevicePlayback(itemID: "book-2", episodeID: nil, observedAt: now.addingTimeInterval(10))
     model.setCompanionDevicePlayback(second, now: now.addingTimeInterval(10))
@@ -92,7 +92,7 @@ import Testing
   private func makeModel() -> (PlaybackModel, ExpiryWaits) {
     let model = PlaybackModelHarness().model
     let waits = ExpiryWaits()
-    model.companionExpiryWait = { seconds in await waits.park(seconds) }
+    model.presentation.companionExpiryWait = { seconds in await waits.park(seconds) }
     return (model, waits)
   }
 }

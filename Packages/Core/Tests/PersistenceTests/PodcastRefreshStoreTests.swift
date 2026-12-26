@@ -614,6 +614,7 @@ import Testing
     // save-attempt row below is the durable ordering evidence that fences the older response.
     try await database.writeAsync { db in
       try PodcastRefreshStore.applyRemovalReconciliation(
+        database: database,
         accountId: seeded.accountId, serverItemId: seeded.serverItemID, episodes: [], refreshedAt: nil,
         in: db)
     }
@@ -900,6 +901,7 @@ import Testing
 
     try await database.writeAsync { db in
       try PodcastRefreshStore.applyRemovalReconciliation(
+        database: database,
         accountId: seeded.accountId,
         serverItemId: seeded.serverItemID,
         episodes: [
@@ -936,6 +938,7 @@ import Testing
     try await database.writeAsync { db in
       #expect(throws: PodcastRefreshStoreError.itemNotFound) {
         try PodcastRefreshStore.applyRemovalReconciliation(
+          database: database,
           accountId: seeded.accountId, serverItemId: "no-such-item", episodes: [],
           refreshedAt: nil, in: db)
       }
@@ -950,6 +953,7 @@ import Testing
     try await database.writeAsync { db in
       #expect(throws: PodcastRefreshStoreError.itemNotFound) {
         try PodcastRefreshStore.applyRemovalReconciliation(
+          database: database,
           accountId: seeded.accountId + 999, serverItemId: seeded.serverItemID, episodes: [],
           refreshedAt: nil, in: db)
       }
@@ -977,6 +981,7 @@ import Testing
 
       #expect(throws: PodcastRefreshStoreError.itemScopeMismatch) {
         try PodcastRefreshStore.applyRemovalReconciliation(
+          database: database,
           accountId: seeded.accountId, serverItemId: seeded.serverItemID, episodes: [],
           refreshedAt: nil, in: db)
       }
@@ -1074,7 +1079,8 @@ import Testing
         isOffline: isOffline,
         globalPosition: 120,
         state: .active,
-        lastLocalSequence: 7)
+        lastLocalSequence: 7,
+        lastActivityAt: Date(timeIntervalSince1970: 120))
       try session.insert(db)
 
       if isOffline == false {

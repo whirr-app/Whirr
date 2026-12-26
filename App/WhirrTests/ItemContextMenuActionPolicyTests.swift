@@ -415,6 +415,7 @@ struct ItemContextMenuActionPolicyTests {
       downloadIntents: NoOpDownloadIntents(),
       progressIntents: NoOpItemProgressIntents(),
       extrasAccess: NoOpItemDetailExtrasAccess(),
+      episodeIntents: NoOpPodcastEpisodeIntents(),
       continueListeningVisibility: ContinueListeningVisibilityStore(hidden: hidden))
   }
 

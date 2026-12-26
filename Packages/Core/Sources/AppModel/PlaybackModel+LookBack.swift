@@ -126,10 +126,13 @@ extension PlaybackModel {
 
   /// Seeks the loaded item to `offset` and plays from there.
   public func play(fromGlobalOffset offset: Double) {
+    if keepMoveWhileReopening(.seek(toGlobalOffset: offset)) { return }
+    let isWhereItWas = abs(offset - currentTime) < 1
     player.send(.seek(toGlobalOffset: offset))
     guard player.isPlaybackIntended == false else { return }
     // After a sleep timer the play reopens the session, which loads at the saved position and
-    // would drop the seek above: the offset rides on that start instead.
+    // would drop the seek above: the offset rides on that start instead. Resuming from where this
+    // device already was chooses no place, so a Watch that has since listened on still wins.
     if let pending = freshLocalSessionOnNextPlay,
       isLoaded(itemID: pending.itemID, episodeID: pending.episodeID)
     {
@@ -137,7 +140,7 @@ extension PlaybackModel {
         await self?.start(
           itemID: pending.itemID, episodeID: pending.episodeID, fromStart: false,
           origin: .requested, forceFreshSession: false, expectedGeneration: nil,
-          initialPosition: offset)
+          initialPosition: isWhereItWas ? nil : offset)
       }
       return
     }

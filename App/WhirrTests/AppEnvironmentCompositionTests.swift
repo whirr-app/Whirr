@@ -19,14 +19,15 @@ import Testing
 struct AppEnvironmentCompositionTests {
 
   @Test("an unauthenticated launch composes only the setup services")
-  func unauthenticatedLaunchUsesLightweightComposition() {
+  func unauthenticatedLaunchUsesLightweightComposition() throws {
     let fakeCenter = FakeRemoteCommandRegistering()
     let hardware = PlaybackHardware(remoteCommandCenter: fakeCenter)
     let environment = Self.environment(hardware: hardware, mode: .automatic)
 
     #expect(environment.composition == .setup)
     #expect(environment.dependencies.isRemovalPendingSynchronously() == false)
-    #expect(environment.dependencies.account is AccountLifecycleService)
+    // A restored account can be removed from Welcome before any runtime services exist.
+    _ = try Self.removalCoordinator(in: environment)
     #expect(environment.dependencies.downloadIntents is NoOpDownloadIntents)
     #expect(environment.dependencies.downloadReading is NoOpDownloadReading)
     #expect(environment.dependencies.storageReading is NoOpStorageReading)
@@ -136,9 +137,10 @@ struct AppEnvironmentCompositionTests {
     let hardware = PlaybackHardware(remoteCommandCenter: FakeRemoteCommandRegistering())
     let environment = Self.environment(hardware: hardware)
 
-    // Signed out, the smart-list wrapper sits straight over the coordinator.
+    // Signed out, the smart-list wrapper sits over the playback-closing one.
     let smartDeclining = environment.dependencies.downloadIntents as? SmartListDecliningDownloadIntents
-    #expect(smartDeclining?.wrapped is DownloadCoordinator)
+    let closing = smartDeclining?.wrapped as? PlaybackClosingDownloadIntents
+    #expect(closing?.wrapped is DownloadCoordinator)
     #expect(environment.dependencies.resolutionCenterAccess is ResolutionCenter)
     #expect(environment.dependencies.account is AccountLifecycleService)
     #expect((environment.dependencies.downloadReading is NoOpDownloadReading) == false)
@@ -304,11 +306,13 @@ struct AppEnvironmentCompositionTests {
     #expect(
       Mirror(reflecting: storageCeilingChild).children.first?.value is StorageCeilingCoordinator)
 
-    // DownloadIntents row: Up Next over the accountless queue, Smart Lists, then the coordinator.
+    // DownloadIntents row: Up Next over the accountless queue, Smart Lists, the playback close,
+    // then the coordinator.
     let upNext = try #require(
       environment.dependencies.downloadIntents as? UpNextDecliningDownloadIntents)
     let smartDeclining = try #require(upNext.wrapped as? SmartListDecliningDownloadIntents)
-    #expect(smartDeclining.wrapped is DownloadCoordinator)
+    let closing = try #require(smartDeclining.wrapped as? PlaybackClosingDownloadIntents)
+    #expect(closing.wrapped is DownloadCoordinator)
 
     // Playback row: the RSS coordinator behind the stream-configuring decorator.
     #expect(environment.dependencies.playbackSync is StreamConfiguringPlaybackSyncing)
@@ -421,6 +425,19 @@ struct AppEnvironmentCompositionTests {
         is FileSystemDeviceStorageCapacityReader)
     #expect(environment.dependencies.homeReading is DefaultHomeReading)
     #expect(environment.dependencies.canPlayPlayback)
+  }
+
+  @Test("podcasts-only signs out without the setup graph's removal coordinator")
+  func podcastsOnlyAccountFallbackHasNoRemovalCoordinator() throws {
+    defer { PodcastBackgroundRefreshHardware.cachedServices = nil }
+    let environment = Self.podcastsOnlyEnvironment()
+
+    // The coordinator verifies the cover cache, widget roots and diagnostics are gone, which a
+    // running podcasts-only graph can rewrite mid-removal and strand the journal.
+    let service = try #require(environment.dependencies.account as? AccountLifecycleService)
+    let stored = try #require(
+      Mirror(reflecting: service).children.first(where: { $0.label == "removalCoordinator" })?.value)
+    #expect(Mirror(reflecting: stored).children.isEmpty)
   }
 
   @Test("podcasts-only keeps the selection and notification extras setup adds")
@@ -1642,15 +1659,14 @@ private struct FailingCustomHeaderStore: CustomHeaderStoring {
 
 /// The coordinator behind the app's download intents. With an account they are the Up Next
 /// declining wrapper over the smart-list one over the pinned-list one; without one, the smart-list
-/// wrapper over the coordinator itself. So a hand removal is recorded before it reaches the
-/// coordinator.
+/// wrapper alone. Innermost, the playback-closing wrapper sits over the coordinator. So a hand
+/// removal is recorded before it reaches the coordinator.
 @MainActor
 func handDownloadCoordinator(_ environment: AppEnvironment) -> DownloadCoordinator? {
   var intents = environment.dependencies.downloadIntents
   if let upNext = intents as? UpNextDecliningDownloadIntents { intents = upNext.wrapped }
   if let smart = intents as? SmartListDecliningDownloadIntents { intents = smart.wrapped }
-  if let declining = intents as? PinnedListDecliningDownloadIntents {
-    return declining.wrapped as? DownloadCoordinator
-  }
+  if let pinned = intents as? PinnedListDecliningDownloadIntents { intents = pinned.wrapped }
+  if let closing = intents as? PlaybackClosingDownloadIntents { intents = closing.wrapped }
   return intents as? DownloadCoordinator
 }

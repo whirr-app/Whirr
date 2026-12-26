@@ -19,6 +19,7 @@ public struct ABSWatchInventory: Sendable, Equatable {
     /// The phone's revision for a phone-origin group; `nil` for one the Watch started.
     public let revision: Int64?
     public let state: State
+    public let trackCount: Int
     public let declineReason: RSSWatchDeclineReason?
     public let failureReason: ABSWatchFailureReason?
     public let committedBytes: Int64?
@@ -27,13 +28,14 @@ public struct ABSWatchInventory: Sendable, Equatable {
     public let subtitle: String?
 
     public init(
-      key: ABSWatchCopyKey, revision: Int64?, state: State,
+      key: ABSWatchCopyKey, revision: Int64?, state: State, trackCount: Int = 0,
       declineReason: RSSWatchDeclineReason? = nil, failureReason: ABSWatchFailureReason? = nil,
       committedBytes: Int64? = nil, title: String, subtitle: String? = nil
     ) {
       self.key = key
       self.revision = revision
       self.state = state
+      self.trackCount = trackCount
       self.declineReason = declineReason
       self.failureReason = failureReason
       self.committedBytes = committedBytes

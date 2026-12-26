@@ -106,6 +106,8 @@
         storageBody
       case .home:
         homeBody
+      case .listeningStats:
+        HarnessStatsScreen(session: session)
       case .homeShell:
         homeShellBody
       case .podcasts:
@@ -238,6 +240,7 @@
         downloadIntents: session.downloadIntents,
         renderer: session.readerRenderer,
         appLifecycle: session.appLifecycle,
+        appColorScheme: Self.harnessColorScheme,
         injectedTOC: UIHarnessReaderScenario.tocEntries,
         initialPanel: UIHarnessReaderScenario.current.initialPanel
       )
@@ -442,7 +445,13 @@
         downloadStatus: downloadStatus,
         downloadIntents: downloadIntents,
         progressIntents: NoOpItemProgressIntents(),
-        extrasAccess: extrasAccess)
+        extrasAccess: extrasAccess,
+        // Real intents over the harness's own playback and downloads, so an episode's download
+        // and remove still reach `HarnessDownloadIntents` as a book's do.
+        episodeIntents: PlaybackPodcastEpisodeIntents(
+          playback: playback, queue: NoOpListeningQueueStore(), downloadIntents: downloadIntents,
+          progress: ABSEpisodeProgressBackend(progressIntents: NoOpItemProgressIntents()),
+          savedShelf: NoOpSavedShelfStore()))
     }
 
     /// A defaults suite of its own per session, so parallel suites never share a rate or a total.

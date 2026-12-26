@@ -26,6 +26,8 @@ public actor ABSClient {
   public nonisolated let boundAccount: TokenAccount?
   private let customHeaderStore: (any CustomHeaderStoring)?
   private let clearCachedArtwork: @Sendable () async -> Void
+  /// Times every authenticated response, which is how the account's server clock offset is measured.
+  private let now: @Sendable () -> Date
   private let logger: RedactingHTTPLogger
   private let requestGate: ServerRequestGate
   let decoder: BoundedDecoder
@@ -111,7 +113,8 @@ public actor ABSClient {
     serverDateObserving: any ServerDateObserving = NoOpServerDateObserving(),
     authEventObserving: any AuthEventObserving = NoOpAuthEventObserving(),
     serverReachabilityObserving: any ServerReachabilityObserving = NoOpServerReachabilityObserving(),
-    clearCachedArtwork: @escaping @Sendable () async -> Void = {}
+    clearCachedArtwork: @escaping @Sendable () async -> Void = {},
+    now: @escaping @Sendable () -> Date = Date.init
   ) {
     self.server = server
     requestBuilder = RequestBuilder(server: server)
@@ -119,6 +122,7 @@ public actor ABSClient {
     self.boundAccount = boundAccount
     self.customHeaderStore = customHeaderStore
     self.clearCachedArtwork = clearCachedArtwork
+    self.now = now
     self.logger = logger
     self.requestGate = requestGate
     self.decoder = decoder
@@ -169,7 +173,8 @@ public actor ABSClient {
       initialTokens: initialTokens,
       decoder: decoder,
       serverDateObserving: serverDateObserving,
-      authEventObserving: authEventObserving
+      authEventObserving: authEventObserving,
+      now: now
     )
     authenticatedClients[account] = client
     return client

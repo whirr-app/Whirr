@@ -10,6 +10,10 @@ extension PodcastEpisodeCardModel {
 
   public func saveEpisodeToServer() async {
     guard let feedID = nativeFeedID else { return }
+    if serverSaveStatus.isRetryableSave, let attemptID = serverSaveFence.latestAttemptID {
+      await serverSavePresenter.retry(episodeID: episodeID, attemptID: attemptID, sink: self)
+      return
+    }
     await serverSavePresenter.save(
       feedID: feedID, episodeID: episodeID, choice: nil, sink: self)
   }

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import TestSupport
 import Testing
 
 @testable import Persistence
@@ -236,11 +237,15 @@ import Testing
 
     try await outbox.recordProgressResetCaptureAsync(
       operationId: operationId,
-      capture: ProgressResetCapture(ebookProgress: 0.4, ebookLocation: "epubcfi(/6/2)"))
+      capture: ProgressResetCapture(ebookProgress: 0.4, ebookLocation: "epubcfi(/6/2)"),
+      baselineId: "row-x", baselineLastUpdate: 1_700_000_001_000)
     try await outbox.recordProgressResetCaptureAsync(
-      operationId: operationId, capture: ProgressResetCapture(ebookProgress: 0.9))
+      operationId: operationId, capture: ProgressResetCapture(ebookProgress: 0.9),
+      baselineId: "row-y", baselineLastUpdate: 1_700_000_009_000)
     var operation = try #require(try await fixture.resetOperation())
     #expect(operation.progressResetPhase == .delete)
+    #expect(operation.resetBaselineId == "row-x")
+    #expect(operation.resetBaselineLastUpdate == 1_700_000_001_000)
     #expect(
       operation.progressResetCapture
         == ProgressResetCapture(

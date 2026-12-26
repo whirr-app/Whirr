@@ -119,7 +119,9 @@ Four facts shape the design:
      `absAcknowledgedGeneration` and `absAccountStamp`.
    - RSS and Audiobookshelf entries share one 100-row cap, in the offer and in the inventory.
    - The Audiobookshelf offer has its own 64 KiB cap. Its `fitting` trims the tail, as the RSS
-     offer's does.
+     offer's does. When either limit trims the offer, the phone omits `inventorySequence`
+     and shows a note on On Apple Watch. A partial offer can request explicit removals but
+     cannot remove a phone-origin group by omission.
 10. **One rule decides a group's state, and failures before enqueue are recorded.**
     - `WatchDownloadGroup.make` moves from the Watch app into `WatchPlayback`.
       - It gains an `enqueuing` state, because today a part-queued book reads as failed.

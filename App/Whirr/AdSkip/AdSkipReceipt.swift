@@ -117,6 +117,26 @@ extension View {
   }
 }
 
+/// Use the same selected hue as the show name, adjusted against the player's actual page.
+/// Resolve it only while a receipt is on screen. The transport and progress colours are separate.
+struct AdSkipUndoArtwork: Equatable {
+  let accent: CoverAccentHSB
+  let background: WhirrRGBColor
+
+  var lightInk: WhirrRGBColor? {
+    guard
+      let mark = CoverWash.from(
+        hue: accent.hue, saturation: accent.saturation, brightness: accent.brightness
+      ).lightAccent
+    else { return nil }
+    return nonTextContrastColor(preferred: mark.rgbColor, on: background, minimumRatio: 4.5)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var adSkipUndoArtwork: AdSkipUndoArtwork? = nil
+}
+
 /// The whole pill is Undo. Keep the spoken duration even when only the action fits.
 struct AdSkipReceiptCapsule: View {
   /// The narrowest slot the timeline reserves between its clocks for an Undo-only pill, with room
@@ -128,6 +148,7 @@ struct AdSkipReceiptCapsule: View {
   let onDismiss: () -> Void
 
   @Environment(\.ambientProgressFill) private var accent
+  @Environment(\.adSkipUndoArtwork) private var artwork
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -173,7 +194,7 @@ struct AdSkipReceiptCapsule: View {
       if receipt.canUndo {
         if summary != nil { Text("·").foregroundStyle(.secondary) }
         Text(AdSkipReceiptPresentation.undoTitle)
-          .foregroundStyle(accent ?? (colorScheme == .dark ? Color.mint : Color.accentColor))
+          .foregroundStyle(colorScheme == .dark ? accent ?? .mint : artwork?.lightInk?.color ?? .primary)
       }
     }
   }

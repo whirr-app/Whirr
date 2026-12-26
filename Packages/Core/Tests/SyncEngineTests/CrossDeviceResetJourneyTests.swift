@@ -225,7 +225,81 @@ import Testing
     #expect(try h.fetchConflict(itemRowId: itemRowId) == nil)
   }
 
+  /// A sitting stays open while the player is paused, and protects only listening the server has not got.
+  @Test(arguments: HeldSession.allCases) func aHeldSessionOutranksAResetOnlyWithUnsentListening(
+    _ session: HeldSession
+  ) async throws {
+    let h = try await Harness(pageLimit: 2)
+    let itemRowId = try await Self.seedObserved(h)
+    try await session.insert(
+      in: h.database, accountId: h.accountId, itemId: itemRowId, heardAt: Self.recreatedUpdatedAt)
+
+    await Self.refresh(h, progress: [])
+
+    let kept = session.hasUnsentListening
+    #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == (kept ? 1_200 : 0))
+    #expect(try h.fetchConflict(itemRowId: itemRowId) == nil)
+  }
+
+  /// Only a reset gets past a sitting the server has all of: a row read before the last upload could
+  /// otherwise move an open book back.
+  @Test func aHeldDownloadStillOutranksAnotherPlaceOnTheSameRow() async throws {
+    let h = try await Harness(pageLimit: 2)
+    let itemRowId = try await Self.seedObserved(h)
+    try await HeldSession.downloadTheServerHas.insert(
+      in: h.database, accountId: h.accountId, itemId: itemRowId, heardAt: Self.recreatedUpdatedAt)
+
+    await Self.refresh(
+      h,
+      progress: [
+        Self.row(
+          id: "row-x", currentTime: 900, lastUpdate: Self.recreatedAt, startedAt: Self.rowXStartedAt)
+      ])
+
+    #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == 1_200)
+  }
+
   // MARK: - Ebook
+
+  @Test(arguments: [0.0, 0.5])
+  func localReadBetweenDecisionAndCommitSurvives(serverFraction: Double) async throws {
+    let h = try await Harness(pageLimit: 2)
+    let id = try await Self.seedObserved(h, currentTime: 0, ebookProgress: 0.4)
+    let row = MediaProgress(
+      libraryItemID: "item-1", episodeID: nil, mediaItemID: nil, mediaItemType: nil,
+      duration: nil, progress: nil, currentTime: 0, isFinished: false,
+      hideFromContinueListening: false, ebookLocation: nil, ebookProgress: serverFraction,
+      lastUpdate: Self.recreatedUpdatedAt, startedAt: Self.rowXStartedAt,
+      finishedAt: nil, serverProgressID: "row-x")
+    let decision = await h.engine.progressOutcome(
+      accountId: h.accountId, itemRowId: id, progress: row, duration: nil,
+      observedRowIDs: ["row-x"], snapshotIsComplete: true)
+    let outcome = try #require(decision)
+    let dao = MediaProgressDAO(database: h.database)
+    let locator = #"{"href":"chapter-8.xhtml"}"#
+    _ = try await dao.writeEbookPositionAndEnqueueAsync(
+      accountId: h.accountId, identity: .item(itemId: id), entityKey: "item-1",
+      readingPositionJSON: locator, ebookProgress: 0.8, ebookLocation: nil, originKey: "fixture")
+    try await dao.applyPulledCompositeProgressAsync(
+      accountId: h.accountId, resolutions: [outcome.resolution].compactMap { $0 },
+      conflicts: [outcome.conflict].compactMap { $0 })
+    let saved = try #require(try h.fetchProgress(itemRowId: id))
+    #expect(saved.ebookProgress == 0.8)
+    #expect(saved.readingPositionJSON == locator)
+    #expect(try h.fetchConflict(itemRowId: id) == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func recreatedAudioOnlyRowResetsTheEbook(malformed: Bool) async throws {
+    let h = try await Harness(pageLimit: 2)
+    let id = try await Self.seedObserved(h, currentTime: 500, ebookProgress: 0.4)
+    var row = Self.row(id: "row-y", currentTime: 800, lastUpdate: Self.recreatedUpdatedAt, startedAt: Self.recreatedAt)
+    if malformed { row["ebookProgress"] = 42 }
+    await Self.refresh(h, progress: [row])
+    let saved = try #require(try h.fetchProgress(itemRowId: id))
+    #expect(saved.currentTime == 800)
+    #expect(saved.ebookProgress == (malformed ? 0.4 : 0))
+  }
 
   @Test func ebookResetOfAnAbsentRowZeroesTheEbook() async throws {
     let h = try await Harness(pageLimit: 2)
@@ -234,6 +308,23 @@ import Testing
     await Self.refresh(h, progress: [])
 
     let progress = try #require(try h.fetchProgress(itemRowId: itemRowId))
+    #expect(progress.ebookProgress == 0)
+    #expect(try h.fetchConflict(itemRowId: itemRowId) == nil)
+  }
+
+  /// An ebook reset on a mixed-format item recreates the row with the listening place and its old time.
+  @Test func ebookResetReachesADeviceThatSawTheRowsLastTime() async throws {
+    let h = try await Harness(pageLimit: 2)
+    let itemRowId = try await Self.seedObserved(h, currentTime: 500, ebookProgress: 0.4)
+
+    await Self.refresh(
+      h,
+      progress: [
+        Self.row(id: "row-y", currentTime: 500, lastUpdate: Self.observedAt, startedAt: Self.recreatedAt)
+      ])
+
+    let progress = try #require(try h.fetchProgress(itemRowId: itemRowId))
+    #expect(progress.currentTime == 500)
     #expect(progress.ebookProgress == 0)
     #expect(try h.fetchConflict(itemRowId: itemRowId) == nil)
   }
@@ -273,6 +364,13 @@ import Testing
     let conflict = try #require(try h.fetchConflict(itemRowId: itemRowId))
     #expect(conflict.serverEbookProgress == 0)
     #expect(conflict.serverEbookLocation == "epubcfi(/6/2!/4/2/1:0)")
+
+    let id = try #require(conflict.id)
+    try await MediaProgressDAO(database: h.database).resolveConflictKeepingLocalAsync(
+      conflictId: id, entityKey: "item-1")
+    let queued = try OutboxStore(database: h.database).fetchQueued(accountId: h.accountId, entityKey: "item-1")
+    #expect(queued.map(\.operationKind) == [OutboxOperationKind.ebookPosition.rawValue])
+    #expect(queued.first?.payloadEbookProgress == 0.4)
   }
 
   // MARK: - Conflicts left by earlier resets

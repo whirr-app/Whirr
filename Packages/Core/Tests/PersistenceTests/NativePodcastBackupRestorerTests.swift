@@ -26,6 +26,7 @@ import Testing
       let original = try #require(Self.backup().episodes.first { $0.identityKey == episode.identityKey })
       #expect(episode.state == original.state)
       #expect(episode.savedAt == original.savedAt)
+      #expect(episode.archivedAt == original.archivedAt)
       #expect(episode.enclosureURL == original.enclosureURL && episode.guid == original.guid)
     }
     #expect(read.bookmark == Self.backup().bookmark)
@@ -167,7 +168,8 @@ import Testing
     let database = try AppDatabase.inMemory()
     _ = try await NativePodcastBackupRestorer(database: database).restore(Self.backup())
     let kinds = try await database.readAsync { db in Set(try PodcastCloudDirtyLog.entries(in: db).map(\.kind)) }
-    #expect(kinds == Set(PodcastCloudDirtyEntry.Kind.allCases))
+    // A restored episode state is marked as a restore, which the reconciler guards, not as a plain edit.
+    #expect(kinds == Set(PodcastCloudDirtyEntry.Kind.allCases).subtracting([.episodeState]))
   }
 
   /// A second restore of the same file adds nothing.
@@ -191,12 +193,13 @@ import Testing
   /// `guid` and `enclosure` default to values derived from the key; pass `.some(nil)` for none.
   static func episode(
     _ key: String, feed: String = "https://example.com/a", guid: String?? = nil, enclosure: String?? = nil,
-    state: Contents.EpisodeState?, savedAt: Date? = nil
+    state: Contents.EpisodeState?, savedAt: Date? = nil, archivedAt: Date? = nil
   ) -> Contents.Episode {
     Contents.Episode(
       feedURL: feed, identityKey: key, alternateIdentityKey: nil, guid: guid ?? "guid-\(key)",
       enclosureURL: enclosure ?? "https://example.com/\(key).mp3", title: key,
-      publishedAt: Date(timeIntervalSince1970: 40), duration: 600, state: state, savedAt: savedAt)
+      publishedAt: Date(timeIntervalSince1970: 40), duration: 600, state: state, savedAt: savedAt,
+      archivedAt: archivedAt)
   }
 
   static func backup() -> Contents {
@@ -218,7 +221,7 @@ import Testing
       ],
       episodes: [
         episode("played", state: state(120, at: 200)),
-        episode("finished", state: state(600, finished: true, at: 210)),
+        episode("finished", state: state(600, finished: true, at: 210), archivedAt: Date(timeIntervalSince1970: 220)),
         episode("saved", feed: "https://example.com/b", state: nil, savedAt: Date(timeIntervalSince1970: 300)),
       ],
       bookmark: Contents.Bookmark(

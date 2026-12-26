@@ -38,7 +38,7 @@ struct ListeningQueuePresentationTests {
     #expect(ListeningQueuePresentation.detents(for: .formSheet) == [])
   }
 
-  @Test("regular queue uses fitted form sizing while compact keeps its selected detent")
+  @Test("regular queue uses form sizing while compact keeps its selected detent")
   func regularQueueUsesFormSizing() {
     #expect(
       SheetViewPresentation.mode(for: .regular, role: .form) == .regularForm)

@@ -185,7 +185,7 @@ struct RoutedPlaybackBookmarkTests {
     await harness.subscriptions.setEnabled(false)
     #expect(
       await waitUntil {
-        harness.model.nativeSubscriptionsEnabled == false
+        harness.model.presentation.nativeSubscriptionsEnabled == false
           && harness.model.displayedItem == nil
       })
 
@@ -194,7 +194,7 @@ struct RoutedPlaybackBookmarkTests {
       now: Self.date(201))
     // The model sets `latestBookmark` and refreshes its projection in one main-actor turn, so
     // once the tick is visible the projection has already declined it.
-    #expect(await waitUntil { harness.model.latestBookmark?.positionSeconds == 43 })
+    #expect(await waitUntil { harness.model.presentation.latestBookmark?.positionSeconds == 43 })
     #expect(harness.model.displayedItem == nil)
     #expect(harness.model.nowPlayingIdentity == nil)
   }
@@ -209,7 +209,7 @@ struct RoutedPlaybackBookmarkTests {
 
     #expect(
       await waitUntil {
-        restored.nativeSubscriptionsEnabled == false && restored.latestBookmark != nil
+        restored.presentation.nativeSubscriptionsEnabled == false && restored.presentation.latestBookmark != nil
       })
     #expect(restored.displayedItem == nil)
     #expect(restored.nowPlayingIdentity == nil)

@@ -127,8 +127,10 @@ extension NativeEpisodeServerSaveCoordinator {
     return await runRecovery(snapshot: checkpoint, attemptID: attemptID)
   }
 
-  /// An accepted row is reconciled and never retried: absence from a complete list only means
-  /// the queued download has not landed yet.
+  /// An accepted row is reconciled and never resent here. Absence from a complete list usually
+  /// means the queued download has not landed yet; once `acceptedRequestPatience` has passed it
+  /// more likely failed, so the row becomes `uncertain`, which offers the listener a retry. A
+  /// list that cannot prove absence never ages a row.
   private func recoverAccepted(
     attemptID: Int64,
     snapshot: NativeEpisodeServerSaveAttemptRecord
@@ -141,6 +143,11 @@ extension NativeEpisodeServerSaveCoordinator {
         attemptID: attemptID, state: snapshot.state, category: category(for: error))
     }
     let result = await reconcile(attemptID: attemptID)
+    if case .absent = result,
+      now().timeIntervalSince(snapshot.updatedAt) >= Self.acceptedRequestPatience
+    {
+      return await expireAccepted(flight, attemptID: attemptID, snapshot: snapshot)
+    }
     let state: NativeEpisodeServerSaveAttemptState
     if case .confirmed = result {
       state = .confirmed
@@ -151,6 +158,22 @@ extension NativeEpisodeServerSaveCoordinator {
       .inProgress(attemptID: attemptID, state: state, serverItemID: snapshot.serverItemId),
       flight: flight,
       sentPhase: nil)
+  }
+
+  private func expireAccepted(
+    _ flight: NativeEpisodeServerSaveFlight,
+    attemptID: Int64,
+    snapshot: NativeEpisodeServerSaveAttemptRecord
+  ) async -> NativeEpisodeServerSaveOutcome {
+    do {
+      try await fencer.persistTransition(
+        .uncertain, flight: flight, attemptID: attemptID, itemID: snapshot.serverItemId,
+        category: .serverFailure, on: self)
+      return await presentUnchanged(flight, category: .serverFailure, state: .uncertain)
+    } catch {
+      return fallbackForRecoveryFailure(
+        attemptID: attemptID, state: snapshot.state, category: category(for: error))
+    }
   }
 
   private func recoverUncertainCreate(

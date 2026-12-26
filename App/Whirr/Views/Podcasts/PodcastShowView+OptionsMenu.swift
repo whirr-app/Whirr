@@ -8,6 +8,9 @@ extension PodcastShowView {
   /// Show Settings, not on this page. The pickers that shape the list lead, then the action rows.
   var optionsMenu: some View {
     Menu {
+      if let source = PodcastShowSourcePresentation.showCaption(itemID: itemID) {
+        Label(source, systemImage: PodcastShowViewPresentation.sourceCaptionSymbolName(for: itemID))
+      }
       listShapePickers
       let items = optionsMenuItems
       ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -61,7 +64,7 @@ extension PodcastShowView {
   /// the choice in effect, so a narrowed or reordered list is explained one tap away.
   @ViewBuilder
   var listShapePickers: some View {
-    let sortOrder = model.sortOrder
+    let sortOrder = columnWidth == nil || loadedItem == nil ? model.sortOrder : nil
     let hasSeasons = model.availableSeasons.isEmpty == false
     if let sortOrder {
       sortPicker(selected: sortOrder)

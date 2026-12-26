@@ -61,6 +61,15 @@ nonisolated enum ChapterSelectorPresentation {
     }
   }
 
+  /// The current chapter of a title that may not be loaded. `displayed` is the player's own
+  /// position, nil when it holds another title or none; `persisted` is the saved progress, which
+  /// is 0 for a title never started, and that is not a place in chapter 1.
+  static func currentIndex(
+    in chapters: [PlaybackChapter], displayed: Double?, persisted: Double
+  ) -> Int? {
+    currentIndex(in: chapters, at: displayed ?? (persisted > 0 ? persisted : nil))
+  }
+
   static func rows(
     chapters: [PlaybackChapter],
     currentIndex: Int?,

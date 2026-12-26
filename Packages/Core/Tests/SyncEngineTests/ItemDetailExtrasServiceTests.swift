@@ -203,6 +203,60 @@ import Testing
     #expect(harness.http.requests.count == 1)
   }
 
+  @Test func firstListingKeepsMemoryOnlyChaptersOfflineAndRetries() async throws {
+    let h = try await Harness()
+    let dao = ItemDAO(database: h.database)
+    let row = try #require(try dao.fetchOne(accountId: h.accountID, serverItemId: "item1"))
+    try await h.database.writeAsync { db in
+      _ = try row.delete(db)
+    }
+    h.http.enqueue(Harness.bookResponse(chapters: [["id": 1, "start": 0, "end": 20, "title": "Opening"]]))
+    let prior = try #require(await h.service.itemDetailExtras(itemId: "item1"))
+    _ = try await dao.upsertAsync(row)
+
+    h.http.enqueue(HTTPResponse(statusCode: 503, headers: [:], body: Data()))
+    let offline = await h.service.itemDetailExtras(itemId: "item1")
+    #expect(offline == prior)
+    #expect(h.http.requests.count == 2)
+
+    h.http.enqueue(Harness.bookResponse(description: "Latest"))
+    let recovered = await h.service.itemDetailExtras(itemId: "item1")
+    #expect(recovered?.description == "Latest")
+    #expect(h.http.requests.count == 3)
+  }
+
+  @Test func warmCacheRefetchesAfterServerScan() async throws {
+    let h = try await Harness()
+    h.http.enqueue(Harness.bookResponse(description: "Old"))
+    _ = await h.service.itemDetailExtras(itemId: "item1")
+    // Prime the cache with the exact stamp read back from SQLite.
+    _ = await h.service.itemDetailExtras(itemId: "item1")
+    try await h.setServerUpdatedAt(Date().addingTimeInterval(60))
+    h.http.enqueue(Harness.bookResponse(description: "New"))
+
+    let result = await h.service.itemDetailExtras(itemId: "item1")
+    #expect(result?.description == "New")
+    #expect(h.http.requests.count == 2)
+  }
+
+  @Test func warmCacheUsesBackfilledChaptersWithoutNetwork() async throws {
+    let h = try await Harness()
+    h.http.enqueue(Harness.bookResponse(description: "Old"))
+    _ = await h.service.itemDetailExtras(itemId: "item1")
+    let extras = PersistableExpandedItem(
+      seriesName: nil, narratorName: nil, itemDescription: "New",
+      chapters: [StoredItemChapter(serverChapterId: 1, position: 0, start: 0, end: 80, title: "Revised")],
+      ebookFileIno: nil, ebookFileExt: nil, audioDownloadExpectedBytes: nil, ebookDownloadExpectedBytes: nil)
+    try await ExpandedItemPersistor(database: h.database).persist(
+      [ExpandedItemBatchEntry(serverItemId: "item1", extras: extras)],
+      accountId: h.accountID, fetchedAt: Date().addingTimeInterval(10))
+
+    let result = await h.service.itemDetailExtras(itemId: "item1")
+    #expect(result?.description == "New")
+    #expect(result?.chapters.first?.title == "Revised")
+    #expect(h.http.requests.count == 1)
+  }
+
   @Test("a fresh service instance reads stored extras without refetching")
   func freshServiceInstanceReadsStoredExtrasWithoutRefetching() async throws {
     let harness = try await Harness()

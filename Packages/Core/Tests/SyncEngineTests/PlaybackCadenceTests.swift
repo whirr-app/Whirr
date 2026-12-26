@@ -278,6 +278,7 @@ import Testing
     await harness.coordinator.notifyPlaybackPhase(.paused)
     #expect(harness.drainCalls == 0, "the phase arrives before the final tick and must not drain it early")
     await harness.coordinator.notifyImmediateSyncTrigger(.paused)
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(harness.drainCalls == 1)
     #expect(harness.scheduler.pendingInterval == nil)
@@ -286,6 +287,7 @@ import Testing
   @Test func seekCompletedRequestsOneImmediateSync() async throws {
     let harness = try await CadenceHarness()
     await harness.coordinator.notifyImmediateSyncTrigger(.seekCompleted)
+    await harness.coordinator.waitForDrainCompletion()
     #expect(harness.drainCalls == 1)
   }
 
@@ -304,12 +306,14 @@ import Testing
   @Test func closingRequestsOneImmediateSync() async throws {
     let harness = try await CadenceHarness()
     await harness.coordinator.notifyImmediateSyncTrigger(.closing)
+    await harness.coordinator.waitForDrainCompletion()
     #expect(harness.drainCalls == 1)
   }
 
   @Test func sequentialNonCoincidentTriggersEachProduceTheirOwnDrainRequest() async throws {
     let harness = try await CadenceHarness()
     await harness.coordinator.notifyImmediateSyncTrigger(.seekCompleted)
+    await harness.coordinator.waitForDrainCompletion()
     await harness.coordinator.notifyImmediateSyncTrigger(.backgrounded)
     #expect(harness.drainCalls == 2)
   }

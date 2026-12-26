@@ -31,6 +31,22 @@ extension DownloadStore {
     try Self.markDeleting(DownloadRecord.filter(Column("itemId") == itemId).fetchAll(db), in: db)
   }
 
+  /// The activity row represents unfinished audio. Decide from the rows being claimed, since
+  /// an ebook may have completed since the swipe began. Explicit storage deletion stays item-wide.
+  /// Supplements ride along with the audio, so a kept ebook keeps only itself.
+  public func markActivityCancellationAsync(itemId: Int64) async throws -> [DownloadRecord] {
+    try await database.writeAsync { db in
+      let rows = try DownloadRecord.filter(Column("itemId") == itemId).fetchAll(db)
+      guard
+        rows.contains(where: {
+          $0.mediaKind == .audio && $0.state != .completed && $0.state != .deleting
+        })
+      else { return [] }
+      let keepEbook = rows.contains { $0.mediaKind == .ebook && $0.state == .completed }
+      return try Self.markDeleting(keepEbook ? rows.filter { $0.mediaKind != .ebook } : rows, in: db)
+    }
+  }
+
   /// Medium-scoped variant used by the ebook intent surface. Item-wide purge uses
   /// `markDeleting(itemId:)` above so it removes every medium belonging to the item.
   @discardableResult
@@ -91,6 +107,41 @@ extension DownloadStore {
       in: db)
   }
 
+  /// The retention pass's claim: marks an episode's download only while it is still completed,
+  /// automatic, out of Up Next and not playing. `PodcastAutoDownloadReapStore` applies the same
+  /// exclusions when it picks candidates, but a pass purges them one at a time, so the listener can
+  /// queue, keep or play an episode in between. Retention policy is not rechecked: a setting
+  /// changed mid-pass applies to the next one.
+  public func claimReapableAsync(
+    itemId: Int64, podcastEpisodeId: Int64
+  ) async throws -> [DownloadRecord] {
+    try await database.writeAsync { db in
+      let rows = try DownloadRecord.fetchAll(
+        db,
+        sql: """
+          SELECT download.* FROM download
+          WHERE download.itemId = ? AND download.podcastEpisodeId = ?
+            AND download.origin = ? AND download.state = ?
+            AND NOT EXISTS (
+              SELECT 1 FROM playbackSession
+              WHERE playbackSession.podcastEpisodeId = download.podcastEpisodeId
+                AND playbackSession.accountId = download.accountId
+                AND playbackSession.state = ?
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM listeningQueueEntry
+              WHERE listeningQueueEntry.podcastEpisodeId = download.podcastEpisodeId
+                AND listeningQueueEntry.accountId = download.accountId
+            )
+          """,
+        arguments: [
+          itemId, podcastEpisodeId, DownloadOrigin.automatic.rawValue,
+          DownloadState.completed.rawValue, PlaybackSessionState.active.rawValue,
+        ])
+      return try Self.markDeleting(rows, in: db)
+    }
+  }
+
   /// The whole-store variant of `markDeleting(itemId:)`, for purge-all.
   @discardableResult
   public func markAllDeleting() throws -> [DownloadRecord] {
@@ -132,6 +183,9 @@ extension DownloadStore {
     }
   }
 
+  /// Only Storage's removals by hand come here, so each episode is also declined for its show's
+  /// automatic downloads, in this transaction: the launch sweep that finishes a killed removal
+  /// cannot tell who asked for it.
   private static func markRSSDeleting(
     _ rows: [RSSDownloadRecord], in db: Database
   ) throws -> [RSSDownloadRecord] {
@@ -144,6 +198,7 @@ extension DownloadStore {
       row.autoRetryNotBefore = nil
       row.updatedAt = Date()
       try row.update(db)
+      try RSSDownloadStore.declineAutomaticDownload(ofEpisode: row.episodeId, at: row.updatedAt, in: db)
     }
     return snapshots
   }
@@ -169,6 +224,31 @@ extension DownloadStore {
       try row.update(db)
     }
     return preTransitionSnapshots
+  }
+
+  /// What the listener removed is never fetched again by the automation that fetches a thing once,
+  /// even when that automation had not fetched it: an episode's show (ADR 0002), and Next in Series.
+  public func declineAutomaticDownloads(of rows: [DownloadRecord], at date: Date) async throws {
+    guard rows.isEmpty == false else { return }
+    try await database.writeAsync { db in
+      for row in rows {
+        if let episodeId = row.podcastEpisodeId {
+          try db.execute(
+            sql: "UPDATE podcastEpisode SET autoDownloadDecidedAt = COALESCE(autoDownloadDecidedAt, ?) WHERE id = ?",
+            arguments: [date, episodeId])
+        } else if row.mediaKind == .audio {
+          // Dated oldest and naming itself as its base, which is how the storage limit tells it from
+          // a book the series fetched.
+          try db.execute(
+            sql: """
+              INSERT OR IGNORE INTO seriesSuccessorDownloadClaim
+                (accountId, serverItemId, baseServerItemId, claimedAt)
+              SELECT accountId, serverItemId, serverItemId, ? FROM item WHERE id = ?
+              """,
+            arguments: [Date(timeIntervalSince1970: 0), row.itemId])
+        }
+      }
+    }
   }
 
   /// Row-removal half of recoverable deletion: mark `deleting` (an ordinary `transition`), delete

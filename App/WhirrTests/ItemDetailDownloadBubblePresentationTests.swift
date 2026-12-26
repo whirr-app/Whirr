@@ -115,6 +115,8 @@ struct ItemDetailDownloadBubblePresentationTests {
 
   @Test("the failure explanation is the category's full reason, and absent when nothing failed")
   func failureMessageIsTheCategoryReason() {
+    #expect(!ItemDetailDownloadBubblePresentation.canRetry(.failed(category: .sizeMismatch)))
+    #expect(ItemDetailDownloadBubblePresentation.canRetry(.failed(category: .transport)))
     #expect(
       ItemDetailDownloadBubblePresentation.failureMessage(for: .failed(category: .sizeMismatch))
         == ItemDownloadCopy.failureReason(category: .sizeMismatch))
@@ -383,5 +385,60 @@ struct ItemDetailDownloadBubblePresentationTests {
     #expect(
       SwitchFormatsTipPolicy.completesPair(
         ItemFormatDownloadStatus(audio: .completed, ebook: .notDownloaded)) == false)
+  }
+
+  @Test("the reader over item detail holds the switching tip back")
+  func theReaderHoldsTheTipBack() {
+    #expect(SwitchFormatsTipPolicy.offersTip(isPartialPair: true, isReaderPresented: false))
+    #expect(SwitchFormatsTipPolicy.offersTip(isPartialPair: true, isReaderPresented: true) == false)
+    #expect(SwitchFormatsTipPolicy.offersTip(isPartialPair: false, isReaderPresented: false) == false)
+  }
+
+  @MainActor
+  @Test("a transfer's progress leaves the menu's inputs equal")
+  func progressLeavesMenuInputsEqual() {
+    #expect(
+      menuInput(.downloading(progressFraction: 0.1), audio: .downloading(progressFraction: 0.1))
+        == menuInput(.downloading(progressFraction: 0.9), audio: .downloading(progressFraction: 0.9)))
+    // With a readable ebook, where the menu can carry format entries.
+    #expect(
+      menuInput(
+        .downloading(progressFraction: 0.1), audio: .downloading(progressFraction: 0.1),
+        ebook: .completed, hasReadableEbook: true)
+        == menuInput(
+          .downloading(progressFraction: 0.9), audio: .downloading(progressFraction: 0.9),
+          ebook: .completed, hasReadableEbook: true))
+  }
+
+  @MainActor
+  @Test("every change the menu draws changes its inputs")
+  func realChangesAlterMenuInputs() {
+    let downloading = menuInput(.downloading(progressFraction: 0.5))
+    // Kind.
+    #expect(downloading != menuInput(.queued))
+    // Removal format.
+    #expect(downloading != menuInput(.downloading(progressFraction: 0.5), removalFormat: .audio))
+    // Actionability.
+    #expect(downloading != menuInput(.downloading(progressFraction: 0.5), isActionable: false))
+    // Format options.
+    #expect(
+      menuInput(.notDownloaded, hasReadableEbook: true)
+        != menuInput(.notDownloaded, hasReadableEbook: false))
+    // The partial pair's missing format, with the kind unchanged.
+    #expect(
+      menuInput(.completed, audio: .completed, hasReadableEbook: true)
+        != menuInput(.completed, ebook: .completed, hasReadableEbook: true))
+  }
+
+  @MainActor
+  private func menuInput(
+    _ status: ItemDownloadStatus, audio: ItemDownloadStatus = .notDownloaded,
+    ebook: ItemDownloadStatus = .notDownloaded, removalFormat: ItemDownloadFormat? = nil,
+    isActionable: Bool = true, hasReadableEbook: Bool = false
+  ) -> ItemDetailDownloadBubblePresentation.MenuInput {
+    ItemDetailDownloadBubblePresentation.menuInput(
+      status: status, formatStatus: ItemFormatDownloadStatus(audio: audio, ebook: ebook),
+      removalFormat: removalFormat, isActionable: isActionable, category: .audiobook,
+      hasReadableEbook: hasReadableEbook)
   }
 }

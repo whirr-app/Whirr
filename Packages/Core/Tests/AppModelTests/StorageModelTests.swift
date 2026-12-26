@@ -293,7 +293,8 @@ import Testing
     #expect(model.pendingPurgeConfirmation == .all)
     #expect(
       StorageCopy.purgeAllMessage
-        == "This removes all downloads from your server and from podcasts you follow on this device.")
+        == "This removes all downloads from this device, both from your server's library and from "
+        + "podcasts you follow. Nothing is deleted from the server.")
     #expect(StorageCopy.purgeAllMessage.localizedCaseInsensitiveContains("rss") == false)
     #expect(StorageCopy.purgeAllMessage.localizedCaseInsensitiveContains("audiobookshelf") == false)
     #expect(StorageCopy.purgeAllMessage.contains("download them again") == false)

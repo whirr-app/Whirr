@@ -154,6 +154,7 @@ import Testing
     let coordinator = try h.makeCoordinator()
     _ = try await coordinator.startSession(itemID: "item-straggler", episodeID: nil)
     try await coordinator.stopSession()
+    await coordinator.waitForDrainCompletion()
     let records = await collectTickRecords(from: coordinator)
 
     await coordinator.recordProgressTick(
@@ -176,6 +177,7 @@ import Testing
     let coordinator = try h.makeCoordinator()
     _ = try await coordinator.startSession(itemID: "item-live-after-stop", episodeID: nil)
     try await coordinator.stopSession()
+    await coordinator.waitForDrainCompletion()
     let records = await collectTickRecords(from: coordinator)
 
     // The straggler PlayerCore emitted as the stop landed is still dropped.
@@ -267,6 +269,7 @@ import Testing
     let coordinator = try h.makeCoordinator()
     _ = try await coordinator.startSession(itemID: itemID, episodeID: nil)
     try await coordinator.stopSession()
+    await coordinator.waitForDrainCompletion()
     let records = await collectTickRecords(from: coordinator)
 
     await coordinator.recordProgressTick(
@@ -330,6 +333,78 @@ import Testing
         ],
       "the switch straggler must use the displaced trace route")
     #expect(records.value.map(\.outcome) == [.persisted(.displaced)])
+  }
+
+  /// Only a restatement is ignored. Seeking away and back again is a choice, though it ends where
+  /// the player already stood.
+  @Test func aPausedDownloadKeepsAPulledPlaceUntilTheListenerSeeks() async throws {
+    let h = try await OfflinePlaybackHarness(httpFailure: FakeHTTPClientError(message: "unreachable"))
+    let (coordinator, itemRowId) = try await pausedThenMovedElsewhere(h)
+
+    await restate(100, on: coordinator, h)
+    #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == 900)
+
+    for place in [400.0, 100] {
+      h.clock.advance(by: 60)
+      await coordinator.recordProgressTick(
+        itemID: "item-left", episodeID: nil, currentTime: place, listenedDelta: 0, isFinished: false,
+        isSeek: true)
+      #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == place)
+    }
+  }
+
+  /// Opening the title again loads the player afresh, so where the last one stood says nothing.
+  @Test func openingAgainForgetsWhereTheLastPlayerStood() async throws {
+    let h = try await OfflinePlaybackHarness(httpFailure: FakeHTTPClientError(message: "unreachable"))
+    let (coordinator, itemRowId) = try await pausedThenMovedElsewhere(h)
+    try await coordinator.stopSession()
+    _ = try await coordinator.startSession(itemID: "item-left", episodeID: nil)
+
+    await restate(100, on: coordinator, h)
+
+    #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == 100)
+  }
+
+  /// A late report from the title just left, which had not moved since its place was pulled away.
+  @Test func aDisplacedPlayerThatHasNotMovedKeepsAPulledPlace() async throws {
+    let h = try await OfflinePlaybackHarness(httpFailure: FakeHTTPClientError(message: "unreachable"))
+    let (coordinator, itemRowId) = try await pausedThenMovedElsewhere(h)
+    let other = try await h.makeItem(serverItemId: "item-next")
+    try h.completeDownload(itemRowId: other, orderIndex: 0, fileDurationSeconds: 3600)
+    _ = try await coordinator.startSession(itemID: "item-next", episodeID: nil)
+    let records = await collectTickRecords(from: coordinator)
+
+    await restate(100, on: coordinator, h)
+
+    #expect(records.value.map(\.outcome) == [.dropped(.placeUnchanged)])
+    #expect(try h.fetchProgress(itemRowId: itemRowId)?.currentTime == 900)
+  }
+
+  private func pausedThenMovedElsewhere(
+    _ h: OfflinePlaybackHarness
+  ) async throws -> (PlaybackSessionCoordinator, Int64) {
+    let itemRowId = try await h.makeItem(serverItemId: "item-left")
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 3600)
+    let coordinator = try h.makeCoordinator()
+    _ = try await coordinator.startSession(itemID: "item-left", episodeID: nil)
+    await coordinator.recordProgressTick(
+      itemID: "item-left", episodeID: nil, currentTime: 100, listenedDelta: 5, isFinished: false,
+      isSeek: false)
+    await coordinator.notifyPlaybackPhase(.paused)
+    try await h.database.writeAsync { db in
+      _ = try MediaProgressRecord.updateAll(db, Column("currentTime").set(to: 900))
+    }
+    return (coordinator, itemRowId)
+  }
+
+  private func restate(
+    _ place: Double, on coordinator: PlaybackSessionCoordinator, _ h: OfflinePlaybackHarness
+  ) async {
+    await coordinator.notifyPlaybackPhase(.paused)
+    h.clock.advance(by: 60)
+    await coordinator.recordProgressTick(
+      itemID: "item-left", episodeID: nil, currentTime: place, listenedDelta: 0, isFinished: false,
+      isSeek: false)
   }
 
   @Test func aStragglerFromTwoStartsAgoIsStillDroppedAfterASecondSwitch() async throws {

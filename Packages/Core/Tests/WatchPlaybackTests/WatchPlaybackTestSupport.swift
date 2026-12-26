@@ -138,6 +138,9 @@ extension StubWatchLibraryService {
   func syncLocalSessions(account: TokenAccount, sessions: [LocalPlaybackSession]) async throws
     -> LocalSessionSyncOutcome
   { throw TestUnexpectedCall(method: "syncLocalSessions") }
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    throw TestUnexpectedCall(method: "markFinished")
+  }
 }
 
 func accountStamp(account: String, server: String) throws -> WatchAccountStamp {

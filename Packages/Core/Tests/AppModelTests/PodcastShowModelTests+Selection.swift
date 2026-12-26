@@ -250,14 +250,11 @@ extension PodcastShowModelTests {
       ], itemID: "show-1")
     await waitUntil { model.episodes.count == 3 }
     await model.performSelectedAction(.resetProgress, episodeIDs: ["partial", "done", "new"])
+    // Each target takes the single reset, never the bulk unfinished write: only the reset deletes
+    // a server episode's progress row (ADR 0011).
     #expect(
       await intents.calls == [
-        .markAll(
-          "show-1",
-          [
-            EpisodeProgressChange(episodeID: "partial", currentTime: 0),
-            EpisodeProgressChange(episodeID: "done", currentTime: 0),
-          ], false)
+        .resetProgress("show-1", "partial"), .resetProgress("show-1", "done"),
       ])
   }
 

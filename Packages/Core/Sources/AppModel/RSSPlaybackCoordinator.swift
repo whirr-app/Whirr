@@ -20,6 +20,7 @@ public enum RSSPlaybackCoordinatorError: Error, Equatable, Sendable {
 public final class RSSActivePlaybackTracker: @unchecked Sendable {
   private let lock = NSLock()
   private var episodeRowID: Int64?
+  private var playing = false
 
   public init() {}
 
@@ -28,15 +29,30 @@ public final class RSSActivePlaybackTracker: @unchecked Sendable {
   }
 
   fileprivate func setActiveEpisodeRowID(_ value: Int64?) {
-    lock.withLock { episodeRowID = value }
+    lock.withLock {
+      episodeRowID = value
+      playing = false
+    }
+  }
+
+  /// Paused files remain protected from eviction, but a remote finish can supersede them.
+  public var cloudPlayback: PodcastCloudPlayback {
+    lock.withLock {
+      guard let episodeRowID else { return .idle }
+      return playing ? .playing(episodeRowID) : .paused(episodeRowID)
+    }
+  }
+
+  fileprivate func setPlaying(_ value: Bool) {
+    lock.withLock { playing = value }
   }
 }
 
 /// Told when a pause or close has made an RSS episode's final position durable. Pausing lets iOS
-/// suspend the app within seconds, so cloud sync sends then instead of on its own schedule.
+/// suspend the app within seconds, so cloud sync and the Watch are sent it then.
 /// Must return at once: the playback bridge awaits its triggers in order.
 public protocol PodcastPlaybackSettleObserving: Sendable {
-  func playbackPositionSettled()
+  func playbackPositionSettled(episodeId: Int64?)
 }
 
 /// `PlaybackSyncing` for device-owned RSS episodes. This coordinator only reads and writes the
@@ -80,6 +96,11 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   static let creditSlack: TimeInterval = 2
 
   private var activeIdentity: ActiveIdentity?
+  /// The identity the last stop closed. The Watch taking an episode over closes its session but
+  /// leaves it loaded and paused, where the listener can still move the playhead.
+  private var closedIdentity: ActiveIdentity?
+  /// Whether a place was saved since the settle observer was last told.
+  private var hasUnsettledPlace = false
   private var isQuiescedForLogout = false
   private var sessionGeneration: UInt64 = 0
   /// Same save rule as the account-owned coordinator: ticks while playing are held, one durable
@@ -134,7 +155,9 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     // A replacement can win the race with a stop that never reached its close, so the outgoing
     // stream's held tick is saved here while its identity is still installed.
     await flushPendingProgress()
+    if activeIdentity?.itemID != itemID || activeIdentity?.episodeID != episodeID { settleOutgoingPlace() }
     progressThrottle.reset()
+    closedIdentity = nil
     sessionGeneration &+= 1
     let generation = sessionGeneration
     do {
@@ -155,10 +178,24 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     // There is no session or outbox to close; only the held tick needs saving before the identity
     // it belongs to is cleared.
     await flushPendingProgress()
+    settleOutgoingPlace()
     progressThrottle.reset()
     sessionGeneration &+= 1
+    if let activeIdentity { closedIdentity = activeIdentity }
     activeIdentity = nil
     activePlaybackTracker?.setActiveEpisodeRowID(nil)
+  }
+
+  /// A title switched away from while it plays gets no pause and no close of its own.
+  private func settleOutgoingPlace() {
+    guard hasUnsettledPlace, let activeIdentity else { return }
+    activePlaybackTracker?.setPlaying(false)
+    settle(activeIdentity.episodeRowID)
+  }
+
+  private func settle(_ episodeRowID: Int64?) {
+    hasUnsettledPlace = false
+    settleObserver?.playbackPositionSettled(episodeId: episodeRowID)
   }
 
   /// Always `nil`. A feed credential is a stored, static field, not a minted token that can
@@ -219,6 +256,9 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   public func notifyPlaybackPhase(_ phase: PlaybackCadencePhase) async {
     // The bridge sends a phase change before the tick that carries it, so the held tick is saved
     // as the listen leaves playing, and every tick until it resumes saves at once.
+    // Seeks, stalls and rebuffering report `.buffering` without the listener choosing to stop,
+    // so cloud sync keeps treating the episode as played or paused as it last was.
+    if phase != .buffering { activePlaybackTracker?.setPlaying(phase == .playing) }
     cadencePhase = phase
     if phase != .playing { await flushPendingProgress() }
   }
@@ -232,8 +272,9 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     // throttle may still hold; once that is saved, cloud sync must send before iOS suspends.
     switch trigger {
     case .paused, .closing:
+      activePlaybackTracker?.setPlaying(false)
       await flushPendingProgress()
-      settleObserver?.playbackPositionSettled()
+      settle(activeIdentity?.episodeRowID)
     case .backgrounded, .itemSwitching:
       await flushPendingProgress()
     case .seekCompleted, .catchUp: break
@@ -258,6 +299,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     isQuiescedForLogout = true
     sessionGeneration &+= 1
     activeIdentity = nil
+    closedIdentity = nil
     activePlaybackTracker?.setActiveEpisodeRowID(nil)
   }
 
@@ -407,7 +449,10 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
   ) async {
     guard let activeIdentity, let episodeID,
       activeIdentity.itemID == itemID, activeIdentity.episodeID == episodeID
-    else { return }
+    else {
+      if isSeek { await persistSeekAfterClose(itemID: itemID, episodeID: episodeID, to: currentTime) }
+      return
+    }
 
     // The throttle sums the deltas of merged ticks, so each persisted write carries the listening
     // since the previous one; `persist` credits it to the native listening ledger.
@@ -418,7 +463,7 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
         listenedDelta: listenedDelta, isFinished: isFinished, heardAt: tickAt),
       isSeek: isSeek, isPlaying: cadencePhase == .playing, now: tickAt)
     for write in decision.writes {
-      await persist(write.tick, for: activeIdentity)
+      await persist(write.tick, isSeek: write.isSeek, for: activeIdentity)
     }
   }
 
@@ -427,55 +472,94 @@ public actor RSSPlaybackCoordinator: PlaybackSyncing {
     guard let activeIdentity, let held = progressThrottle.takePending(now: now()),
       held.itemID == activeIdentity.itemID, held.episodeID == activeIdentity.episodeID
     else { return }
-    await persist(held, for: activeIdentity)
+    await persist(held, isSeek: false, for: activeIdentity)
   }
 
-  private func persist(_ tick: ProgressPersistThrottle.Tick, for identity: ActiveIdentity) async {
+  private func persist(
+    _ tick: ProgressPersistThrottle.Tick, isSeek: Bool, for identity: ActiveIdentity
+  ) async {
     // Credited first and on its own: the position write below can refuse (a near-zero reset, a
     // stale sequence) or be dropped by the identity guard, yet the listener heard the audio.
     await creditListening(tick, for: identity)
-    // The identity is re-read for its sequence: an earlier write in the same decision has already
-    // advanced it.
-    let current = activeIdentity?.episodeRowID == identity.episodeRowID ? activeIdentity : nil
-    guard let current, let episodeID = tick.episodeID else { return }
-    let itemID = tick.itemID
-    let isFinished = tick.isFinished
-    do {
-      let outcome = try await stateStore.recordTick(
-        episodeId: current.episodeRowID,
-        position: tick.currentTime,
-        finished: isFinished,
-        capturedSequence: current.capturedSequence,
-        now: now(), heardAt: tick.heardAt)
-      switch outcome {
-      case .applied(let localSequence):
-        let previousFinished = current.lastPersistedFinished
-        updateCapturedSequence(localSequence, finished: isFinished, for: current)
-        // Finished is durable, so post-persistence cleanup runs as in the account-owned tick.
-        // Only a transition this stream itself wrote as not-finished first qualifies.
-        if isFinished, previousFinished == false, downloadPreferences.deleteWhenFinished {
-          await requestFinishedDownloadDeletion(itemID, episodeID)
-        }
-        // Reaps on every transition into finished, including a stream's first tick
-        // (`previousFinished == nil`): reaping with nothing to reap is a no-op, while missing the
-        // one finish would leave auto-downloads uncollected.
-        if isFinished, previousFinished != true {
-          await requestPodcastAutoDownloadReap()
-        }
-      case .suppressedNearZeroReset:
-        // The guard did not change the row, so retain the sequence held by this identity.
-        break
-      }
-    } catch let error as RSSEpisodeStateStoreError {
-      if case .staleLocalSequence(_, let durable) = error {
+    // Read once, so a retry applies the same finish rule as the write it repeats.
+    let isPaused = cadencePhase == .paused
+    // A stale sequence means another writer moved the row on, and a tick captured before that
+    // must not undo it. A seek is never held by the throttle, so it is the listener acting after
+    // that write; a paused player sends no later tick, so a refused seek retries once at the
+    // adopted sequence rather than losing the scrub.
+    for _ in 0..<(isSeek ? 2 : 1) {
+      // The identity is re-read for its sequence: an earlier write in the same decision, or the
+      // refusal before a retry, has already advanced it.
+      let current = activeIdentity?.episodeRowID == identity.episodeRowID ? activeIdentity : nil
+      guard let current, let episodeID = tick.episodeID else { return }
+      do {
+        let outcome = try await stateStore.recordTick(
+          episodeId: current.episodeRowID, position: tick.currentTime, finished: tick.isFinished,
+          capturedSequence: current.capturedSequence, now: now(), heardAt: tick.heardAt,
+          isPaused: isPaused)
+        await didPersist(outcome, tick: tick, episodeID: episodeID, for: current)
+        return
+      } catch RSSEpisodeStateStoreError.staleLocalSequence(_, let durable) {
         // Adopt the durable sequence so an externally advanced row cannot wedge every later tick.
-        // Finished memory is left alone: nothing landed, so the next tick that does lands witnesses
-        // the transition.
+        // Finished memory is left alone: nothing landed, so the next tick that does lands
+        // witnesses the transition.
         updateCapturedSequence(durable, finished: nil, for: current)
+      } catch {
+        // `episodeNotFound` and every other failure are best-effort drops, matching the shared
+        // playback boundary contract.
+        return
       }
-      // `episodeNotFound` and every other state-store error are best-effort drops at this seam.
-    } catch {
-      // A local session write is best effort, matching the shared playback boundary contract.
+    }
+  }
+
+  /// The listener moving the playhead of a closed episode that is still loaded. The next Play starts
+  /// from the stored row, so the place they chose has to be there. No session opens for it: one
+  /// would hold back what the Watch hears next.
+  private func persistSeekAfterClose(itemID: String, episodeID: String?, to position: Double) async {
+    guard activeIdentity == nil, let closed = closedIdentity, closed.itemID == itemID,
+      closed.episodeID == episodeID
+    else { return }
+    var sequence = closed.capturedSequence
+    // As in `persist`: a seek refused for a stale sequence is tried again at the adopted one.
+    for _ in 0..<2 {
+      do {
+        _ = try await stateStore.recordTick(
+          episodeId: closed.episodeRowID, position: position, finished: false,
+          capturedSequence: sequence, now: now(), heardAt: now())
+        settle(closed.episodeRowID)
+        return
+      } catch RSSEpisodeStateStoreError.staleLocalSequence(_, let durable) {
+        sequence = durable
+      } catch {
+        return
+      }
+    }
+  }
+
+  /// Records what a landed write witnessed and runs the cleanup a fresh finish owes.
+  private func didPersist(
+    _ outcome: RSSTickOutcome, tick: ProgressPersistThrottle.Tick, episodeID: String,
+    for current: ActiveIdentity
+  ) async {
+    switch outcome {
+    case .applied(let localSequence):
+      hasUnsettledPlace = true
+      let previousFinished = current.lastPersistedFinished
+      updateCapturedSequence(localSequence, finished: tick.isFinished, for: current)
+      // Finished is durable, so post-persistence cleanup runs as in the account-owned tick.
+      // Only a transition this stream itself wrote as not-finished first qualifies.
+      if tick.isFinished, previousFinished == false, downloadPreferences.deleteWhenFinished {
+        await requestFinishedDownloadDeletion(tick.itemID, episodeID)
+      }
+      // Reaps on every transition into finished, including a stream's first tick
+      // (`previousFinished == nil`): reaping with nothing to reap is a no-op, while missing the
+      // one finish would leave auto-downloads uncollected.
+      if tick.isFinished, previousFinished != true {
+        await requestPodcastAutoDownloadReap()
+      }
+    case .suppressedNearZeroReset, .retainedFinish, .retainedPlace:
+      // The guard did not change the row, so retain the sequence held by this identity.
+      break
     }
   }
 

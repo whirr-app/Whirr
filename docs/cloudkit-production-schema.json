@@ -1,7 +1,7 @@
 {
   "container": "iCloud.com.remoteconcern.whirr",
   "purpose": "The record types and fields the Production CloudKit schema must contain. Production does not create a type or a field on demand: a save that carries one it lacks is rejected. PodcastCloudRecordLayoutTests compares this file with PodcastCloudRecordLayout, so adding a field fails that test until the schema is deployed and this file is updated.",
-  "status": "Pending deployment: PodcastFeedSettings.introSeconds and outroSeconds. Recorded 2026-11-13 from PodcastCloudRecordLayout. trimSilencesOverride and voiceBoostOverride (added 2026-11-09) and episodeSortOrder (added 2026-12-08, PH.4b) on PodcastFeedSettings were in the Development schema when the owner deployed Development to Production on 2026-12-08, so Production now has all three.",
+  "status": "Nothing pending: the owner confirmed on 2026-12-25 that PodcastArchivedEpisode (all fields) and PodcastFeedSettings.introSeconds and outroSeconds are deployed to Production. Recorded 2026-11-13 from PodcastCloudRecordLayout. trimSilencesOverride and voiceBoostOverride (added 2026-11-09) and episodeSortOrder (added 2026-12-08, PH.4b) on PodcastFeedSettings were in the Development schema when the owner deployed Development to Production on 2026-12-08, so Production now has all three.",
   "recordTypes": {
     "PodcastSubscription": {
       "schema": "integer",
@@ -87,6 +87,20 @@
       "savedLogicalCounter": "encrypted integer",
       "savedInstallationUUID": "encrypted string",
       "savedMutationUUID": "encrypted string"
+    },
+    "PodcastArchivedEpisode": {
+      "schema": "integer",
+      "identityKey": "encrypted string",
+      "alternateIdentityKey": "encrypted string",
+      "guid": "encrypted string",
+      "enclosureURL": "encrypted string",
+      "aliases": "encrypted stringList",
+      "isArchived": "encrypted boolean",
+      "archivedAt": "encrypted date",
+      "writePhysicalMilliseconds": "encrypted integer",
+      "writeLogicalCounter": "encrypted integer",
+      "writeInstallationUUID": "encrypted string",
+      "writeMutationUUID": "encrypted string"
     },
     "PodcastGlobalSettings": {
       "schema": "integer",

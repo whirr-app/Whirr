@@ -92,6 +92,7 @@ extension LibraryShellView {
                 raiseReader(item)
               }
             )
+            .environment(\.episodeArchive, episodeArchive)
             .environment(\.playerMorphGeometry, playerMorphGeometry)
             .environment(\.listenOfferStarts, listenOfferStarts)
           }
@@ -133,6 +134,7 @@ extension LibraryShellView {
           // swipe-down) keeps the card's `@State`: `DeferredModel` returns the first episode's model
           // (ids bound at `init`), `onAppear` never re-fires, and the wash is never re-requested.
           // Keying on the ref restores per-episode identity.
+          .environment(\.episodeCardPresentation, presentedEpisodeBinding)
           .id(ref.id)
         })
   }
@@ -154,6 +156,8 @@ extension LibraryShellView {
           ItemDetailCardSheet {
             itemDetailDestination(itemID: ref.itemID, seed: ref.seed)
           }
+          // As for the episode card above: a second book must not keep the first one's model.
+          .id(ref.id)
         })
   }
 
@@ -243,7 +247,7 @@ extension LibraryShellView {
               // appended from one of them installs its destination underneath.
               manageDownloadsDestination: { downloadsDestination(filter: .all) },
               resolutionCenterDestination: {
-                ResolutionCenterView(access: dependencies.resolutionCenterAccess)
+                ResolutionCenterView(access: dependencies.resolutionCenterAccess, coverClient: dependencies.coverClient)
               },
               mode: SettingsMode(presentation: root.navigation.presentation),
               setupFlow: root.setupFlow,
@@ -261,6 +265,9 @@ extension LibraryShellView {
             #endif
             .adaptiveSheetPresentation(role: .large)
           }
+          // SwiftUI pushes destinations outside the root Form's environment. Resolve the
+          // appearance above the whole stack, without publishing a preference to the sheet.
+          .environment(\.colorScheme, effectiveAppColorScheme)
         })
   }
 

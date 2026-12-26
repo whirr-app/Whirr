@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Which part of a show synopsis a window shows. The synopsis is laid out once in full and cut
-/// into its first three lines (the head, in the show header) and the rest (the tail, its own list
+/// into its first two lines (the head, in the show header) and the rest (the tail, its own list
 /// row).
 ///
 /// The split exists for `List`: a row that changes height in place snaps while its content
@@ -11,7 +11,7 @@ nonisolated enum PodcastShowSynopsisWindow: Equatable {
   case head
   case tail
 
-  /// `collapsedHeight` is the synopsis at three lines, `fullHeight` the whole of it, both at the
+  /// `collapsedHeight` is the synopsis at two lines, `fullHeight` the whole of it, both at the
   /// same width.
   func height(collapsedHeight: CGFloat, fullHeight: CGFloat) -> CGFloat {
     switch self {
@@ -35,7 +35,7 @@ nonisolated enum PodcastShowSynopsisWindow: Equatable {
 }
 
 /// Sizes itself to one window of the synopsis, measured synchronously from its two subviews (the
-/// three-line copy, then the full copy), so the window is right on the first frame.
+/// two-line copy, then the full copy), so the window is right on the first frame.
 struct PodcastShowSynopsisWindowLayout: Layout {
   let window: PodcastShowSynopsisWindow
 
@@ -101,17 +101,17 @@ struct PodcastShowSynopsisWindowView: View {
   private func text(lineLimit: Int?) -> some View {
     Text(synopsis)
       .font(WhirrTypeToken.body.font)
-      .foregroundStyle(WashInk.secondary)
+      .foregroundStyle(PodcastHeaderInk())
       .lineLimit(lineLimit)
       .fixedSize(horizontal: false, vertical: true)
   }
 }
 
 nonisolated enum PodcastShowSynopsisStyle {
-  static let collapsedLineLimit = 3
+  static let collapsedLineLimit = 2
 }
 
-/// The rest of a show's synopsis, past the three lines the header shows. A screen inserts it as
+/// The rest of a show's synopsis, past the two lines the header shows. A screen inserts it as
 /// its own row, directly below the header, while the synopsis is expanded. Hidden from
 /// accessibility: the header's synopsis element already voices the whole blurb.
 public struct PodcastShowSynopsisContinuationView: View {
@@ -124,7 +124,7 @@ public struct PodcastShowSynopsisContinuationView: View {
   public var body: some View {
     PodcastShowSynopsisWindowView(synopsis: synopsis, window: .tail)
       .frame(maxWidth: .infinity, alignment: .leading)
-      // The full text is moved up behind the header's three lines, so its first baseline sits
+      // The full text is moved up behind the header's two lines, so its first baseline sits
       // above this view. A `List` row moves its content down to bring that baseline inside the
       // row, which opened a gap above the fourth line.
       .alignmentGuide(.firstTextBaseline) { $0[.top] }

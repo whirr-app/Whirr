@@ -1,3 +1,4 @@
+import ABSApi
 import AppModel
 import Foundation
 import Observation
@@ -5,6 +6,7 @@ import Persistence
 import SyncEngine
 import TestSupport
 import Testing
+import UIKit
 
 @testable import Whirr
 
@@ -547,6 +549,69 @@ struct AppRuntimeTests {
     #expect(factory.clears == [.notificationRoutes])
   }
 
+  // MARK: - Account-boundary steps
+
+  @Test("podcasts-only can be entered from a graph with a sync engine, so the entry stops it")
+  func podcastsOnlyCanLeaveASyncEngine() async throws {
+    // The guard admits any graph presenting welcome-capable setup: no account, no removal, no
+    // flag. At launch that is the setup graph, which composes no engine.
+    let runtime = Factory().runtime()
+    let setup = runtime.composition
+    #expect(setup.environment.composition == .setup)
+    #expect(setup.root.allowsWelcome)
+    #expect(setup.environment.shutDownSync() == nil)
+
+    // A `.runtime` graph composed with no account presents the same setup and passes the same
+    // guard, but it does compose an engine. Production rebuilds only after a login, so only a
+    // rebuild that finds no account row reaches this; the entry must still not leave that engine
+    // answering the process-wide lifecycle.
+    runtime.rebuild()
+    let accountless = runtime.composition
+    #expect(accountless.environment.composition == .runtime)
+    #expect(accountless.root.allowsWelcome)
+    #expect(accountless.root.navigation.presentation == .setup)
+    let engine = try #require(accountless.environment.dependencies.sync as? SyncEngine)
+    #expect(Self.isShutDown(engine) == false)
+
+    #expect(runtime.enterPodcastsOnly(from: accountless.root.setupFlow))
+
+    #expect(await waitUntil("outgoing engine shut down") { Self.isShutDown(engine) == true })
+  }
+
+  @Test("an account boundary purges prepared artwork; an address switch and podcasts-only keep it")
+  func preparedArtworkFollowsTheAccountBoundary() {
+    PodcastBackgroundRefreshHardware.cachedServices = nil
+    defer {
+      PreparedArtworkCache.shared.removeAll()
+      PodcastBackgroundRefreshHardware.cachedServices = nil
+    }
+    let factory = Factory()
+    let runtime = factory.runtime(setPodcastsOnlyModeEnabled: { [factory] in
+      factory.podcastsOnlyModeEnabled = true
+    })
+    let key = ArtworkKey(
+      accountScope: ArtworkAccountScope("https://app-runtime.test"),
+      itemID: "item-\(UUID().uuidString)",
+      variant: .libraryThumbnail(pixelWidth: 8),
+      revision: ArtworkRevision("1"))
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+    func seeded() -> Bool { PreparedArtworkCache.shared.image(for: key) != nil }
+
+    PreparedArtworkCache.shared.insert(image, for: key)
+    #expect(runtime.enterPodcastsOnly(from: runtime.composition.root.setupFlow))
+    #expect(seeded())
+
+    runtime.rebuild(keepingPreparedArtwork: true)
+    #expect(seeded())
+
+    runtime.rebuild()
+    #expect(!seeded())
+
+    PreparedArtworkCache.shared.insert(image, for: key)
+    runtime.resetAfterLogout()
+    #expect(!seeded())
+  }
+
   @MainActor
   private final class Factory {
     enum Clear { case notificationRoutes }
@@ -620,6 +685,12 @@ struct AppRuntimeTests {
         CarPlayLimits(
           maximumTabCount: 4, maximumItemCount: 12, imagePixelSize: 90, isDark: false)
       })
+  }
+
+  /// `SyncEngine` exposes no shutdown state, so the stored flag is read through reflection, as
+  /// `AppEnvironmentCompositionTests` does.
+  private static func isShutDown(_ engine: SyncEngine) -> Bool? {
+    Mirror(reflecting: engine).children.first { $0.label == "isShutdown" }?.value as? Bool
   }
 
   private static let noNetworkPath = ServerReachability.unreachable(

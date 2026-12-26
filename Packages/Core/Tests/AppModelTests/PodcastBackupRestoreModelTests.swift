@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
+import GRDB
 import Persistence
+import TestSupport
 import Testing
 
 @testable import AppModel
@@ -37,6 +39,7 @@ import Testing
     var current: PodcastCloudSyncStatus
     let afterSync: PodcastCloudSyncStatus
     var syncCount = 0
+    private var lastFetch = Date(timeIntervalSince1970: 1)
 
     init(_ current: PodcastCloudSyncStatus, afterSync: PodcastCloudSyncStatus) {
       self.current = current
@@ -44,11 +47,12 @@ import Testing
     }
 
     func status() async -> PodcastCloudSyncStatus { current }
-    func lastSuccessfulSync() async -> Date? { nil }
+    func lastSuccessfulSync() async -> Date? { lastFetch }
     func recoverFromZoneLoss() async throws {}
     func repairClock() async throws {}
     func syncNow() async throws {
       syncCount += 1
+      lastFetch.addTimeInterval(1)
       current = afterSync
     }
     func deleteCloudData() async throws {}
@@ -87,6 +91,59 @@ import Testing
     #expect(await service.restoreCount == 1)
     var iterator = refreshes.stream.makeAsyncIterator()
     #expect(await iterator.next() == [7])
+  }
+
+  /// A restore stopped after its shows were saved, but before they were refreshed, leaves them
+  /// followed and empty. Restoring the file again asks for those shows, and not for one the device
+  /// has refreshed; a show whose refresh already failed goes last, behind those never tried.
+  @Test func aRetriedRestoreRefreshesTheShowsTheFirstOneLeftEmpty() async throws {
+    let source = try AppDatabase.inMemory()
+    for name in ["a", "b", "c"] {
+      _ = try await RSSFeedStore(database: source).subscribe(
+        feedURL: URL(string: "https://example.com/\(name)")!, title: name, author: nil, synopsis: nil,
+        artworkURL: nil, subscribedAt: Date(timeIntervalSince1970: 1))
+    }
+    let file = try await NativePodcastBackupExporter(database: source).exportBackup(at: .now).data
+    let target = try AppDatabase.inMemory()
+    let service = NativePodcastBackupRestoreService(database: target)
+    _ = try await service.restore(try await service.read(file))
+    let ids = try await target.writeAsync { db in
+      try db.execute(
+        sql: """
+          UPDATE rssFeed SET lastRefreshedAt = ? WHERE feedURL = 'https://example.com/b';
+          UPDATE rssFeed SET lastRefreshAttemptAt = ? WHERE feedURL = 'https://example.com/a';
+          """, arguments: [Date(timeIntervalSince1970: 2), Date(timeIntervalSince1970: 2)])
+      return try Row.fetchAll(db, sql: "SELECT id, title FROM rssFeed")
+        .reduce(into: [String: Int64]()) { $0[$1["title"]] = $1["id"] }
+    }
+
+    actor Asked {
+      var feeds: [[Int64]] = []
+      func note(_ ids: [Int64]) { feeds.append(ids) }
+    }
+    let asked = Asked()
+    let model = PodcastBackupRestoreModel(service: service, sync: nil) { await asked.note($0) }
+    await model.read(file)
+    await model.confirm()
+    guard case .finished(let outcome) = model.phase else {
+      Issue.record("expected finished, got \(model.phase)")
+      return
+    }
+    #expect(outcome.showsAdded == 0 && outcome.showsAlreadyFollowed == 3)
+    _ = await awaitCondition("the retry asks for a refresh") { await asked.feeds.isEmpty == false }
+    #expect(await asked.feeds == [[try #require(ids["c"]), try #require(ids["a"])]])
+  }
+
+  /// A feed that never answers holds up the refresh, not the restore.
+  @Test func aRefreshThatNeverReturnsDoesNotHoldTheRestore() async throws {
+    let (stuck, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let model = PodcastBackupRestoreModel(service: StubService(outcome: Self.outcome()), sync: nil) { _ in
+      for await _ in stuck {}
+    }
+    await model.read(Data())
+    await model.confirm()
+    #expect(model.phase == .finished(Self.outcome()))
   }
 
   /// A backup read long after its ads were last seen keeps a listener-confirmed ad and drops an
@@ -179,6 +236,20 @@ import Testing
     await model.confirm()
     #expect(model.phase == .failed(.syncNotReady))
     #expect(await service.restoreCount == 0)
+  }
+
+  /// With unsent changes and no room for them, trying again online cannot help.
+  @Test func aRestoreRefusedBecauseICloudIsFullSaysSo() async {
+    let sync = StubSync(.upToDate, afterSync: .quotaExceeded)
+    let service = StubService(outcome: Self.outcome())
+    let model = PodcastBackupRestoreModel(service: service, sync: sync, refreshFeeds: { _ in })
+    await model.read(Data())
+    await model.confirm()
+    #expect(model.phase == .failed(.iCloudStorageFull))
+    #expect(await service.restoreCount == 0)
+    let message = PodcastBackupPresentation.failureMessage(.iCloudStorageFull)
+    #expect(message.hasPrefix(PodcastDataSettingsCopy.statusStorageFull))
+    #expect(message.contains("online") == false)
   }
 
   @Test func theServiceRejectsDamagedAndNewerFiles() async throws {

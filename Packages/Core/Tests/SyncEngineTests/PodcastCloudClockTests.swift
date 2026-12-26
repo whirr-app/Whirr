@@ -36,14 +36,14 @@ import Testing
     #expect(clock.state == first)
   }
 
-  @Test func restartWithAnchorAndNoMonotonicDoesNotJump() throws {
+  @Test func aRestartedClockTakesTheDevicesTime() throws {
     var clock = PodcastCloudClock(
       state: try PodcastCloudClockState(
         installationUUID: installation, physicalMilliseconds: 5000, logicalCounter: 2,
         anchorServerMilliseconds: 5000))
     let stamp = try clock.generate(wallClockMilliseconds: 99_000_000, mutationUUID: installation)
-    #expect(stamp.physicalMilliseconds == 5000)
-    #expect(stamp.logicalCounter == 3)
+    #expect(stamp.physicalMilliseconds == 99_000_000)
+    #expect(stamp.logicalCounter == 0)
   }
 
   @Test func counterOverflowIsRejected() throws {
@@ -85,7 +85,7 @@ import Testing
         installationUUID: installation, physicalMilliseconds: 5000, logicalCounter: 2,
         anchorServerMilliseconds: 5000))
     let stamp = try clock.generate(
-      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: 10_000, mutationUUID: installation)
+      wallClockMilliseconds: 1_000, monotonicMilliseconds: 10_000, mutationUUID: installation)
     #expect(stamp.physicalMilliseconds == 5000)
     #expect(stamp.logicalCounter == 3)
   }
@@ -110,13 +110,16 @@ import Testing
     #expect(generated > remote)
     #expect(generated.physicalMilliseconds == 1000)
   }
-  @Test func anchoredClockUsesMonotonicAndIgnoresWallJump() throws {
+  @Test func anAnchoredClockTakesTheLaterOfElapsedTimeAndTheDevicesTime() throws {
     var clock = PodcastCloudClock(state: try PodcastCloudClockState(installationUUID: installation))
     let remote = try PodcastCloudMutationStamp(
       physicalMilliseconds: 1_000, logicalCounter: 0, installationUUID: installation, mutationUUID: installation)
     try clock.observe(remote, serverModificationMilliseconds: 1_000, monotonicMilliseconds: 50)
     let stamp = try clock.generate(
-      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: 150, mutationUUID: installation)
+      wallClockMilliseconds: 900, monotonicMilliseconds: 150, mutationUUID: installation)
     #expect(stamp.physicalMilliseconds == 1_100)
+    let ahead = try clock.generate(
+      wallClockMilliseconds: 99_000_000, monotonicMilliseconds: 200, mutationUUID: installation)
+    #expect(ahead.physicalMilliseconds == 99_000_000)
   }
 }

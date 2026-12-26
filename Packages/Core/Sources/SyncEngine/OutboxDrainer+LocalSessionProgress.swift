@@ -30,10 +30,13 @@ extension OutboxDrainer {
     let observedServerOffset = (try? observedServerTime.fetchOffset(accountId: accountId)) ?? nil
     let clamped = clampSyncTimestamps(
       startedAt: material.startedAt, updatedAt: operation.reachedAt ?? material.updatedAt,
-      now: Date(), observedServerOffset: observedServerOffset)
+      now: clock(), observedServerOffset: observedServerOffset)
     // Future skew beyond tolerance: drop this upload unsent. The close upload holds for
     // confirmation as it always has.
-    guard clamped.exceedsFutureTolerance == false else { return .ordinarySuccess }
+    guard clamped.exceedsFutureTolerance == false else {
+      if let operationId = operation.id { droppedUnsentOperationIDs.insert(operationId) }
+      return .ordinarySuccess
+    }
 
     let session = LocalPlaybackSession(
       id: material.clientSessionId, libraryItemID: material.itemServerId,
@@ -73,10 +76,12 @@ extension OutboxDrainer {
   func acknowledgeLocalSessionProgress(_ operation: OutboxOperationRecord) async -> Bool {
     guard let operationId = operation.id else { return false }
     let progressNotSynced = progressNotSyncedOperationIDs.remove(operationId) != nil
+    let wasSent = droppedUnsentOperationIDs.remove(operationId) == nil
     do {
-      if let sessionId = operation.playbackSessionId {
-        try await sessionStore.acknowledgeLocalSessionProgress(
+      if wasSent, let sessionId = operation.playbackSessionId {
+        let isFirst = try await sessionStore.acknowledgeLocalSessionProgress(
           operationId: operationId, sessionId: sessionId, progressNotSynced: progressNotSynced)
+        if isFirst { releasedLocalUploads = true }
       } else {
         try await outboxStore.acknowledgeAsync(operationId: operationId) { _ in }
       }

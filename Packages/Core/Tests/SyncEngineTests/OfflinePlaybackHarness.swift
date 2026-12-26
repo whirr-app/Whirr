@@ -213,7 +213,7 @@ final class OfflinePlaybackHarness: @unchecked Sendable {
   // MARK: - HTTP fixtures
 
   func enqueuePlayResponse(
-    itemID: String, id: String = "server-session", currentTime: Double = 0, duration: Double? = 3600
+    itemID: String, id: String = "server-session", currentTime: Double? = 0, duration: Double? = 3600
   ) {
     let object: [String: Any] = [
       "id": id,
@@ -221,7 +221,7 @@ final class OfflinePlaybackHarness: @unchecked Sendable {
       "mediaType": "book",
       "displayTitle": "Fixture Book",
       "duration": duration as Any,
-      "currentTime": currentTime,
+      "currentTime": currentTime as Any,
       "playMethod": 0,
       "deviceInfo": ["deviceId": "server-echoed-id"],
       "audioTracks": [

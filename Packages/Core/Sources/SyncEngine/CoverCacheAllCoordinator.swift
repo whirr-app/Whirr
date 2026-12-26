@@ -96,8 +96,8 @@ public actor CoverCacheAllCoordinator: CoalescedPassHost {
   /// requests.
   private let highFidelityPixelWidth: Int
   /// The 140-point card rung, warmed for every item. The regular-width Library browse grid asks
-  /// for it for every title, not just podcasts. App composition resolves the scale-specific
-  /// 280/420px width.
+  /// for it for every title, not just podcasts. App composition passes
+  /// `ArtworkVariant.standardCardPixelWidth`, one width on every device.
   private let homeCardPixelWidth: Int
   private let artworkScope: ArtworkAccountScope
   let shapeStore: CoverShapeRecordStore

@@ -43,6 +43,9 @@ public struct OutboxAcknowledgementPolicy: Sendable {
     /// would halt the entity's queue every pass and strand everything behind it. `reason` must be
     /// a fixed category token, never an identifier (SECURITY.md).
     case localReferenceGone(reason: String)
+    /// The server state is one this operation must not act on alone, such as a reset finding
+    /// a row another device may have written. Kept, with its capture, for the user to decide.
+    case heldForReview
   }
 
   /// What `OutboxStore` transition (if any) the caller must apply. For the two "halt" cases the
@@ -63,6 +66,17 @@ public struct OutboxAcknowledgementPolicy: Sendable {
     /// Dead-lettering here would drop the row out of the progress pull's unacknowledged set and
     /// let an older server position win.
     case awaitReauthentication
+    /// Move to `needsResolution`, where the Resolution Center offers it, and halt this entity's
+    /// queue for this pass.
+    case holdForReview
+
+    /// Whether the operation is done with sending, for good or until the user decides.
+    var leavesTheQueue: Bool {
+      switch self {
+      case .acknowledge, .deadLetter, .holdForReview: true
+      case .retryWaiting, .retainAndHaltQueue, .cancelledRequeue, .awaitReauthentication: false
+      }
+    }
   }
 
   /// - Parameters:
@@ -95,6 +109,9 @@ public struct OutboxAcknowledgementPolicy: Sendable {
 
     case .localReferenceGone(let reason):
       return .deadLetter(reason: reason)
+
+    case .heldForReview:
+      return .holdForReview
 
     case .apiFailure(let error):
       if case .cancelled = error {

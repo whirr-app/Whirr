@@ -241,7 +241,10 @@ struct DownloadActivityReadingTests {
         accountId: accountID, serverLibraryId: "lib-1", mediaType: "book", name: "Library")
       try library.insert(db)
       let itemID = try PersistenceFixtures.insertItem(
-        in: db, accountId: accountID, libraryId: library.id!)
+        ItemRecord(
+          accountId: accountID, libraryId: library.id!, serverItemId: "item-1", mediaKind: "book",
+          title: "Title", sortTitle: "title"),
+        inOlderSchema: db)
       try db.execute(
         sql: """
           INSERT INTO download (accountId, itemId, serverFileIno, orderIndex,

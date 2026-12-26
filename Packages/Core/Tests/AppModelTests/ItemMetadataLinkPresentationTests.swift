@@ -20,6 +20,21 @@ import Testing
         == .narrator(name: "Jeff Hays"))
   }
 
+  @Test("a series link carries its book's author to the route")
+  func seriesLinkSeedsTheAuthor() throws {
+    let link = try #require(
+      ItemMetadataLinkPresentation.seriesLink("The Expanse #1", author: "James S. A. Corey"))
+    guard
+      case .seriesName(let name, let authorSeed) =
+        ItemMetadataNavigationPresentation.route(for: link.destination)
+    else {
+      Issue.record("Expected a series route")
+      return
+    }
+    #expect(name == "The Expanse")
+    #expect(authorSeed == "James S. A. Corey")
+  }
+
   // MARK: - People
 
   @Test("a dual narrator credit becomes one link per person")

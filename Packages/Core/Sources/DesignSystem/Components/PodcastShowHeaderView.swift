@@ -20,7 +20,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
   public let onTitleVisibilityChange: ((Bool) -> Void)?
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  /// The header only ever shows the synopsis's first three lines, so its height never changes.
+  /// The header only ever shows the synopsis's first two lines, so its height never changes.
   /// Expanded, the screen shows the rest below it in a `PodcastShowSynopsisContinuationView`.
   @Binding private var isSynopsisExpanded: Bool
   @State private var synopsisCollapsedHeight: CGFloat = 0
@@ -87,7 +87,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
             textContent
           }
         } else {
-          HStack(alignment: .top, spacing: WhirrSpacing.medium) {
+          HStack(alignment: .center, spacing: WhirrSpacing.medium) {
             cover
             textContent
           }
@@ -101,7 +101,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
     }
   }
 
-  /// The first three lines of the full blurb, cut from one layout so the rest continues exactly
+  /// The first two lines of the full blurb, cut from one layout so the rest continues exactly
   /// where it stops. Animating `lineLimit` instead cross-fades two differently truncated layouts.
   @ViewBuilder private var synopsisContent: some View {
     if let synopsisAccessibilityLabel {
@@ -115,6 +115,11 @@ public struct PodcastShowHeaderView<Cover: View>: View {
       .mask(alignment: .top) {
         synopsisFadeMask(fades: isTruncated && isSynopsisExpanded == false)
       }
+      .overlay(alignment: .bottomTrailing) {
+        if isTruncated && !isSynopsisExpanded {
+          moreLabel
+        }
+      }
       .contentShape(Rectangle())
       .onTapGesture {
         guard isTruncated else { return }
@@ -125,6 +130,13 @@ public struct PodcastShowHeaderView<Cover: View>: View {
       .accessibilityAddTraits(isTruncated ? .isButton : [])
       .accessibilityHint(isTruncated ? synopsisAccessibilityHint(isExpanded: isSynopsisExpanded) ?? "" : "")
     }
+  }
+
+  private var moreLabel: some View {
+    Text("more")
+      .font(WhirrTypeToken.body.font.weight(.semibold))
+      .foregroundStyle(.primary)
+      .fixedSize()
   }
 
   /// Collapsed and truncated, the end of the last line fades out where an ellipsis would sit;
@@ -138,6 +150,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
           Color.black
           LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
             .frame(width: Self.synopsisFadeWidth)
+          moreLabel.padding(.leading, WhirrSpacing.xxSmall).hidden()
         }
         .frame(height: lineHeight)
         Spacer(minLength: 0)
@@ -148,26 +161,26 @@ public struct PodcastShowHeaderView<Cover: View>: View {
 
   private var textContent: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-      HStack(alignment: .firstTextBaseline, spacing: WhirrSpacing.xSmall) {
-        Text(title)
-          .font(WhirrTypeToken.title.font)
-          .fixedSize(horizontal: false, vertical: true)
-          // Measured, not observed with `onScrollVisibilityChange`: in a `List` that event briefly
-          // reports the title hidden while the header row re-sizes (the synopsis expanding), which
-          // flashed the show's name into the bar. Geometry stays put through that re-layout.
-          .onGeometryChange(for: Bool.self) { proxy in
-            PodcastShowHeaderTitleVisibility.isVisible(
-              titleFrame: proxy.frame(in: .local), scrollBounds: proxy.bounds(of: .scrollView))
-          } action: {
-            onTitleVisibilityChange?($0)
-          }
+      Text(title)
+        .font(WhirrTypeToken.title.font.bold())
+        .fixedSize(horizontal: false, vertical: true)
+        // Measured, not observed with `onScrollVisibilityChange`: in a `List` that event briefly
+        // reports the title hidden while the header row re-sizes (the synopsis expanding), which
+        // flashed the show's name into the bar. Geometry stays put through that re-layout.
+        .onGeometryChange(for: Bool.self) { proxy in
+          PodcastShowHeaderTitleVisibility.isVisible(
+            titleFrame: proxy.frame(in: .local), scrollBounds: proxy.bounds(of: .scrollView))
+        } action: {
+          onTitleVisibilityChange?($0)
+        }
+      HStack(spacing: WhirrSpacing.xSmall) {
+        if let subtitle, subtitle.isEmpty == false {
+          Text(subtitle)
+            .font(WhirrTypeToken.headline.font)
+            .foregroundStyle(PodcastHeaderInk())
+            .fixedSize(horizontal: false, vertical: true)
+        }
         MediaKindBadgeView(kind: .podcast, label: badgeLabel)
-      }
-      if let subtitle, subtitle.isEmpty == false {
-        Text(subtitle)
-          .font(WhirrTypeToken.headline.font)
-          .foregroundStyle(WashInk.secondary)
-          .fixedSize(horizontal: false, vertical: true)
       }
       if let sourceCaption, sourceCaption.isEmpty == false {
         // Not a `Label`: inside a `List` row it takes the list's icon column, which left a wide
@@ -180,7 +193,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .font(WhirrTypeToken.caption.font)
-        .foregroundStyle(WashInk.secondary)
+        .foregroundStyle(PodcastHeaderInk())
       }
     }
   }
@@ -199,7 +212,7 @@ public struct PodcastShowHeaderView<Cover: View>: View {
   }
 
   nonisolated public static var synopsisAnimation: Animation { .snappy(duration: 0.3) }
-  nonisolated static var synopsisFadeWidth: CGFloat { 72 }
+  nonisolated static var synopsisFadeWidth: CGFloat { 28 }
 
   nonisolated public static var sourceCaptionGlyphSpacing: CGFloat { WhirrSpacing.xxSmall }
   /// Source glyphs say where the show is kept (this phone, or the server). They must not resemble

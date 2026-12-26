@@ -559,7 +559,8 @@ public struct DefaultLibraryReading: LibraryReading, Sendable {
       podcastFeedFingerprint:
         record.mediaKind == ItemMediaCategory.podcast.rawValue
         ? PodcastFeedIdentity.validatedFingerprint(record.podcastFeedFingerprint) : nil,
-      serverUpdatedAt: record.serverUpdatedAt
+      serverUpdatedAt: record.serverUpdatedAt,
+      isMissing: record.isMissing
     )
   }
 

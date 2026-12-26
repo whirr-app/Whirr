@@ -24,6 +24,7 @@ public struct ReaderAppearanceControls: View {
   public static let publisherStylesIdentifierSuffix = "publisherStyles"
   public static let marginsIdentifierSuffix = "margins"
   public static let readingModeIdentifierSuffix = "readingMode"
+  public static let autoDayThemeIdentifierSuffix = "autoDayTheme"
   public static let customiseIdentifierSuffix = "customise"
   public static let sampleIdentifierSuffix = "sample"
   public static let resetIdentifierSuffix = "reset"
@@ -139,6 +140,8 @@ public struct ReaderAppearanceControls: View {
   public let resetLabel: String
   /// Resets typography only; `nil` leaves the customise page without a reset row.
   public let onReset: (() -> Void)?
+  /// Auto, offered ahead of the fixed themes; `nil` leaves the panel with the fixed themes only.
+  public let autoTheme: ReaderAutoThemeControl?
   /// App-supplied namespace for per-control identifiers. The suffixes are structural, not copy, so
   /// they live here while the namespace stays with the caller.
   public let identifierPrefix: String?
@@ -232,6 +235,7 @@ public struct ReaderAppearanceControls: View {
     sample: AnyView? = nil,
     resetLabel: String = "",
     onReset: (() -> Void)? = nil,
+    autoTheme: ReaderAutoThemeControl? = nil,
     identifierPrefix: String? = nil
   ) {
     self._theme = theme
@@ -322,6 +326,7 @@ public struct ReaderAppearanceControls: View {
     self.sample = sample
     self.resetLabel = resetLabel
     self.onReset = onReset
+    self.autoTheme = autoTheme
     self.identifierPrefix = identifierPrefix
   }
 }

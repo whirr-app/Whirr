@@ -45,6 +45,16 @@ public enum ListeningQueueCopy {
   }
   /// For a queued book whose extent changed: a chapter replaced it, or it replaced a chapter.
   public static let upNextUpdated = "Up Next updated"
+
+  /// What a whole-title Add to Up Next confirms, from what the store did. One mapping for the
+  /// item menus, the show screen and the episode card.
+  public static func addToUpNextConfirmation(_ outcome: ListeningQueueAppendOutcome) -> String {
+    switch outcome {
+    case .appended: addedToUpNext
+    case .replaced: upNextUpdated
+    case .alreadyQueued: alreadyInUpNext
+    }
+  }
 }
 
 /// The two lines of an Up Next row, shared by the phone's sheet and CarPlay. A chapter row is

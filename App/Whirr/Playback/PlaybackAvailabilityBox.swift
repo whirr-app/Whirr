@@ -1,5 +1,6 @@
 import AppModel
 import Observation
+import PlayerCore
 import SyncEngine
 
 /// The process-lifetime hardware's late-bound view of account-scoped playback availability. The
@@ -28,6 +29,15 @@ protocol PlaybackAvailabilityProviding: AnyObject {
   /// intent as usual.
   @discardableResult
   func resumeThroughFreshSessionIfNeeded() -> Bool
+
+  /// The same check for the system's own resume after an interruption. It is not the listener's
+  /// choice, so any start the listener made meanwhile still wins.
+  @discardableResult
+  func resumeAfterInterruptionThroughFreshSessionIfNeeded() -> Bool
+
+  /// Offers a skip or a scrub to the bound model, which keeps it while a stalled stream is opened
+  /// again. `false` (also when no model is bound) lets the caller send the intent as usual.
+  func keepMoveWhileReopening(_ intent: PlayerIntent) -> Bool
 }
 
 extension PlaybackAvailabilityProviding {
@@ -93,6 +103,15 @@ final class PlaybackAvailabilityBox: PlaybackAvailabilityProviding {
   @discardableResult
   func resumeThroughFreshSessionIfNeeded() -> Bool {
     playback?.resumeThroughFreshSessionIfNeeded() ?? false
+  }
+
+  @discardableResult
+  func resumeAfterInterruptionThroughFreshSessionIfNeeded() -> Bool {
+    playback?.resumeThroughFreshSessionIfNeeded(supersedingWaitingStarts: false) ?? false
+  }
+
+  func keepMoveWhileReopening(_ intent: PlayerIntent) -> Bool {
+    playback?.keepMoveWhileReopening(intent) ?? false
   }
 
   private func observeChanges(for generation: Int) {

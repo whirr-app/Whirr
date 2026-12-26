@@ -19,6 +19,8 @@ extension ReaderModel {
     let source = preservingReflowControls && reflowable == false ? preferences : value
     return ReaderPreferences(
       theme: value.theme,
+      // Not a reflow control: it follows the requested value, like the theme.
+      autoDayTheme: value.autoDayTheme,
       fontFamily: source.fontFamily,
       fontSizeStep: source.fontSizeStep,
       lineSpacingStep: source.lineSpacingStep,

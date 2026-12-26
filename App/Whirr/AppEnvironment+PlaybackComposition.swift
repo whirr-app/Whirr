@@ -166,7 +166,9 @@ extension AppEnvironment {
           await playbackOwner?.deleteFinished(itemID, episodeID)
         },
         requestPodcastAutoDownloadReap: { [weak playbackOwner] in await playbackOwner?.reapNative() },
-        settleObserver: PodcastCloudSyncComposition.runtime,
+        settleObserver: RSSPlaceSettleObservers(
+          cloud: PodcastCloudSyncComposition.runtime,
+          watch: { WatchCompanionRuntime.phonePlaceSettled(episodeIds: $0) }),
         // Device-owned and unsynced: native listening never reaches the server (SECURITY.md rule 23).
         listeningLedger: NativeListeningLedgerStore(database: database))
     }

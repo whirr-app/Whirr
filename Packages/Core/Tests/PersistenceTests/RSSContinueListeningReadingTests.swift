@@ -27,6 +27,35 @@ struct RSSContinueListeningReadingTests {
   }
 
   @Test
+  func archivingFallsBackToAnotherEpisodeAndRestoringKeepsProgress() async throws {
+    let database = try AppDatabase.inMemory()
+    let feedID = try await Self.subscribe(database, title: "Show", artworkURL: nil)
+    let keys = ["older", "newer"]
+    let episodes = try await Self.insertEpisodes(
+      database, feedID: feedID, keys: keys, durations: [1_800, 1_800])
+    for (index, key) in keys.enumerated() {
+      try await Self.writeState(
+        database, episodeID: try #require(episodes[key]), position: 240,
+        finished: false, updatedAt: Date(timeIntervalSince1970: Double(index + 1)))
+    }
+    let archive = EpisodeArchiveStore(database: database)
+    let newer = try #require(ListeningIdentity.rssEpisode(feedID: feedID, episodeID: "newer"))
+    let older = try #require(ListeningIdentity.rssEpisode(feedID: feedID, episodeID: "older"))
+    var rows = RSSContinueListeningReading(database: database).observeContinueListening(limit: 1).makeAsyncIterator()
+    #expect(await rows.next()?.first?.episodeID == "newer")
+    _ = try await archive.set([newer], archived: true)
+    #expect(await rows.next()?.first?.episodeID == "older")
+    let change = try await archive.set([older], archived: true)
+    #expect(await rows.next()?.isEmpty == true)
+    _ = try await archive.undo(change)
+    #expect(await rows.next()?.first?.episodeID == "older")
+    _ = try await archive.set([newer], archived: false)
+    let restored = await rows.next()?.first
+    #expect(restored?.episodeID == "newer")
+    #expect(restored?.progressSeconds == 240)
+  }
+
+  @Test
   func ordersFeedsByStateRecency() async throws {
     let database = try AppDatabase.inMemory()
     let olderFeed = try await Self.subscribe(database, title: "Older", artworkURL: nil)

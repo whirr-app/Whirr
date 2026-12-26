@@ -81,6 +81,7 @@ public final class ReaderModel {
 
   public private(set) var isChromeVisible = true
   public private(set) var isFinishOfferVisible = false
+  public var finishFailed = false
   public private(set) var currentPosition: ReadingPosition?
   /// Where reading was before the last jump, offered back until it is taken, dismissed, or times
   /// out. See `ReaderModel+ReturnPoint.swift`.
@@ -118,6 +119,7 @@ public final class ReaderModel {
   /// Whether this open may offer to read on from the audio: only the plain Read path, never a
   /// contents entry or Read from here.
   @ObservationIgnored var mayOfferPickUp = false
+  @ObservationIgnored private var requestedTarget: ReaderRestoreTarget?
   /// The offer `openingInputs` decided on, shown once the page is reading.
   @ObservationIgnored var opensWithPickUpOffer = false
   /// Whether this open runs Go There once reading: item detail's read offer was taken.
@@ -190,6 +192,7 @@ public final class ReaderModel {
   private var positionContinuation: AsyncStream<ReadingPosition>.Continuation?
   @ObservationIgnored private var positionRelayTask: Task<Void, Never>?
   @ObservationIgnored private var lifecycleTask: Task<Void, Never>?
+  @ObservationIgnored private var retryTask: Task<Void, Never>?
   @ObservationIgnored private var openingIndicatorTask: Task<Void, Never>?
   private var lastUnavailableReason: UnavailableReason = .noEpubAdvertised
   private var lastRecoverableErrorReason: RecoverableErrorReason = .downloadFailed
@@ -197,6 +200,13 @@ public final class ReaderModel {
   /// The tracker has a session to flush. SwiftUI builds and discards extra `ReaderModel`s that
   /// never open; they must not begin a background task or request a drain on every background.
   private var didOpenTracker = false
+  @ObservationIgnored private var holdFallbackPage = false
+  /// Until this time a report is the opening still settling, unless the reader moves first. The page
+  /// can be reported before it has finished loading, and again once it has.
+  @ObservationIgnored var landsUntil: TimeInterval?
+  private static let landingTime: TimeInterval = 5
+  private let clock: any ReadingSessionClock
+  @ObservationIgnored private var opensAtSavedPlace = false
   private let appLifecycle: any AppLifecycle
 
   public init(
@@ -213,10 +223,12 @@ public final class ReaderModel {
     pickUp: ReaderPickUpDependencies? = nil,
     clock: any ReadingSessionClock = SystemReadingSessionClock(),
     restoreBudget: Duration = .seconds(5),
-    openingIndicatorThreshold: Duration = .milliseconds(500)
+    openingIndicatorThreshold: Duration = .milliseconds(500),
+    anchorWait: Duration? = nil
   ) {
     self.itemID = itemID
     self.restoreBudget = restoreBudget
+    self.clock = clock
     self.openingIndicatorThreshold = openingIndicatorThreshold
     self.category = category
     self.stateReading = stateReading
@@ -232,7 +244,9 @@ public final class ReaderModel {
     finishOfferer = ReaderFinishOfferer()
     tracker = ReadingSessionTracker(
       restoreTargetProvider: ReaderRestoreProvider(box: restoreBox),
-      intentEmitter: ReaderIntentEmitter(itemID: itemID, progress: progress, renderer: renderer),
+      intentEmitter: ReaderIntentEmitter(
+        itemID: itemID, progress: progress, renderer: renderer,
+        anchorWait: anchorWait ?? ReaderIntentEmitter.anchorWait),
       finishOfferer: finishOfferer,
       clock: clock)
     closeCoordinator = ReaderCloseCoordinator(tracker: tracker, renderer: renderer)
@@ -298,6 +312,7 @@ public final class ReaderModel {
   }
 
   public func turnPage(_ direction: ReaderPageDirection) async {
+    landsUntil = nil
     withdrawPickUpOffer()
     readAlong?.userMoved()
     _ = await renderer.turnPage(direction)
@@ -306,6 +321,7 @@ public final class ReaderModel {
   /// The reader dragged the page. The navigator turns or scrolls it on its own, so this only
   /// gets the chrome out of the way.
   public func pageSwiped() {
+    landsUntil = nil
     isChromeVisible = false
     withdrawPickUpOffer()
     readAlong?.userMoved()
@@ -332,7 +348,10 @@ public final class ReaderModel {
     initialTarget: ReaderRestoreTarget? = nil, mayOfferPickUp: Bool = false,
     goesToAudio: Bool = false, followsAudio: Bool = false, readsFromAudio: Bool = false
   ) async {
-    guard state == .idle else { return }
+    guard state == .idle, !didClose else { return }
+    holdFallbackPage = false
+    landsUntil = nil
+    requestedTarget = initialTarget
     goesToAudioOnOpen = goesToAudio && initialTarget == nil
     followsAudioOnOpen = followsAudio && initialTarget == nil && goesToAudioOnOpen == false
     readsFromAudioOnOpen =
@@ -349,6 +368,7 @@ public final class ReaderModel {
       return
     }
 
+    guard !didClose else { return }
     state = .opening
     isPageMounted = true
     ReaderTrace.emit("file", ["item": itemID, "name": ReaderTrace.fileValue(fileURL)])
@@ -439,7 +459,7 @@ public final class ReaderModel {
     at fileURL: URL, initialTarget: ReaderRestoreTarget?
   ) async {
     do {
-      guard let inputs = try await openingInputs(initialTarget: initialTarget) else { return }
+      guard let inputs = await openingInputs(initialTarget: initialTarget) else { return }
       let request = EPUBOpenRequest(
         localFileURL: fileURL, preferences: inputs.preferences,
         initialLocation: Self.initialLocation(for: inputs.target))
@@ -470,16 +490,25 @@ public final class ReaderModel {
   /// were being read.
   private func openingInputs(
     initialTarget: ReaderRestoreTarget?
-  ) async throws -> (
+  ) async -> (
     preferences: ReaderPreferences, restoreTarget: ReaderRestoreTarget?,
     target: ReaderRestoreTarget?
   )? {
     async let loadedPreferences = loadPreferences()
-    async let fetchedRestoreTarget = try? await progress.fetchRestoreTarget(itemID: itemID)
+    async let fetchedRestoreTarget = try await progress.fetchRestoreTarget(itemID: itemID)
     // Read before the open can write a position, which would make reading look the latest.
     async let offersPickUp = shouldOfferPickUpOnOpen()
-    let resolvedPreferences = try await loadedPreferences
-    let restoreTarget = await fetchedRestoreTarget
+    // Unavailable settings say nothing about the downloaded file.
+    let resolvedPreferences = (try? await loadedPreferences) ?? ReaderPreferences()
+    let restoreTarget: ReaderRestoreTarget?
+    do {
+      restoreTarget = try await fetchedRestoreTarget
+    } catch {
+      // Opening may continue offline. A renderer default after a failed read is
+      // not a deliberate move back to the start of the book.
+      restoreTarget = nil
+      holdFallbackPage = initialTarget == nil
+    }
     let offer = await offersPickUp
     opensWithPickUpOffer = offer != nil
     pickUpOfferGap = offer?.gap
@@ -523,6 +552,9 @@ public final class ReaderModel {
       await restore(to: landingTarget)
     }
     guard didClose == false else { return }
+    opensAtSavedPlace = restoreTarget != nil
+    landsUntil =
+      requestedTarget == nil && holdFallbackPage == false ? clock.now() + Self.landingTime : nil
     startPositionRelay(source: renderer.positionUpdates)
     state = .reading
     if goesToAudioOnOpen {
@@ -543,7 +575,7 @@ public final class ReaderModel {
   /// replacement request re-reads the server's current file identity and size, which a transfer
   /// that failed validation against a stale library scan needs.
   public func retryDownload() async {
-    guard canRetryDownload else { return }
+    guard !didClose, canRetryDownload else { return }
     state = .downloading(progress: 0)
     do {
       try await downloadIntents.purgeEbookDownload(itemID: itemID, source: .readerEbook)
@@ -552,8 +584,18 @@ public final class ReaderModel {
       state = .recoverableError
       return
     }
+    guard !didClose else { return }
     state = .idle
-    await open()
+    // Unlike the initial SwiftUI task, a button's retry outlives dismissal.
+    let task = Task {
+      await self.open(
+        initialTarget: self.requestedTarget, mayOfferPickUp: self.mayOfferPickUp,
+        goesToAudio: self.goesToAudioOnOpen, followsAudio: self.followsAudioOnOpen,
+        readsFromAudio: self.readsFromAudioOnOpen)
+    }
+    retryTask = task
+    await task.value
+    retryTask = nil
   }
 
   /// Releases a user-paused ebook row. The reader stays on its observation, so the resumed transfer
@@ -623,6 +665,7 @@ public final class ReaderModel {
 
   public func markFinished() async {
     guard category == .ebook, isFinishOfferVisible else { return }
+    finishFailed = false
     // The ebook finish sets the same item-wide `isFinished` the audio bookmark joins, and a live
     // session's own tick writes that flag unconditionally. So the book's audio stops first, and
     // the continuation waits until the write has landed, exactly as the podcast interlocks do.
@@ -635,8 +678,7 @@ public final class ReaderModel {
         await playbackInterlock.prepareContinuation(after: itemID, generation: generation)
       }
     } catch {
-      lastRecoverableErrorReason = .downloadFailed
-      state = .recoverableError
+      finishFailed = true
     }
   }
 
@@ -655,14 +697,17 @@ public final class ReaderModel {
   public func close() async {
     guard didClose == false else { return }
     didClose = true
+    retryTask?.cancel()
     isPageMounted = false
     cancelOpeningIndicator()
     positionRelayTask?.cancel()
     positionRelayTask = nil
+    let finishedStream = positionContinuation != nil
     positionContinuation?.finish()
     positionContinuation = nil
     endPickUp()
     endReadAlong()
+    if finishedStream { await tracker.drainFinishedPositions() }
     await closeCoordinator.close()
   }
 
@@ -740,11 +785,25 @@ public final class ReaderModel {
     positionRelayTask = Task { [weak self] in
       for await position in source {
         guard let self else { return }
+        guard !self.didClose else { return }
+        await self.settleLanding(at: position)
+        if self.holdFallbackPage, let previous = self.currentPosition, position != previous {
+          self.holdFallbackPage = false
+        }
         self.currentPosition = position
         self.refreshProgressDisplay()
-        continuation?.yield(position)
+        if !self.holdFallbackPage { continuation?.yield(position) }
       }
     }
+  }
+
+  /// Opening is not reading. The saved place can be older than another device's, and a book with
+  /// nothing saved here can have a place on the server, so sending either back would replace a newer one.
+  private func settleLanding(at position: ReadingPosition) async {
+    guard let landsUntil, clock.now() < landsUntil,
+      opensAtSavedPlace || position.totalProgression == 0
+    else { return }
+    await tracker.landed(at: position)
   }
 
   private func handleOpenFailure(_ failure: EPUBRenderingOpenFailure) async {

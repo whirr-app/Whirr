@@ -27,6 +27,7 @@ public struct DownloadStore: Sendable {
   /// The allowed-transition matrix for `transition(downloadId:to:...)`; any other pair throws
   /// `.illegalTransition`.
   ///
+  /// - `pending -> paused`: an explicit pause includes queued tracks without starting a task.
   /// - `pending -> downloading`: the scheduler starts a transfer. `pending -> deleting`: cancelled
   ///   before starting.
   /// - `downloading -> pending`: requeued, including a Wi-Fi hold (`holdReason ==
@@ -49,7 +50,7 @@ public struct DownloadStore: Sendable {
   /// `OutboxStore.recoverStaleSendingRows`) produces it. `deleting` has no outgoing edges; the
   /// deletion protocol removes the row once the file is gone.
   static let legalTransitions: [DownloadState: Set<DownloadState>] = [
-    .pending: [.downloading, .deleting],
+    .pending: [.downloading, .paused, .deleting],
     .downloading: [.pending, .paused, .pausedAuth, .failed, .deleting],
     .paused: [.pending, .deleting],
     .pausedAuth: [.pending, .deleting],

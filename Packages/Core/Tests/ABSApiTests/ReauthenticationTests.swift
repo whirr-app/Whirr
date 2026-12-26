@@ -442,7 +442,7 @@ struct ReauthenticationTests {
 
     refreshGate.release(
       makeStaleRefreshResponse(accessToken: "stale-access", refreshToken: "stale-refresh"))
-    await #expect(throws: APIError.cancelled) { _ = try await refresh.value }
+    #expect(try await refresh.value == replaced)
     #expect(try store.load(for: account) == replaced)
 
     let response = try await cached.send(makeItemsRequest(server: server))

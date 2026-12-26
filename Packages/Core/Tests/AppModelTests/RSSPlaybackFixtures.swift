@@ -114,6 +114,17 @@ extension RSSPlaybackCoordinatorTests {
       isFinished: isFinished, isSeek: false, sleepTimerExpired: false)
   }
 
+  /// One scrub as the bridge reports it while paused: `.buffering`, the seek tick, `.paused`.
+  static func pausedScrub(
+    _ coordinator: RSSPlaybackCoordinator, fixture: Fixture, to position: Double
+  ) async {
+    await coordinator.notifyPlaybackPhase(.buffering)
+    await coordinator.recordProgressTick(
+      itemID: fixture.itemID, episodeID: "episode", currentTime: position,
+      listenedDelta: 0, isFinished: false, isSeek: true)
+    await coordinator.notifyPlaybackPhase(.paused)
+  }
+
   static func insertAccount(_ fixture: Fixture) async throws -> Int64 {
     try await fixture.database.writeAsync { db -> Int64 in
       var account = PersistenceFixtures.account(
@@ -275,12 +286,13 @@ enum RSSPlaybackFixtures {
 
   final class RSSSettleRecorder: PodcastPlaybackSettleObserving, @unchecked Sendable {
     private let lock = NSLock()
-    private var settled = 0
+    private var settled: [Int64?] = []
 
-    var count: Int { lock.withLock { settled } }
+    var count: Int { lock.withLock { settled.count } }
+    var episodes: [Int64?] { lock.withLock { settled } }
 
-    func playbackPositionSettled() {
-      lock.withLock { settled += 1 }
+    func playbackPositionSettled(episodeId: Int64?) {
+      lock.withLock { settled.append(episodeId) }
     }
   }
 
@@ -301,7 +313,7 @@ enum RSSPlaybackFixtures {
       }
     }
 
-    func playbackPositionSettled() {
+    func playbackPositionSettled(episodeId _: Int64?) {
       let (database, episodeRowID) = lock.withLock { (self.database, self.episodeRowID) }
       guard let database, let episodeRowID else { return }
       let position = try? database.dbWriter.read { db in

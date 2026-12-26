@@ -58,9 +58,11 @@ extension PlayerReducer {
     // just ended.
     state.globalPosition = clamped
     outstandingSeekTarget = clamped
+    moveReload = nil
     guard let event = checkpoint(now: now, newPhase: .seeking) else { return .none }
 
     if track.index == currentIndex {
+      lastMove = (clamped, now, generation)
       return PlayerStepResult(effects: [.seekEngine(localOffset: localOffset)], progressEvents: [event])
     }
     generation += 1

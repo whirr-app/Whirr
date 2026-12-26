@@ -41,9 +41,9 @@ struct LibraryBrowseRootView: View {
   /// `nil` where no graph exists to offer it, as in the UI harness.
   let offlinePrompt: OfflineDownloadedPromptModel?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
-  @State private var authorsModel: AuthorSeriesBrowseModel?
-  @State private var seriesModel: AuthorSeriesBrowseModel?
-  @State private var collectionsModel: LibraryCollectionsBrowseModel?
+  @State var authorsModel: AuthorSeriesBrowseModel?
+  @State var seriesModel: AuthorSeriesBrowseModel?
+  @State var collectionsModel: LibraryCollectionsBrowseModel?
   /// Transient root state that survives a mode switch and a push/pop for as long as this root
   /// lives. Never persisted.
   @State private var queryText = ""
@@ -119,7 +119,7 @@ struct LibraryBrowseRootView: View {
 
     // Composed from named segments, innermost first, so the modifier order is unchanged.
     browseLifecycle(
-      browseOverlay(
+      browseSearch(
         selectionConfirmAlert(
           selectionObservers(
             listChrome(scrollContent)
@@ -186,17 +186,16 @@ struct LibraryBrowseRootView: View {
       }
   }
 
-  /// The quick filter, the non-row states, and the Library tab's reselect scroll.
-  private func browseOverlay(_ content: some View) -> some View {
+  /// The quick filter and the Library tab's reselect scroll.
+  private func browseSearch(_ content: some View) -> some View {
     content
       .searchable(
         text: $queryText,
-        placement: .navigationBarDrawer(displayMode: .automatic),
+        // The drawer floats over the UIKit grid on scroll. Keep it in the bar on iPad.
+        placement: horizontalSizeClass == .regular ? .toolbar : .navigationBarDrawer(displayMode: .automatic),
         prompt: Text(LibraryBrowsePresentation.quickFilterPrompt(for: mode))
       )
-      .overlay {
-        modeOverlay
-      }
+      .background(SearchPromptContrast())
       .onChange(of: scrollToTopRequest) { _, _ in
         reselectScroller.scrollToTop(animated: reduceMotion == false)
       }
@@ -272,6 +271,13 @@ struct LibraryBrowseRootView: View {
         .selectionDisabled()
         .plainListRow(bottom: WhirrSpacing.small)
 
+      // A row, not an overlay, so it can never cover the chips.
+      if let placeholder = modePlaceholder {
+        LibraryBrowsePlaceholderView(placeholder: placeholder, onRetry: retryModePlaceholder)
+          .selectionDisabled()
+          .plainListRow()
+      }
+
       // Applied per row, since each mode contributes a group of rows rather than one view.
       // Podcasts fades `filterContent` the same way.
       modeRows
@@ -302,6 +308,8 @@ struct LibraryBrowseRootView: View {
       onSelectEntity: onSelectEntity,
       onPresentReader: onPresentReader,
       onSearch: onSearch,
+      placeholder: modePlaceholder,
+      onRetry: retryModePlaceholder,
       onJumpToTarget: { targetID in
         jumpRequest = LibraryBrowseJumpRequest(
           targetID: targetID, serial: (jumpRequest?.serial ?? 0) + 1)
@@ -381,90 +389,6 @@ struct LibraryBrowseRootView: View {
       onSelect: onSelectEntity,
       onClearFilters: { browseModel.clearFilters() }
     )
-  }
-
-  /// The non-row states (loading, empty, error) sit over the list rather than in it, for every
-  /// mode. `filteredEmpty` is not here: it carries the way out of itself, and an overlay that
-  /// drops hit testing would take that button with it.
-  @ViewBuilder
-  private var modeOverlay: some View {
-    switch mode {
-    case .titles:
-      if let placeholder = LibraryBrowsePresentation.placeholder(
-        for: browseModel.state, filters: browseModel.filters)
-      {
-        titlePlaceholder(placeholder)
-          .allowsHitTesting(placeholder.allowsHitTesting)
-      }
-    case .authors:
-      if let authorsModel {
-        entityPlaceholder(authorsModel)
-      }
-    case .series:
-      if let seriesModel {
-        entityPlaceholder(seriesModel)
-      }
-    case .collections:
-      if let collectionsModel,
-        let placeholder = LibraryCollectionsPresentation.placeholder(for: collectionsModel.state)
-      {
-        titlePlaceholder(placeholder)
-          .allowsHitTesting(placeholder.allowsHitTesting)
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func titlePlaceholder(
-    _ placeholder: LibraryBrowsePresentation.Placeholder
-  ) -> some View {
-    switch placeholder {
-    case .loading(let message):
-      LoadingStateView(message: message)
-    case .empty(let title, let message, let systemImage):
-      EmptyStateView(title: title, message: message, systemImage: systemImage)
-    case .error(let title, let message, let systemImage, let action):
-      ErrorStateView(
-        title: title,
-        message: message,
-        systemImage: systemImage,
-        retryTitle: action.label
-      ) {
-        switch action {
-        case .retry:
-          Task { await browseModel.refresh() }
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func entityPlaceholder(_ model: AuthorSeriesBrowseModel) -> some View {
-    switch model.state {
-    case .loading:
-      LoadingStateView(message: "Loading \(AuthorSeriesBrowseCopy.entityNoun(for: model.kind))…")
-        .allowsHitTesting(false)
-    case .empty:
-      EmptyStateView(
-        title: model.kind == .author ? "No Authors Yet" : "No Series Yet",
-        message: model.kind == .author
-          ? "Authors from your default library will appear here."
-          : "Series from your default library will appear here.",
-        systemImage: model.kind == .author ? "person.2" : "books.vertical"
-      )
-      .allowsHitTesting(false)
-    case .error:
-      ErrorStateView(
-        title: "Couldn't Load \(model.kind == .author ? "Authors" : "Series")",
-        message: "Pull to refresh or try again.",
-        systemImage: "exclamationmark.triangle",
-        retryTitle: "Retry"
-      ) {
-        Task { await model.refresh() }
-      }
-    case .loaded, .filteredEmpty:
-      EmptyView()
-    }
   }
 
   private var modePicker: some View {

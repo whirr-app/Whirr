@@ -14,86 +14,6 @@ import Testing
     container: "iCloud.com.remoteconcern.whirr", environment: "development", zone: "PodcastState")
   static let feedURL = URL(string: "https://example.com/show.xml")!
 
-  fileprivate struct Device {
-    let database: AppDatabase
-    let consent: PodcastCloudSyncConsentStore
-    let account: FakeAccount
-    let epochs: MemoryEpochs
-    let lastSync: MemoryLastSync
-    let anchor: FakePodcastCloudInstallationAnchor
-    let relay = PodcastCloudRefreshRelay()
-    let backgroundTime = RecordingBackgroundTime()
-    let runtime: PodcastCloudSyncRuntime
-    let running: Task<Void, Never>
-
-    init(
-      server: FakePodcastCloudServer, keyring: SharedKeyring,
-      account: PodcastCloudAccountState = .available(userRecordID: "_user"),
-      epochs: PodcastCloudAccountEpochState = .initial, destinationReady: Bool = true,
-      anchor: FakePodcastCloudInstallationAnchor = FakePodcastCloudInstallationAnchor(),
-      lastSync: MemoryLastSync = MemoryLastSync(),
-      activeEpisodeRowIDs: @escaping @Sendable () -> Set<Int64> = { [] },
-      sessions: CoordinatorWitness? = nil
-    ) throws {
-      database = try AppDatabase.inMemory()
-      self.anchor = anchor
-      self.lastSync = lastSync
-      consent = PodcastCloudSyncConsentStore(defaults: MemoryDefaults(), identity: FixedIdentity())
-      self.account = FakeAccount(account)
-      self.epochs = MemoryEpochs(epochs)
-      runtime = PodcastCloudSyncRuntime(
-        database: database, anchor: anchor, consent: consent,
-        destinationReady: destinationReady, destination: PodcastCloudSyncRuntimeTests.destination,
-        account: self.account, epochs: self.epochs, lastSync: lastSync, refreshRelay: relay,
-        backgroundTime: backgroundTime,
-        debounce: .zero,
-        now: { [server] in server.now },
-        activeEpisodeRowIDs: activeEpisodeRowIDs,
-        makeKeyringStore: { keyring },
-        makeEngine: { coordinator in
-          sessions?.saw(coordinator)
-          return FakePodcastCloudEngine(server: server, handler: coordinator)
-        })
-      running = Task { [runtime] in await runtime.run() }
-    }
-
-    func subscribe() async throws {
-      _ = try await RSSFeedStore(database: database).subscribe(
-        feedURL: PodcastCloudSyncRuntimeTests.feedURL, title: "Show", author: nil, synopsis: nil,
-        artworkURL: nil, subscribedAt: Date(timeIntervalSince1970: 1_700_000_000))
-    }
-
-    func feedCount() async throws -> Int {
-      try await database.readAsync { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM rssFeed") ?? 0 }
-    }
-
-    func feedID() async throws -> Int64? {
-      try await database.readAsync { db in try Int64.fetchOne(db, sql: "SELECT id FROM rssFeed LIMIT 1") }
-    }
-
-    /// Support for the active-episode check: an episode this device's copy of the feed describes,
-    /// mirroring `PodcastCloudEntitySyncTests.Device.addEpisode` since the runtime harness has no
-    /// episode helper of its own.
-    @discardableResult
-    func addEpisode(_ guid: String = "ep1") async throws -> Int64 {
-      let feedId = try #require(try await feedID())
-      let episodeId = try await database.writeAsync { db -> Int64 in
-        try db.execute(
-          sql: """
-            INSERT INTO rssEpisode (feedId, identityKey, guid, title, enclosureURL, lastSeenGeneration)
-            VALUES (?, ?, ?, 'Episode', ?, 0)
-            """, arguments: [feedId, "guid:\(guid)", guid, "https://example.com/\(guid).mp3"])
-        return db.lastInsertedRowID
-      }
-      await relay.feedRefreshCommitted(feedId: feedId)
-      return episodeId
-    }
-
-    func state(_ episodeId: Int64) async throws -> RSSEpisodeStateRecord? {
-      try await RSSEpisodeStateStore(database: database).fetchState(episodeId: episodeId)
-    }
-  }
-
   /// The shared waiter's serviced-poll budget without its own issue: every caller `#expect`s the
   /// result. A throwing condition counts as not yet met.
   static func eventually(_ condition: () async throws -> Bool) async throws -> Bool {
@@ -105,7 +25,7 @@ import Testing
 
   @Test func aConsentedSessionCarriesAFollowAndWithdrawingConsentEndsIt() async throws {
     let server = FakePodcastCloudServer()
-    let keyring = SharedKeyring()
+    let keyring = SharedPodcastCloudKeyring()
     let a = try Device(server: server, keyring: keyring)
     let b = try Device(server: server, keyring: keyring)
     defer {
@@ -130,8 +50,8 @@ import Testing
 
   /// ADR 0018: the session owns its coordinator, so ending the session frees it, with its engine.
   @Test func withdrawingConsentFreesTheSessionsCoordinator() async throws {
-    let sessions = CoordinatorWitness()
-    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedKeyring(), sessions: sessions)
+    let sessions = PodcastCloudCoordinatorWitness()
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring(), sessions: sessions)
     defer { device.running.cancel() }
 
     #expect(device.consent.grant())
@@ -146,7 +66,7 @@ import Testing
 
   @Test func withoutReadinessConsentStartsNothing() async throws {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring(), destinationReady: false)
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring(), destinationReady: false)
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.lastReconciledConsent == true })
@@ -158,7 +78,7 @@ import Testing
   @Test func aDifferentAccountTurnsSyncOffInsteadOfUploadingToIt() async throws {
     let server = FakePodcastCloudServer()
     let device = try Device(
-      server: server, keyring: SharedKeyring(), account: .available(userRecordID: "_other"),
+      server: server, keyring: SharedPodcastCloudKeyring(), account: .available(userRecordID: "_other"),
       epochs: PodcastCloudAccountEpochState(epoch: 3, lastUserRecordID: "_user", bumpPending: false))
     defer { device.running.cancel() }
     try await device.subscribe()
@@ -177,7 +97,7 @@ import Testing
 
   @Test func anUnreadableAccountWaitsUntilTheNextActivation() async throws {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring(), account: .unknown)
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring(), account: .unknown)
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(
@@ -195,7 +115,7 @@ import Testing
   @Test func aStartThatCannotResolveTheInstallationReadsAsInterrupted() async throws {
     let server = FakePodcastCloudServer()
     let device = try Device(
-      server: server, keyring: SharedKeyring(), anchor: FakePodcastCloudInstallationAnchor(readsFail: true))
+      server: server, keyring: SharedPodcastCloudKeyring(), anchor: FakePodcastCloudInstallationAnchor(readsFail: true))
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .interrupted })
@@ -210,7 +130,7 @@ import Testing
   @Test func syncNowRetriesAStartThatFailed() async throws {
     let server = FakePodcastCloudServer()
     let device = try Device(
-      server: server, keyring: SharedKeyring(), anchor: FakePodcastCloudInstallationAnchor(readsFail: true))
+      server: server, keyring: SharedPodcastCloudKeyring(), anchor: FakePodcastCloudInstallationAnchor(readsFail: true))
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .interrupted })
@@ -224,7 +144,7 @@ import Testing
   /// Two consented devices on one fake cloud, both past the barrier.
   private func runningPair() async throws -> (Device, Device, FakePodcastCloudServer) {
     let server = FakePodcastCloudServer()
-    let keyring = SharedKeyring()
+    let keyring = SharedPodcastCloudKeyring()
     let a = try Device(server: server, keyring: keyring)
     let b = try Device(server: server, keyring: keyring)
     #expect(a.consent.grant() && b.consent.grant())
@@ -262,7 +182,7 @@ import Testing
     }
 
     try await a.subscribe()
-    a.runtime.playbackPositionSettled()
+    a.runtime.playbackPositionSettled(episodeId: nil)
 
     #expect(
       try await Self.eventually {
@@ -292,7 +212,7 @@ import Testing
   }
 
   @Test func withoutASessionTheLifecycleHooksDoNothing() async throws {
-    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedKeyring())
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring())
     defer { device.running.cancel() }
 
     await device.runtime.sceneDidEnterBackground()
@@ -305,7 +225,7 @@ import Testing
   @Test func theLastSuccessfulSyncOutlivesTheSessionAndDeletionClearsIt() async throws {
     let server = FakePodcastCloudServer()
     let lastSync = MemoryLastSync()
-    let device = try Device(server: server, keyring: SharedKeyring(), lastSync: lastSync)
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring(), lastSync: lastSync)
     defer { device.running.cancel() }
     #expect(await device.runtime.lastSuccessfulSync() == nil, "Never, before any sync")
 
@@ -321,7 +241,7 @@ import Testing
 
     // A relaunch reads the stored time before its own session has fetched anything.
     let relaunched = try Device(
-      server: server, keyring: SharedKeyring(), destinationReady: false, lastSync: lastSync)
+      server: server, keyring: SharedPodcastCloudKeyring(), destinationReady: false, lastSync: lastSync)
     defer { relaunched.running.cancel() }
     #expect(await relaunched.runtime.lastSuccessfulSync() == server.now)
 
@@ -342,22 +262,289 @@ import Testing
     #expect(store.load() == nil)
   }
 
-  @Test func anAccountChangeOpensANewNamespace() async throws {
+  // MARK: - Account notices
+
+  private struct Witnessed {
+    let device: Device
+    let server: FakePodcastCloudServer
+    let sessions: PodcastCloudCoordinatorWitness
+  }
+
+  private func witnessedDevice() async throws -> Witnessed {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring())
-    defer { device.running.cancel() }
+    let sessions = PodcastCloudCoordinatorWitness()
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring(), sessions: sessions)
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
     #expect(device.epochs.load().epoch == 1)
+    return Witnessed(device: device, server: server, sessions: sessions)
+  }
 
+  /// The platform posts an account change for reasons other than a change of account. Restarting
+  /// for each one downloaded everything again and left the last session's records behind.
+  @Test func aNoticeForTheSameAccountKeepsTheSession() async throws {
+    let subject = try await witnessedDevice()
+    let device = subject.device
+    defer { device.running.cancel() }
+
+    for _ in 0..<3 { await device.runtime.accountDidChange() }
+
+    #expect(subject.sessions.started == 1)
+    #expect(device.epochs.load() == .init(epoch: 1, lastUserRecordID: "_user", bumpPending: false))
+    #expect(await device.runtime.status() == .upToDate)
+    try await device.subscribe()
+    try await device.runtime.syncNow()
+    #expect(subject.server.records.keys.contains { $0.hasPrefix("v1.sub.") }, "the session still sends")
+  }
+
+  @Test func noticesDuringTheFirstStartDoNotStartItAgain() async throws {
+    let sessions = PodcastCloudCoordinatorWitness()
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring(), sessions: sessions)
+    defer { device.running.cancel() }
+    device.account.reads.hold()
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { device.account.reads.parkedCount == 1 })
+
+    for _ in 0..<3 { await device.runtime.accountDidChange() }
+    device.account.reads.release()
+
+    #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+    #expect(sessions.started == 1)
+    #expect(device.epochs.load().epoch == 1)
+  }
+
+  @Test func signingOutAndBackInOpensANewNamespace() async throws {
+    let subject = try await witnessedDevice()
+    let device = subject.device
+    defer { device.running.cancel() }
+
+    device.account.set(.noAccount)
+    await device.runtime.accountDidChange()
+    #expect(try await Self.eventually { await device.runtime.status() == .accountUnavailable })
+
+    device.account.set(.available(userRecordID: "_user"))
     await device.runtime.accountDidChange()
     #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
-    #expect(device.epochs.load().epoch == 2, "the same account returning still gets a fresh epoch")
+    #expect(device.epochs.load().epoch == 2)
+  }
+
+  /// The engine can see a sign-out that is over by the time the account is read. That session has
+  /// already fenced itself off, so the same account must still get a new one, whether a notice
+  /// arrives or the listener just comes back to the app.
+  @Test(arguments: [false, true])
+  func aSignOutOnlyTheEngineSawStillStartsAgain(noticed: Bool) async throws {
+    let subject = try await witnessedDevice()
+    let device = subject.device
+    defer { device.running.cancel() }
+    await subject.sessions.current?.handle(.accountChanged(.signOut))
+    #expect(await device.runtime.status() == .accountUnavailable)
+
+    if noticed { await device.runtime.accountDidChange() } else { await device.runtime.sceneDidBecomeActive() }
+
+    #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+    #expect(subject.sessions.started == 2)
+    #expect(device.epochs.load().epoch == 2)
+  }
+
+  @Test func aNoticeOfADifferentAccountTurnsSyncOff() async throws {
+    let subject = try await witnessedDevice()
+    let device = subject.device
+    defer { device.running.cancel() }
+    try await device.subscribe()
+    let saves = subject.server.saveCount
+
+    device.account.set(.available(userRecordID: "_other"))
+    await device.runtime.accountDidChange()
+
+    #expect(try await Self.eventually { device.consent.hasConsent() == false })
+    #expect(try await Self.eventually { await device.runtime.isRunning == false })
+    #expect(subject.server.saveCount == saves, "nothing reached the other account")
+  }
+
+  /// The notice of a switch usually lands while a start is already reading the new account. The
+  /// refused start must not be followed by one that has forgotten there was another account.
+  @Test func aSwitchNoticedDuringTheStartUploadsNothing() async throws {
+    let server = FakePodcastCloudServer()
+    let device = try Device(
+      server: server, keyring: SharedPodcastCloudKeyring(), account: .available(userRecordID: "_other"),
+      epochs: PodcastCloudAccountEpochState(epoch: 3, lastUserRecordID: "_user", bumpPending: false))
+    defer { device.running.cancel() }
+    try await device.subscribe()
+    #expect(try await Self.eventually { await device.runtime.reconciledConsentCount == 1 })
+    device.account.reads.hold()
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { device.account.reads.parkedCount == 1 })
+
+    await device.runtime.accountDidChange()
+    device.account.reads.release()
+
+    // Off, on, then off again: the last is handled only once the start, and anything it led to, is over.
+    #expect(try await Self.eventually { await device.runtime.reconciledConsentCount == 3 })
+    #expect(device.consent.hasConsent() == false)
+    #expect(await device.runtime.isRunning == false)
+    #expect(server.saveCount == 0, "nothing reached the other account")
+    #expect(server.zoneExists == false)
+  }
+
+  /// Consent turned off and on again during a start waits in the queue. If the account then turns
+  /// out to be a different one, that earlier "on" was for the old account and must not start sync.
+  @Test func consentGivenBeforeASwitchDoesNotCarryOver() async throws {
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring())
+    defer { device.running.cancel() }
+    #expect(try await Self.eventually { await device.runtime.reconciledConsentCount == 1 })
+    device.engineMaking.hold()
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { device.engineMaking.parkedCount == 1 })
+
+    device.consent.revoke()
+    #expect(device.consent.grant())
+    device.account.set(.available(userRecordID: "_other"))
+    await device.runtime.accountDidChange()
+    device.engineMaking.release()
+
+    // Off, on, off, on, then off for the switch.
+    #expect(try await Self.eventually { await device.runtime.reconciledConsentCount == 5 })
+    #expect(await device.runtime.isRunning == false)
+    #expect(device.epochs.load().lastUserRecordID == nil, "no session was opened for the other account")
+  }
+
+  /// A start made by anything but the consent loop is not awaited by it, so consent can go while
+  /// that start is still making its engine.
+  @Test func withdrawingConsentDuringAStartLeavesNoSession() async throws {
+    let server = FakePodcastCloudServer()
+    let device = try Device(
+      server: server, keyring: SharedPodcastCloudKeyring(), anchor: FakePodcastCloudInstallationAnchor(readsFail: true))
+    defer { device.running.cancel() }
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { await device.runtime.lastReconciledConsent == true })
+    device.anchor.setReadsFail(false)
+    device.engineMaking.hold()
+    let start = Task { await device.runtime.sceneDidBecomeActive() }
+    #expect(try await Self.eventually { device.engineMaking.parkedCount == 1 })
+
+    device.consent.revoke()
+    #expect(try await Self.eventually { await device.runtime.lastReconciledConsent == false })
+    device.engineMaking.release()
+    await start.value
+
+    #expect(await device.runtime.isRunning == false)
+    #expect(server.saveCount == 0)
+  }
+
+  /// A resumed session that could not reach the account's key cannot name a record, so its edits
+  /// wait. Coming back to the app, or Try Again, fetches the key and sends them.
+  @Test(arguments: [false, true])
+  func aSessionThatStartedWithoutTheKeyRecovers(tryAgain: Bool) async throws {
+    let server = FakePodcastCloudServer()
+    let keyring = SharedPodcastCloudKeyring()
+    let first = try Device(server: server, keyring: keyring)
+    #expect(first.consent.grant())
+    #expect(try await Self.eventually { await first.runtime.status() == .upToDate })
+    first.running.cancel()
+    await first.running.value
+
+    await keyring.setReachable(false)
+    let device = try Device(
+      database: first.database, server: server, keyring: keyring, epochs: first.epochs.load(), anchor: first.anchor)
+    defer { device.running.cancel() }
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { await device.runtime.lastReconciledConsent == true })
+    try await device.subscribe()
+    await keyring.setReachable(true)
+
+    if tryAgain { try await device.runtime.syncNow() } else { await device.runtime.sceneDidBecomeActive() }
+
+    #expect(server.records.keys.contains { $0.hasPrefix("v1.sub.") }, "the edit was sent")
+    #expect(await device.runtime.status() == .upToDate)
+  }
+
+  /// Two passes over one first download would each stop and replace the engine.
+  @Test func aFirstDownloadUnderWayIsNotStartedTwice() async throws {
+    let keyring = SharedPodcastCloudKeyring()
+    let device = try Device(server: FakePodcastCloudServer(), keyring: keyring)
+    defer { device.running.cancel() }
+    keyring.fetches.hold()
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { keyring.fetches.parkedCount == 1 })
+
+    let returned = Locked(0)
+    let attempts = [
+      Task {
+        try? await device.runtime.syncNow()
+        returned.withValue { $0 += 1 }
+      },
+      Task {
+        await device.runtime.sceneDidBecomeActive()
+        returned.withValue { $0 += 1 }
+      },
+    ]
+    #expect(try await Self.eventually { returned.value == 2 || keyring.fetches.parkedCount > 1 })
+    #expect(keyring.fetches.parkedCount == 1)
+
+    keyring.fetches.release()
+    for attempt in attempts { await attempt.value }
+    #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+  }
+
+  @Test func becomingActiveRetriesASessionThatFailedToEnable() async throws {
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring())
+    defer { device.running.cancel() }
+    device.network.startFails = true
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { await device.runtime.status() == .interrupted })
+
+    device.network.startFails = false
+    await device.runtime.sceneDidBecomeActive()
+
+    #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+  }
+
+  /// An account that cannot be read might be a different one, so the session stops. The same
+  /// account then resumes where it was; a different one is still caught.
+  @Test(arguments: ["_user", "_other"])
+  func anUnreadableAccountStopsTheSessionUntilItReadsAgain(returning: String) async throws {
+    let subject = try await witnessedDevice()
+    let device = subject.device
+    defer { device.running.cancel() }
+    device.account.set(.unknown)
+    await device.runtime.accountDidChange()
+    #expect(try await Self.eventually { await device.runtime.status() == .waiting(until: nil) })
+    #expect(await device.runtime.isRunning == false)
+
+    device.account.set(.available(userRecordID: returning))
+    await device.runtime.sceneDidBecomeActive()
+
+    if returning == "_user" {
+      #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+      #expect(device.epochs.load().epoch == 1)
+    } else {
+      #expect(try await Self.eventually { device.consent.hasConsent() == false })
+      #expect(await device.runtime.isRunning == false)
+    }
+  }
+
+  /// A first download that stopped short is tried again when the listener comes back, without
+  /// needing the account to change or the app to be relaunched.
+  @Test(arguments: [PodcastCloudNetworkSwitch.Reach.offline, .zoneFetchFails])
+  func becomingActiveRetriesAFirstDownloadThatStoppedShort(reach: PodcastCloudNetworkSwitch.Reach) async throws {
+    let sessions = PodcastCloudCoordinatorWitness()
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring(), sessions: sessions)
+    defer { device.running.cancel() }
+    device.network.set(reach)
+    #expect(device.consent.grant())
+    #expect(try await Self.eventually { await device.runtime.lastReconciledConsent == true })
+    #expect(await device.runtime.status() != .upToDate)
+
+    device.network.set(.online)
+    await device.runtime.sceneDidBecomeActive()
+
+    #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
+    #expect(sessions.started == 1)
   }
 
   @Test func deletingICloudDataTurnsSyncOffOnThisDevice() async throws {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring())
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring())
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
@@ -371,7 +558,7 @@ import Testing
   /// J7 end to end: the lost zone stops sync, and only the explicit recovery recreates it.
   @Test func recoveringFromALostZoneRecreatesItAndResumesSync() async throws {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring())
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring())
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
@@ -424,7 +611,7 @@ import Testing
   }
 
   @Test func withoutASessionNeitherRecoveryRuns() async throws {
-    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedKeyring())
+    let device = try Device(server: FakePodcastCloudServer(), keyring: SharedPodcastCloudKeyring())
     defer { device.running.cancel() }
     await #expect(throws: PodcastCloudSyncCoordinatorError.notEnabled) {
       try await device.runtime.recoverFromZoneLoss()
@@ -436,7 +623,7 @@ import Testing
 
   @Test func theRelayFollowsTheSession() async throws {
     let server = FakePodcastCloudServer()
-    let device = try Device(server: server, keyring: SharedKeyring())
+    let device = try Device(server: server, keyring: SharedPodcastCloudKeyring())
     defer { device.running.cancel() }
     #expect(device.consent.grant())
     #expect(try await Self.eventually { await device.runtime.status() == .upToDate })
@@ -450,15 +637,15 @@ import Testing
 
   // MARK: - The runtime's active-episode provider reaches the coordinator
 
-  /// End-to-end through `PodcastCloudSyncRuntime.init(activeEpisodeRowIDs:)`, not just through the
+  /// End-to-end through `PodcastCloudSyncRuntime.init(cloudPlayback:)`, not just through the
   /// coordinator directly (`PodcastCloudEntitySyncTests` covers that): B reports its own episode as
   /// playing, and its unsent tick survives A's later reset of the same episode.
   @Test func theActiveEpisodeProviderProtectsUnsentListeningThroughTheRuntime() async throws {
     let server = FakePodcastCloudServer()
-    let keyring = SharedKeyring()
+    let keyring = SharedPodcastCloudKeyring()
     let a = try Device(server: server, keyring: keyring)
-    let playing = MutableActiveEpisodeSet()
-    let b = try Device(server: server, keyring: keyring, activeEpisodeRowIDs: { playing.read() })
+    let playing = Locked<PodcastCloudPlayback>(.idle)
+    let b = try Device(server: server, keyring: keyring, cloudPlayback: { playing.value })
     defer {
       a.running.cancel()
       b.running.cancel()
@@ -483,7 +670,7 @@ import Testing
     #expect(try await b.state(bEpisode)?.position == 100)
 
     // B is playing the episode right now, with nothing dirty since that last fetch.
-    playing.set([bEpisode])
+    playing.value = .playing(bEpisode)
 
     server.advance(by: 10)
     _ = try await aStore.resetProgress(episodeId: aEpisode, now: server.now)
@@ -544,149 +731,4 @@ import Testing
     store.save(state)
     #expect(UserDefaultsPodcastCloudAccountEpochStore(defaults: defaults).load() == state)
   }
-}
-
-// MARK: - Fakes
-
-/// A settable stand-in for `RSSActivePlaybackTracker.activeEpisodeRowIDs`, so a test can start a
-/// device with no episode playing and mark one active only once it exists.
-private final class MutableActiveEpisodeSet: @unchecked Sendable {
-  private let lock = NSLock()
-  private var rowIDs: Set<Int64> = []
-
-  func set(_ rowIDs: Set<Int64>) {
-    lock.lock()
-    defer { lock.unlock() }
-    self.rowIDs = rowIDs
-  }
-
-  func read() -> Set<Int64> {
-    lock.lock()
-    defer { lock.unlock() }
-    return rowIDs
-  }
-}
-
-private final class RecordingBackgroundTime: PodcastCloudBackgroundTimeGranting, @unchecked Sendable {
-  private let lock = NSLock()
-  private var count = 0
-
-  var runs: Int { lock.withLock { count } }
-
-  func run(_ work: @escaping @Sendable () async -> Void) async {
-    lock.withLock { count += 1 }
-    await work()
-  }
-}
-
-private final class FakeAccount: PodcastCloudAccountReading, @unchecked Sendable {
-  private let lock = NSLock()
-  private var state: PodcastCloudAccountState
-
-  init(_ state: PodcastCloudAccountState) { self.state = state }
-
-  func set(_ state: PodcastCloudAccountState) {
-    lock.lock()
-    self.state = state
-    lock.unlock()
-  }
-
-  func currentAccount() async -> PodcastCloudAccountState {
-    lock.withLock { state }
-  }
-}
-
-private final class MemoryEpochs: PodcastCloudAccountEpochStoring, @unchecked Sendable {
-  private let lock = NSLock()
-  private var state: PodcastCloudAccountEpochState
-
-  init(_ state: PodcastCloudAccountEpochState) { self.state = state }
-
-  func load() -> PodcastCloudAccountEpochState {
-    lock.lock()
-    defer { lock.unlock() }
-    return state
-  }
-
-  func save(_ state: PodcastCloudAccountEpochState) {
-    lock.lock()
-    self.state = state
-    lock.unlock()
-  }
-}
-
-final class MemoryLastSync: PodcastCloudLastSyncStoring, @unchecked Sendable {
-  private let lock = NSLock()
-  private var date: Date?
-
-  func load() -> Date? {
-    lock.lock()
-    defer { lock.unlock() }
-    return date
-  }
-
-  func save(_ date: Date?) {
-    lock.lock()
-    self.date = date
-    lock.unlock()
-  }
-}
-
-/// The account's keyring record, shared by every device on the account.
-private actor SharedKeyring: PodcastCloudKeyringStore {
-  private var stored: Data?
-
-  func fetchKeyring() async throws -> PodcastCloudKeyringFetch {
-    stored.map { .present(recordNameKey: $0) } ?? .absent
-  }
-
-  func saveNewKeyring(_ key: PodcastCloudRecordNameKey) async throws -> PodcastCloudKeyringSave {
-    if let stored { return .serverRecordChanged(recordNameKey: stored) }
-    stored = key.bytes
-    return .saved
-  }
-}
-
-private struct FixedIdentity: DeviceInstallIdentity {
-  func currentToken() -> DeviceInstallTokenRead { .token("install") }
-}
-
-private final class MemoryDefaults: PodcastCloudSyncConsentDefaults, @unchecked Sendable {
-  private let lock = NSLock()
-  private var values: [String: Any] = [:]
-
-  func boolValue(forKey key: String) -> Bool? { read(key) as? Bool }
-  func setBoolValue(_ value: Bool, forKey key: String) { write(key, value) }
-  func stringValue(forKey key: String) -> String? { read(key) as? String }
-  func setStringValue(_ value: String, forKey key: String) { write(key, value) }
-  func removeValue(forKey key: String) { write(key, nil) }
-
-  private func read(_ key: String) -> Any? {
-    lock.lock()
-    defer { lock.unlock() }
-    return values[key]
-  }
-
-  private func write(_ key: String, _ value: Any?) {
-    lock.lock()
-    values[key] = value
-    lock.unlock()
-  }
-}
-
-/// Sees each session's coordinator without keeping it.
-private final class CoordinatorWitness: @unchecked Sendable {
-  private let lock = NSLock()
-  private weak var latest: PodcastCloudSyncCoordinator?
-  private var count = 0
-
-  func saw(_ coordinator: PodcastCloudSyncCoordinator) {
-    lock.withLock {
-      latest = coordinator
-      count += 1
-    }
-  }
-
-  var started: Int { lock.withLock { count } }
-  var alive: Bool { lock.withLock { latest != nil } }
 }

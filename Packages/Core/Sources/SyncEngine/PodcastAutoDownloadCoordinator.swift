@@ -161,7 +161,7 @@ public actor PodcastAutoDownloadCoordinator: CoalescedPassHost {
     if accountRequirement == .required, accountLifecycle.isAuthenticated == false { return false }
     if (try? await accountLifecycle.isRemovalPending()) == true { return false }
     guard networkConditions.isLowPowerMode == false else { return false }
-    if networkConditions.isConstrainedOrCellular {
+    if networkConditions.isMetered {
       guard await allowCellularAutoDownload() else { return false }
     }
     if await lowDiskGating.isQueuePausedForLowDisk() { return false }

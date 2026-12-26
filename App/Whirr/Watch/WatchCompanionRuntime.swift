@@ -23,7 +23,7 @@ final class WatchCompanionRuntime {
   /// The last Watch-takeover effect, so `unbind` can cancel a send that outlived its account.
   private var takeoverTask: Task<Void, Never>?
   /// When this phone last listened to a title, from its stored progress.
-  var phoneLastListened: (@MainActor (_ itemID: String, _ episodeID: String?) -> Date?)?
+  var storedOnPhone: (@MainActor (_ itemID: String, _ episodeID: String?) -> StoredAudioProgress?)?
   /// The Watch's latest playing report for the bound account, in memory only: the Watch
   /// republishes on every transition and a reader treats an old one as expired.
   private(set) var playingReport: WatchPlayingReport?
@@ -59,6 +59,9 @@ final class WatchCompanionRuntime {
   /// The native listen ingress. Device-owned like the sender: it names received copies, which
   /// belong to the Watch install rather than the bound account.
   var nativeProgressInbox: WatchNativeProgressInbox?
+  /// Writes every Watch listen of a received episode, whichever route it arrives by, because it
+  /// has to know which rows the Watch itself wrote.
+  var peerListenWriter: RSSPeerListenWriter?
   /// Asks a Watch playing a received episode to pause before a phone start or resume.
   var nativeStartGate: WatchNativeStartGate?
   /// Lazy so the setup model can read the bridge's prerequisite state; the closure defers that
@@ -215,7 +218,7 @@ final class WatchCompanionRuntime {
     handoffAsker = nil
     nativeStartGate = nil
     companionHandoff = nil
-    phoneLastListened = nil
+    storedOnPhone = nil
     playingReport = nil
     playback?.setCompanionDevicePlayback(nil)
     phoneWasPlaying = false
@@ -293,6 +296,7 @@ final class WatchCompanionRuntime {
     playingReport = report
     playback?.setCompanionDevicePlayback(Self.companionPlayback(report))
     noteTakeover(report)
+    noteNativeTakeover(report)
   }
 
   /// The Watch asks the phone to pause only when the phone is playing, so a handoff from a paused
@@ -301,7 +305,7 @@ final class WatchCompanionRuntime {
   private func noteTakeover(_ report: WatchPlayingReport) {
     guard !bridge.commandScope.isRecent, let playback, let companionHandoff,
       let taken = Self.takenOverSelection(
-        report, loaded: Self.selectionReader(playback)(), phoneLastListened: phoneLastListened)
+        report, loaded: Self.selectionReader(playback)(), stored: storedOnPhone)
     else { return }
     runTakeover {
       await companionHandoff.peerTookOver(itemID: taken.itemID, episodeID: taken.episodeID)
@@ -317,15 +321,22 @@ final class WatchCompanionRuntime {
 
   /// The phone's loaded title, when the report names it and the Watch was on it after the phone
   /// last listened. Playing or paused: a Watch paused further on still holds the newer position.
+  /// A Watch also reports when it closes a title it paused long ago, so a dated report counts from
+  /// its last listen and not from when it was sent.
   static func takenOverSelection(
     _ report: WatchPlayingReport, loaded: CompanionSelection?,
-    phoneLastListened: (@MainActor (_ itemID: String, _ episodeID: String?) -> Date?)?
+    stored: (@MainActor (_ itemID: String, _ episodeID: String?) -> StoredAudioProgress?)?
   ) -> CompanionSelection? {
     guard let loaded, let named = report.selection,
-      WatchPhoneHandoffAsker.wireSelection(loaded) == named,
-      report.observedAt > (phoneLastListened?(loaded.itemID, loaded.episodeID) ?? .distantPast)
+      WatchPhoneHandoffAsker.wireSelection(loaded) == named
     else { return nil }
-    return loaded
+    let stored = stored?(loaded.itemID, loaded.episodeID)
+    let isNewer = (report.lastListenedAt ?? report.observedAt) > (stored?.changedAt ?? .distantPast)
+    // The Watch's upload is dated a moment after its last listen, and a pull can bring it here first.
+    // The stored place is then the Watch's, and the loaded player still holds the old one.
+    let isAlreadyStored =
+      report.positionSeconds.flatMap { place in stored.map { abs($0.position - place) <= 1 } } ?? false
+    return isNewer || isAlreadyStored ? loaded : nil
   }
 
   /// The indicator's value. A report that is not playing, or names no title, clears it.
@@ -349,7 +360,8 @@ final class WatchCompanionRuntime {
 
   /// A phone start is a live choice and is never denied. It brings the Watch's pending progress,
   /// and asks a playing Watch to pause; the Watch's reply position, being its latest, wins
-  /// over the pending-progress position. A start the Watch itself sent asks nothing back.
+  /// over the pending-progress position. A start the Watch itself sent asks nothing back. The place
+  /// a Watch left the title at goes along for a downloaded start, which has no server to ask.
   func authorizePhoneStart(itemID: String, episodeID: String?) async -> PlaybackStartAuthorization {
     // The Watch paused where it handed over, which is the newest listen to this title.
     if let handed = bridge.commandScope.handedPosition(itemID: itemID, episodeID: episodeID) {
@@ -372,7 +384,9 @@ final class WatchCompanionRuntime {
     let peerPosition = await peerAsk?.value
     let nativePosition = await nativeAsk?.value
     guard epoch == accountEpoch else { return .denied(message: "The account changed. Try playback again.") }
-    return .allowed(position: nativePosition ?? peerPosition ?? watchPosition)
+    return .allowed(
+      position: nativePosition ?? peerPosition ?? watchPosition,
+      positionIfDownloaded: handoffAsker?.placeLeftOnWatch(itemID: itemID, episodeID: episodeID))
   }
 
   private static func authenticatedStamp(_ record: AccountRecord) -> WatchAccountStamp? {

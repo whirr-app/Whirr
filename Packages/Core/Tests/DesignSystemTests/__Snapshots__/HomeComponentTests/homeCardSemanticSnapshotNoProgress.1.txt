@@ -1,4 +1,10 @@
 ▿ HomeCardView<Color>
+  ▿ _colorScheme: Environment<ColorScheme>
+    ▿ content: Content
+      - keyPath: WritableKeyPath<EnvironmentValues, ColorScheme>
+  ▿ _contrast: Environment<ColorSchemeContrast>
+    ▿ content: Content
+      - keyPath: KeyPath<EnvironmentValues, ColorSchemeContrast>
   - accessibilityHint: Optional<String>.none
   - badgeKind: MediaKindBadge.ebook
   - badgeLabel: "eBook"

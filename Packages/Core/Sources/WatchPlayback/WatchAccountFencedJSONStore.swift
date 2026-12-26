@@ -96,7 +96,8 @@ struct WatchAccountFencedJSONStore<Value: Codable & Sendable>: Sendable {
       case .file(let url):
         // Protection rides on the write: the progress store saves every few seconds while playing.
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        #if os(iOS) || os(macOS) || os(tvOS) || os(watchOS)
+        // Not on a Mac, where only tests run: each mark wakes several system processes.
+        #if os(iOS) || os(tvOS) || os(watchOS)
           var values = URLResourceValues()
           values.isExcludedFromBackup = true
           var mutableURL = url

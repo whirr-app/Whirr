@@ -6,7 +6,7 @@ extension ViewSourceScan {
   static func libraryShellText() throws -> String {
     let urls = try sources()
     return try [
-      "LibraryShellView.swift", "LibraryShellView+Tabs.swift",
+      "LibraryShellView.swift", "LibraryShellView+Tabs.swift", "LibraryShellView+Toolbar.swift",
       "LibraryShellView+Destinations.swift", "LibraryShellView+Presentation.swift",
       "LibraryShellView+PresentationHost.swift", "LibraryShellView+PodcastsOnly.swift",
     ].map { name in

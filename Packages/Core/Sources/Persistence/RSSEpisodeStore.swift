@@ -108,8 +108,11 @@ public struct RSSEpisodeStore: Sendable {
     }
   }
 
+  /// `stillListedKeys` names items the document lists but gives no audio for. Their stored rows
+  /// stay in the current generation, so the sweep does not take them for withdrawals, and keep
+  /// their last good fields.
   public func applyRefresh(
-    feedId: Int64, episodes: [RSSEpisodeUpsert],
+    feedId: Int64, episodes: [RSSEpisodeUpsert], stillListedKeys: Set<String> = [],
     notificationContext: RSSNotificationDiscoveryContext = .foreground(discoveredAt: Date())
   ) async throws -> Int64 {
     try await database.writeAsync { db in
@@ -136,6 +139,7 @@ public struct RSSEpisodeStore: Sendable {
           arguments: [feedId]))
       var rows = try RSSEpisodeRecord.fetchAll(
         db, sql: "SELECT * FROM rssEpisode WHERE feedId = ? ORDER BY id", arguments: [feedId])
+      let current = Set(rows.filter { $0.lastSeenGeneration == feed.refreshGeneration }.compactMap(\.id))
       var claimed = Set<Int64>()
       var seenKeys = Set<String>()
 
@@ -182,7 +186,9 @@ public struct RSSEpisodeStore: Sendable {
             discoveredAt: notificationContext.discoveredAt,
             fallbackDisposition: .silentBaseline)
           claimed.insert(rows[match.offset].id!)
-          try record.update(db)
+          // Only changed columns: every refresh bumps the generation, and Spotlight observes the
+          // shown columns alone.
+          try record.updateChanges(db, from: rows[match.offset])
           rows[match.offset] = record
         } else {
           let existingDisposition = try Self.notificationLedgerRow(
@@ -212,10 +218,30 @@ public struct RSSEpisodeStore: Sendable {
         }
       }
 
-      feed.refreshGeneration = Int(generation)
-      try feed.update(db)
+      claimed.formUnion(
+        try Self.keepListed(
+          rows.filter { claimed.contains($0.id!) == false }, keys: stillListedKeys,
+          generation: generation, in: db))
+      try feed.updateChanges(db) { $0.refreshGeneration = Int(generation) }
+      // Spotlight observes shown columns, not generations. An episode leaving or rejoining the
+      // feed changes which episode continue listening offers, so say so.
+      if claimed != current { try db.notifyChanges(in: Table("rssEpisode")) }
       return generation
     }
+  }
+
+  /// Advances the generation of each row either of whose keys is in `keys`; returns their ids.
+  private static func keepListed(
+    _ rows: [RSSEpisodeRecord], keys: Set<String>, generation: Int64, in db: Database
+  ) throws -> [Int64] {
+    let listed = rows.filter { row in
+      keys.contains(row.identityKey) || row.alternateIdentityKey.map(keys.contains) == true
+    }.compactMap(\.id)
+    for id in listed {
+      try db.execute(
+        sql: "UPDATE rssEpisode SET lastSeenGeneration = ? WHERE id = ?", arguments: [generation, id])
+    }
+    return listed
   }
 
   private static func reconcileNotificationIdentity(

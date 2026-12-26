@@ -277,6 +277,30 @@ struct ListeningQueueRowViewTests {
         == ArtworkLedRowMetrics.artworkAlignment)
   }
 
+  @Test func anUntitledTombstoneSaysItIsUnavailableOnce() {
+    let row = makeRow(primaryTitle: "", isTombstone: true)
+
+    #expect(row.displayTitle == "No longer available")
+    #expect(row.accessibilityLabel == "No longer available")
+    #expect(row.showsUnavailableStatus == false)
+    #expect(row.accessibilityValue == "J.R.R. Tolkien. Audiobook. Position 2 of 4")
+  }
+
+  @Test func anUntitledLiveRowNeverReadsAnEmptyName() {
+    let row = makeRow(primaryTitle: "")
+
+    #expect(row.displayTitle == "No longer available")
+    #expect(row.accessibilityLabel == "No longer available")
+  }
+
+  @Test func aTitledTombstoneKeepsItsNameAndItsStatus() {
+    let row = makeRow(isTombstone: true)
+
+    #expect(row.displayTitle == "The Fellowship")
+    #expect(row.showsUnavailableStatus)
+    #expect(row.accessibilityValue == "J.R.R. Tolkien. Audiobook. No longer available. Position 2 of 4")
+  }
+
   // MARK: - Time, progress and the controls a row draws
 
   @Test func timeFactIsReadBeforeThePosition() {

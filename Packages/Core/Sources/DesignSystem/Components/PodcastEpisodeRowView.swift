@@ -169,7 +169,10 @@ public struct PodcastEpisodeRowView: View {
     MediaRowLayoutValues.resolve(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
   }
   public var accessibilityLabel: String {
-    [title, synopsis]
+    if let synopsis, synopsis == title || synopsis.hasPrefix(title + ". ") {
+      return synopsis
+    }
+    return [title, synopsis]
       .compactMap { value in
         guard let value, value.isEmpty == false else { return nil }
         return value
@@ -186,11 +189,14 @@ public struct PodcastEpisodeRowView: View {
   }
 
   public var accessibilityValue: String {
-    ((metadataTexts as [String?]) + [
-      durationText, progressText, playbackStatusText, serverAvailabilityText,
-      deviceStatusText, watchMark?.accessibilityText,
-    ])
-    .compactMap { value in
+    // At either end the progress line already is the status ("Not played", "Played").
+    let status = playbackStatusText == progressText ? nil : playbackStatusText
+    let spoken: [String?] =
+      (metadataTexts as [String?]) + [
+        durationText, progressText, status, serverAvailabilityText,
+        deviceStatusText, watchMark?.accessibilityText,
+      ]
+    return spoken.compactMap { value in
       guard let value, value.isEmpty == false else { return nil }
       return value
     }
@@ -244,6 +250,7 @@ public struct PodcastEpisodeRowView: View {
   @ViewBuilder private var playPillControl: some View {
     if let playPill {
       PodcastEpisodePlayPill(state: playPill, accent: accent, action: onPlayPill)
+        .accessibilityLabel("\(playPill.accessibilityLabel), \(title)")
         .disabled(isPlayPillEnabled == false)
     }
   }

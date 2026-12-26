@@ -48,13 +48,37 @@ extension PlaybackSessionCoordinator {
   /// follow, and the bridge drops stale envelopes. Logout is guarded explicitly. Best-effort like
   /// `recoverFromSessionGone`: a failed reopen (say, offline streaming) leaves the sessionless net.
   private func reopenSessionIfResumedWithoutOne() async {
-    guard isQuiescedForLogout == false, activePlaybackItem == nil,
-      let retired = retiredPlaybackItem
-    else { return }
+    guard isQuiescedForLogout == false else { return }
+    if let active = activePlaybackItem { return await replaceSessionGoneWhilePaused(for: active) }
+    guard let retired = retiredPlaybackItem else { return }
     let epochAtResume = phaseNotificationEpoch
     let retiredItem = retired.item
     _ = try? await serialized {
       try await self.performResumeReopen(of: retiredItem, epochAtResume: epochAtResume)
+    }
+  }
+
+  /// `recoverFromSessionGone` opens nothing while paused, and the item stays active so that a seek
+  /// made before the resume is still saved. The gone session still accepts ticks, whose listening
+  /// its next `404` discards, so the replacement must open before the first one.
+  private func replaceSessionGoneWhilePaused(for item: ActivePlaybackItem) async {
+    guard await hasOpenSession(accountId: item.accountId) == false else { return }
+    _ = try? await serialized {
+      // Re-checked on the chain: a start or stop queued ahead may have changed either.
+      guard await self.activePlaybackItem == item,
+        await self.hasOpenSession(accountId: item.accountId) == false
+      else { return }
+      _ = try await self.performStartKeepingPhase(itemID: item.itemID, episodeID: item.episodeID)
+    }
+  }
+
+  /// A failed read counts as open: it is no evidence that the session has gone.
+  private func hasOpenSession(accountId: Int64) async -> Bool {
+    do {
+      if try await sessionStore.fetchActiveSessionAsync(accountId: accountId) != nil { return true }
+      return try await sessionStore.fetchActiveOfflineSessionAsync(accountId: accountId) != nil
+    } catch {
+      return true
     }
   }
 
@@ -106,6 +130,25 @@ extension PlaybackSessionCoordinator {
     }
   }
 
+  /// `performStart` for a session change under audio that never stopped. The start resets the
+  /// cadence, and the player has no new phase to report, so the phase goes back here, also when
+  /// the start fails. A notification that arrived meanwhile wins.
+  func performStartKeepingPhase(itemID: String, episodeID: String?) async throws -> PreparedPlayback {
+    let phase = cadencePhase
+    let epoch = phaseNotificationEpoch
+    let result: Result<PreparedPlayback, any Error>
+    do {
+      result = .success(try await performStart(itemID: itemID, episodeID: episodeID))
+    } catch {
+      result = .failure(error)
+    }
+    if phaseNotificationEpoch == epoch, cadencePhase != phase {
+      cadencePhase = phase
+      if phase == .playing { await scheduleNextPeriodicDrain() }
+    }
+    return try result.get()
+  }
+
   /// Test seam for the cadence trace (see `emitCadenceRecord`).
   func setCadenceRecordSink(_ sink: @escaping @Sendable (DrainCadenceTrace.Record) -> Void) {
     emitCadenceRecord = sink
@@ -116,7 +159,19 @@ extension PlaybackSessionCoordinator {
   /// Backgrounding does not touch the scheduler: active `.playing` cadence continues underneath
   /// it (rule 7a).
   public func notifyImmediateSyncTrigger(_ trigger: PlaybackImmediateSyncTrigger) async {
-    await performDrainRequest()
+    switch trigger {
+    case .closing, .paused, .seekCompleted:
+      // Progress is saved before this returns, and the server's reply is not waited for. Close
+      // Player's durable close joins the same drain. The player's events are handled one at a time,
+      // so waiting after a pause or a seek would hold back every later move until the reply, and
+      // lose them if the title was closed or changed meanwhile.
+      await performDrainRequest(waitForCompletion: false)
+    case .catchUp:
+      // Joins a running drain, so a caller can order its own write after a close already queued.
+      await performFinalizationDrainRequest()
+    case .backgrounded, .itemSwitching:
+      await performDrainRequest()
+    }
   }
 
   /// The one expression deciding the periodic interval, so the trace's `nominal` cannot drift from
@@ -189,7 +244,7 @@ extension PlaybackSessionCoordinator {
   /// during a running `requestDrain` marks `drainRequestedAgain` instead of starting a second
   /// call, and one follow-up runs once the in-flight call returns. Only co-incident triggers
   /// collapse; a later one starts its own call.
-  private func performDrainRequest() async {
+  func performDrainRequest(waitForCompletion: Bool = true) async {
     // Whatever asked for this drain (pause, an immediate trigger, the periodic cadence) wants the
     // server to see current state, so the accumulated tick must be durable in the outbox before
     // the drain reads it.
@@ -199,6 +254,14 @@ extension PlaybackSessionCoordinator {
       return
     }
     drainInFlight = true
+    if waitForCompletion {
+      await runDrain()
+    } else {
+      Task { await self.runDrain() }
+    }
+  }
+
+  private func runDrain() async {
     await requestDrain()
     drainInFlight = false
     if drainRequestedAgain {
@@ -221,6 +284,11 @@ extension PlaybackSessionCoordinator {
       return
     }
     drainRequestedAgain = true
+    await waitForDrainCompletion()
+  }
+
+  func waitForDrainCompletion() async {
+    guard drainInFlight else { return }
     await withCheckedContinuation { continuation in
       drainCompletionWaiters.append(continuation)
     }

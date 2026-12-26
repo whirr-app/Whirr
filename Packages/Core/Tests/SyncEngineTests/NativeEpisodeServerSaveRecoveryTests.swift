@@ -332,6 +332,37 @@ import Testing
     #expect((writer.createCount, writer.enqueueCount) == (0, 0))
   }
 
+  /// A failed download reports nothing, so an hour of proven absence is what lets the listener
+  /// retry. A list that cannot prove absence never ages the row, however old it is.
+  @Test(arguments: [
+    (59.0 * 60, true, NativeEpisodeServerSaveAttemptState.accepted),
+    (61.0 * 60, true, .uncertain),
+    (61.0 * 60, false, .accepted),
+  ])
+  func acceptedBecomesRetryableOnlyAfterAnHourOfProvenAbsence(
+    age: TimeInterval, listIsComplete: Bool, expected: NativeEpisodeServerSaveAttemptState
+  ) async throws {
+    let fixture = try await RecoveryFixture.make()
+    let attemptID = try await fixture.seed(.accepted)
+    let writer = makeRecoveryWriter()
+    let coordinator = fixture.coordinator(
+      destination: RecoveryDestination(.reuse(serverItemID: "show")), writer: writer,
+      detail: FakeNativeEpisodeServerSaveItemDetailReading(
+        listIsComplete ? item() : incompleteItem()),
+      now: { Date().addingTimeInterval(age) })
+
+    let result = await coordinator.recover(attemptID: attemptID)
+
+    #expect(result.state == expected)
+    #expect(try await fixture.store.fetchAttemptAsync(id: attemptID)?.state == expected)
+    #expect((writer.createCount, writer.enqueueCount) == (0, 0))
+    guard expected == .uncertain else { return }
+    #expect(
+      await coordinator.retry(attemptID: attemptID)
+        == .accepted(attemptID: attemptID, serverItemID: "show"))
+    #expect((writer.createCount, writer.enqueueCount) == (0, 1))
+  }
+
   @Test func pendingRecoveryVisitsOnlyTheAccountsUnsettledRowsForTheFeed() async throws {
     let fixture = try await RecoveryFixture.make()
     let attemptID = try await fixture.seed(.accepted)
@@ -478,7 +509,8 @@ private struct RecoveryFixture: Sendable {
     destination: any NativeEpisodeServerSaveDestinationResolving,
     writer: any NativeEpisodeServerSavePodcastWriting,
     detail: any NativeEpisodeServerSaveItemDetailReading =
-      FakeNativeEpisodeServerSaveItemDetailReading(item())
+      FakeNativeEpisodeServerSaveItemDetailReading(item()),
+    now: @escaping @Sendable () -> Date = { Date() }
   ) -> NativeEpisodeServerSaveCoordinator {
     NativeEpisodeServerSaveCoordinator(
       accountReader: accountReader,
@@ -490,7 +522,8 @@ private struct RecoveryFixture: Sendable {
       itemDetailReader: detail,
       attemptStore: store,
       nativeSubscriptions: subscriptions,
-      foregroundConvergenceDelays: [])
+      foregroundConvergenceDelays: [],
+      now: now)
   }
 }
 

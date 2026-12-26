@@ -274,6 +274,57 @@ import Testing
 
   // MARK: - Close-before-play ordering across a local/streaming switch
 
+  /// Another device's finish is applied between Play and the first sound. The player then reports
+  /// the place it opened at, which says nothing about the listener, so it must not count as a move
+  /// back from the newer place.
+  @Test func aSilentTickAtTheOpeningPlaceIsNoActivityAfterAPullMovesTheSavedPlace() async throws {
+    let h = try await OfflinePlaybackHarness(httpFailure: FakeHTTPClientError(message: "unreachable"))
+    let itemRowId = try await h.makeItem(serverItemId: "item-silent")
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 1_000)
+    try await h.seedLocalProgress(itemRowId: itemRowId, currentTime: 100)
+    let coordinator = try h.makeCoordinator()
+    _ = try await coordinator.startSession(itemID: "item-silent", episodeID: nil)
+    try h.database.write { db in
+      _ = try MediaProgressRecord.updateAll(
+        db, Column("currentTime").set(to: 500), Column("isFinished").set(to: true))
+    }
+
+    await coordinator.recordProgressTick(
+      itemID: "item-silent", episodeID: nil, currentTime: 100, listenedDelta: 0, isFinished: false, isSeek: false)
+    let silent = try #require(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId))
+    #expect(silent.lastActivityAt == nil)
+    let saved = try h.database.read { db in try #require(try MediaProgressRecord.fetchOne(db)) }
+    #expect(saved.currentTime == 500, "the pulled place stays")
+    #expect(saved.isFinished)
+    #expect(try h.database.read { db in try OutboxOperationRecord.fetchCount(db) } == 0)
+
+    // A place the listener moved to is still theirs, even in silence.
+    await coordinator.recordProgressTick(
+      itemID: "item-silent", episodeID: nil, currentTime: 300, listenedDelta: 0, isFinished: false, isSeek: false)
+    let moved = try #require(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId))
+    #expect(moved.lastActivityAt == h.clock.now())
+  }
+
+  /// A title never played here opens past its silent start. Nobody has heard anything, so nothing may
+  /// be sent over a place the server holds and this device has not pulled.
+  @Test func openingPastTheSilentStartOfANeverPlayedDownloadIsNoActivity() async throws {
+    let h = try await OfflinePlaybackHarness(httpFailure: FakeHTTPClientError(message: "unreachable"))
+    let itemRowId = try await h.makeItem(serverItemId: "item-new")
+    try h.completeDownload(itemRowId: itemRowId, orderIndex: 0, fileDurationSeconds: 1_000)
+    let coordinator = try h.makeCoordinator()
+    _ = try await coordinator.startSession(itemID: "item-new", episodeID: nil)
+
+    // The load, then a pause before any sound.
+    for _ in 1...2 {
+      await coordinator.recordProgressTick(
+        itemID: "item-new", episodeID: nil, currentTime: 2, listenedDelta: 0, isFinished: false, isSeek: false)
+    }
+
+    let session = try #require(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId))
+    #expect(session.lastActivityAt == nil)
+    #expect(try h.database.read { db in try OutboxOperationRecord.fetchCount(db) } == 0)
+  }
+
   @Test func switchingFromALocalItemToAStreamingItemClosesTheLocalSessionBeforePlayingTheNewOne() async throws {
     let h = try await OfflinePlaybackHarness()
     let localItemRowId = try await h.makeItem(serverItemId: "item-local-side")
@@ -284,6 +335,9 @@ import Testing
 
     _ = try await coordinator.startSession(itemID: "item-local-side", episodeID: nil)
     let localSessionId = try #require(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId)?.id)
+    // A session that was never listened to is discarded at close, not uploaded.
+    await coordinator.recordProgressTick(
+      itemID: "item-local-side", episodeID: nil, currentTime: 42, listenedDelta: 5, isFinished: false, isSeek: false)
 
     let streamed = try await coordinator.startSession(itemID: "item-streaming-side", episodeID: nil)
 
@@ -296,7 +350,61 @@ import Testing
     #expect(try h.sessionStore.fetchActiveOfflineSession(accountId: h.accountId) == nil)
   }
 
-  @Test func switchingFromAStreamingItemToALocalItemClosesTheOnlineSessionBeforeStartingTheLocalOne() async throws {
+  enum Transition: CaseIterable { case direct, closePlayer, relaunch, backgroundClose }
+
+  @Test(arguments: Transition.allCases)
+  func downloadedEpisodeStartsWhileServerIsStalled(transition: Transition) async throws {
+    let h = try await OfflinePlaybackHarness()
+    _ = try await h.makeItem(serverItemId: "book")
+    let show = try await h.makeItem(serverItemId: "show", mediaKind: "podcast")
+    let episode = try await h.makePodcastEpisode(itemRowId: show, episodeID: "episode")
+    try h.completeDownload(itemRowId: show, orderIndex: 0, fileDurationSeconds: 600, podcastEpisodeId: episode)
+    h.enqueuePlayResponse(itemID: "book", id: "stream")
+    let first = try h.makeCoordinator()
+    _ = try await first.startSession(itemID: "book", episodeID: nil)
+    await first.recordProgressTick(
+      itemID: "book", episodeID: nil, currentTime: 42, listenedDelta: 5, isFinished: false, isSeek: false)
+    let gate = TestGate<Void>(label: "server unavailable", ignoresCancellation: true)
+    gate.hold()
+    h.http.setRequestHook { _ in await gate.pass() }
+    h.http.setHandler { request in
+      if request.url.path == "/api/session/stream" {
+        return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+      }
+      throw FakeHTTPClientError(message: "offline")
+    }
+    let coordinator = try transition == .relaunch ? h.makeFreshCoordinatorForRelaunch() : first
+    let background = Task {
+      if transition == .backgroundClose { await coordinator.handleAppBackgrounded() }
+    }
+    if transition == .backgroundClose { await gate.waitUntilParked() }
+    let prepared = Locked<PreparedPlayback?>(nil)
+    let start = Task {
+      if transition == .relaunch { await coordinator.recoverOpenSessions() }
+      if transition == .closePlayer {
+        await coordinator.notifyImmediateSyncTrigger(.closing)
+        try await coordinator.stopSession()
+      }
+      let result = try await coordinator.startSession(itemID: "show", episodeID: "episode")
+      prepared.withValue { $0 = result }
+    }
+    await gate.waitUntilParked()
+    let started = await TestSupport.waitUntil("local session before network response") {
+      prepared.value?.source == .local
+    }
+    #expect(started)
+    let frozen = try? h.sessionStore.fetchActiveSession(accountId: h.accountId)
+    #expect(frozen?.globalPosition == 42)
+    #expect(frozen?.listenedDeltaSeconds == 5)
+    #expect(frozen?.closePending == true)
+    gate.release()
+    try await start.value
+    await background.value
+    await coordinator.onlineRecovery?.value
+    #expect(try h.sessionStore.fetchActiveSession(accountId: h.accountId)?.closePending == true)
+  }
+
+  @Test func switchingFromAStreamingItemToALocalItemEventuallyClosesTheOnlineSession() async throws {
     let h = try await OfflinePlaybackHarness()
     _ = try await h.makeItem(serverItemId: "item-streaming-first")
     h.enqueuePlayResponse(itemID: "item-streaming-first", id: "server-session-first")
@@ -309,7 +417,10 @@ import Testing
     let prepared = try await coordinator.startSession(itemID: "item-local-second", episodeID: nil)
 
     #expect(prepared.source == .local)
-    #expect(h.http.requests.count == 2)
+    await TestSupport.waitUntil("server acknowledges the queued close") {
+      (try? h.sessionStore.fetchActiveSession(accountId: h.accountId)) == nil
+    }
+    try #require(h.http.requests.count == 2)
     #expect(h.http.requests[0].url.path == "/api/items/item-streaming-first/play")
     #expect(h.http.requests[1].url.path == "/api/session/server-session-first/close")
     #expect(try h.sessionStore.fetchActiveSession(accountId: h.accountId) == nil, "the online session was closed")

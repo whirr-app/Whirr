@@ -56,11 +56,14 @@ extension View {
   /// standing source. The book shelf's attach-on-tap relay solves a lazy-grid problem this list
   /// does not have.
   @ViewBuilder
-  func directoryDetailZoomSource(id: URL, in namespace: Namespace.ID, isEnabled: Bool) -> some View {
+  func directoryDetailZoomSource(
+    id: URL, in namespace: Namespace.ID, isEnabled: Bool,
+    background: Color = Color(uiColor: .secondarySystemGroupedBackground)
+  ) -> some View {
     if isEnabled {
       matchedTransitionSource(id: id, in: namespace) { source in
         source
-          .background(Color(uiColor: .secondarySystemGroupedBackground))
+          .background(background)
           .clipShape(RoundedRectangle(cornerRadius: WhirrSpacing.small, style: .continuous))
       }
     } else {
@@ -99,6 +102,7 @@ struct DirectoryPodcastDetailView: View {
   /// The sheet's own size class, not the window's: a regular window's `.page` sheet is wide enough
   /// to report `.regular`, and it is the sheet's width the content has to fit.
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+  @Environment(\.colorScheme) private var colorScheme
   @State private var availableWidth: CGFloat = 0
   @State private var pageHeight: CGFloat = 0
   @State private var expandedEpisodeIDs: Set<Int> = []
@@ -152,6 +156,9 @@ struct DirectoryPodcastDetailView: View {
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) { followPill }
+      // The page takes no typing, but one opened over a search field can keep that keyboard's inset
+      // after it has gone, which strands the pill mid-page.
+      .ignoresSafeArea(.keyboard, edges: .bottom)
     }
     .animation(.easeInOut(duration: 0.35), value: wash)
     .task(id: feedURL) { await model.openDirectoryDetail(feedURL: feedURL) }
@@ -164,6 +171,11 @@ struct DirectoryPodcastDetailView: View {
 
   private var pageColor: Color {
     pageWash?.pageColor ?? WhirrColorToken.surfacePrimary.color
+  }
+
+  private var pillColors: (fill: Color, ink: Color) {
+    legibleAccentColors(
+      for: pageWash?.accentColor ?? AppChrome.tint, in: colorScheme)
   }
 
   /// The cover's accent as small text on the page: each episode's date line and the rules between
@@ -338,7 +350,7 @@ struct DirectoryPodcastDetailView: View {
         let isFollowingThis = model.directoryFollowingURL == feedURL
         // The dark band of a cover accent is a bright colour, so the capsule's default white label
         // disappears on it; the pair picks the label per appearance against the fill it sits on.
-        let colors = legibleAccentColors(for: pageWash?.accentColor ?? WhirrColorToken.accent.color)
+        let colors = pillColors
         Button {
           Task { await model.followDirectoryResult(feedURL: feedURL) }
         } label: {
@@ -376,7 +388,7 @@ struct DirectoryPodcastDetailView: View {
   /// Takes Follow's place once the show is followed: a preview cannot play, so the way on from
   /// here is the followed show's own page.
   private func openShowButton(itemID: String, open: @escaping (String) -> Void) -> some View {
-    let colors = legibleAccentColors(for: pageWash?.accentColor ?? WhirrColorToken.accent.color)
+    let colors = pillColors
     return Button {
       open(itemID)
     } label: {

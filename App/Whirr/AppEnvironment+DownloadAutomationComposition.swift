@@ -204,13 +204,13 @@ extension AppEnvironment {
             weak queueAutoDownloadReconciler, weak pinnedListReconciler, smartListReconciler,
             seriesReconciler
           ] in
-          var previousIsConstrainedOrCellular: Bool?
+          var previousIsMetered: Bool?
           for await snapshot in networkChanges {
             guard Task.isCancelled == false else { return }
-            defer { previousIsConstrainedOrCellular = snapshot.isConstrainedOrCellular }
+            defer { previousIsMetered = snapshot.isMetered }
             guard
-              previousIsConstrainedOrCellular == true,
-              snapshot.isConstrainedOrCellular == false
+              previousIsMetered == true,
+              snapshot.isMetered == false
             else { continue }
             await queueAutoDownloadReconciler?.run()
             // A pinned download held for Wi-Fi resumes on its own; this picks up members that

@@ -83,7 +83,7 @@ public enum PodcastCloudIdentity {
       return keyringRecordName
     case "sub": (uuidCount, needsDigest) = (1, false)
     case "settings": (uuidCount, needsDigest) = (2, false)
-    case "state", "saved", "identity": (uuidCount, needsDigest) = (2, true)
+    case "state", "saved", "archive", "identity": (uuidCount, needsDigest) = (2, true)
     default: throw RecordNameError.invalid
     }
     guard components.count == uuidCount + (needsDigest ? 1 : 0) else {

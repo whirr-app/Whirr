@@ -14,7 +14,7 @@ extension SearchModel {
 
   /// A pasted feed address can carry a private token, so link-shaped text never reaches the
   /// server fan-out, the local read or recents.
-  nonisolated static func isLinkShaped(_ text: String) -> Bool {
+  public nonisolated static func isLinkShaped(_ text: String) -> Bool {
     linkShapes.contains { text.range(of: "(?i)" + $0, options: .regularExpression) != nil }
   }
 

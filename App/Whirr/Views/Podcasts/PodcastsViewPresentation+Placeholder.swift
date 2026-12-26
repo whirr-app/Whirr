@@ -48,6 +48,21 @@ nonisolated extension PodcastsViewPresentation {
     }
   }
 
+  /// Whether the connected root has anything that rules out its empty state, which is drawn over
+  /// the sections. Every kind of section must count here.
+  static func hasRootContent(
+    hasContinueListening: Bool,
+    hasLatestEpisodes: Bool,
+    hasSmartLists: Bool,
+    hasUpNext: Bool,
+    hasSavedForLater: Bool,
+    hasRecentlyFinished: Bool,
+    showsSectionIsReachable: Bool
+  ) -> Bool {
+    hasContinueListening || hasLatestEpisodes || hasSmartLists || hasUpNext || hasSavedForLater
+      || hasRecentlyFinished || showsSectionIsReachable
+  }
+
   static func placeholder(
     continueListening: HomeModel.State,
     latestEpisodes: HomeMoreModel.State,

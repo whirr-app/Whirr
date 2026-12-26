@@ -128,18 +128,18 @@ struct PodcastComponentTests {
       PodcastShowHeaderView<Color>.isTitleVisible(titleFrame: .zero, scrollBounds: .zero))
   }
 
-  /// The header shows the first three lines of one full layout and the continuation row the rest,
+  /// The header shows the first two lines of one full layout and the continuation row the rest,
   /// so the two meet exactly and the header never changes height.
-  @Test("the synopsis splits into a three-line head and a tail that continues from it")
+  @Test("the synopsis splits into a two-line head and a tail that continues from it")
   func showHeaderSynopsisWindows() {
     typealias Window = PodcastShowSynopsisWindow
-    #expect(PodcastShowHeaderView<Color>.collapsedSynopsisLineLimit == 3)
+    #expect(PodcastShowHeaderView<Color>.collapsedSynopsisLineLimit == 2)
 
     #expect(Window.head.height(collapsedHeight: 60, fullHeight: 300) == 60)
     #expect(Window.head.offset(collapsedHeight: 60, fullHeight: 300) == 0)
     #expect(Window.tail.height(collapsedHeight: 60, fullHeight: 300) == 240)
     #expect(Window.tail.offset(collapsedHeight: 60, fullHeight: 300) == -60)
-    // A blurb shorter than three lines is all head.
+    // A blurb shorter than two lines is all head.
     #expect(Window.head.height(collapsedHeight: 60, fullHeight: 40) == 40)
     #expect(Window.tail.height(collapsedHeight: 60, fullHeight: 40) == 0)
 
@@ -340,6 +340,15 @@ struct PodcastComponentTests {
       row.accessibilityValue
         == "Date unknown. Duration unknown. In progress. Stored on server. Downloading, 58%",
       "unknown metadata is voiced verbatim and no empty segment is joined in")
+  }
+
+  @Test(
+    "a status the progress line already says is spoken once",
+    arguments: [("Not played", PodcastEpisodePlaybackStatus.unplayed), ("Played", .played)])
+  func episodeRowSpeaksARepeatedStatusOnce(text: String, status: PodcastEpisodePlaybackStatus) {
+    let row = makeEpisodeRow(progressText: text, playbackStatus: status, playbackStatusText: text)
+
+    #expect(row.accessibilityValue.components(separatedBy: ". ").filter { $0 == text }.count == 1)
   }
 
   @Test("a played, unavailable, undownloaded row voices no numeric progress and no fraction")

@@ -57,6 +57,28 @@ struct EpisodeArchiveModelTests {
     #expect(model.notice?.message == "1 episode restored to its show")
   }
 
+  @Test func archiveRemovesOnlyNewlyArchivedDownloadsUsingCanonicalKeys() async throws {
+    let (database, ids) = try await Self.followedShow(episodes: 3)
+    let store = EpisodeArchiveStore(database: database)
+    _ = try await store.set([ids[1]], archived: true)
+    try await database.writeAsync { db in
+      try db.execute(sql: "UPDATE rssEpisode SET alternateIdentityKey = 'old' WHERE identityKey = 'e0'")
+      for row in try Int64.fetchAll(db, sql: "SELECT id FROM rssEpisode WHERE identityKey != 'e2'") {
+        var download = RSSDownloadRecord(
+          episodeId: row, state: .completed, relativePath: "episode-\(row)",
+          decidedStamp: Date(), createdAt: Date(), updatedAt: Date())
+        try download.insert(db)
+      }
+    }
+    var removed: [ListeningIdentity] = []
+    let model = EpisodeArchiveModel(store: store, removeDownload: { removed.append($0) })
+    let alias = try #require(ListeningIdentity.resolving(itemID: ids[0].itemID, episodeID: "old"))
+    #expect(await model.set([alias, ids[1], ids[2]], archived: true))
+    #expect(removed == [ids[0]])
+    #expect(await model.set(Set(ids), archived: false))
+    #expect(removed == [ids[0]])
+  }
+
   private static func followedShow(episodes: Int) async throws -> (AppDatabase, [ListeningIdentity]) {
     let database = try AppDatabase.inMemory()
     let feed = try await RSSFeedStore(database: database).subscribe(

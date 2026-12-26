@@ -131,7 +131,10 @@ public final class AuthorSeriesModel {
   /// bounded first page can never shrink a larger cached shelf and never claims a remote cursor.
   private var localRows: [SearchResultRow] = []
   private var localItems: [ItemSummary] = []
+  /// Every library's first page has settled.
   private var hasFetched = false
+  /// The local shelf may still answer. Until it does, a fast offline failure is not an empty entity.
+  private var awaitsLocalSnapshot = false
 
   private var isFiltering: Bool { filters.isActive && library != nil }
 
@@ -309,8 +312,8 @@ public final class AuthorSeriesModel {
     let requests = identities.map { IdentityPageRequest(identity: $0, offset: 0) }
     let results = await Self.pages(reading: reading, target: target, requests: requests)
     guard Task.isCancelled == false else { return }
-    apply(results, replacing: true)
     hasFetched = true
+    apply(results, replacing: true)
     narrow()
   }
 
@@ -354,8 +357,8 @@ public final class AuthorSeriesModel {
     let results = await Self.pages(reading: reading, target: target, requests: remaining)
     guard Task.isCancelled == false else { return }
 
-    apply(results, replacing: true)
     hasFetched = true
+    apply(results, replacing: true)
     narrow()
   }
 
@@ -393,7 +396,9 @@ public final class AuthorSeriesModel {
       state.hasMore = page.hasMore
       pageStates[identity] = state
     }
-    hasMore = pageStates.values.contains { $0.hasMore }
+    // A library whose first page is still loading reads as having more at offset 0. Paging then
+    // would request that page twice and advance its cursor past the second.
+    hasMore = hasFetched && pageStates.values.contains { $0.hasMore }
   }
 
   /// One live observation of the same filtered projection the Library browse rows are joined to.
@@ -402,15 +407,20 @@ public final class AuthorSeriesModel {
   /// and any Library row tapped with the filter clear) never subscribe.
   private func subscribeToMatches() {
     guard let library else { return }
+    awaitsLocalSnapshot = true
     let stream = library.observeBrowseList(filters: filters)
     matchesTask = Task { [weak self] in
       for await snapshot in stream {
         guard let self, Task.isCancelled == false else { return }
+        self.awaitsLocalSnapshot = false
         self.matchedItemIDs = Set(snapshot.items.map(\.serverItemId))
         self.localItems = snapshot.items
         self.rebuildLocalRows(from: snapshot.items)
         self.narrow()
       }
+      guard let self, Task.isCancelled == false, self.awaitsLocalSnapshot else { return }
+      self.awaitsLocalSnapshot = false
+      self.narrow()
     }
   }
 
@@ -426,8 +436,8 @@ public final class AuthorSeriesModel {
       fetchedRows.append(row)
     }
     let filteredRemoteRows: [SearchResultRow]
-    if isFiltering {
-      guard let matchedItemIDs else { return }
+    if isFiltering, awaitsLocalSnapshot { return }
+    if isFiltering, let matchedItemIDs {
       filteredRemoteRows = fetchedRows.filter { matchedItemIDs.contains($0.entityID) }
     } else {
       filteredRemoteRows = fetchedRows
@@ -453,6 +463,7 @@ public final class AuthorSeriesModel {
       state = .loaded
       return
     }
+    guard awaitsLocalSnapshot == false else { return }
     // `isFiltering`, not `filters.isActive`: without a `library` to narrow against nothing was
     // filtered, so an empty result really is an empty entity.
     state = isFiltering ? .filteredEmpty : .empty

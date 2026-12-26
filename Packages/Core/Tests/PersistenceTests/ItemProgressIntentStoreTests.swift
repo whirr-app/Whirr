@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import Testing
 
@@ -96,8 +97,8 @@ struct ItemProgressIntentStoreTests {
     #expect(operation.progressResetMedium == .audio)
   }
 
-  @Test("a queued reset protects its own medium and the shared finish, and nothing else")
-  func queuedResetsProtectTheirOwnFields() async throws {
+  @Test("a queued reset of either format protects both positions and the shared finish")
+  func queuedResetsProtectBothPositions() async throws {
     let harness = try await Harness()
     let dao = MediaProgressDAO(database: harness.database)
     let identity = MediaProgressIdentity.item(itemId: harness.itemRowID)
@@ -109,9 +110,10 @@ struct ItemProgressIntentStoreTests {
     #expect(
       try dao.hasUnacknowledgedLocalOperation(
         accountId: accountId, identity: identity, field: .sharedFinish))
+    // The restore puts the ebook place back after the DELETE's gap; a pull must not zero it.
     #expect(
       try dao.hasUnacknowledgedLocalOperation(
-        accountId: accountId, identity: identity, field: .ebookPosition) == false)
+        accountId: accountId, identity: identity, field: .ebookPosition))
 
     try await harness.database.writeAsync { db in _ = try OutboxOperationRecord.deleteAll(db) }
     try harness.store.resetEbookProgress(
@@ -122,7 +124,7 @@ struct ItemProgressIntentStoreTests {
     #expect(
       try dao.hasUnacknowledgedLocalOperation(
         accountId: accountId, identity: identity, field: .sharedFinish))
-    #expect(try dao.hasUnacknowledgedLocalOperation(accountId: accountId, identity: identity) == false)
+    #expect(try dao.hasUnacknowledgedLocalOperation(accountId: accountId, identity: identity))
   }
 
   @Test("ebook reset raises the local sequence past earlier queued ebook work")
@@ -173,6 +175,41 @@ struct ItemProgressIntentStoreTests {
     #expect(progress.isFinished)
     #expect(operation.payloadCurrentTime == 3_600)
     #expect(operation.payloadIsFinished == true)
+  }
+
+  /// The server leaves its row alone, time included, when a finish repeats one it already has, so a
+  /// place reached before the change still counts as newer there whichever route carries it.
+  @Test(
+    "an explicit change moves the item's unsent session positions with it and keeps their listening",
+    arguments: [
+      (false, OutboxOperationKind.sessionSync), (false, .sessionTailUpload), (true, .localSessionProgress),
+      (true, .localSessionUpload),
+    ])
+  func explicitChangeMovesUnsentSessionPositions(isOffline: Bool, kind: OutboxOperationKind) async throws {
+    let harness = try await Harness()
+    let queued = try harness.queueSession(isOffline: isOffline, kind: kind)
+
+    try harness.store.setProgress(
+      itemID: harness.serverItemID, currentTime: 3_600, isFinished: true, originKey: harness.clientUUID)
+
+    let (session, row) = try harness.sessionRows(queued)
+    #expect(session.globalPosition == 3_600)
+    #expect(session.lastActivityAt == Date(timeIntervalSince1970: 1_012), "still stamped when it was heard")
+    #expect(row.payloadCurrentTime == 3_600)
+    #expect(row.payloadAccumulatedDeltaSeconds == 12)
+  }
+
+  @Test("a finish with no known length leaves unsent session positions alone")
+  func finishWithoutALengthLeavesSessionPositions() async throws {
+    let harness = try await Harness()
+    let stream = try harness.queueSession(isOffline: false, kind: .sessionSync)
+
+    try harness.store.setProgress(
+      itemID: harness.serverItemID, currentTime: 0, isFinished: true, originKey: harness.clientUUID)
+
+    let (session, row) = try harness.sessionRows(stream)
+    #expect(session.globalPosition == 900)
+    #expect(row.payloadCurrentTime == 900)
   }
 
   @Test("continue listening visibility changes only its local field and queues one mutation")
@@ -568,6 +605,39 @@ extension ItemProgressIntentStoreTests {
           origin: .local,
           originKey: Self.clientUUID)
         try episodeProgress.insert(db)
+      }
+    }
+
+    /// A session on the book, 12 s listened and at 900 s, with its position still queued.
+    func queueSession(isOffline: Bool, kind: OutboxOperationKind) throws -> Int64 {
+      try database.write { db in
+        let accountID = try #require(try AccountRecord.fetchOne(db)?.id)
+        let name = kind.rawValue
+        var session = PlaybackSessionRecord(
+          accountId: accountID, clientSessionId: name, serverSessionId: isOffline ? nil : name,
+          itemId: itemRowID, startedAt: Date(timeIntervalSince1970: 1_000),
+          updatedAt: Date(timeIntervalSince1970: 1_012), listenedDeltaSeconds: 12, isOffline: isOffline,
+          globalPosition: 900, duration: 3_600, state: isOffline ? .closedAwaitingUpload : .active,
+          lastLocalSequence: 7, lastActivityAt: Date(timeIntervalSince1970: 1_012))
+        try session.insert(db)
+        let sessionID = try #require(session.id)
+        var row = OutboxOperationRecord(
+          accountId: accountID, clientOperationId: name, entityKey: "session:\(name)", podcastEpisodeId: nil,
+          operationKind: name, coalescingKey: name, payloadVersion: 1, localSequence: 7,
+          payloadCurrentTime: 900, payloadAccumulatedDeltaSeconds: 12, payloadDurationSeconds: 3_600,
+          playbackSessionId: sessionID)
+        try row.insert(db)
+        return sessionID
+      }
+    }
+
+    func sessionRows(_ id: Int64) throws -> (PlaybackSessionRecord, OutboxOperationRecord) {
+      try database.read { db in
+        (
+          try #require(try PlaybackSessionRecord.fetchOne(db, key: id)),
+          try #require(
+            try OutboxOperationRecord.filter(Column("playbackSessionId") == id).fetchOne(db))
+        )
       }
     }
 

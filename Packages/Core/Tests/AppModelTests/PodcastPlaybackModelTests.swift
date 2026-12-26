@@ -84,7 +84,7 @@ struct PodcastPlaybackModelTests {
     await model.play(itemID: "show")
 
     #expect(sync.calls.contains(.startSession(itemID: "show", episodeID: "episode-a")))
-    #expect(player.intents.last == .seek(toGlobalOffset: 42))
+    #expect(player.intents.last == .play, "the start already resumed the saved position")
   }
 
   @MainActor

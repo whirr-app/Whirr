@@ -57,6 +57,10 @@ struct LibraryBrowseCollectionSnapshot: Equatable {
     return LibraryBrowseLayoutPresentation.sectionTargetID(for: sectionID, in: mode, hasItems: true)
   }
 
+  func firstItem(forTargetID targetID: String) -> LibraryBrowseCollectionItem? {
+    sections.first { Self.targetID(for: $0.id) == targetID }?.items.first
+  }
+
   func section(forTargetID targetID: String) -> LibraryBrowseCollectionSection? {
     sections.first { Self.targetID(for: $0.id) == targetID }?.id
   }
@@ -65,11 +69,12 @@ struct LibraryBrowseCollectionSnapshot: Equatable {
     rows: LibraryBrowsePresentation.RowsPresentation,
     banner: String?,
     values: [ItemSummary],
-    sections: [LibraryBrowsePresentation.Section<ItemSummary>]
+    sections: [LibraryBrowsePresentation.Section<ItemSummary>],
+    hasPlaceholder: Bool = false
   ) -> Self {
     var builder = Builder(mode: .titles)
     guard case .rows = rows else {
-      builder.appendState(for: rows)
+      builder.appendState(for: rows, hasPlaceholder: hasPlaceholder)
       return builder.snapshot(banner: nil)
     }
     if let banner, banner.isEmpty == false {
@@ -107,12 +112,13 @@ struct LibraryBrowseCollectionSnapshot: Equatable {
     rows: LibraryBrowsePresentation.RowsPresentation,
     hasMore: Bool,
     values: [LibraryEntityGroup],
-    sections: [LibraryBrowsePresentation.Section<LibraryEntityGroup>]
+    sections: [LibraryBrowsePresentation.Section<LibraryEntityGroup>],
+    hasPlaceholder: Bool = false
   ) -> Self {
     precondition(mode.entityKind != nil, "Only Authors and Series build through entities(…)")
     var builder = Builder(mode: mode)
     guard case .rows = rows else {
-      builder.appendState(for: rows)
+      builder.appendState(for: rows, hasPlaceholder: hasPlaceholder)
       return builder.snapshot(banner: nil)
     }
     for section in sections {
@@ -160,11 +166,16 @@ struct LibraryBrowseCollectionSnapshot: Equatable {
       sections.append(Section(id: section, items: items))
     }
 
-    mutating func appendState(for rows: LibraryBrowsePresentation.RowsPresentation) {
+    /// `.none` gets a cell only when there is something to put in it.
+    mutating func appendState(
+      for rows: LibraryBrowsePresentation.RowsPresentation, hasPlaceholder: Bool
+    ) {
       switch rows {
       case .filteredEmpty, .queryEmpty:
         append(.state, items: [.state])
-      case .rows, .none:
+      case .none:
+        if hasPlaceholder { append(.state, items: [.state]) }
+      case .rows:
         break
       }
     }

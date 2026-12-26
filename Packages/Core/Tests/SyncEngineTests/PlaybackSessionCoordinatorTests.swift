@@ -128,6 +128,7 @@ import Testing
     let prepared = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
     let trackURL = try #require(prepared.tracks.first?.url)
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
     let requestsBefore = harness.http.requests.count
 
     let stamped = try #require(await harness.coordinator.streamAuthorization(renewing: false))
@@ -257,6 +258,7 @@ import Testing
     let harness = try await CoordinatorHarness()
     try await harness.seedLocalProgress(currentTime: 500, isFinished: false)
     harness.enqueuePlayResponse(currentTime: 700)
+    harness.enqueueProgressRow(id: "verified", currentTime: 700, startedAt: harness.observedAt)
 
     let prepared = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
 
@@ -515,6 +517,7 @@ import Testing
     harness.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))  // /close
     harness.enqueuePlayResponse(id: "session_after_close")
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
     let restarted = try await harness.coordinator.startSession(
       itemID: CoordinatorHarness.itemID, episodeID: nil)
 
@@ -712,6 +715,7 @@ import Testing
 
     _ = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(harness.http.requests.count == 2)
     #expect(harness.http.requests[1].url.path == "/api/session/server-session-first/close")
@@ -727,6 +731,7 @@ import Testing
 
     _ = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(try harness.sessionStore.fetchActiveSession(accountId: harness.accountId) == nil)
   }
@@ -742,6 +747,7 @@ import Testing
       itemID: CoordinatorHarness.itemID, episodeID: nil, currentTime: 50, listenedDelta: 46,
       isFinished: false, isSeek: false)
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(
       harness.http.requests.map(\.url.path) == [
@@ -769,6 +775,7 @@ import Testing
       itemID: CoordinatorHarness.itemID, episodeID: nil, currentTime: 50, listenedDelta: 46,
       isFinished: false, isSeek: false)
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(
       harness.http.requests.map(\.url.path) == [
@@ -843,6 +850,7 @@ import Testing
     let harness = try await CoordinatorHarness()
 
     try await harness.coordinator.stopSession()
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(harness.http.requests.isEmpty)
   }
@@ -853,29 +861,24 @@ import Testing
     let harness = try await CoordinatorHarness()
     let gate = OneShotRequestGate()
     harness.http.setRequestHook { request in
-      if request.url.path == "/api/session/server-session-first" {
-        await gate.suspend()
-      }
+      if request.url.path.hasSuffix("/play") { await gate.suspend() }
     }
     harness.enqueuePlayResponse(id: "server-session-first")
+    harness.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))  // unexpected /close
 
-    _ = try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
-    harness.http.enqueueFailure(FakeHTTPClientError(message: "recovery probe unavailable"))
-    harness.http.enqueueFailure(FakeHTTPClientError(message: "open-session probe unavailable"))
-    harness.http.enqueue(HTTPResponse(statusCode: 200, headers: [:], body: Data()))  // /close
-
-    let recovery = Task { await harness.coordinator.recoverOpenSessions() }
-    await harness.http.waitForRequests { requests in
-      requests.contains { $0.url.path == "/api/session/server-session-first" }
+    // The held start owns the device chain, so the background transition has to queue behind it.
+    let started = Task {
+      try await harness.coordinator.startSession(itemID: CoordinatorHarness.itemID, episodeID: nil)
     }
+    await harness.http.waitForRequests { $0.contains { $0.url.path.hasSuffix("/play") } }
 
     let backgrounded = Task { await harness.coordinator.handleAppBackgrounded() }
     await TestSupport.awaitQuiescence(
-      "the recovery request list to remain unchanged while the background transition queues",
+      "the request list to remain unchanged while the background transition queues",
       of: { harness.http.requests.map(\.url.path).joined(separator: ",") })
     await harness.coordinator.notifyPlaybackPhase(.buffering)
     await gate.release()
-    await recovery.value
+    _ = try await started.value
     await backgrounded.value
 
     let active = try #require(
@@ -932,6 +935,7 @@ import Testing
     await gate.release()
     _ = try await started
     try await stopped
+    await harness.coordinator.waitForDrainCompletion()
 
     #expect(
       harness.http.requests.map(\.url.path) == [

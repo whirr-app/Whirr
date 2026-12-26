@@ -20,7 +20,7 @@ import Testing
     #expect(
       names == [
         "PodcastSubscription", "PodcastFeedSettings", "PodcastEpisodeState", "PodcastEpisodeIdentity",
-        "PodcastSavedEpisode", "PodcastGlobalSettings", "PodcastLastPlayed", "PodcastKeyring",
+        "PodcastSavedEpisode", "PodcastArchivedEpisode", "PodcastGlobalSettings", "PodcastLastPlayed", "PodcastKeyring",
       ])
     let kinds = PodcastCloudRecordLayout.allRecordTypes.map(\.identityKind)
     #expect(Set(kinds).count == kinds.count)

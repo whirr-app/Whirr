@@ -255,17 +255,23 @@ public struct RSSFeedStore: Sendable {
     try await database.writeAsync { db in
       try Self.requireFeed(db, feedId: feedId)
 
+      // Spotlight observes the columns it shows. Every refresh repeats them, so write those only
+      // when they differ: a statement that updates no row notifies no observer.
+      let artwork = Self.credentialFreeArtworkURL(artworkURL)?.absoluteString
+      try db.execute(
+        sql: """
+          UPDATE rssFeed SET title = ?, author = ?, artworkURL = ?
+          WHERE id = ? AND (title IS NOT ? OR author IS NOT ? OR artworkURL IS NOT ?)
+          """,
+        arguments: [title, author, artwork, feedId, title, author, artwork])
       try db.execute(
         sql: """
           UPDATE rssFeed
-          SET title = ?, author = ?, synopsis = ?, language = ?, artworkURL = ?,
-              showType = ?, websiteURL = ?, lastRefreshedAt = ?
+          SET synopsis = ?, language = ?, showType = ?, websiteURL = ?, lastRefreshedAt = ?
           WHERE id = ?
           """,
         arguments: [
-          title, author, synopsis, language,
-          Self.credentialFreeArtworkURL(artworkURL)?.absoluteString,
-          showType, Self.credentialFreeArtworkURL(websiteURL)?.absoluteString,
+          synopsis, language, showType, Self.credentialFreeArtworkURL(websiteURL)?.absoluteString,
           refreshedAt, feedId,
         ])
     }

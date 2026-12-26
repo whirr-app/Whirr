@@ -44,6 +44,86 @@ struct AudioInterruptionRouteAdapterTests {
       userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
   }
 
+  @Test(arguments: [false, true])
+  func backgroundNotificationPausesOnMain(routeLoss: Bool) async {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    let adapter = AudioInterruptionRouteAdapter(player: player, notificationCenter: center)
+
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global().async {
+        if routeLoss {
+          center.post(
+            name: AVAudioSession.routeChangeNotification, object: nil,
+            userInfo: [
+              AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+            ])
+        } else {
+          center.post(
+            name: AVAudioSession.interruptionNotification, object: nil,
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        }
+        continuation.resume()
+      }
+    }
+    #expect(player.sentIntents == [.pause])
+    withExtendedLifetime(adapter) {}
+  }
+
+  @Test func togglePausingDuringAnInterruptedWaitVetoesResume() {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    player.state.phase = .buffering
+    player.state.isPlaybackIntended = true
+    let adapter = AudioInterruptionRouteAdapter(player: player, notificationCenter: center)
+    let shared = SharedPlaybackController(underlying: player, interruptionAdapter: adapter)
+
+    interruptionNotification(center: center, type: .began)
+    // The listener retries during the call, then cancels while still waiting.
+    shared.send(.play)
+    shared.send(.toggle)
+    player.state.isPlaybackIntended = false
+    interruptionNotification(center: center, type: .ended, shouldResume: true)
+    #expect(player.sentIntents == [.pause, .play, .toggle])
+  }
+
+  @Test func losingOutputWhileSeekingCancelsPendingPlayback() {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    player.state.phase = .seeking
+    player.state.isPlaybackIntended = true
+    let adapter = AudioInterruptionRouteAdapter(player: player, notificationCenter: center)
+    routeChangeNotification(center: center, reason: .oldDeviceUnavailable)
+    #expect(player.sentIntents == [.pause])
+    withExtendedLifetime(adapter) {}
+  }
+
+  @Test(arguments: [false, true])
+  func interruptionResumeConsultsFreshSessionCheck(modelTakesIt: Bool) {
+    let center = NotificationCenter()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.playingState()
+    player.state.phase = .buffering
+    player.state.isPlaybackIntended = true
+    let availability = FakePlaybackAvailability()
+    availability.interruptionResumeResult = modelTakesIt
+    let adapter = AudioInterruptionRouteAdapter(
+      player: player, notificationCenter: center, playbackAvailability: availability)
+
+    interruptionNotification(center: center, type: .began)
+    player.state.phase = .paused
+    player.state.isPlaybackIntended = false
+    interruptionNotification(center: center, type: .ended, shouldResume: true)
+
+    #expect(availability.interruptionResumeCallCount == 1)
+    #expect(availability.freshLocalSessionResumeCallCount == 0)
+    #expect(player.sentIntents == (modelTakesIt ? [.pause] : [.pause, .play]))
+    withExtendedLifetime(adapter) {}
+  }
+
   // MARK: - Interruption payload mapping
 
   @Test("interruption began while playing maps to .began and sends .pause")

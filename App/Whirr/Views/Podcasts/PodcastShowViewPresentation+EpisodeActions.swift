@@ -85,9 +85,11 @@ nonisolated extension PodcastShowViewPresentation {
     case .saveToServer:
       MediaContextAction(
         id: PodcastEpisodeViewAction.saveToServer.rawValue,
-        label: NativeEpisodeServerSaveCopy.saveAction,
+        label: availability == .retry
+          ? NativeEpisodeServerSaveCopy.retryAction : NativeEpisodeServerSaveCopy.saveAction,
         hint: disabledReason(availability).map(NativeEpisodeServerSaveCopy.disabledReason)
-          ?? NativeEpisodeServerSaveCopy.saveHint,
+          ?? (availability == .retry
+            ? NativeEpisodeServerSaveCopy.retryHint : NativeEpisodeServerSaveCopy.saveHint),
         systemImage: NativeEpisodeServerSaveCopy.saveSystemImage,
         isEnabled: disabledReason(availability) == nil)
     case .removeFromServer:

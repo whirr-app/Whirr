@@ -2,8 +2,8 @@ import Testing
 
 @testable import PlayerCore
 
-/// Sleep after N chapters, and the rule shared with End of Chapter that a chapter with
-/// under a minute left does not count.
+/// Sleep after N chapters, and the rule shared with End of Chapter that the playing chapter
+/// always counts, however little of it is left.
 @Suite struct SleepTimerChapterCountTests {
 
   /// Four 1,000 s chapters on one 4,000 s track, playing from `position` at `now: 0`.
@@ -109,31 +109,23 @@ import Testing
     #expect(PlayerQuickActionsSleepTimerMode(reducer.state.sleepTimer) == .afterChapters(count: 2))
   }
 
-  // MARK: - A chapter almost over
+  // MARK: - A chapter almost over (the playing chapter always counts)
 
-  @Test func aChapterWithUnderAMinuteLeftIsNotCounted() {
+  @Test func aChapterWithUnderAMinuteLeftStillCounts() {
     var reducer = Self.playing(from: 970)
-
-    _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 0)
-
-    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 2_000))
-    #expect(reducer.state.sleepTimer.chaptersLeft == 1)
-  }
-
-  @Test func aChapterWithAMinuteLeftStillCounts() {
-    var reducer = Self.playing(from: 940)
 
     _ = reducer.handle(.setSleepTimer(.endOfChapter), now: 0)
 
     #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 1_000))
+    #expect(reducer.state.sleepTimer.chaptersLeft == 1)
   }
 
-  @Test func theSkippedTailIsNotCountedAsAChapter() {
+  @Test func twoChaptersSetInAChaptersTailCountThatTail() {
     var reducer = Self.playing(from: 970)
 
     _ = reducer.handle(.setSleepTimer(.endOfChapters(count: 2)), now: 0)
 
-    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 3_000))
+    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 2_000))
     #expect(reducer.state.sleepTimer.chaptersLeft == 2)
   }
 
@@ -145,12 +137,35 @@ import Testing
     #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 4_000))
   }
 
+  /// The count is every chapter end still before the fixed stop, however close the next one is:
+  /// scrubbing up to a boundary must not show a chapter as used up while it is still to play.
+  @Test func scrubbingNearAChapterEndKeepsItInTheCount() {
+    var reducer = Self.playing(from: 100)
+    _ = reducer.handle(.setSleepTimer(.endOfChapters(count: 2)), now: 0)
+
+    _ = reducer.handle(.pause, now: 10)
+    _ = reducer.handle(.seek(toGlobalOffset: 990), now: 11)
+
+    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 2_000))
+    #expect(reducer.state.sleepTimer.chaptersLeft == 2)
+  }
+
+  /// A playhead parked on a boundary has finished the earlier chapter: its end is not counted.
+  @Test func aChapterEndAtThePlayheadIsNotCounted() {
+    var reducer = Self.playing(from: 1_000)
+
+    _ = reducer.handle(.setSleepTimer(.endOfChapters(count: 2)), now: 0)
+
+    #expect(reducer.state.sleepTimer.mode == .endOfChapter(atPosition: 3_000))
+    #expect(reducer.state.sleepTimer.chaptersLeft == 2)
+  }
+
   @Test func theChapterMapAnswersHowManyChaptersAreAhead() {
     let reducer = Self.playing()
     let chapters = reducer.state.item!.chapters
     #expect(chapters.sleepBoundary(chapters: 2, from: 100) == 2_000)
     #expect(chapters.chaptersAhead(from: 100) == 3)
-    #expect(chapters.chaptersAhead(from: 970) == 2)
+    #expect(chapters.chaptersAhead(from: 970) == 3)
     #expect(chapters.chaptersAhead(from: 3_500) == 0)
   }
 }

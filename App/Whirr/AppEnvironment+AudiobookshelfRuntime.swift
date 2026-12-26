@@ -119,7 +119,6 @@ extension AppEnvironment {
 
     let removalCoordinator = Self.makeRuntimeRemovalCoordinator(
       database: database,
-      accountDAO: accountDAO,
       tokenStore: tokenStore,
       customHeaderStore: customHeaderStore,
       accountRemover: accountRemover,
@@ -145,7 +144,7 @@ extension AppEnvironment {
       removalCoordinator: removalCoordinator,
       clearCachedArtwork: clearCachedArtwork)
     // The bridge/model is cached per server+account key and may have been created from
-    // `setupAccountLifecycle` by a cold-launch composition. Rebind it on every runtime
+    // the runtime graph's fallback lifecycle by a cold-launch composition. Rebind it on every runtime
     // AppEnvironment build so recovery always targets this environment's live client, including
     // rebuilds that reuse the existing cached bridge/model.
     services.authRecoveryEventBridge.model.bindAccountLifecycle(accountLifecycle)

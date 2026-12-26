@@ -9,6 +9,21 @@ import Testing
 @Suite("Downloads presentation")
 @MainActor
 struct DownloadsViewPresentationTests {
+  @Test func splitSelectionTracksIdentityThenSurvivingNeighbour() {
+    let pick = DownloadsViewPresentation.focusedFeed
+    #expect(pick(nil, [], [1, 2]) == 1)
+    #expect(pick(2, [1, 2], [2, 1]) == 2)
+    #expect(pick(2, [1, 2, 3], [1, 3]) == 3)
+    #expect(pick(3, [1, 3], [1]) == 1)
+    #expect(pick(1, [1], []) == nil)
+  }
+
+  @Test func splitNeedsRoomAndPodcastsOnly() {
+    #expect(DownloadsViewPresentation.usesSplit(width: 980, podcastsOnly: true))
+    #expect(!DownloadsViewPresentation.usesSplit(width: 640, podcastsOnly: true))
+    #expect(!DownloadsViewPresentation.usesSplit(width: 1200, podcastsOnly: false))
+  }
+
   @Test("loading and empty downloads keep a non-intercepting overlay over the list")
   func statePlaceholdersStayOverTheMountedList() {
     let loading = DownloadsViewPresentation.placeholder(

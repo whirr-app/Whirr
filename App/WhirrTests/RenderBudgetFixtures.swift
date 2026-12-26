@@ -110,6 +110,65 @@ struct RenderBudgetRun {
   }
 }
 
+/// Waits until SwiftUI honours `.equatable()` for the view a sentinel draws, so a window measured
+/// afterwards counts redraws rather than skipped comparisons. Records an issue and returns false
+/// if it never does.
+///
+/// SwiftUI compares a view's inputs through AttributeGraph, which builds each type's comparison
+/// layout on a background queue after the type first appears. Until that layout is ready the
+/// comparison reports a change without calling `==`, so a view held still by `.equatable()` runs
+/// its body on every pass. In a freshly launched process that lasts a fraction of a second after a
+/// screen first mounts, long enough to swallow a whole render-budget window. Layouts are per type
+/// and process-wide, so a sentinel holding the same gated type proves the screen's copy compares.
+///
+/// `sentinel` gets a number that changes on every pass. It must change its own inputs and leave
+/// the gated view's alone; `name` is the gated view's probe name.
+func awaitEquatableComparisonLive<Sentinel: View>(
+  of name: String,
+  sourceLocation: SourceLocation = #_sourceLocation,
+  _ sentinel: @escaping (Int) -> Sentinel
+) async -> Bool {
+  let probe = RenderProbe()
+  let pass = EquatableGatePass()
+  return await withKeyWindow(bounds: RenderBudget.phoneBounds, sourceLocation: sourceLocation) {
+    scope in
+    let host = scope.host(
+      EquatableGateHost(pass: pass, sentinel: sentinel).environment(\.renderProbe, probe))
+    host.view.layoutIfNeeded()
+    return await awaitCondition(
+      "\(name) is compared with ==", sourceLocation: sourceLocation,
+      observing: { probe.counts.sorted { $0.key < $1.key }.description }
+    ) {
+      let hostRuns = probe.runs(of: EquatableGatePass.hostProbe)
+      let gatedRuns = probe.runs(of: name)
+      pass.number += 1
+      await Task.yield()
+      host.view.setNeedsLayout()
+      host.view.layoutIfNeeded()
+      // The sentinel redrew around the gated view, which had mounted, and the gated view held.
+      return probe.runs(of: EquatableGatePass.hostProbe) > hostRuns && gatedRuns > 0
+        && probe.runs(of: name) == gatedRuns
+    }.isObserved
+  }
+}
+
+@MainActor @Observable
+private final class EquatableGatePass {
+  static let hostProbe = "EquatableGateHost"
+  var number = 0
+}
+
+private struct EquatableGateHost<Sentinel: View>: View {
+  let pass: EquatableGatePass
+  let sentinel: (Int) -> Sentinel
+  @Environment(\.renderProbe) private var renderProbe
+
+  var body: some View {
+    let _ = renderProbe?.count(EquatableGatePass.hostProbe)
+    sentinel(pass.number)
+  }
+}
+
 nonisolated enum RenderBudget {
   static let rate = 1.5
   /// 75 s of media at 1.5×: one list-cadence step, 15 s from either edge of the window.

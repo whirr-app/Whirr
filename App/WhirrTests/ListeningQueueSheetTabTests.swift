@@ -11,6 +11,46 @@ struct ListeningQueueSheetTabTests {
   private static let summary = ListeningQueueSheetPresentation.HeaderSummary(
     text: "2 items · 6 hr 26 min", accessibilityLabel: "2 items, 6 hours 26 minutes")
 
+  @Test("wide landscape tabs give Now Playing the same column as the expanded player")
+  func landscapeColumns() {
+    for width: CGFloat in [1000, 1280, 1600] {
+      let page = CGSize(width: width, height: 900)
+      let column = ListeningQueueSheetPresentation.tabPlayerColumn(
+        page: page, hasCard: true, accessibility: false)
+      #expect(column != nil)
+      #expect(column == InlineUpNextPresentation.playerColumn(page: page, regular: true))
+    }
+  }
+
+  @Test("portrait, narrow or short windows, accessibility text and no card keep one list")
+  func singleColumn() {
+    for page in [
+      CGSize(width: 1024, height: 1366), CGSize(width: 999, height: 800),
+      CGSize(width: 1200, height: 450),
+    ] {
+      #expect(
+        ListeningQueueSheetPresentation.tabPlayerColumn(
+          page: page, hasCard: true, accessibility: false) == nil)
+    }
+    let wide = CGSize(width: 1280, height: 960)
+    #expect(
+      ListeningQueueSheetPresentation.tabPlayerColumn(
+        page: wide, hasCard: false, accessibility: false) == nil)
+    #expect(
+      ListeningQueueSheetPresentation.tabPlayerColumn(
+        page: wide, hasCard: true, accessibility: true) == nil)
+  }
+
+  @Test("the large card shares the player artwork request while list covers stay thumbnails")
+  @MainActor func artworkRequests() {
+    let card = ListeningQueueSheet.coverRequest(large: true)
+    #expect(card.size == ExpandedPlayerView.artworkRequestSize)
+    #expect(card.role == .highFidelity)
+    let row = ListeningQueueSheet.coverRequest(large: false)
+    #expect(row.size == ListeningQueueSheetPresentation.leadCoverSize)
+    #expect(row.role == .libraryThumbnail)
+  }
+
   @Test("only the tab draws the total as a row; the sheet and inline queue keep it in the title")
   func headerRowIsTabOnly() {
     #expect(ListeningQueueSheetPresentation.showsHeaderRow(style: .tab, summary: Self.summary))
@@ -26,9 +66,12 @@ struct ListeningQueueSheetTabTests {
   func emptyCopyFollowsTheStyle() {
     #expect(
       ListeningQueueSheetPresentation.emptyMessage(style: .tab)
-        == "Use Play Next or Add to Up Next from any episode.")
+        == "Use Play Next or Play Last from any episode.")
     #expect(ListeningQueueSheetPresentation.offersBrowseAction(style: .tab))
     #expect(ListeningQueueSheetPresentation.browseLatestLabel == "Browse Latest Episodes")
+    #expect(
+      ListeningQueueSheetPresentation.emptyMessage
+        == "Use Play Next or Play Last from any book or episode.")
     for style in [ListeningQueueSheet.Style.sheet, .inline] {
       #expect(
         ListeningQueueSheetPresentation.emptyMessage(style: style)

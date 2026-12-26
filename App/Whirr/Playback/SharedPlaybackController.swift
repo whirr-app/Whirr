@@ -60,7 +60,7 @@ final class SharedPlaybackController: PlaybackControlling, @unchecked Sendable {
   }
 
   func send(_ intent: PlayerIntent) {
-    if Self.isUserPause(intent, currentPhase: underlying.state.phase) {
+    if Self.isUserPause(intent, isPlaybackIntended: underlying.isPlaybackIntended) {
       // Every production call site (`PlaybackModel`, `RemoteCommandAdapter`) is already
       // main-actor-isolated, as `PlayerController.send` also assumes.
       MainActor.assumeIsolated {
@@ -70,10 +70,10 @@ final class SharedPlaybackController: PlaybackControlling, @unchecked Sendable {
     underlying.send(intent)
   }
 
-  private static func isUserPause(_ intent: PlayerIntent, currentPhase: PlayerPhase) -> Bool {
+  private static func isUserPause(_ intent: PlayerIntent, isPlaybackIntended: Bool) -> Bool {
     switch intent {
     case .pause: return true
-    case .toggle: return currentPhase == .playing
+    case .toggle: return isPlaybackIntended
     default: return false
     }
   }

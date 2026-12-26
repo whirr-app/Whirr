@@ -64,8 +64,7 @@ extension AdSkipCoordinator {
       }
     }
     listenerMarkRemovals += 1
-    isRecomputePending = true
-    isListenerRecomputeOwed = true
+    oweRecompute(.listener)
     rangeChanges.signal()
     await wake()
   }
@@ -74,8 +73,7 @@ extension AdSkipCoordinator {
   /// it, so it runs once more.
   func recomputeAgainIfMarksRemoved(since removals: Int) async {
     guard listenerMarkRemovals != removals else { return }
-    isRecomputePending = true
-    isListenerRecomputeOwed = true
+    oweRecompute(.listener)
     await wake()
   }
 
@@ -236,8 +234,7 @@ extension AdSkipCoordinator {
   /// reach needs only prints, so it transcribes nothing.
   private func didTeach() {
     plans.invalidateAudioPlans()
-    isRecomputePending = true
-    isListenerRecomputeOwed = true
+    oweRecompute(.listener)
   }
 
   /// Teaches, once, each mark made under an earlier teaching revision, which taught nothing

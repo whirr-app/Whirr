@@ -137,6 +137,32 @@ import Testing
     #expect(requests.calls == [.purgeAudio("book-1")])
   }
 
+  /// Unpinning is the listener's Remove Downloads; a pass releasing a member that left is not.
+  @Test func onlyUnpinningClosesPlaybackAndDoesSoBeforeEachRemoval() async throws {
+    let store = FakePinnedListStore()
+    store.claimed = [member("book-1"), member("queued"), member("show", episode: "ep-1")]
+    store.kept = [member("queued")]
+    let requests = FakePinnedListRequesting()
+    let closed = Locked<[DownloadRemoval]>([])
+    let removalsBefore = Locked<[Int]>([])
+    let subject = PinnedListDownloadReconciler(
+      accountID: 1, store: store, requesting: requests,
+      closePlayback: { removal in
+        closed.withValue { $0.append(removal) }
+        removalsBefore.withValue { $0.append(requests.calls.count) }
+      })
+
+    try await subject.unpin(key)
+    #expect(closed.value == [.item("book-1"), .episode(itemID: "show", episodeID: "ep-1")])
+    #expect(removalsBefore.value == [0, 1])
+
+    store.keys = [key]
+    store.releasable = [claim("left")]
+    await subject.run()
+    #expect(requests.calls.last == .purgeAudio("left"))
+    #expect(closed.value.count == 2)
+  }
+
   @Test func pinningRunsAPass() async throws {
     let store = FakePinnedListStore()
     store.keys = []

@@ -1,21 +1,10 @@
 import Foundation
 import GRDB
 
-/// One server-side (show, episode) pair the account holds listening progress for.
-public struct PodcastProgressIdentity: Sendable, Equatable, Hashable {
-  public let serverItemID: String
-  public let serverEpisodeID: String
-
-  public init(serverItemID: String, serverEpisodeID: String) {
-    self.serverItemID = serverItemID
-    self.serverEpisodeID = serverEpisodeID
-  }
-}
-
 /// One account-wide server observation that can be applied without expanding a show when both
 /// the show and episode are already present locally.
 public struct PodcastProgressReconciliationObservation: Sendable, Equatable {
-  public let identity: PodcastProgressIdentity
+  public let identity: EpisodeDownloadKey
   public let currentTime: Double
   public let isFinished: Bool
   public let finishedAt: Date?
@@ -25,7 +14,7 @@ public struct PodcastProgressReconciliationObservation: Sendable, Equatable {
   public let serverRow: ServerRowObservation?
 
   public init(
-    identity: PodcastProgressIdentity,
+    identity: EpisodeDownloadKey,
     currentTime: Double,
     isFinished: Bool, finishedAt: Date? = nil,
     hideFromContinueListening: Bool,
@@ -100,12 +89,12 @@ public struct PodcastProgressHydrationStore: Sendable {
                 AND item.mediaKind = 'podcast'
                 AND \(ItemVisibilityPredicate.sql)
               """,
-            arguments: [accountId, observation.identity.serverItemID]),
+            arguments: [accountId, observation.identity.itemID]),
           let episode =
             try PodcastEpisodeRecord
             .filter(Column("accountId") == accountId)
             .filter(Column("itemId") == itemId)
-            .filter(Column("serverEpisodeId") == observation.identity.serverEpisodeID)
+            .filter(Column("serverEpisodeId") == observation.identity.episodeID)
             .filter(Column("softDeleted") == false)
             .fetchOne(db),
           let episodeId = episode.id
@@ -115,9 +104,10 @@ public struct PodcastProgressHydrationStore: Sendable {
 
         let identity = MediaProgressIdentity.episode(
           itemId: itemId, podcastEpisodeId: episodeId)
+        let hasUnacknowledgedOperation = try MediaProgressDAO.hasUnacknowledgedLocalOperation(
+          db, accountId: accountId, identity: identity)
         let hasUnacknowledgedLocalOperation =
-          try MediaProgressDAO.hasUnacknowledgedLocalOperation(
-            db, accountId: accountId, identity: identity)
+          try hasUnacknowledgedOperation
           || PodcastRefreshStore.hasActiveSessionLocalIntent(
             db, accountId: accountId, itemId: itemId, podcastEpisodeId: episodeId)
         let hasUnacknowledgedVisibilityOperation =
@@ -125,11 +115,13 @@ public struct PodcastProgressHydrationStore: Sendable {
             db, accountId: accountId, identity: identity,
             field: .continueListeningVisibility)
         let context = PodcastProgressMergeContext(
-          serverEpisodeId: observation.identity.serverEpisodeID,
+          serverEpisodeId: observation.identity.episodeID,
           identity: identity,
           currentProgress: try MediaProgressDAO.fetchProgress(
             db, accountId: accountId, identity: identity),
           hasUnacknowledgedLocalOperation: hasUnacknowledgedLocalOperation,
+          outranksReset: try hasUnacknowledgedOperation
+            || MediaProgressDAO.hasUnsentSessionActivity(db, accountId: accountId, identity: identity),
           incomingCurrentTime: observation.currentTime,
           incomingIsFinished: observation.isFinished,
           incomingServerUpdatedAt: observation.serverUpdatedAt,
@@ -138,23 +130,11 @@ public struct PodcastProgressHydrationStore: Sendable {
           pendingReachedAt: hasUnacknowledgedLocalOperation
             ? try MediaProgressDAO.pendingAudioReachedAt(db, accountId: accountId, identity: identity)
             : nil)
-        switch decideProgress(context) {
-        case .applyServer:
-          try MediaProgressDAO.upsertServerProgress(
-            db, accountId: accountId, identity: identity,
-            currentTime: observation.currentTime, isFinished: observation.isFinished,
-            finishedAt: observation.finishedAt,
-            serverUpdatedAt: observation.serverUpdatedAt)
-          try MediaProgressDAO.deleteConflict(db, accountId: accountId, identity: identity)
-        case .recordConflict(let detectedAt):
-          try MediaProgressDAO.upsertConflict(
-            db, accountId: accountId, identity: identity,
-            serverCurrentTime: observation.currentTime,
-            serverIsFinished: observation.isFinished, serverFinishedAt: observation.finishedAt,
-            serverUpdatedAt: observation.serverUpdatedAt, detectedAt: detectedAt)
-        case .keepLocal:
-          try MediaProgressDAO.fillEpisodeFinish(db, context: context, date: observation.finishedAt)
-        }
+        try PodcastRefreshStore.applyDecision(
+          decideProgress(context), context: context, accountId: accountId,
+          currentTime: observation.currentTime, isFinished: observation.isFinished,
+          finishedAt: observation.finishedAt, serverUpdatedAt: observation.serverUpdatedAt,
+          in: db)
         if hasUnacknowledgedVisibilityOperation == false {
           try MediaProgressDAO.applyServerVisibility(
             db, accountId: accountId, identity: identity,
@@ -170,7 +150,7 @@ public struct PodcastProgressHydrationStore: Sendable {
   }
 
   private static func absentObservedEpisodes(
-    _ db: Database, accountId: Int64, present: Set<PodcastProgressIdentity>
+    _ db: Database, accountId: Int64, present: Set<EpisodeDownloadKey>
   ) throws -> [PodcastProgressReconciliationObservation] {
     let podcastItemIds = try Int64.fetchAll(
       db,
@@ -187,8 +167,8 @@ public struct PodcastProgressHydrationStore: Sendable {
     return try MediaProgressDAO.observedEpisodeServerIDs(
       db, accountId: accountId, itemIds: podcastItemIds
     ).compactMap { observed in
-      let identity = PodcastProgressIdentity(
-        serverItemID: observed.serverItemId, serverEpisodeID: observed.serverEpisodeId)
+      let identity = EpisodeDownloadKey(
+        itemID: observed.serverItemId, episodeID: observed.serverEpisodeId)
       guard present.contains(identity) == false else { return nil }
       return PodcastProgressReconciliationObservation(
         identity: identity, currentTime: 0, isFinished: false, hideFromContinueListening: false,
@@ -204,22 +184,22 @@ public struct PodcastProgressHydrationStore: Sendable {
   /// foreground.
   public func showsNeedingHydration(
     accountId: Int64,
-    identities: [PodcastProgressIdentity],
+    identities: [EpisodeDownloadKey],
     now: Date,
     limit: Int
   ) async throws -> [PodcastProgressHydrationNeed] {
     guard limit > 0, identities.isEmpty == false else { return [] }
     var distinctShowIDs: [String] = []
     var seenShowIDs: Set<String> = []
-    for identity in identities where seenShowIDs.insert(identity.serverItemID).inserted {
-      distinctShowIDs.append(identity.serverItemID)
+    for identity in identities where seenShowIDs.insert(identity.itemID).inserted {
+      distinctShowIDs.append(identity.itemID)
     }
     // SQLite's bound-variable ceiling is per statement, and this list is caller-supplied.
     let chunks = distinctShowIDs.chunked(maximumCount: 400)
 
     return try await database.readAsync { db in
       var localIDsByServerID: [String: Int64] = [:]
-      var covered: Set<PodcastProgressIdentity> = []
+      var covered: Set<EpisodeDownloadKey> = []
       for chunk in chunks {
         let placeholders = databaseQuestionMarks(count: chunk.count)
         for row in try Row.fetchAll(
@@ -256,8 +236,8 @@ public struct PodcastProgressHydrationStore: Sendable {
             + StatementArguments(chunk))
         {
           covered.insert(
-            PodcastProgressIdentity(
-              serverItemID: row["serverItemId"], serverEpisodeID: row["serverEpisodeId"]))
+            EpisodeDownloadKey(
+              itemID: row["serverItemId"], episodeID: row["serverEpisodeId"]))
         }
       }
 
@@ -266,11 +246,11 @@ public struct PodcastProgressHydrationStore: Sendable {
       for identity in identities {
         guard needs.count < limit else { break }
         guard covered.contains(identity) == false else { continue }
-        guard let localItemID = localIDsByServerID[identity.serverItemID] else { continue }
-        guard selected.insert(identity.serverItemID).inserted else { continue }
+        guard let localItemID = localIDsByServerID[identity.itemID] else { continue }
+        guard selected.insert(identity.itemID).inserted else { continue }
         needs.append(
           PodcastProgressHydrationNeed(
-            localItemID: localItemID, serverItemID: identity.serverItemID))
+            localItemID: localItemID, serverItemID: identity.itemID))
       }
       return needs
     }

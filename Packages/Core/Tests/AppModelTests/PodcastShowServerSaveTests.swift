@@ -568,10 +568,38 @@ import Testing
 
     await model.serverSave.saveEpisodeToServer(episodeID: "9")
 
-    #expect(model.serverSave.serverSaveStatus == .uncertain(.transport, phase: .save))
-    #expect(model.serverSave.serverSaveFeedbackMessage == NativeEpisodeServerSaveCopy.saveUncertain)
+    #expect(model.serverSave.serverSaveStatus == .uncertain(.transport, phase: .create))
+    #expect(
+      model.serverSave.serverSaveFeedbackMessage == NativeEpisodeServerSaveCopy.createUncertain)
     #expect(model.actionErrorMessage == nil)
     #expect(saving.saveCalls.count == 1)
+  }
+
+  @MainActor
+  @Test("saving an uncertain episode again retries that attempt instead of starting another save")
+  func savingAnUncertainEpisodeRetriesTheAttempt() async {
+    let saving = FakeNativeEpisodeServerSaving(
+      saveOutcomes: [.uncertain(attemptID: 8, state: .uncertain, category: .transport)],
+      retryOutcomes: [
+        .uncertain(attemptID: 8, state: .uncertain, category: .transport),
+        .accepted(attemptID: 8, serverItemID: "show"),
+      ])
+    let model = PodcastShowModel(
+      itemID: "rss:7", reading: FakePodcastReading(),
+      nativeEpisodeIDResolving: Self.resolver, nativeEpisodeServerSaving: saving,
+      serverPodcastMutationCapabilityReading: FakeServerPodcastMutationCapabilityReading(
+        canSave: true, canRemove: true))
+
+    await model.serverSave.saveEpisodeToServer(episodeID: "9")
+    await model.serverSave.saveEpisodeToServer(episodeID: "9")
+    #expect(model.actionErrorMessage == NativeEpisodeServerSaveCopy.retryStillUncertain)
+    await model.serverSave.saveEpisodeToServer(episodeID: "9")
+
+    #expect(model.serverSave.serverSaveStatus == .requested)
+    #expect(
+      saving.calls == [
+        .save(feedID: 7, episodeID: 9, choice: nil), .retry(attemptID: 8), .retry(attemptID: 8),
+      ])
   }
 
   @MainActor

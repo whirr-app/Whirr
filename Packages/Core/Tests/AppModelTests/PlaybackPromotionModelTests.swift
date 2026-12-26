@@ -73,6 +73,51 @@ struct PlaybackPromotionModelTests {
     #expect(newIntents.contains(.play) == false)
   }
 
+  @Test(arguments: [PlaybackModel.Phase.playing, .buffering, .paused])
+  func promotionUsesLatestPlayIntent(initial: PlaybackModel.Phase) async {
+    let harness = Self.makeHarness()
+    let wantsPlay = initial == .paused
+    await Self.startStreaming(harness, itemID: Self.bookID, intended: !wantsPlay, phase: initial)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    harness.sync.holdPromotion()
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.sync.parkedPromotionCount == 1 }
+
+    harness.player.send(wantsPlay ? .play : .pause)
+    harness.player.isPlaybackIntended = wantsPlay
+    // A pause during buffering clears intent while the phase waits for readiness.
+    if initial != .buffering { await Self.pushPhase(wantsPlay ? .playing : .paused, to: harness) }
+    let before = harness.player.intents.count
+    harness.sync.releasePromotion()
+    await waitUntil { !harness.model.isStreamingSource }
+
+    let swap = Array(harness.player.intents.dropFirst(before))
+    #expect(Self.lastLoad(swap) != nil)
+    #expect(swap.contains(.play) == wantsPlay)
+  }
+
+  @Test func stallDuringPromotionResumesFromLocalCopy() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    harness.sync.holdPromotion()
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.sync.parkedPromotionCount == 1 }
+
+    // The stall deadline, not the listener, clears intent: the local copy is the recovery.
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    let before = harness.player.intents.count
+    harness.sync.releasePromotion()
+    await waitUntil { !harness.model.isStreamingSource }
+
+    let swap = Array(harness.player.intents.dropFirst(before))
+    #expect(Self.lastLoad(swap) != nil)
+    #expect(swap.contains(.play))
+  }
+
   @Test("promotion uses the captured and then live player positions")
   func promotionPreservesLivePosition() async throws {
     let harness = Self.makeHarness()
@@ -125,6 +170,225 @@ struct PlaybackPromotionModelTests {
       await Self.waitForNoPromotion(harness.sync)
       #expect(Self.promotionCallCount(harness.sync.calls) == 0)
     }
+  }
+
+  /// The coordinator prepares a local session only once, so a swap put off here must keep it.
+  @Test(arguments: [PlaybackModel.Phase.seeking, .preparing])
+  func aSeekOrTrackBoundaryDuringPromotionOnlyDelaysTheSwap(boundary: PlaybackModel.Phase) async throws {
+    let harness = Self.makeHarness()
+    await Self.holdPromotionMidway(harness)
+    await Self.pushPhase(boundary, to: harness, position: 70)
+    harness.sync.releasePromotion()
+    await Self.settle(harness)
+    #expect(harness.model.isStreamingSource)
+
+    // A repeated completion must not lose the prepared session either.
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(nil)
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await Self.settle(harness)
+    await Self.pushPhase(.playing, to: harness, position: 71)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.model.isStreamingSource == false)
+    #expect(Self.lastLoad(harness.player.intents)?.initialGlobalPosition == 71)
+    #expect(harness.player.intents.last == .play)
+    #expect(Self.promotionCallCount(harness.sync.calls) == 1)
+  }
+
+  @Test func aPauseWhileThePromotionIsPutOffIsKept() async {
+    let harness = Self.makeHarness()
+    await Self.holdPromotionMidway(harness)
+    await Self.pushPhase(.seeking, to: harness)
+    harness.sync.releasePromotion()
+    await Self.settle(harness)
+    harness.player.isPlaybackIntended = false
+    let before = harness.player.intents.count
+    await Self.pushPhase(.paused, to: harness)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.model.isStreamingSource == false)
+    #expect(harness.player.intents.dropFirst(before).contains(.play) == false)
+  }
+
+  /// The stall deadline clears intent, not the listener, so the local copy still plays.
+  @Test func aStallAfterASeekPutThePromotionOffStillPlays() async {
+    let harness = Self.makeHarness()
+    await Self.holdPromotionMidway(harness)
+    await Self.pushPhase(.seeking, to: harness)
+    harness.sync.releasePromotion()
+    await Self.settle(harness)
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.player.intents.last == .play)
+  }
+
+  @Test func aStallInASeekThatWasUnderWayWhenTheDownloadFinishedStillPlays() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    await Self.pushPhase(.seeking, to: harness)
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await Self.settle(harness)
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.player.intents.last == .play)
+  }
+
+  /// Only a title meant to be playing can stall, so a stall means the listener pressed play.
+  @Test func playPressedWhileThePromotionIsPutOffSurvivesAStall() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.paused, to: harness)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    harness.sync.holdPromotion()
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.sync.parkedPromotionCount == 1 }
+    await Self.pushPhase(.seeking, to: harness)
+    harness.sync.releasePromotion()
+    await Self.settle(harness)
+    await Self.pushPhase(.stalled, to: harness)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.player.intents.last == .play)
+  }
+
+  /// After a stall the player ignores a call, unplugged headphones and an expired sleep timer, so a
+  /// slow switch must not bring the sound back.
+  @Test func aSwitchThatTakesTooLongAfterAStallLoadsPaused() async {
+    let harness = Self.makeHarness()
+    await Self.holdPromotionMidway(harness)
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    Self.advance(harness, by: .seconds(3))
+    let before = harness.player.intents.count
+    harness.sync.releasePromotion()
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.player.intents.dropFirst(before).contains(.play) == false)
+  }
+
+  /// A failed first attempt must not let a much later notice start a title the listener has left.
+  @Test func aStallLongAfterAFailedSwitchDoesNotStartPlaying() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await Self.waitForPromotion(harness.sync)
+    await Self.settle(harness)
+    #expect(harness.model.isStreamingSource)
+
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    Self.advance(harness, by: .seconds(600))
+    let before = harness.player.intents.count
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.player.intents.dropFirst(before).contains(.play) == false)
+  }
+
+  /// The listener may have walked away from a stream that died before the download finished.
+  @Test func aDownloadFinishingAfterAStallDoesNotStartPlaying() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    harness.player.isPlaybackIntended = false
+    await Self.pushPhase(.stalled, to: harness)
+    Self.advance(harness, by: .seconds(3))
+    let before = harness.player.intents.count
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.model.isStreamingSource == false }
+
+    #expect(harness.model.isStreamingSource == false)
+    #expect(harness.player.intents.dropFirst(before).contains(.play) == false)
+  }
+
+  /// A promotion still queued behind another operation is put off in the same way.
+  @Test func aSeekBeforeAQueuedPromotionStartsOnlyDelaysIt() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    let gate = TestGate<Void>(label: "earlier operation", ignoresCancellation: true)
+    gate.hold()
+    harness.model.startOperationTail = Task { await gate.pass() }
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await Self.settle(harness)
+    await Self.pushPhase(.seeking, to: harness)
+    gate.release()
+    await Self.settle(harness)
+    #expect(Self.promotionCallCount(harness.sync.calls) == 0)
+
+    await Self.pushPhase(.playing, to: harness)
+    await waitUntil { harness.model.isStreamingSource == false }
+    #expect(harness.model.isStreamingSource == false)
+  }
+
+  /// Recording waits for the server after a seek or a pause, so what was heard queues behind it.
+  @Test func listeningStillQueuedWhenTheFilesTakeOverIsCounted() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    let before = harness.sync.progressTicks.map(\.listenedDelta).reduce(0, +)
+    harness.sync.holdRecordProgressTicks()
+    for position in [20.0, 30, 40] {
+      harness.player.state.globalPosition = position
+      harness.player.pushProgress(
+        PlaybackProgressEvent(
+          sequence: Int(position), itemId: Self.bookID, episodeID: nil, phase: .playing,
+          currentTime: position, listenedDelta: 10))
+    }
+    await waitUntil { harness.model.currentTime == 40 }
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await waitUntil { harness.model.isStreamingSource == false }
+    harness.sync.releaseRecordProgressTicks()
+    await Self.settle(harness)
+
+    #expect(harness.sync.progressTicks.map(\.listenedDelta).reduce(0, +) - before == 30)
+  }
+
+  /// The session and the engine's addresses have already moved to the files.
+  @Test func removingTheDownloadClosesATitleWhosePreparedSwapWasPutOff() async {
+    let harness = Self.makeHarness()
+    await Self.holdPromotionMidway(harness)
+    await Self.pushPhase(.seeking, to: harness)
+    harness.sync.releasePromotion()
+    await Self.settle(harness)
+
+    await harness.model.stopForDownloadRemoval(.item(Self.bookID))
+
+    #expect(harness.model.loadedItemID == nil)
+    #expect(harness.player.intents.last == .stop)
+  }
+
+  /// Nothing has moved yet, so the stream plays on and must not switch to files that have gone.
+  @Test func removingTheDownloadDropsASwapThatWasNotYetPrepared() async {
+    let harness = Self.makeHarness()
+    await Self.startStreaming(harness, itemID: Self.bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(
+      Self.prepared(itemID: Self.bookID, source: .local))
+    await Self.pushPhase(.seeking, to: harness)
+    harness.downloadReading.pushStatus(.completed, itemId: Self.bookID)
+    await Self.settle(harness)
+    let before = harness.player.intents.count
+
+    await harness.model.stopForDownloadRemoval(.item(Self.bookID))
+    await Self.pushPhase(.playing, to: harness)
+    await Self.settle(harness)
+
+    #expect(harness.model.isStreamingSource)
+    #expect(harness.model.loadedItemID == Self.bookID)
+    #expect(harness.player.intents.count == before)
   }
 
   @Test("a different item or sibling episode cannot trigger promotion")
@@ -226,6 +490,9 @@ struct PlaybackPromotionModelTests {
     let downloadReading = FakeDownloadReading()
     let playback = PlaybackModelHarness(
       downloadReading: promotionEnabled ? downloadReading : nil)
+    // Time stands still, so a slow machine cannot outlast the time a stall is recovered in.
+    let start = ContinuousClock.now
+    playback.model.promotion.now = { start }
     return Harness(
       model: playback.model, player: playback.player, sync: playback.sync,
       downloadReading: downloadReading)
@@ -245,6 +512,26 @@ struct PlaybackPromotionModelTests {
     harness.player.isPlaybackIntended = intended
     harness.player.state.globalPosition = position
     await Self.pushPhase(phase, to: harness, position: position)
+  }
+
+  private static func advance(_ harness: Harness, by duration: Duration) {
+    let later = harness.model.promotion.now().advanced(by: duration)
+    harness.model.promotion.now = { later }
+  }
+
+  private static func holdPromotionMidway(_ harness: Harness) async {
+    await startStreaming(harness, itemID: bookID)
+    harness.sync.stubPromoteStreamingSessionToLocalDownload(prepared(itemID: bookID, source: .local))
+    harness.sync.holdPromotion()
+    harness.downloadReading.pushStatus(.completed, itemId: bookID)
+    await waitUntil { harness.sync.parkedPromotionCount == 1 }
+  }
+
+  private static func settle(_ harness: Harness) async {
+    let result = await awaitQuiescence("promotion", stableFor: 10, recordingIssue: false) {
+      "\(promotionCallCount(harness.sync.calls)) \(harness.player.intents.count) \(harness.model.phase)"
+    }
+    #expect(result.isObserved)
   }
 
   private static func pushPhase(

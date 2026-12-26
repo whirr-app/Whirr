@@ -33,7 +33,7 @@ public protocol PodcastAutoDownloadPurging: Sendable {
     itemID: String, episodeID: String, source: DownloadPurgeSource
   ) async throws
   /// Reaper-only overload. The predicate is evaluated by the concrete purge boundary inside its
-  /// deletion transaction; the default preserves existing lightweight fakes and ABS behavior.
+  /// deletion transaction; the default preserves existing lightweight fakes.
   func purgeEpisodeDownload(
     itemID: String, episodeID: String, source: DownloadPurgeSource,
     activePlaybackExclusion: @escaping @Sendable (Int64) -> Bool

@@ -18,6 +18,8 @@ public struct RSSDownloadStore: Sendable {
 
   public static let legalTransitions: [DownloadState: Set<DownloadState>] = DownloadStore.legalTransitions
 
+  /// Launch recovery. Only the download services may use this: later in the same run it would mark
+  /// transfers in progress as interrupted.
   public init(database: AppDatabase) throws {
     self.database = database
     try database.write { db in
@@ -26,6 +28,11 @@ public struct RSSDownloadStore: Sendable {
         sql: "UPDATE rssDownload SET state = ?, updatedAt = ? WHERE state = ?",
         arguments: [DownloadState.interrupted.rawValue, Date(), DownloadState.downloading.rawValue])
     }
+  }
+
+  /// A second store for reading beside the download services' own, without launch recovery.
+  public init(readingFrom database: AppDatabase) {
+    self.database = database
   }
 
   public func fetch(downloadId: Int64) throws -> RSSDownloadRecord? {
@@ -50,6 +57,12 @@ public struct RSSDownloadStore: Sendable {
 
   public func fetchAllAsync() async throws -> [RSSDownloadRecord] {
     try await database.readAsync { db in try RSSDownloadRecord.fetchAll(db) }
+  }
+
+  public func fetchSchedulingRowsAsync(forSpaceCheck: Bool = false) async throws -> [RSSDownloadRecord] {
+    try await database.readAsync { db in
+      try RSSDownloadRecord.filter(DownloadStore.schedulingFilter(forSpaceCheck: forSpaceCheck)).fetchAll(db)
+    }
   }
 
   /// Rows retained only because a refresh stopped listing their episode.  Retention is a
@@ -278,15 +291,30 @@ public struct RSSDownloadStore: Sendable {
     }
   }
 
-  public func finalizeDeletion(downloadId: Int64, now: Date = Date()) throws {
-    try database.write { db in
-      try Self.finalizeDeletion(downloadId: downloadId, now: now, in: db)
+  /// As `DownloadStore.declineAutomaticDownloads`: an episode the listener removed stays out of its
+  /// show's automatic downloads. One that automation cleaned up does not, though the show's own
+  /// downloads were already decided when they were claimed.
+  public func declineAutomaticDownload(ofEpisode episodeId: Int64, at date: Date) async throws {
+    try await database.writeAsync { db in
+      try Self.declineAutomaticDownload(ofEpisode: episodeId, at: date, in: db)
     }
   }
 
-  public func finalizeDeletionAsync(downloadId: Int64, now: Date = Date()) async throws {
+  static func declineAutomaticDownload(ofEpisode episodeId: Int64, at date: Date, in db: Database) throws {
+    try db.execute(
+      sql: "UPDATE rssEpisode SET autoDownloadDecidedAt = COALESCE(autoDownloadDecidedAt, ?) WHERE id = ?",
+      arguments: [date, episodeId])
+  }
+
+  public func finalizeDeletion(downloadId: Int64) throws {
+    try database.write { db in
+      try Self.finalizeDeletion(downloadId: downloadId, in: db)
+    }
+  }
+
+  public func finalizeDeletionAsync(downloadId: Int64) async throws {
     try await database.writeAsync { db in
-      try Self.finalizeDeletion(downloadId: downloadId, now: now, in: db)
+      try Self.finalizeDeletion(downloadId: downloadId, in: db)
     }
   }
 
@@ -434,22 +462,13 @@ public struct RSSDownloadStore: Sendable {
     try RSSEpisodeChapterStore.invalidate(episodeId: record.episodeId, in: db)
   }
 
-  /// Deleting an RSS row is an explicit decision by the user (or the automatic reaper), so the
-  /// episode stays out of future automatic-download passes after the row disappears.
-  private static func finalizeDeletion(downloadId: Int64, now: Date, in db: Database) throws {
+  private static func finalizeDeletion(downloadId: Int64, in db: Database) throws {
     guard let record = try RSSDownloadRecord.fetchOne(db, key: downloadId) else {
       throw RSSDownloadStoreError.downloadNotFound(downloadId)
     }
     guard record.state == .deleting else {
       throw RSSDownloadStoreError.finalizeDeletionRequiresDeletingState(downloadId)
     }
-    try db.execute(
-      sql: """
-        UPDATE rssEpisode
-        SET autoDownloadDecidedAt = COALESCE(autoDownloadDecidedAt, ?)
-        WHERE id = ?
-        """,
-      arguments: [now, record.episodeId])
     try RSSEpisodeChapterStore.invalidate(episodeId: record.episodeId, in: db)
     _ = try record.delete(db)
   }

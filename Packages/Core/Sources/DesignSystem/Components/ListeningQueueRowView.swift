@@ -143,11 +143,15 @@ public struct ListeningQueueRowView<Cover: View>: View {
   public let selectionMinimumHeight: CGFloat = WhirrMetric.minimumTouchTarget
   public let handleMinimumDimension: CGFloat = WhirrMetric.minimumTouchTarget
 
-  public var accessibilityLabel: String { primaryTitle }
+  /// A row whose item has no title left says it is unavailable instead of drawing an empty name.
+  public var displayTitle: String { primaryTitle.isEmpty ? unavailableLabel : primaryTitle }
+  /// False when `displayTitle` already says it, so it is never drawn or spoken twice.
+  public var showsUnavailableStatus: Bool { isTombstone && primaryTitle.isEmpty == false }
+  public var accessibilityLabel: String { displayTitle }
   public var accessibilityValue: String {
     var parts = [secondaryTitle, mediaKindLabel]
     if isNext { parts.append(nextLabel) }
-    if isTombstone { parts.append(unavailableLabel) }
+    if showsUnavailableStatus { parts.append(unavailableLabel) }
     if let statusLabel { parts.append(statusLabel) }
     if let timeText = detail.timeText { parts.append(timeText) }
     parts.append(positionText)
@@ -230,7 +234,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
             .font(WhirrTypeToken.caption.font.weight(.semibold))
             .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)
         }
-        Text(primaryTitle)
+        Text(displayTitle)
           .font(WhirrTypeToken.headline.font)
           .lineLimit(titleLineLimit)
           .fixedSize(horizontal: false, vertical: true)
@@ -250,7 +254,7 @@ public struct ListeningQueueRowView<Cover: View>: View {
             .foregroundStyle(WhirrMetadataProminence.queueRowSubtitle.adaptiveStyle)
             .lineLimit(1)
         }
-        if isTombstone {
+        if showsUnavailableStatus {
           Text(unavailableLabel)
             .font(WhirrTypeToken.caption.font)
             .foregroundStyle(WhirrMetadataProminence.queueRowLabel.adaptiveStyle)

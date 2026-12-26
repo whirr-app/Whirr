@@ -11,11 +11,12 @@ import SwiftUI
 extension ListeningQueueSheet {
   @ViewBuilder var emptyPanel: some View {
     if ListeningQueueSheetPresentation.usesSymbolEmptyState(style: style) {
-      EmptyStateView(
-        title: ListeningQueueSheetPresentation.emptyTitle,
-        message: ListeningQueueSheetPresentation.emptyMessage(style: style),
-        systemImage: ListeningQueueSheetPresentation.emptySymbol
-      )
+      ContentUnavailableView {
+        Label(ListeningQueueSheetPresentation.emptyTitle, systemImage: ListeningQueueSheetPresentation.emptySymbol)
+      } description: {
+        Text(ListeningQueueSheetPresentation.emptyMessage(style: style))
+          .foregroundStyle(Color.primary)
+      }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       editorialEmptyPanel

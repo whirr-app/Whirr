@@ -22,6 +22,7 @@ struct HomeListeningStatsSection: View {
   let onOpen: () -> Void
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.calendar) private var calendar
   /// Derived once per snapshot, off `body`: the resolver reads the catalogue.
   @State private var split: [ListeningStatsChartsPresentation.MediaShare] = []
@@ -58,7 +59,8 @@ struct HomeListeningStatsSection: View {
         .fixedSize(horizontal: false, vertical: true)
       }
       .scrollTargetBehavior(.viewAligned)
-      .scrollIndicators(.hidden)
+      .scrollIndicators(horizontalSizeClass == .regular ? .automatic : .hidden)
+      .scrollIndicatorsFlash(onAppear: horizontalSizeClass == .regular)
       .contentMargins(.horizontal, horizontalInset, for: .scrollContent)
     }
     .task(id: summary) {
@@ -183,7 +185,11 @@ struct HomeListeningStatsSection: View {
       }
       .buttonStyle(.plain)
       .containerRelativeFrame(.horizontal) { width, _ in
-        max(0, width - horizontalInset * 2 - Self.cardPeek)
+        let count = ListeningStatsScreenPresentation.cardCount(
+          width: width, regular: horizontalSizeClass == .regular,
+          accessible: dynamicTypeSize.isAccessibilitySize)
+        guard count > 1 else { return max(0, width - horizontalInset * 2 - Self.cardPeek) }
+        return (width - CGFloat(count - 1) * WhirrSpacing.small) / CGFloat(count)
       }
       .accessibilityLabel(accessibilityLabel)
       .accessibilityHint(ListeningStatsCopy.openHint)
@@ -299,7 +305,7 @@ struct ListeningStatsWeekStrip: View {
   let dots: [ListeningStatsScreenPresentation.WeekDot]
   let mark: Color
 
-  @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 22
+  private let dotSize: CGFloat = 22
 
   var body: some View {
     HStack(spacing: 0) {

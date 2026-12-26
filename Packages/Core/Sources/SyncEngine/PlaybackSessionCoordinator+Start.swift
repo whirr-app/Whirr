@@ -5,8 +5,21 @@ import Persistence
 extension PlaybackSessionCoordinator {
   public func startSession(itemID: String, episodeID: String?) async throws -> PreparedPlayback {
     try await serialized {
-      try await self.performStart(itemID: itemID, episodeID: episodeID)
+      try await self.startForAFreshPlayer(itemID: itemID, episodeID: episodeID)
     }
+  }
+
+  /// The caller loads its player from this start; every other start leaves the player where it is.
+  /// A title just left keeps its place, for a late report from it.
+  private func startForAFreshPlayer(itemID: String, episodeID: String?) async throws -> PreparedPlayback {
+    let prepared = try await performStart(itemID: itemID, episodeID: episodeID)
+    if let active = activePlaybackItem,
+      knownPlayerPlace(
+        accountId: active.accountId, itemRowId: active.itemRowId, episodeRowId: active.episodeRowId) != nil
+    {
+      lastPlayerPlace = nil
+    }
+    return prepared
   }
 
   /// Off the device-keyed serialization chain: it starts and closes no session, only re-stamps a
@@ -71,6 +84,10 @@ extension PlaybackSessionCoordinator {
       accountId: context.accountId, itemID: itemID, itemRowId: context.itemRowId,
       episodeRowId: context.episodeRowId)
 
+    if case .streaming = resolution {
+      await onlineRecovery?.value
+      guard !isQuiescedForLogout else { throw PlaybackCoordinatorError.quiescedForLogout }
+    }
     if let prepared = await resumeInPlaceIfPossible(
       resolution: resolution, itemID: itemID, episodeID: episodeID,
       accountId: context.accountId, itemRowId: context.itemRowId, episodeRowId: context.episodeRowId)
@@ -78,20 +95,16 @@ extension PlaybackSessionCoordinator {
       return prepared
     }
 
-    // Not an in-place resume: freeze and close whichever session (local, online or neither) is
-    // active before starting anything new. Close-before-play ordering applies whichever side
-    // (local or streaming) is on either end of the switch, so both closes are attempted
-    // unconditionally. Each is a no-op if its kind of session is not the active one.
     let closedLocalSession = try await closeActiveLocalSessionIfPresent(accountId: context.accountId)
-    let account = try tokenAccount(for: context.accountRecord)
-    try await closeActiveSessionIfPresent(accountId: context.accountId)
-
     switch resolution {
     case .local(let material):
+      try await closeActiveSessionIfPresent(accountId: context.accountId, waitForServer: false)
       return try await startFreshLocalSession(
         accountId: context.accountId, itemID: itemID, itemRowId: context.itemRowId, episodeID: episodeID,
         episodeRowId: context.episodeRowId, material: material)
     case .streaming(let wasDemotedFromCompleteLocal):
+      let account = try tokenAccount(for: context.accountRecord)
+      try await closeActiveSessionIfPresent(accountId: context.accountId, waitForServer: true)
       // Trigger for draining an offline session closed while conditions are non-offline. Fires
       // only when this call closed a locally-active offline session and is now starting a
       // streaming session, not on every streaming start.
@@ -183,14 +196,24 @@ extension PlaybackSessionCoordinator {
   ) async -> PreparedPlayback? {
     // Local resume: the requested item is already this device's active offline session.
     // Idempotent, with no fresh session and no network, like the online resume below but
-    // recovered from the database rather than the in-memory cache. There is nothing server-side
-    // to reconcile a local session against, so its presence on relaunch is the recovery.
+    // recovered from the database rather than the in-memory cache.
     if case .local(let material) = resolution,
       let activeLocal = try? await sessionStore.fetchActiveOfflineSessionAsync(accountId: accountId),
       activeLocal.itemId == itemRowId,
       activeLocal.podcastEpisodeId == episodeRowId,
       let activeLocalId = activeLocal.id
     {
+      // Listening and seeking save the session's place and the item's progress together, so a
+      // larger difference means the item moved elsewhere (a pull) after this sitting was cut off.
+      // An explicit finish moves both, so it is checked for itself. Returning nil closes the
+      // sitting, which uploads its listening, and starts afresh.
+      let saved = try? await mediaProgressDAO.fetchCurrentAsync(
+        accountId: accountId, identity: Self.progressIdentity(itemRowId: itemRowId, episodeRowId: episodeRowId))
+      if let saved,
+        saved.isFinished || abs(saved.currentTime - activeLocal.globalPosition) > PlaybackTick.activityMoveTolerance
+      {
+        return nil
+      }
       let prepared = PreparedPlayback(
         itemID: itemID, episodeID: episodeID, startPosition: activeLocal.globalPosition,
         duration: material.duration, tracks: material.tracks, chapters: material.chapters,
@@ -293,7 +316,7 @@ extension PlaybackSessionCoordinator {
       episodeID: episodeID,
       itemRowId: itemRowId,
       episodeRowId: episodeRowId,
-      incomingCurrentTime: playbackSession.currentTime ?? 0,
+      incomingCurrentTime: playbackSession.currentTime,
       duration: playbackSession.duration
     )
 
@@ -339,82 +362,79 @@ extension PlaybackSessionCoordinator {
     }
   }
 
-  /// `ProgressMergePolicy.resolve`, wired as the library pull does (`progressOutcome` in
-  /// SyncEngine.swift): an unacknowledged local write outranks a `/play` response's `currentTime`,
-  /// and a near-zero incoming position may not clobber substantial local progress. `/play` carries
-  /// neither `isFinished` nor a server-update timestamp, so `isFinished` passes through from the
-  /// local row and `serverUpdatedAt` is `nil`; the zero-position guard is the operative protection.
-  ///
-  /// `/play` also answers zero when another device reset the item by deleting its server row, and
-  /// keeping local would let this session's sync recreate the row at the old position. So when the
-  /// guard fires over a row this device observed, one `GET` checks the row still exists: proof of
-  /// a reset starts at zero; anything else keeps local and records the conflict.
+  /// /play has no timestamp. A disagreement needs an identity-scoped observation before
+  /// it can replace a cached position. A missing play field is not a reset.
   private func resolveStartPosition(
     account: TokenAccount, accountId: Int64, itemID: String, episodeID: String?,
     itemRowId: Int64, episodeRowId: Int64?,
-    incomingCurrentTime: Double, duration: Double?
+    incomingCurrentTime: Double?, duration: Double?
   ) async -> Double {
-    let identity = Self.progressIdentity(
-      itemRowId: itemRowId, episodeRowId: episodeRowId)
-    guard
-      let local = try? await mediaProgressDAO.fetchCurrentAsync(
-        accountId: accountId, identity: identity)
-    else {
-      return incomingCurrentTime
-    }
-    let hasUnacked =
-      (try? await mediaProgressDAO.hasUnacknowledgedLocalOperationAsync(
-        accountId: accountId, identity: identity)) ?? false
-    let currentState = ProgressMergePolicy.CurrentState(
-      currentTime: local.currentTime,
-      isFinished: local.isFinished,
-      serverUpdatedAt: local.serverUpdatedAt,
-      localSequence: local.localSequence,
-      originKey: local.originKey,
-      hasUnacknowledgedLocalOperation: hasUnacked
-    )
-    let incoming = ProgressMergePolicy.IncomingObservation(
-      currentTime: incomingCurrentTime,
-      isFinished: local.isFinished,
-      serverUpdatedAt: nil,
-      originKey: ProgressMergePolicy.serverOriginKey
-    )
+    let identity = Self.progressIdentity(itemRowId: itemRowId, episodeRowId: episodeRowId)
+    let play = incomingCurrentTime.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+    guard let local = try? await mediaProgressDAO.fetchCurrentAsync(accountId: accountId, identity: identity)
+    else { return play ?? 0 }
+    guard let play, play != local.currentTime,
+      (try? await mediaProgressDAO.hasPendingStartWrite(accountId: accountId, identity: identity)) == false
+    else { return local.currentTime }
 
-    switch progressMerge.resolve(current: currentState, incoming: incoming, duration: duration) {
-    case .applyServer:
-      _ = try? await mediaProgressDAO.applyServerResolutionAsync(
-        accountId: accountId, identity: identity,
-        currentTime: incomingCurrentTime,
-        isFinished: local.isFinished, serverUpdatedAt: nil)
-      return incomingCurrentTime
-    case .needsResolution:
-      if await serverRowWasReset(
-        account: account, itemID: itemID, episodeID: episodeID, local: local)
-      {
-        // The row id and its observed stamps stay as they were, so the next pull still sees the
-        // reset and reconciles the fields this start does not own.
-        _ = try? await mediaProgressDAO.applyServerResolutionAsync(
-          accountId: accountId, identity: identity,
-          currentTime: incomingCurrentTime,
-          isFinished: false, serverUpdatedAt: local.serverUpdatedAt)
-        return incomingCurrentTime
+    let current = ProgressMergePolicy.CurrentState(
+      currentTime: local.currentTime, isFinished: local.isFinished,
+      serverUpdatedAt: local.serverUpdatedAt, localSequence: local.localSequence, originKey: local.originKey)
+    // Without a previously observed row id a GET cannot establish deletion. Keep the
+    // existing conflict path without delaying a guarded start in that case.
+    let proposed = ProgressMergePolicy.IncomingObservation(
+      currentTime: play, isFinished: local.isFinished, serverUpdatedAt: nil,
+      originKey: ProgressMergePolicy.serverOriginKey)
+    let guarded = progressMerge.resolve(current: current, incoming: proposed, duration: duration) == .needsResolution
+    let fetched: MediaProgress?? =
+      if guarded && local.serverProgressId == nil { nil } else {
+        await checkedProgress(account: account, itemID: itemID, episodeID: episodeID)
       }
-      _ = try? await mediaProgressDAO.recordConflictAsync(
-        accountId: accountId, identity: identity, serverCurrentTime: incomingCurrentTime,
-        serverIsFinished: local.isFinished, serverUpdatedAt: nil, detectedAt: clock.now())
-      return local.currentTime
-    case .keepLocal, .rejectStale:
-      return local.currentTime
+    if let latest = try? await mediaProgressDAO.fetchCurrentAsync(accountId: accountId, identity: identity),
+      latest != local
+    {
+      return latest.currentTime
     }
+    let row = fetched ?? nil
+    if let row, row.libraryItemID != itemID || row.episodeID != episodeID { return local.currentTime }
+    let reset =
+      fetched != nil
+      && ProgressResetEvidence.isEvidenced(
+        storedProgressID: local.serverProgressId, storedServerUpdatedAt: local.serverProgressUpdatedAt,
+        observedRowIDs: row.map { [$0.serverProgressID] } ?? [],
+        winnerStartedAt: row?.startedAt, snapshotIsComplete: true)
+    let position = row?.currentTime ?? (reset && row == nil ? 0 : play)
+    guard position.isFinite, position >= 0 else { return local.currentTime }
+    // `/play` carries no finish flag; a verified row does.
+    let isFinished = reset ? false : (row?.isFinished ?? local.isFinished)
+    let incoming = ProgressMergePolicy.IncomingObservation(
+      currentTime: position, isFinished: isFinished,
+      serverUpdatedAt: row?.lastUpdate, originKey: ProgressMergePolicy.serverOriginKey,
+      signalsExplicitResetOrUnfinished: reset)
+    switch progressMerge.resolve(current: current, incoming: incoming, duration: duration) {
+    case .needsResolution:
+      _ = try? await mediaProgressDAO.recordConflictAsync(
+        accountId: accountId, identity: identity, serverCurrentTime: position,
+        serverIsFinished: isFinished, serverUpdatedAt: row?.lastUpdate, detectedAt: clock.now())
+    case .applyServer:
+      let lastLocal = local.origin == .local ? local.lastActivityAt : nil
+      let baseline = max(local.serverUpdatedAt ?? .distantPast, lastLocal ?? .distantPast)
+      let newer = row?.lastUpdate.map { $0.epochMilliseconds > baseline.epochMilliseconds } ?? false
+      guard row == nil || row?.currentTime != nil, reset || newer else { break }
+      return
+        (try? await mediaProgressDAO.applyVerifiedStart(
+          accountId: accountId, identity: identity, expected: local, position: position,
+          isFinished: isFinished, reset: reset, stamp: row?.lastUpdate)) ?? local.currentTime
+    case .keepLocal, .rejectStale:
+      break
+    }
+    return local.currentTime
   }
 
-  /// A single-row read is complete for its identity, so a missing row is as good as an absent one
-  /// in a full snapshot. A failed or slow read proves nothing: the start waits at most
-  /// `resetCheckTimeout` for it.
-  private func serverRowWasReset(
-    account: TokenAccount, itemID: String, episodeID: String?, local: MediaProgressRecord
-  ) async -> Bool {
-    guard local.serverProgressId != nil else { return false }
+  /// Outer nil means inconclusive. An inner nil is a confirmed 404.
+  private func checkedProgress(
+    account: TokenAccount, itemID: String, episodeID: String?
+  ) async -> MediaProgress?? {
     let client = client
     let timeout = resetCheckTimeout
     let fetched: MediaProgress?? = await withTaskGroup(of: MediaProgress??.self) { group in
@@ -436,13 +456,7 @@ extension PlaybackSessionCoordinator {
       group.cancelAll()
       return first
     }
-    guard let row = fetched else { return false }
-    return ProgressResetEvidence.isEvidenced(
-      storedProgressID: local.serverProgressId,
-      storedServerUpdatedAt: local.serverProgressUpdatedAt,
-      observedRowIDs: row.map { [$0.serverProgressID] } ?? [],
-      winnerStartedAt: row?.startedAt,
-      snapshotIsComplete: true)
+    return fetched
   }
 }
 

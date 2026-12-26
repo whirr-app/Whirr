@@ -718,13 +718,13 @@ import Testing
     )
   }
 
-  @Test func fetchQueuedLocalSessionUploadsOrdersByLocalSequenceAndCapsAtTheGivenLimit() async throws {
+  @Test func fetchQueuedLocalSessionUploadsPutsTheNewestFirstAndCapsAtTheGivenLimit() async throws {
     let database = try AppDatabase.inMemory()
     let (accountId, libraryId) = try await insertAccountAndLibrary(database)
     let itemId = try await PersistenceFixtures.insertItem(database, accountId: accountId, libraryId: libraryId)
     let store = try OutboxStore(database: database)
 
-    for sequence in stride(from: 3, through: 1, by: -1) {
+    for sequence in 1...3 {
       let sessionId = try await insertLocalSession(
         database, accountId: accountId, itemId: itemId, clientSessionId: "local-\(sequence)")
       _ = try store.enqueueLocalSessionUpload(
@@ -734,7 +734,7 @@ import Testing
     }
 
     let rows = try store.fetchQueuedLocalSessionUploads(accountId: accountId, limit: 2)
-    #expect(rows.map(\.localSequence) == [1, 2], "oldest first, capped at the requested limit")
+    #expect(rows.map(\.localSequence) == [3, 2], "newest first, capped at the requested limit")
   }
 
   @Test func queuedOperationsForAnOrdinarySoftDeletedItemRemainRunnable() async throws {

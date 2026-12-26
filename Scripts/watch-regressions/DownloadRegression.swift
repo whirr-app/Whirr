@@ -38,6 +38,37 @@ extension WatchDownloadURLSessionAdapter {
   }
 }
 extension WatchDownloadManager {
+  static func rangeLengths() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stamp = try WatchAccountStamp(accountIdentityHash: "a", serverIdentityHash: "s")
+    let store = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+    let manager = WatchDownloadManager(
+      store: store, accountStamp: stamp, requestProvider: { _ in throw URLError(.cancelled) }, rootURL: root)
+    manager.active = true
+    let cases: [(Int, Int64?, Int, WatchDownloadState)] = [
+      (206, 4, 4, .completed), (206, 4, 2, .failed), (206, nil, 4, .failed), (200, 4, 4, .failed),
+    ]
+    for (status, bytes, size, expected) in cases {
+      let id = UUID()
+      _ = try await store.enqueue(
+        selection: .audiobookshelf(itemID: "book", episodeID: nil), fileID: id.uuidString,
+        expectedBytes: bytes, expectedMIMEType: "audio/mpeg", id: id)
+      _ = try await store.beginTransfer(id: id, isWiFiAvailable: true)
+      let task = URLSession.shared.downloadTask(with: URL(string: "https://example.invalid/audio")!)
+      defer { task.cancel() }
+      manager.tasksByDownloadID[id] = task
+      manager.taskGenerations[id] = 0
+      let file = root.appendingPathComponent("incoming")
+      try Data(repeating: 1, count: size).write(to: file)
+      await manager.didFinish(
+        WatchDownloadCallbackToken(id: id, taskIdentifier: task.taskIdentifier, generation: 0),
+        preservedURL: file, statusCode: status, responseBytes: 2)
+      let result = await store.manifest(id: id)
+      precondition(result?.state == expected, "wrong result for response length on HTTP \(status)")
+    }
+  }
+
   static func runDownloadRegressions() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -214,6 +245,7 @@ extension WatchDownloadManager {
 
 @main struct DownloadRegression {
   static func main() async throws {
+    try await WatchDownloadManager.rangeLengths()
     try await WatchDownloadManager.runDownloadRegressions()
     try await WatchDownloadManager.runWiFiAdmissionRegressions()
     try await WatchDownloadURLSessionAdapter.runTransportRegressions()

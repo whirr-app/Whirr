@@ -4,11 +4,13 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// The phone layout of the author and series destinations: plain rows on the page, no cards. An
+/// The row layout of the author and series destinations: plain rows on the page, no cards. An
 /// author lists each series as one row that opens it, then its loose books; a series lists its
 /// books in reading order, numbered. Lives inside the screen's lazy stack, so it draws its own
 /// hairlines rather than a list's.
 struct AuthorSeriesRowsContent: View {
+  let columns: Int
+  let regular: Bool
   let layout: AuthorSeriesRowsLayout
   let target: AuthorSeriesModel.Target
   let hasMore: Bool
@@ -28,15 +30,17 @@ struct AuthorSeriesRowsContent: View {
       if layout.showsHeadings {
         heading(AuthorSeriesRowsPresentation.seriesHeading)
       }
-      ForEach(series) { section in
-        AuthorSeriesSeriesRow(
-          section: section, hasMore: hasMore, showsSeparator: section.id != series.last?.id,
-          coverClient: coverClient, onOpen: onOpenSeries)
+      directory {
+        ForEach(Array(series.enumerated()), id: \.element.id) { index, section in
+          AuthorSeriesSeriesRow(
+            regular: regular, section: section, hasMore: hasMore, showsSeparator: index + columns < series.count,
+            coverClient: coverClient, onOpen: onOpenSeries)
+        }
       }
       if layout.showsHeadings {
         heading(AuthorSeriesCopy.standaloneHeading)
       }
-      bookRows(books, showsSequenceGutter: false)
+      directory { bookRows(books, showsSequenceGutter: false) }
     case .series(let books):
       bookRows(
         books,
@@ -44,15 +48,26 @@ struct AuthorSeriesRowsContent: View {
     }
   }
 
+  @ViewBuilder
+  private func directory<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
+    if columns == 2 {
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: WhirrSpacing.large), count: 2), spacing: 0) {
+        rows()
+      }
+    } else {
+      rows()
+    }
+  }
+
   private func bookRows(
     _ books: [AuthorSeriesBookEntry], showsSequenceGutter: Bool
   ) -> some View {
-    ForEach(books) { entry in
+    ForEach(Array(books.enumerated()), id: \.element.id) { index, entry in
       AuthorSeriesBookRow(
-        entry: entry,
+        regular: regular, entry: entry,
         target: target,
         showsSequenceGutter: showsSequenceGutter,
-        showsSeparator: entry.id != books.last?.id,
+        showsSeparator: index + columns < books.count,
         coverClient: coverClient,
         playbackProgress: playbackProgress(entry.row.entityID),
         finishedStatus: finishedStatus,
@@ -78,6 +93,8 @@ struct AuthorSeriesRowsContent: View {
 /// One series on an author's page: its covers fanned, its name, its count and kinds. Opens the
 /// series's own page, where its books are read in order.
 struct AuthorSeriesSeriesRow: View {
+  let regular: Bool
+  private var scale: CGFloat { regular ? 1.6 : 1 }
   let section: AuthorSeriesSection
   let hasMore: Bool
   let showsSeparator: Bool
@@ -91,7 +108,12 @@ struct AuthorSeriesSeriesRow: View {
       HStack(alignment: .center, spacing: WhirrSpacing.small) {
         LibraryEntityCoverStack(
           covers: AuthorSeriesRowsPresentation.coverItems(in: section),
-          placeholderKind: .series, coverClient: coverClient)
+          placeholderKind: .series, coverClient: coverClient
+        )
+        .scaleEffect(scale)
+        .frame(
+          width: LibraryEntityCoverStackMetrics.stackWidth * scale,
+          height: LibraryEntityCoverStackMetrics.stackHeight * scale)
 
         VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
           Text(section.displayName)
@@ -129,13 +151,20 @@ struct AuthorSeriesSeriesRow: View {
     .accessibilityAddTraits(.isButton)
     .plainRowSeparator(
       isShown: showsSeparator,
-      leadingInset: LibraryEntityCoverStackMetrics.stackWidth + WhirrSpacing.small)
+      leadingInset: LibraryEntityCoverStackMetrics.stackWidth * scale + WhirrSpacing.small)
   }
 }
 
 /// One book, drawn like a Library title row. On a series page a column of reading-order numbers
 /// leads the row, and the line under the title leaves the number to it.
 struct AuthorSeriesBookRow: View {
+  let regular: Bool
+  private var metrics: ItemListRowMetrics {
+    guard regular else { return .thumbnail }
+    return ItemListRowMetrics(
+      coverSize: target.isSeriesDestination ? 140 : 88,
+      verticalPadding: WhirrSpacing.small, titleLineLimit: nil, authorLineLimit: nil)
+  }
   let entry: AuthorSeriesBookEntry
   let target: AuthorSeriesModel.Target
   let showsSequenceGutter: Bool
@@ -184,7 +213,7 @@ struct AuthorSeriesBookRow: View {
   }
 
   private var separatorInset: CGFloat {
-    let coverColumn = WhirrMetric.thumbnailCoverSize + WhirrSpacing.small
+    let coverColumn = metrics.coverSize + WhirrSpacing.small
     return showsSequenceGutter ? gutterWidth + WhirrSpacing.small + coverColumn : coverColumn
   }
 
@@ -225,7 +254,7 @@ struct AuthorSeriesBookRow: View {
           title: row.title,
           author: AuthorSeriesRowsPresentation.bookDetail(
             for: row, showsSequenceGutter: showsSequenceGutter),
-          metrics: .thumbnail
+          metrics: metrics
         ) {
           cover(summary: summary, occurrence: occurrence)
         } progress: {
@@ -252,14 +281,14 @@ struct AuthorSeriesBookRow: View {
     )
   }
 
-  /// Fitted, not filled, on the thumbnail rung Library's title rows use: a portrait ebook keeps
-  /// its shape beside a square audiobook, and the cover is decoded once for both screens.
+  /// Match the artwork variant handed to detail while preserving each cover's aspect ratio.
   private func cover(summary: ItemSummary, occurrence: String) -> some View {
     CoverImageView(
       itemID: row.entityID, title: row.title,
-      displaySize: AuthorSeriesRowsPresentation.artworkDisplaySize, client: coverClient,
+      displaySize: regular ? AuthorSeriesView.artworkDisplaySize : AuthorSeriesRowsPresentation.artworkDisplaySize,
+      client: coverClient,
       source: nil, author: row.subtitle,
-      role: AuthorSeriesRowsPresentation.artworkRole,
+      role: regular ? .homeCard : AuthorSeriesRowsPresentation.artworkRole,
       presentation: .fitTransparent,
       artworkMarks: CoverArtworkMarks(
         mediaKind: AuthorSeriesRowPresentation.mediaBadge(for: row)?.kind),

@@ -13,6 +13,11 @@ enum PodcastsLibraryShortcutPresentation {
     var id: String { title }
   }
 
+  static func fitsAcross(_ width: CGFloat, _ count: Int, _ minimum: CGFloat) -> Bool {
+    let columns = CGFloat(count)
+    return columns * minimum + (columns - 1) * WhirrSpacing.small <= width
+  }
+
   static let rows: [Row] = [
     Row(
       title: "Downloads", systemImage: "arrow.down.circle",
@@ -68,10 +73,33 @@ struct PodcastsLibraryShortcutRows: View {
   let rows: [PodcastsLibraryShortcutPresentation.Row]
   let onOpen: (PodcastsLibraryShortcutPresentation.Row) -> Void
 
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @ScaledMetric(relativeTo: .body) private var minimumWidth: CGFloat = 224
+  @State private var availableWidth: CGFloat = 0
+
   var body: some View {
-    VStack(spacing: 0) {
+    let across =
+      sizeClass == .regular
+      && PodcastsLibraryShortcutPresentation.fitsAcross(
+        availableWidth, rows.count, minimumWidth)
+    ViewThatFits(in: .horizontal) {
+      if across { buttons(across: true) }
+      buttons(across: false)
+    }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: {
+      availableWidth = $0
+    }
+    .padding(.horizontal, WhirrSpacing.medium)
+    .padding(.bottom, WhirrSpacing.small)
+  }
+
+  private func buttons(across: Bool) -> some View {
+    let layout = across ? AnyLayout(HStackLayout(spacing: WhirrSpacing.small)) : AnyLayout(VStackLayout(spacing: 0))
+    return layout {
       ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-        if index > 0 { Divider() }
+        if !across && index > 0 { Divider() }
         Button {
           onOpen(row)
         } label: {
@@ -81,7 +109,7 @@ struct PodcastsLibraryShortcutRows: View {
               .frame(width: WhirrSpacing.large)
               .accessibilityHidden(true)
             Text(row.title)
-              .font(.body)
+              .font(across ? .body.weight(.semibold) : .body)
               .foregroundStyle(.primary)
             Spacer(minLength: WhirrSpacing.small)
             Image(systemName: "chevron.right")
@@ -92,13 +120,16 @@ struct PodcastsLibraryShortcutRows: View {
           .frame(
             maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget, alignment: .leading
           )
+          .padding(.horizontal, across ? WhirrSpacing.medium : 0)
+          .frame(minHeight: across ? 56 : WhirrMetric.minimumTouchTarget)
+          .background {
+            if across { RoundedRectangle(cornerRadius: 12).fill(.fill.quaternary) }
+          }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("library.shortcut.\(row.title)")
       }
     }
-    .padding(.horizontal, WhirrSpacing.medium)
-    .padding(.bottom, WhirrSpacing.small)
   }
 }

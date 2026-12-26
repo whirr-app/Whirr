@@ -45,7 +45,11 @@ public struct LibraryFilterData: Sendable, Equatable {
   public let authors: [LibraryAuthorSummary]
   public let series: [LibrarySeriesSummary]
 
-  public init(authors: [LibraryAuthorSummary], series: [LibrarySeriesSummary]) {
+  /// Missing or null indexes decode as empty for browsing but cannot replace a snapshot.
+  public let hasBothIndexes: Bool
+
+  public init(authors: [LibraryAuthorSummary], series: [LibrarySeriesSummary], hasBothIndexes: Bool = true) {
+    self.hasBothIndexes = hasBothIndexes
     self.authors = authors
     self.series = series
   }
@@ -99,7 +103,7 @@ extension ABSClient {
     )
     return LibraryFilterData(
       authors: wire.authors.compactMap(Self.makeAuthorSummary),
-      series: wire.series.compactMap(Self.makeSeriesSummary))
+      series: wire.series.compactMap(Self.makeSeriesSummary), hasBothIndexes: wire.hasBothIndexes)
   }
 
   /// `GET /api/libraries/{id}/authors?limit=<n>&page=<p>`.
@@ -188,6 +192,7 @@ extension ABSClient {
 }
 
 private struct LibraryFilterDataDTO: Decodable {
+  let hasBothIndexes: Bool
   let authors: [LibraryAuthorDTO]
   let series: [LibrarySeriesDTO]
 
@@ -195,6 +200,9 @@ private struct LibraryFilterDataDTO: Decodable {
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    hasBothIndexes =
+      try container.contains(.authors) && container.contains(.series)
+      && !container.decodeNil(forKey: .authors) && !container.decodeNil(forKey: .series)
     authors = try container.decodeLossyArrayIfPresent(
       forKey: .authors, validating: { $0.id != nil }, requiredKey: "id")
     series = try container.decodeLossyArrayIfPresent(

@@ -64,6 +64,7 @@ final class PlaybackHardware {
   private var voiceBoostObserver: VoiceBoostPreferenceObserver?
   /// Pauses when the system volume is turned down to zero, for the process's lifetime.
   private let mutedVolumePauseAdapter: MutedVolumePauseAdapter
+  let adSkipSound: AdSkipSoundAdapter
 
   /// Diagnostic for tests: background intent launches bind Now Playing before any SwiftUI window
   /// supplies its display scale.
@@ -73,7 +74,7 @@ final class PlaybackHardware {
   /// `FakeRemoteCommandRegistering` to prove registration happens once per instance. No default: a
   /// default-argument expression evaluates at the call site's isolation, and
   /// `RealRemoteCommandCenter.init` is `@MainActor`. `sleepTimerActivitySink` is ActivityKit in
-  /// production (none: no activity driven); `defaults` is where Voice Boost is read.
+  /// production (none: no activity driven); `defaults` is where Voice Boost and the ad skip sound preferences are read.
   init(
     remoteCommandCenter: any RemoteCommandRegistering,
     sleepTimerActivitySink: (any SleepTimerActivitySink)? = nil,
@@ -86,10 +87,14 @@ final class PlaybackHardware {
       engine: engine, clock: SystemPlaybackClock(), preferences: UserDefaultsPlaybackPreferences(),
       authorizationRenewer: authorizationRenewerBox,
       stallScheduler: TaskPlayerStallScheduler(), heartbeatScheduler: TaskPlayerStallScheduler())
-    let interruptionAdapter = AudioInterruptionRouteAdapter(player: controller)
+    let interruptionAdapter = AudioInterruptionRouteAdapter(
+      player: controller, playbackAvailability: playbackAvailabilityBox)
 
     let player = SharedPlaybackController(underlying: controller, interruptionAdapter: interruptionAdapter)
     self.player = player
+    adSkipSound = AdSkipSoundAdapter(player: player, defaults: defaults) { [weak engine] level in
+      engine?.setDip(level)
+    }
     mutedVolumePauseAdapter = MutedVolumePauseAdapter(player: player)
 
     remoteCommandAdapter = RemoteCommandAdapter(

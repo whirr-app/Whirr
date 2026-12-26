@@ -121,7 +121,7 @@ extension ABSClient {
     return try stampedAuthorizedDownloadRequest(download, accessToken: tokens.accessToken)
   }
 
-  /// The adapter's single renewed retry after a 401 pause. Forces one run of the account's
+  /// The renewed request after a transfer's 401. Forces one run of the account's
   /// single-flight refresh (`AuthenticatedHTTPClient.forceRefresh()`), which concurrent renewals
   /// and other authenticated calls for this account share, then stamps a fresh request. A failed
   /// refresh surfaces as `APIError.unauthorized`; there is no retry loop here.

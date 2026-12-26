@@ -41,9 +41,10 @@ and an architecture decision.
     `reauthenticationRequired`; it is not logout. A transport failure also schedules the bounded
     same-token retry in 3c.
 3b. Initial background-download request minting stamps the stored access token without a proactive
-    refresh. A transfer 401 may request one forced renewal. Only a renewal the server answers with
-    `401` becomes durable `pausedAuth`; every other renewal failure stays an ordinarily retryable
-    transfer failure.
+    refresh. A transfer 401 requests a forced renewal unless the same attempt renewed within the last
+    five minutes. Only a 401 inside those five minutes, or a renewal the server answers with `401`,
+    becomes durable `pausedAuth`; every other renewal failure stays an ordinarily retryable transfer
+    failure.
 3c. A refresh that fails in transport (a timeout or dropped connection) has an unknown outcome:
     ABS saves the rotated pair before writing its response, then accepts the old refresh token
     only for its grace period (`REFRESH_TOKEN_GRACE_PERIOD`, ten minutes by default) and returns
@@ -56,11 +57,16 @@ and an architecture decision.
     rotated pair the token store refuses is: only the old refresh token survives, so the same
     schedule recovers the pair, and a store failure never enters `reauthenticationRequired`.
 4. Refresh is global and single-flight. Concurrent callers await the same operation, then each
-   original request retries at most once through the normal request gate.
+   original request retries at most once through the normal request gate. A reset's DELETE and
+   its restore PATCH are the exception: after a refresh they fail as retryable transport errors
+   instead of being resent, so the reset re-reads the server before writing again.
 4a. Definitive rejection latches `reauthenticationRequired` for that live account. Further
     foreground authenticated sends and forced renewals fail locally until successful same-account
     re-authentication atomically replaces the tokens. Initial transfer minting can still stamp one
     stored stale token before the task pauses. A relaunch may attempt one fresh refresh.
+    An answer to a request or refresh sent before the tokens were replaced is about the old pair: it
+    neither latches nor replaces the new one. What was waiting on it goes out once under the new pair,
+    or fails as a transport error when it cannot be sent again.
 5. Explicit logout attempts `POST /logout` with the refresh token, then wipes local credentials even
    if the server request fails. A re-authentication refused because the server returned a different
    user also attempts `POST /logout`, best-effort, with that user's new refresh token; nothing
@@ -91,18 +97,24 @@ and an architecture decision.
     auth failure; never create an engine-owned refresh loop.
 7. Write to the server only on activity: listening, a seek or other move of the position, or a
    finished transition. A `/sync`
-   with no listening still re-stamps the server row, so opening the player or pausing writes the
+   with no listening can still re-stamp the server row, so opening the player or pausing writes the
    resume position locally only, and a close sends its body only when the session has activity
    the server has not acknowledged. Sync every 15 seconds while playing, or every 60 seconds in Low
    Power Mode or on a
    constrained/cellular connection. Also sync immediately on pause, completed seek, backgrounding,
-   item switch, and close. An open ebook writes its latest position at most every 15
-   seconds, and on backgrounding and close; each write requests a drain, and backgrounding waits
-   for that drain under a bounded background task.
+   item switch, and close. Opening an ebook at its saved place writes nothing: a page reported in the
+   five seconds after the restore is where it settled, and sending it could replace a newer one. A page
+   turn, a jump or Read Along ends that early; a link in the text or a VoiceOver scroll does not. A
+   later rotation or font change can still report, and so write, a page nobody turned to. After that it
+   writes its latest position at most every 15 seconds, and on
+   backgrounding and close; each write requests a drain, and backgrounding waits for that drain
+   under a bounded background task.
 7a. Audio backgrounded while `.playing` keeps its session open and the normal/degraded cadence
     running. Backgrounding triggers an immediate sync, not a close. A buffering session stays open
     and receives that immediate sync but has no periodic cadence until playing resumes. Close when
-    playback ends or is displaced.
+    playback ends or is displaced. Replacing a session under live audio, as when the server has
+    forgotten it, keeps the playback phase, and with it the cadence, whether or not the replacement
+    opens.
 7b. Schedule the next periodic deadline before awaiting the current drain. Missed deadlines
     coalesce behind an in-flight drain; recovery sends one catch-up request, not one per missed
     interval. The ±2-second cadence check excludes intervals spanning a path change or system timer
@@ -116,29 +128,82 @@ and an architecture decision.
     `POST /api/session/local-all` batches. Never concurrently replay the same session; clear only
     result rows explicitly marked successful. `local-all` is the server's only newer-wins write: it
     applies a session's progress only when the session's `updatedAt` (its last activity) is later
-    than the row's `lastUpdate`, and answers `progressSynced: false` when it is not. An upload of
+    than the row's `lastUpdate`, and answers `progressSynced: false` when it is not. Upload the
+    session heard last first: with no row for the item the server creates one from the first session
+    it takes and stamps it on arrival, so any later one is refused. A closed session therefore
+    waits while a session of the same item heard later has yet to get its first answer. A refused session's listening is
+    still counted. An upload of
     an existing session id replaces that session's listening and position rather than adding to
     them, so one session may be uploaded more than once: while open (rule 11a), at close, and, for
     an online session whose queued `/sync` rows went stale, under the server's own session id after
     a body-less `/close` (SYNC-SPEC §5). On `progressSynced: false` delete this device's unsent
-    automatic progress for the identity, so the next pull adopts the server's value.
+    automatic progress PATCHes for the identity reached no later than that upload, so the next pull
+    adopts the server's value. Keep anything reached later, and every other session's upload.
 11. One-shot progress and finished changes use `PATCH /api/me/progress/{libraryItemId}` (or the
     episode/batch variant). Never include an `id` field in a progress payload. A reset deletes the
     row by its server id (`DELETE /api/me/progress/{progressId}`, id resolved by
     `GET /api/me/progress/{libraryItemId}[/{episodeId}]`), matching the stock clients, and
-    restores a surviving other-medium position with a field-scoped PATCH. The PATCH overwrites
+    restores a surviving other-medium position with a field-scoped PATCH. A retried reset deletes
+    only the row it first saw, unchanged; anything else is held for the user (SYNC-SPEC §5). The PATCH overwrites
     unconditionally and stamps the row on arrival, so an automatic PATCH (a finished assertion,
-    the sessionless net, a session-gone or keep-local resolution row) reached more than two minutes
+    the sessionless net, a session-gone or keep-local resolution row, or an ebook position) reached more than two minutes
     before it drains first GETs the row, and is dropped unsent if the server's `lastUpdate` is
     later than its reached-at. One that passes carries `lastUpdate` = its reached-at, in epoch
-    milliseconds, so its stamp stays honest. Explicit user operations are never preflighted and
-    never carry `lastUpdate`.
+    milliseconds. Acknowledging an ebook PATCH that carried one records the transmitted stamp
+    locally. A more recent automatic PATCH other than an ebook position also GETs the row first when
+    it has been attempted before: it is done if the row already holds its place and finish state, if
+    the server has since answered an upload of later listening from this device, taken or refused, or
+    if this device's own saved place and finish state already match the row. An automatic place other
+    than a finish is also done when a stream of the same title has a later place queued, on its way or
+    answered, since the two are sent at once and the last to land would win. A finish this device still
+    shows and the server does not is still sent. Otherwise it goes with its
+    reached-at, or 1 ms after the row's `lastUpdate` if that is later. The same GET is made at any age
+    and on the first attempt when this device has later offline listening to the same book or episode still
+    unsent, because the server refuses a `local-all` session older than its row. A stream's `/sync` is taken
+    whatever its time, so it does not count, even if it goes stale and is later sent by `local-all`. With no row, the server ignores
+    `lastUpdate` and stamps on arrival, so that PATCH is sent until two are answered, allowing one
+    unanswered attempt. If the row is still left with its arrival time, the later listening keeps its time but its
+    place is refused: a later attempt cannot tell that row from another device's, and must not move
+    its time back. Explicit user operations are never preflighted and
+    never carry `lastUpdate`, except the place a reset puts back (below). The server's `lastUpdate` is item-wide, so on a mixed-format item
+    another device's listening also supersedes a stale ebook position. This device's own must not:
+    of its unsent ebook position and its latest unsent listening for a book, the one reached first is
+    sent first and the other waits for it, except that an ebook position never waits with an audio
+    reset queued behind it. An ebook position with any of this listening still unsent GETs the row at
+    any age. If it is stale, the rule above decides. Otherwise it carries `lastUpdate` = its
+    reached-at, or 1 ms after the row's stamp if that is later; if that would pass the listening, it
+    carries none. With no row, the server ignores `lastUpdate` and stamps on arrival, so that PATCH
+    is sent twice; if only the first arrived, the retry is not superseded by the row it made and
+    carries its reached-at. A row that this device's own listening created was stamped on arrival
+    too. Until this device has pulled that row or moved its listening place, the row does not
+    supersede a stale ebook position, which then carries 1 ms after the row's stamp. After either,
+    it does, and the page is dropped (known limitation).
+    An ebook reset takes its turn in the same order, by the time it was asked for, with the same
+    exception. A reset of one format puts the other's place back in a new row, also stamped on
+    arrival, so that PATCH is repeated with a `lastUpdate`. After an ebook reset it is the deleted row's, so the
+    reset does not affect unsent listening on any device once that PATCH lands; between the two, listening
+    from elsewhere can be refused or overwritten. A page another device reached before the reset and
+    sends after it can bring the page back. After an audio reset it is the reset's time, or the deleted row's
+    `lastUpdate` if that is later. Offline listening and preflighted places sent after it then win if they
+    were reached later than that time, on any device, and lose if earlier. An audio reset queued before its
+    time was recorded sends one PATCH.
+    A finish with a position also sends `duration`: a PATCH that moves the position un-finishes a row
+    with no duration, or one whose end is 10 s or more away. When the known length is missing or that
+    far past the position, the position is sent as the length. A finish with no known length sends
+    `isFinished: true` alone.
+    An upload that moves a row to within 10 s of its end finishes it, but one that makes the row there
+    leaves it unfinished, so the Watch follows such an upload with `isFinished: true`, `duration` and
+    `lastUpdate` = the uploaded session's `updatedAt`.
 11a. While a downloaded item plays locally, keep the server informed through an in-progress
      `local-all` upload of the open session (one unsent row per session, the session's cumulative
      listening and current position), drained by the ordinary playback drain. The close upload
      supersedes it, and is never sent while an in-progress upload of the same session is in
-     flight (rule 10). `local-all` cannot carry `isFinished`, so a genuine finished transition is
-     still asserted with `PATCH { "isFinished": true }`. An automatic PATCH omits `isFinished`
+     flight (rule 10). A close sends nothing when an acknowledged in-progress upload already carried
+     the session's last activity: with the row since deleted by a reset, the server would take the
+     repeat as a new place. If the answer comes after the
+     close, the queued close is deleted then, if it only repeats that upload. An upload
+     dropped unsent for clock skew acknowledges nothing. `local-all` cannot carry `isFinished`, so
+     a genuine finished transition is still asserted with a finish PATCH (rule 11). An automatic PATCH omits `isFinished`
      unless it is `true`: `isFinished: false` makes the server zero `currentTime`, and a
      `currentTime`-only PATCH also un-finishes a finished row, so omission is not harmless either,
      which is why such a PATCH is preflighted (rule 11).

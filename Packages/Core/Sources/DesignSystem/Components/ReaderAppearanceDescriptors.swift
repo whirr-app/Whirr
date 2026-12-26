@@ -1,9 +1,19 @@
 import SwiftUI
 
+/// Which swatch a theme-row descriptor is: Auto, or one fixed theme.
+public enum ReaderThemeSwatchID: Hashable, Sendable {
+  case auto
+  case theme(ReaderTheme)
+}
+
 /// A value-driven theme swatch descriptor. The view uses the same descriptor that tests can use to
 /// exercise selection without rendering a host application.
 public struct ReaderThemeSwatchDescriptor: Identifiable {
+  public let id: ReaderThemeSwatchID
+  /// The swatch's palette; for Auto, the daytime page.
   public let theme: ReaderTheme
+  /// Auto's other half, drawn on the diagonal. `nil` for a fixed theme.
+  public let splitTheme: ReaderTheme?
   public let title: String
   public let accessibilityLabel: String
   public let isSelected: Bool
@@ -13,17 +23,35 @@ public struct ReaderThemeSwatchDescriptor: Identifiable {
 
   private let handler: () -> Void
 
-  public var id: ReaderTheme { theme }
-
   init(
     option: ReaderThemeOption,
     isSelected: Bool,
     accessibilityTraits: AccessibilityTraits,
     handler: @escaping () -> Void
   ) {
+    self.id = .theme(option.theme)
     self.theme = option.theme
+    self.splitTheme = nil
     self.title = option.title
     self.accessibilityLabel = option.accessibilityLabel
+    self.isSelected = isSelected
+    self.hasSelectedRing = isSelected
+    self.selectionIndicatorSystemImage = isSelected ? "checkmark" : nil
+    self.accessibilityTraits = accessibilityTraits
+    self.handler = handler
+  }
+
+  init(
+    auto control: ReaderAutoThemeControl,
+    isSelected: Bool,
+    accessibilityTraits: AccessibilityTraits,
+    handler: @escaping () -> Void
+  ) {
+    self.id = .auto
+    self.theme = control.dayTheme.wrappedValue
+    self.splitTheme = .dark
+    self.title = control.title
+    self.accessibilityLabel = control.accessibilityLabel
     self.isSelected = isSelected
     self.hasSelectedRing = isSelected
     self.selectionIndicatorSystemImage = isSelected ? "checkmark" : nil
@@ -307,6 +335,8 @@ public struct ReaderAppearanceToggleDescriptor: Identifiable {
 /// One row of the appearance panel's grouped list, in the order the panel lays them out.
 public enum ReaderAppearanceRow: String, CaseIterable, Identifiable, Sendable, Equatable {
   case theme
+  /// Auto's daytime page; present only while Auto is on.
+  case autoDayTheme
   case brightness
   case fontFamily
   case fontSize

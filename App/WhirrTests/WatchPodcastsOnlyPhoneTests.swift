@@ -42,18 +42,22 @@ struct WatchPodcastsOnlyPhoneTests {
 
   // MARK: Bridge routing
 
+  /// The bridge forwards every decoded report; setup owns the account check, so the capabilities
+  /// land while a phone with no account bound records no confirmation.
   @Test("a status report's capabilities are kept before the account check")
   func statusReportCapabilitiesSkipTheAccountCheck() throws {
+    let model = WatchPhoneSetupModel(
+      sender: { _, _ in nil }, installState: { .ready }, defaults: Self.defaults())
+    model.refreshInstallState()
     let bridge = WatchPhoneBridge(bootstrap: {})
-    var capabilities: [Set<String>] = []
-    var accountReports = 0
-    bridge.storeCapabilities = { capabilities.append($0.capabilities) }
-    bridge.storeStatusReport = { _ in accountReports += 1 }
+    bridge.storeCapabilities = { _ = model.capabilityRecord.record($0) }
+    bridge.storeStatusReport = { model.acceptStatusReport($0) }
 
     bridge.acceptStatusReport(try Self.encode(Self.status(stamp: nil, at: now, capabilities: ["enclosureFetch"])))
 
-    #expect(capabilities == [["enclosureFetch"]])
-    #expect(accountReports == 0, "a report with no account bound reached the account record")
+    #expect(model.watchAppReadiness == .canFetch)
+    #expect(model.lastConfirmed == nil, "a report with no account bound reached the account record")
+    #expect(model.reportedAccount == .unknown)
   }
 
   @Test("a device-stamped playing report goes only to the native gate")

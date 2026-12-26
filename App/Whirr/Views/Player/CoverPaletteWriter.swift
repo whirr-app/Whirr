@@ -24,9 +24,7 @@ enum CoverPaletteWriter {
   /// one test cannot stall another.
   static let sharedAdmission = CoverDecodeAdmission(maximumConcurrent: 1)
 
-  /// The key every writer files a palette under, variant-free: detail analyses a high-fidelity
-  /// JPEG, Home a small one, and the first to arrive decides both. All writers must agree on the
-  /// string or sharing silently stops. `nonisolated` for `Sendable` identities off the main actor.
+  /// The key every writer files the same Home-card palette under, independent of display size.
   /// Changing `extractionStamp` strands older rows, so covers re-derive with no migration.
   nonisolated static func recordIdentity(
     accountScope: ArtworkAccountScope, itemID: String, revision: ArtworkRevision
@@ -36,7 +34,7 @@ enum CoverPaletteWriter {
 
   /// K-means without `perceptual` on a Lanczos-reduced cover (see `CoverPaletteExtractor`), picked
   /// by relative chroma (see `CoverAccentSelection`), with `AudibleSash` masked.
-  nonisolated static let extractionStamp = "srgb-kmeans-relative-sash-lanczos"
+  nonisolated static let extractionStamp = "srgb-kmeans-relative-sash-lanczos-card420"
 
   nonisolated static func recordIdentity(for key: ArtworkKey) -> String {
     recordIdentity(accountScope: key.accountScope, itemID: key.itemID, revision: key.revision)
@@ -50,23 +48,18 @@ enum CoverPaletteWriter {
     return record.artworkKey == identity && record.carriesPageEvidence
   }
 
-  /// The cached palette-source bytes for a surface displaying `displayed`: the home card's, else
-  /// the displayed cover's when it can stand in for the card. `nil` means nothing usable is on
-  /// disk yet.
+  /// A miss stays unresolved until the shared source is available. Never persist a colour
+  /// from a different rendition just because that screen opened first.
   static func cachedSourceBytes(
     displayed: ArtworkKey, read: @Sendable (ArtworkKey) async -> Data?
   ) async -> Data? {
-    let card = CoverPaletteSource.cardKey(for: displayed)
-    if let data = await read(card) { return data }
-    guard CoverPaletteSource.canStandIn(displayed, for: card) else { return nil }
-    return await read(displayed)
+    await read(CoverPaletteSource.cardKey(for: displayed))
   }
 
   /// Whether a request of `requestClass` displaying `displayed` may wait for that cover's display
   /// fetch when nothing is cached.
   static func mayJoinDisplayFetch(_ displayed: ArtworkKey, requestClass: RequestClass) -> Bool {
-    requestClass == .visible
-      && CoverPaletteSource.canStandIn(displayed, for: CoverPaletteSource.cardKey(for: displayed))
+    requestClass == .visible && CoverPaletteSource.suppliesCardBytes(displayed)
   }
 
   /// Extracts `data` under `admission`, ahead of or behind other writers by `requestClass`.

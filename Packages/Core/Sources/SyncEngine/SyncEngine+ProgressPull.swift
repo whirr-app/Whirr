@@ -94,7 +94,7 @@ extension SyncEngine {
   ///
   /// The page walk and `applyProgressToExistingRows` visit only identities the snapshot holds. This
   /// synthesizes the server's post-reset state (zero, unfinished, visible) for `progressOutcome`,
-  /// so its protections (unsent writes, live and offline sessions) still outrank it.
+  /// so what this device has yet to send still outranks it.
   func applyResetEvidenceToAbsentRows(accountId: Int64, progress snapshot: ProgressByIdentity) async {
     guard snapshot.isComplete else { return }
     // Selection can change mid-run, as in `applyProgressToExistingRows`.
@@ -178,28 +178,60 @@ extension SyncEngine {
       (try? await mediaProgressDAO.hasUnacknowledgedLocalOperationAsync(
         accountId: accountId, identity: .item(itemId: itemRowId),
         field: .continueListeningVisibility)) ?? false
-    // A live session's own ticks are keyed under the session's entity
-    // (`session:<clientSessionId>`), so the item-keyed check above cannot see them. This protects
-    // a live playing position mid-session.
-    let hasUnackedSession: Bool
-    // An active local (offline) session for this item is also invisible to the item-keyed check:
-    // its ticks create no outbox row, so it needs its own signal. While it is open nothing
-    // server-side has seen its position (only the eventual `local-all` batch reports it), so a
-    // foreground pull must not overwrite it.
-    let hasActiveOfflineSession: Bool
-    if let sessionStore {
-      hasUnackedSession =
-        (try? await sessionStore.hasUnacknowledgedSessionWriteAsync(
-          accountId: accountId, itemId: itemRowId)) ?? false
-      hasActiveOfflineSession =
-        (try? await sessionStore.hasActiveOfflineSessionAsync(
-          accountId: accountId, itemId: itemRowId)) ?? false
-    } else {
-      hasUnackedSession = false
-      hasActiveOfflineSession = false
+    let isReset = ProgressResetEvidence.isEvidenced(
+      storedProgressID: current?.serverProgressId,
+      storedServerUpdatedAt: current?.serverProgressUpdatedAt,
+      observedRowIDs: observedRowIDs,
+      winnerStartedAt: progress.startedAt,
+      snapshotIsComplete: snapshotIsComplete)
+    let currentState = await progressState(
+      accountId: accountId, itemRowId: itemRowId, current: current, isReset: isReset,
+      hasUnackedAudioPosition: hasUnackedAudioPosition,
+      hasUnackedEbookPosition: hasUnackedEbookPosition, hasUnackedFinish: hasUnackedFinish)
+    var incoming = ProgressMergePolicy.IncomingObservation(
+      // The composite policy is scalar. A missing audio position is represented by the current
+      // value for this decision call only; its audio result is forced to keep-local below so
+      // Persistence never fabricates an audio write.
+      currentTime: progress.currentTime ?? current?.currentTime ?? 0,
+      isFinished: progress.isFinished,
+      serverUpdatedAt: progress.lastUpdate,
+      originKey: ProgressMergePolicy.serverOriginKey,
+      signalsExplicitResetOrUnfinished: isReset,
+      ebookProgress: progress.ebookProgress,
+      ebookLocation: progress.ebookLocation
+    )
+
+    // A mixed book's reading reset recreates only the audio fields. An ordinary
+    // audio-only observation, by contrast, says nothing about the reading position.
+    if incoming.signalsExplicitResetOrUnfinished, !incoming.hasEbookObservation, !progress.invalidEbookProgress,
+      current?.ebookProgress != nil || current?.ebookLocation != nil || current?.readingPositionJSON != nil
+    {
+      incoming.ebookProgress = 0
     }
-    let hasUnackedAudio = hasUnackedAudioPosition || hasUnackedSession || hasActiveOfflineSession
-    let hasUnackedFinishField = hasUnackedFinish || hasUnackedSession || hasActiveOfflineSession
+
+    let policyDecision = progressMerge.resolveComposite(
+      current: currentState, incoming: incoming, duration: duration)
+    let resolution = Self.resolveObservedFields(
+      progress: progress, hasEbookObservation: incoming.hasEbookObservation, isNew: current == nil,
+      policyDecision: policyDecision,
+      hasUnackedAudioPosition: hasUnackedAudioPosition,
+      hasUnackedEbookPosition: hasUnackedEbookPosition, hasUnackedFinish: hasUnackedFinish,
+      hasUnackedVisibility: hasUnackedVisibility)
+    return pulledOutcome(
+      itemRowId: itemRowId, progress: progress, current: current, ebookProgress: incoming.ebookProgress,
+      resolution: resolution,
+      hasUnackedFinishField: currentState.hasUnacknowledgedFinishOperation)
+  }
+
+  // Adds the session signals to the item-only flags for the merge policy. Rows not yet seen locally
+  // are seeded in resolveObservedFields from the item-only flags alone.
+  private func progressState(
+    accountId: Int64, itemRowId: Int64, current: MediaProgressRecord?, isReset: Bool,
+    hasUnackedAudioPosition: Bool, hasUnackedEbookPosition: Bool, hasUnackedFinish: Bool
+  ) async -> ProgressMergePolicy.CurrentState {
+    let isHeldBySession = await isHeldBySession(accountId: accountId, itemRowId: itemRowId, isReset: isReset)
+    let hasUnackedAudio = hasUnackedAudioPosition || isHeldBySession
+    let hasUnackedFinishField = hasUnackedFinish || isHeldBySession
     // When those writes were reached (PSW.6): a pending write older than the server row loses.
     let pendingReachedAt: Date? =
       if hasUnackedAudio || hasUnackedFinishField {
@@ -208,7 +240,7 @@ extension SyncEngine {
       } else {
         nil
       }
-    let currentState = ProgressMergePolicy.CurrentState(
+    return ProgressMergePolicy.CurrentState(
       currentTime: current?.currentTime ?? 0,
       isFinished: current?.isFinished ?? false,
       serverUpdatedAt: current?.serverUpdatedAt,
@@ -223,34 +255,44 @@ extension SyncEngine {
       pendingAudioReachedAt: pendingReachedAt,
       pendingFinishReachedAt: pendingReachedAt
     )
-    let incoming = ProgressMergePolicy.IncomingObservation(
-      // The composite policy is scalar. A missing audio position is represented by the current
-      // value for this decision call only; its audio result is forced to keep-local below so
-      // Persistence never fabricates an audio write.
-      currentTime: progress.currentTime ?? current?.currentTime ?? 0,
-      isFinished: progress.isFinished,
-      serverUpdatedAt: progress.lastUpdate,
-      originKey: ProgressMergePolicy.serverOriginKey,
-      signalsExplicitResetOrUnfinished: ProgressResetEvidence.isEvidenced(
-        storedProgressID: current?.serverProgressId,
-        storedServerUpdatedAt: current?.serverProgressUpdatedAt,
-        observedRowIDs: observedRowIDs,
-        winnerStartedAt: progress.startedAt,
-        snapshotIsComplete: snapshotIsComplete),
-      ebookProgress: progress.ebookProgress,
-      ebookLocation: progress.ebookLocation
-    )
+  }
 
-    let policyDecision = progressMerge.resolveComposite(
-      current: currentState, incoming: incoming, duration: duration)
-    let hasEbookObservation = progress.ebookProgress != nil || progress.ebookLocation != nil
+  /// Whether a listening session protects the item's place from this pull. Sessions keep their writes under
+  /// their own entity (`session:<clientSessionId>`), or make none while a local one is open, so the
+  /// item-keyed checks cannot see them.
+  ///
+  /// An open local session protects its place even when the server has all of it, since the pulled row can
+  /// have been read before the last upload. A reset removed the row, so only unsent listening outranks it.
+  private func isHeldBySession(accountId: Int64, itemRowId: Int64, isReset: Bool) async -> Bool {
+    guard let sessionStore else { return false }
+    if isReset {
+      // Unread, it protects: a missed reset can be made again, and lost listening cannot.
+      return
+        (try? await mediaProgressDAO.hasUnsentSessionActivityAsync(
+          accountId: accountId, identity: .item(itemId: itemRowId))) ?? true
+    }
+    let hasUnackedWrite =
+      (try? await sessionStore.hasUnacknowledgedSessionWriteAsync(
+        accountId: accountId, itemId: itemRowId)) ?? false
+    if hasUnackedWrite { return true }
+    return
+      (try? await sessionStore.hasActiveOfflineSessionAsync(
+        accountId: accountId, itemId: itemRowId)) ?? false
+  }
+
+  private static func resolveObservedFields(
+    progress: MediaProgress, hasEbookObservation: Bool, isNew: Bool,
+    policyDecision: ProgressMergePolicy.CompositeDecision,
+    hasUnackedAudioPosition: Bool, hasUnackedEbookPosition: Bool, hasUnackedFinish: Bool,
+    hasUnackedVisibility: Bool
+  ) -> MediaProgressCompositeResolution {
     // A previously unseen server row is seeded directly, including an untimestamped zero
     // position. The composite policy still receives the observation first, and a normal existing
     // row follows its full ordering/guard decisions.
     let audioDecision: ProgressMergePolicy.Decision =
       if progress.currentTime == nil {
         .keepLocal
-      } else if current == nil && hasUnackedAudioPosition == false {
+      } else if isNew && hasUnackedAudioPosition == false {
         .applyServer
       } else {
         policyDecision.audioPosition
@@ -258,22 +300,28 @@ extension SyncEngine {
     let ebookDecision: ProgressMergePolicy.Decision =
       if hasEbookObservation == false {
         .keepLocal
-      } else if current == nil && hasUnackedEbookPosition == false {
+      } else if isNew && hasUnackedEbookPosition == false {
         .applyServer
       } else {
         policyDecision.ebookPosition
       }
     let sharedFinishDecision: ProgressMergePolicy.Decision =
-      if current == nil && hasUnackedFinish == false {
+      if isNew && hasUnackedFinish == false {
         .applyServer
       } else {
         policyDecision.sharedFinish
       }
-    let resolution: MediaProgressCompositeResolution = MediaProgressCompositeResolution(
+    return MediaProgressCompositeResolution(
       audioPosition: Self.mapResolution(audioDecision),
       ebookPosition: Self.mapResolution(ebookDecision),
       sharedFinish: Self.mapResolution(sharedFinishDecision),
       continueListeningVisibility: hasUnackedVisibility ? .keepLocal : .applyServer)
+  }
+
+  private func pulledOutcome(
+    itemRowId: Int64, progress: MediaProgress, current: MediaProgressRecord?,
+    ebookProgress: Double?, resolution: MediaProgressCompositeResolution, hasUnackedFinishField: Bool
+  ) -> PulledProgressOutcome? {
     let hasAppliedField =
       resolution.audioPosition == MediaProgressResolution.applyServer
       || resolution.ebookPosition == MediaProgressResolution.applyServer
@@ -289,12 +337,13 @@ extension SyncEngine {
       hasAppliedField
       ? MediaProgressDAO.PulledCompositeResolution(
         identity: .item(itemId: itemRowId),
+        expectedLocalSequence: current?.localSequence ?? 0,
         currentTime: progress.currentTime,
         isFinished: progress.isFinished,
-        ebookProgress: progress.ebookProgress,
+        ebookProgress: ebookProgress,
         ebookLocation: progress.ebookLocation,
         hideFromContinueListening: progress.hideFromContinueListening,
-        finishedAt: (sharedFinishDecision == .applyServer || (!hasUnackedFinishField && !hasConflict))
+        finishedAt: (resolution.sharedFinish == .applyServer || (!hasUnackedFinishField && !hasConflict))
           ? progress.finishedAt : nil,
         serverUpdatedAt: progress.lastUpdate,
         serverProgressId: progress.serverProgressID,
@@ -304,6 +353,7 @@ extension SyncEngine {
       hasConflict
       ? MediaProgressDAO.PulledCompositeConflict(
         identity: .item(itemId: itemRowId),
+        expectedLocalSequence: current?.localSequence ?? 0,
         // The legacy resolution-center row has one server position slot. An ebook-only conflict
         // has no server audio value, so retain the local audio value rather than letting a later
         // take-server action manufacture an audio reset.

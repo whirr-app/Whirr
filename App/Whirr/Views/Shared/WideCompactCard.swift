@@ -28,16 +28,22 @@ struct WideCompactCard<Content: View>: View {
   private enum Chrome {
     case item
     case episode
+    case featuredEpisode(summary: String?, onSelect: () -> Void)
+    case accentedEpisode
     case plain
 
-    /// A plain row draws nothing from the wash, so it neither requests nor reads one.
-    var usesWash: Bool { self != .plain }
+    /// Latest Episodes uses the palette for its show names even on an unfilled row.
+    var usesWash: Bool {
+      if case .plain = self { return false }
+      return true
+    }
   }
 
   private let subject: EditorialWashSubject
   private let provider: HomeWashProvider
   private let chrome: Chrome
   private let displaySize: CGFloat
+  private let artworkRole: CoverImageView.Role
   /// Set only by callers that opt in to the offline dim; Downloads rows leave it nil, since every
   /// title there is on disk or on its way.
   private let offlineTitle: OfflineTitle?
@@ -52,6 +58,7 @@ struct WideCompactCard<Content: View>: View {
     provider: HomeWashProvider,
     chrome: Chrome,
     displaySize: CGFloat,
+    artworkRole: CoverImageView.Role = .libraryThumbnail,
     offlineTitle: OfflineTitle?,
     content: @escaping (CoverWash?, Bool) -> Content
   ) {
@@ -59,6 +66,7 @@ struct WideCompactCard<Content: View>: View {
     self.provider = provider
     self.chrome = chrome
     self.displaySize = displaySize
+    self.artworkRole = artworkRole
     self.offlineTitle = offlineTitle
     self.content = content
   }
@@ -74,7 +82,7 @@ struct WideCompactCard<Content: View>: View {
         guard chrome.usesWash else { return }
         provider.request(
           [subject], intent: .visible, displaySize: displaySize, displayScale: displayScale,
-          artworkRole: .libraryThumbnail)
+          artworkRole: artworkRole)
       }
   }
 
@@ -85,9 +93,25 @@ struct WideCompactCard<Content: View>: View {
       view
         .editorialCardListRow(wash ?? .neutral, verticalInset: WhirrSpacing.small)
         .listRowSeparator(.hidden)
+    case .featuredEpisode(let summary, let onSelect):
+      // The Podcasts root uses a stack, so List row backgrounds have no effect here.
+      VStack(alignment: .leading, spacing: WhirrSpacing.small) {
+        view.padding(-PodcastEpisodeCardRowMetrics.contentPadding)
+        if let summary {
+          Text(summary)
+            .font(WhirrTypeToken.subheadline.font)
+            .foregroundStyle(WashInk.secondary)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture(perform: onSelect)
+        }
+      }
+      .frame(maxHeight: .infinity, alignment: .topLeading)
+      .editorialCardSurface(wash ?? .neutral)
     case .episode:
       view.podcastEpisodeCardListRow(wash ?? .neutral)
-    case .plain:
+    case .plain, .accentedEpisode:
       view.plainArtworkListRow()
     }
   }
@@ -169,6 +193,9 @@ extension WideCompactCard {
     showsDate: Bool = true,
     dimsWhenUnavailableOffline: Bool = false,
     style: ArtworkLedRowStyle = .plain,
+    isFeatured: Bool = false,
+    isRoomy: Bool = false,
+    accentsShowName: Bool = false,
     showsSeparator: Bool = true,
     onSelect: @escaping () -> Void,
     onPlay: @escaping () -> Void,
@@ -177,11 +204,25 @@ extension WideCompactCard {
     // Resolved here, not as the default value: in Swift 5 mode a default argument is evaluated
     // nonisolated, and `shared` is main-actor isolated.
     let adActivity = adActivity ?? .shared
-    let coverSize = PodcastEpisodeCardRowMetrics.coverSize
+    // Both Latest layouts share Home’s palette source. The smaller thumbnail cannot
+    // supply a palette on a cold start. Only the drawn size differs between the rows.
+    let coverSize: CGFloat = isFeatured ? 80 : (isRoomy ? 64 : PodcastEpisodeCardRowMetrics.coverSize)
+    let usesCardSource = isFeatured || accentsShowName
+    let requestSize = usesCardSource ? HomeView.cardCoverSize : coverSize
+    let role: CoverImageView.Role = usesCardSource ? .homeCard : .libraryThumbnail
+    let chrome: Chrome
+    if isFeatured {
+      let summary = episode.synopsisLine ?? FeedHTML.line(episode.subtitle)
+      chrome = .featuredEpisode(summary: summary == episode.title ? nil : summary, onSelect: onSelect)
+    } else if accentsShowName && style == .plain {
+      chrome = .accentedEpisode
+    } else {
+      chrome = style == .plain ? .plain : .episode
+    }
     self.init(
       subject: episode.washSubject, provider: provider,
-      chrome: style == .plain ? .plain : .episode,
-      displaySize: coverSize,
+      chrome: chrome,
+      displaySize: requestSize, artworkRole: role,
       offlineTitle: dimsWhenUnavailableOffline
         ? OfflineTitle(itemID: episode.itemID, episodeID: episode.episodeID) : nil
     ) { wash, isDimmed in
@@ -201,6 +242,8 @@ extension WideCompactCard {
         coverSize: coverSize,
         wash: wash,
         isPlaying: isPlaying,
+        isFeatured: isFeatured,
+        isRoomy: isRoomy,
         isSelecting: isSelecting,
         progressText: presentation.startedTimeText,
         progressFraction: presentation.listening.progressFraction,
@@ -211,8 +254,8 @@ extension WideCompactCard {
         showsSeparator: showsSeparator,
         cover: {
           CoverImageView(
-            itemID: episode.itemID, title: episode.showTitle, displaySize: coverSize,
-            client: coverClient, source: episode.providerArtworkSource,
+            itemID: episode.itemID, title: episode.showTitle, displaySize: requestSize,
+            client: coverClient, source: episode.providerArtworkSource, role: role,
             isDimmed: isDimmed, revision: episode.artworkRevision)
         },
         onSelect: onSelect,

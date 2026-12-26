@@ -249,6 +249,7 @@ private struct PlaybackTimelineReadout: View {
   let style: CoverAmbientPalette.TimelineReadoutStyle
 
   @State private var receipt: PlaybackSkipReceipt?
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var rowWidth: CGFloat = 0
   @State private var elapsedWidth: CGFloat = 0
   @State private var remainingWidth: CGFloat = 0
@@ -271,7 +272,9 @@ private struct PlaybackTimelineReadout: View {
   }
 
   var body: some View {
-    ZStack {
+    let stacked = typeSize.isAccessibilitySize
+    let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(ZStackLayout())
+    layout {
       HStack {
         Text(elapsed)
           .onGeometryChange(for: CGFloat.self) {
@@ -298,8 +301,8 @@ private struct PlaybackTimelineReadout: View {
           PlaybackTimelineReadoutLayout.hidesCentreLine(
             hasReceipt: receipt != nil, isScrubbing: isScrubbing, slotWidth: slotWidth) ? 0 : 1
         )
-        .lineLimit(1)
-        .frame(width: slotWidth)
+        .lineLimit(stacked ? nil : 1)
+        .frame(width: stacked ? nil : slotWidth)
         .font(.caption2.weight(.semibold))
         .foregroundStyle(style.ink.opacity(style.centeredOpacity))
     }

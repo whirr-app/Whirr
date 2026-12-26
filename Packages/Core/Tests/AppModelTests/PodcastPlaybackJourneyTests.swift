@@ -235,6 +235,8 @@ private func podcastJourneyResponse(_ request: HTTPRequest) throws -> HTTPRespon
   case "/api/items/show-1/play/episode-a":
     return podcastJourneyPlayResponse(
       sessionID: "session-a", episodeID: "episode-a", currentTime: 10)
+  case "/api/me/progress/show-1/episode-a":
+    return HTTPResponse(statusCode: 503, headers: [:], body: Data())
   case "/api/items/show-1/play/episode-b":
     return podcastJourneyPlayResponse(
       sessionID: "session-b", episodeID: "episode-b", currentTime: 0)

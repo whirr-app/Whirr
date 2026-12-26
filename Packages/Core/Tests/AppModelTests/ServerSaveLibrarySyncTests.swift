@@ -253,6 +253,10 @@ private actor SyncSaveScript: NativeEpisodeServerSaving, NativeEpisodeServerSave
       ? .failed(attemptID: nil, state: .failed, category: .unknown) : single.removeFirst()
   }
 
+  func retry(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome {
+    .failed(attemptID: attemptID, state: .failed, category: .unknown)
+  }
+
   func remove(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome {
     .failed(attemptID: attemptID, state: .failed, category: .unknown)
   }

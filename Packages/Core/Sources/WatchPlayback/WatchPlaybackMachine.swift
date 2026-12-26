@@ -18,9 +18,6 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
     case renewal
     /// The end of an interruption that paused the title; no catch-up.
     case interruption
-    /// A native-feed title playing from a local copy: its row reopens, but there is no server
-    /// progress to catch up to and no phone to tell.
-    case localCopy
   }
 
   public enum Phase: Sendable, Equatable {
@@ -105,7 +102,8 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
 
     case peerAnswered(Attempt, position: Double?)
     case prepared(Attempt)
-    case caughtUp(Attempt)
+    /// A paused stream with a newly verified download needs fresh audio at the caught-up position.
+    case caughtUp(Attempt, downloadPosition: Double? = nil)
     case renewed(Attempt)
     case reopened(Attempt)
     case audioStarted(Attempt)
@@ -182,7 +180,8 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
     case .resumeAfterInterruption: resumeAfterInterruption()
     case .peerAnswered(let attempt, let position): peerAnswered(attempt, position: position)
     case .prepared(let attempt): isCurrentStart(attempt) ? [.playAudio(attempt)] : []
-    case .caughtUp(let attempt), .renewed(let attempt), .reopened(let attempt): resumed(attempt)
+    case .caughtUp(let attempt, let position): caughtUp(attempt, downloadPosition: position)
+    case .renewed(let attempt), .reopened(let attempt): resumed(attempt)
     case .audioStarted(let attempt): audioStarted(attempt)
     case .seekFinished(let attempt): seekFinished(attempt)
     case .continueAnswered(let attempt, let outcome): continueAnswered(attempt, outcome)
@@ -217,12 +216,9 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
     case .paused(let selection):
       if audioBroken { return play(selection, readiness, hasLocalCopy: Self.loadedFromLocalCopy(selection)) }
       let attempt = nextAttempt()
-      // A local copy has no server progress, and its row reopens without asking the phone.
-      if case .nativeFeed = selection {
-        phase = .resuming(selection, attempt, .localCopy)
-        return [.reopenRow(attempt)]
-      }
       phase = .resuming(selection, attempt, .catchUp)
+      // A native feed catches up to the place the phone last sent, and the phone is not told.
+      if case .nativeFeed = selection { return [.catchUp(selection, attempt)] }
       return [.tellPeer(selection), .catchUp(selection, attempt)]
     case .idle:
       if let bookmark { return play(bookmark, readiness, hasLocalCopy: bookmarkHasLocalCopy) }
@@ -414,6 +410,13 @@ public struct WatchPlaybackMachine: Sendable, Equatable {
   private func peerAnswered(_ attempt: Attempt, position: Double?) -> [Effect] {
     guard case .starting(let selection, attempt) = phase else { return [] }
     return [.prepare(selection, handoffPosition: position, attempt)]
+  }
+
+  private mutating func caughtUp(_ attempt: Attempt, downloadPosition: Double?) -> [Effect] {
+    guard case .resuming(let selection, attempt, .catchUp) = phase else { return [] }
+    guard let downloadPosition else { return resumed(attempt) }
+    phase = .starting(selection, attempt)
+    return [.prepare(selection, handoffPosition: downloadPosition, attempt)]
   }
 
   private mutating func resumed(_ attempt: Attempt) -> [Effect] {

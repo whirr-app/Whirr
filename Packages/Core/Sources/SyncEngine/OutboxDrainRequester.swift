@@ -32,7 +32,8 @@ public actor OutboxDrainRequester {
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
     notifySessionGoneRecovery: @escaping @Sendable (_ itemID: String, _ episodeID: String?) async -> Void = {
       _, _ in
-    }
+    },
+    clock: @escaping @Sendable () -> Date = Date.init
   ) {
     self.accountDAO = accountDAO
     boundAccount = absClient.boundAccount
@@ -40,7 +41,7 @@ public actor OutboxDrainRequester {
       OutboxDrainer(
         outboxStore: outboxStore, database: database, absClient: absClient, account: account,
         accountId: accountId, diagnostics: diagnostics,
-        notifySessionGoneRecovery: notifySessionGoneRecovery)
+        notifySessionGoneRecovery: notifySessionGoneRecovery, clock: clock)
     }
   }
 

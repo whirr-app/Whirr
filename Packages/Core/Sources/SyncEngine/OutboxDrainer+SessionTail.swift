@@ -72,7 +72,7 @@ extension OutboxDrainer {
     let observedServerOffset = (try? observedServerTime.fetchOffset(accountId: accountId)) ?? nil
     let clamped = clampSyncTimestamps(
       startedAt: material.startedAt, updatedAt: operation.reachedAt ?? material.updatedAt,
-      now: Date(), observedServerOffset: observedServerOffset)
+      now: clock(), observedServerOffset: observedServerOffset)
     // No `startTime`: an online session has none locally, and the server keeps the one its
     // `/play` recorded when the row already exists.
     let upload = LocalPlaybackSession(

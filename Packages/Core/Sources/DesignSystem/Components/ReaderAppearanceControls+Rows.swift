@@ -108,6 +108,11 @@ extension ReaderAppearanceControls {
     case .readingMode:
       readingModeRow(palette: palette)
         .accessibilityIdentifier(identifier(Self.readingModeIdentifierSuffix) ?? "")
+    case .autoDayTheme:
+      if let autoTheme, let selection = autoDayThemeSelection {
+        autoDayThemeRow(autoTheme, selection: selection, palette: palette)
+          .accessibilityIdentifier(identifier(Self.autoDayThemeIdentifierSuffix) ?? "")
+      }
     case .customise:
       customiseRow(palette: palette)
         .frame(minHeight: WhirrMetric.minimumTouchTarget)
@@ -249,27 +254,8 @@ extension ReaderAppearanceControls {
       ForEach(themeSwatches) { swatch in
         Button(action: swatch.select) {
           VStack(spacing: WhirrSpacing.xSmall) {
-            ZStack {
-              Circle()
-                .fill(swatch.theme.palette.backgroundColor)
-              Circle()
-                .stroke(
-                  swatch.hasSelectedRing
-                    ? palette.accentColor
-                    : nonTextContrastColor(
-                      preferred: palette.divider,
-                      on: swatch.theme.palette.background
-                    ).color,
-                  lineWidth: swatch.hasSelectedRing ? 2.5 : 1
-                )
-              if let systemImage = swatch.selectionIndicatorSystemImage {
-                Image(systemName: systemImage)
-                  .font(.body.weight(.semibold))
-                  .foregroundStyle(swatch.theme.palette.foregroundColor)
-                  .accessibilityHidden(true)
-              }
-            }
-            .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
+            swatchCircle(swatch, palette: palette)
+              .frame(width: WhirrMetric.minimumTouchTarget, height: WhirrMetric.minimumTouchTarget)
 
             Text(swatch.title)
               .font(Self.sectionTextToken.font)
@@ -331,6 +317,41 @@ extension ReaderAppearanceControls {
     .accessibilityValue(alignmentAccessibilityAnnouncement)
   }
 
+  /// A fixed swatch is its page's colour. Auto's is its daytime page with Dark across the lower
+  /// diagonal; its ring is judged against the daytime half.
+  private func swatchCircle(
+    _ swatch: ReaderThemeSwatchDescriptor, palette: ReaderThemePalette
+  ) -> some View {
+    ZStack {
+      Circle()
+        .fill(swatch.theme.palette.backgroundColor)
+      if let split = swatch.splitTheme {
+        ReaderSwatchLowerDiagonal()
+          .fill(split.palette.backgroundColor)
+          .clipShape(Circle())
+      }
+      Circle()
+        .stroke(
+          swatch.hasSelectedRing
+            ? palette.accentColor
+            : nonTextContrastColor(
+              preferred: palette.divider,
+              on: swatch.theme.palette.background
+            ).color,
+          lineWidth: swatch.hasSelectedRing ? 2.5 : 1
+        )
+      if let systemImage = swatch.selectionIndicatorSystemImage {
+        // Auto's check sits inside its Dark half, so both halves stay visible around it.
+        let isSplit = swatch.splitTheme != nil
+        Image(systemName: systemImage)
+          .font(isSplit ? .footnote.weight(.bold) : .body.weight(.semibold))
+          .foregroundStyle((swatch.splitTheme ?? swatch.theme).palette.foregroundColor)
+          .offset(x: isSplit ? 7 : 0, y: isSplit ? 7 : 0)
+          .accessibilityHidden(true)
+      }
+    }
+  }
+
   private func readingModeRow(palette: ReaderThemePalette) -> some View {
     let selection = readingModeSelection
     return menuRow(
@@ -347,6 +368,26 @@ extension ReaderAppearanceControls {
     }
     .accessibilityLabel(readingModeAccessibilityLabel)
     .accessibilityValue(readingModeAccessibilityAnnouncement)
+  }
+
+  private func autoDayThemeRow(
+    _ control: ReaderAutoThemeControl,
+    selection: Binding<ReaderTheme>,
+    palette: ReaderThemePalette
+  ) -> some View {
+    let value = selectedAutoDayThemeTitle
+    return menuRow(
+      label: control.dayThemeLabel, value: value, isDisabled: false, palette: palette
+    ) {
+      Picker(control.dayThemeLabel, selection: selection) {
+        ForEach(control.dayThemeOptions) { option in
+          Text(option.title).tag(option.theme)
+        }
+      }
+      .pickerStyle(.inline)
+    }
+    .accessibilityLabel(control.dayThemeLabel)
+    .accessibilityValue(value)
   }
 
   private func toggleRow(
@@ -430,5 +471,17 @@ extension ReaderAppearanceControls {
   /// foreground set explicitly is a colour SwiftUI's own disabled dimming can no longer reach.
   private func rowLabelColor(isDisabled: Bool, palette: ReaderThemePalette) -> Color {
     isDisabled ? palette.secondaryForegroundColor : palette.foregroundColor
+  }
+}
+
+/// The lower-right triangle of a square, split on the top-right to bottom-left diagonal.
+struct ReaderSwatchLowerDiagonal: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+    path.closeSubpath()
+    return path
   }
 }

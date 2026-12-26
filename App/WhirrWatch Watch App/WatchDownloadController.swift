@@ -28,7 +28,7 @@ final class WatchDownloadController {
     set { model.setMessage(newValue) }
   }
   private var sessionEpoch: Int { model.session.epoch }
-  private var service: ABSWatchLibraryService? { context?.service }
+  private var service: (any WatchLibraryService)? { context?.service }
   private var downloadStore: WatchDownloadStore? { context?.downloadStore }
   private var downloadManager: WatchDownloadManager? { context?.downloadManager }
   private var currentSelection: WatchSelection? { model.playback.currentSelection }
@@ -117,8 +117,14 @@ final class WatchDownloadController {
     downloadLabels = [:]
   }
 
-  func reloadDownloads() async {
+  func reloadDownloads(foreground: Bool = false) async {
     let token = sessionEpoch
+    if foreground {
+      do { try await downloadStore?.verifyCompletedFiles() } catch {
+        WatchDiagnostics.record(.downloadUnavailable)
+      }
+      guard token == sessionEpoch else { return }
+    }
     let manifests = await downloadStore?.allManifests() ?? []
     guard token == sessionEpoch else { return }
     downloads = manifests

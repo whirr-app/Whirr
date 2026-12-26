@@ -76,10 +76,7 @@ struct LibraryBrowseRegularSection<Content: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.small) {
-      Text(sectionID)
-        .font(WhirrTypeToken.caption.font.weight(.semibold))
-        .foregroundStyle(WhirrColorToken.textSecondary.color)
-        .accessibilityAddTraits(.isHeader)
+      LibraryBrowseLetterHeader(sectionID: sectionID)
 
       content
     }

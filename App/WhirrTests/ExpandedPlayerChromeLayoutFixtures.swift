@@ -183,8 +183,18 @@ extension ExpandedPlayerChromeLayoutTests {
     let fixture: Fixture
     let dependencies: HostedPlayerDependencies
     let dynamicTypeSize: DynamicTypeSize
+    /// Set to model a landscape iPhone: the test window's own traits stay the scene's.
+    var verticalSizeClass: UserInterfaceSizeClass?
 
     var body: some View {
+      if let verticalSizeClass {
+        player.environment(\.verticalSizeClass, verticalSizeClass)
+      } else {
+        player
+      }
+    }
+
+    private var player: some View {
       ExpandedPlayerView(
         itemID: fixture.itemID,
         episodeID: fixture.episodeID,
@@ -311,6 +321,7 @@ extension ExpandedPlayerChromeLayoutTests {
     fixtures: [Fixture],
     windowBounds: CGRect = Self.windowBounds,
     dynamicTypeSize: DynamicTypeSize = .large,
+    verticalSizeClass: UserInterfaceSizeClass? = nil,
     targetSafeAreaInsets: UIEdgeInsets = .zero,
     playbackState: PlaybackFixtureState = .idle,
     beforeHosting: BeforeHosting? = nil,
@@ -337,7 +348,8 @@ extension ExpandedPlayerChromeLayoutTests {
       PlayerLayoutProbe.reset()
       let hostingController = scope.host(
         HostedPlayer(
-          fixture: fixtures[0], dependencies: dependencies, dynamicTypeSize: dynamicTypeSize))
+          fixture: fixtures[0], dependencies: dependencies, dynamicTypeSize: dynamicTypeSize,
+          verticalSizeClass: verticalSizeClass))
 
       // `KeyWindowScope` adopts the test simulator's scene, so the hosted controller already has
       // that scene's safe area. Apply only the delta from that contribution to the modelled device
@@ -380,7 +392,8 @@ extension ExpandedPlayerChromeLayoutTests {
             try await beforeFixture(index, dependencies)
           }
           hostingController.rootView = HostedPlayer(
-            fixture: fixture, dependencies: dependencies, dynamicTypeSize: dynamicTypeSize)
+            fixture: fixture, dependencies: dependencies, dynamicTypeSize: dynamicTypeSize,
+            verticalSizeClass: verticalSizeClass)
         }
         if captureFirstCoverFrames {
           // Capture the first probe read after this explicit layout pass. A later quiescence read

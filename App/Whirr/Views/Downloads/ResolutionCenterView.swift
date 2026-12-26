@@ -1,3 +1,4 @@
+import ABSApi
 import AppModel
 import DesignSystem
 import SwiftUI
@@ -8,6 +9,7 @@ import SyncEngine
 /// `ResolutionCenterModel`'s tested state only, and every string comes from
 /// `ResolutionCenterCopy`.
 struct ResolutionCenterView: View {
+  private let coverClient: (any ArtworkServing)?
   private let access: any ResolutionCenterAccess
 
   // Built lazily. `ResolutionCenterModel.init` is pure today, but the convention is for a model
@@ -24,7 +26,8 @@ struct ResolutionCenterView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   private var layout: AdaptiveListLayout { .resolve(horizontalSizeClass: horizontalSizeClass) }
 
-  init(access: any ResolutionCenterAccess) {
+  init(access: any ResolutionCenterAccess, coverClient: (any ArtworkServing)? = nil) {
+    self.coverClient = coverClient
     self.access = access
   }
 
@@ -137,6 +140,21 @@ struct ResolutionCenterView: View {
   }
 
   private func rowView(_ item: ResolutionOpenItem) -> some View {
+    Group {
+      if case .progressConflict(let id) = item.kind, let comparison = model.comparisons[id] {
+        ProgressChoiceRow(title: item.itemTitle, comparison: comparison, coverClient: coverClient) { action in
+          await perform(action, on: item)
+        }
+        .disabled(model.isTakingServerForAllProgressConflicts)
+        .padding(.vertical, WhirrSpacing.small)
+      } else {
+        standardRow(item)
+      }
+    }
+    .accessibilityIdentifier(ScreenAccessibilityID.resolutionCenterRowPrefix + item.id)
+  }
+
+  private func standardRow(_ item: ResolutionOpenItem) -> some View {
     ResolutionListRowView(
       title: ResolutionCenterCopy.title(for: item.kind, itemTitle: item.itemTitle),
       message: ResolutionCenterCopy.message(for: item.kind),
@@ -153,7 +171,6 @@ struct ResolutionCenterView: View {
         Task { await perform(action, on: item) }
       }
     )
-    .accessibilityIdentifier(ScreenAccessibilityID.resolutionCenterRowPrefix + item.id)
   }
 
   private func systemImage(for kind: ResolutionOpenItem.Kind) -> String {
@@ -161,6 +178,7 @@ struct ResolutionCenterView: View {
     case .progressConflict: return "arrow.triangle.2.circlepath"
     case .skewConfirmation: return "clock.arrow.circlepath"
     case .deadLetter: return "exclamationmark.triangle"
+    case .heldReset: return "arrow.counterclockwise"
     case .pausedAuthDownload: return "lock.slash"
     }
   }
@@ -179,10 +197,106 @@ struct ResolutionCenterView: View {
       await model.discardDeadLetter(operationId: operationId)
     case (.refreshMetadata, .deadLetter(let operationId, _)):
       await model.refreshMetadataDeadLetter(operationId: operationId)
+    case (.takeServerAfterReset, .heldReset(let operationId, _)):
+      await model.takeServerAfterReset(operationId: operationId)
+    case (.restoreSavedPlace, .heldReset(let operationId, _)):
+      await model.restoreSavedPlace(operationId: operationId)
     case (.reAuthenticate, .pausedAuthDownload):
       await model.requestReAuthentication()
     default:
       break
     }
+  }
+}
+
+private struct ProgressChoiceRow: View {
+  let title: String
+  let comparison: ProgressComparison
+  let coverClient: (any ArtworkServing)?
+  let perform: (ResolutionCenterCopy.Action) async -> Void
+
+  @State private var resolving = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: WhirrSpacing.small) {
+      HStack(spacing: WhirrSpacing.medium) {
+        if let coverClient {
+          CoverImageView(
+            itemID: comparison.artworkItemID, title: title, displaySize: WhirrMetric.thumbnailCoverSize,
+            client: coverClient, source: nil, author: comparison.author, cornerRadius: WhirrSpacing.xSmall,
+            revision: .init(serverUpdatedAt: comparison.artworkUpdatedAt)
+          )
+          .frame(width: WhirrMetric.thumbnailCoverSize, height: WhirrMetric.thumbnailCoverSize)
+          .accessibilityHidden(true)
+        }
+        VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+          Text(comparison.episodeTitle ?? title).font(.title3.weight(.semibold))
+          if let subtitle = comparison.episodeTitle == nil ? comparison.author : title {
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+          }
+        }
+      }
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(.isHeader)
+      .padding(.bottom, WhirrSpacing.small)
+
+      Text(ResolutionCenterCopy.positionQuestion).font(.headline)
+      choice(.keepLocalProgress, ResolutionCenterCopy.device, "iphone", comparison.local)
+      choice(.takeServerProgress, ResolutionCenterCopy.server, "cloud", comparison.server)
+      if let difference = ResolutionCenterCopy.difference(comparison) {
+        Text(difference)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity)
+          .padding(.top, WhirrSpacing.xxSmall)
+      }
+    }
+    .disabled(resolving)
+  }
+
+  private func choice(
+    _ action: ResolutionCenterCopy.Action, _ label: String, _ icon: String,
+    _ position: ProgressComparison.Position?
+  ) -> some View {
+    let value = position.map(ResolutionCenterCopy.position) ?? ResolutionCenterCopy.unavailable
+    return Button {
+      resolving = true
+      Task {
+        await perform(action)
+        resolving = false
+      }
+    } label: {
+      HStack(spacing: WhirrSpacing.small) {
+        Image(systemName: icon).font(.title3).foregroundStyle(AppChrome.tint).frame(width: WhirrSpacing.large)
+        VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              Text(label).font(.headline).fixedSize()
+              Spacer()
+              Text(value).monospacedDigit().fixedSize()
+            }
+            VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+              Text(label).font(.headline)
+              Text(value).monospacedDigit()
+            }
+          }
+          if let position, let duration = comparison.duration, duration.isFinite, duration > 0,
+            position.seconds.isFinite, position.seconds >= 0, comparison.server.ebookFraction == nil
+          {
+            ProgressView(value: min(position.seconds / duration, 1))
+              .tint(AppChrome.tint)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+      }
+      .multilineTextAlignment(.leading)
+      .padding(WhirrSpacing.medium)
+      .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: WhirrSpacing.medium))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(ResolutionCenterCopy.label(for: action))
+    .accessibilityValue(value)
   }
 }

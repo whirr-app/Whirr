@@ -132,14 +132,21 @@ xcodebuild \
   -scheme Whirr \
   -destination 'platform=iOS Simulator,name=Whirr Test iPhone 17' \
   CODE_SIGNING_ALLOWED=NO \
-  build-for-testing
+  -showBuildTimingSummary build-for-testing
 xcodebuild \
   -project App/Whirr.xcodeproj \
   -scheme Whirr \
   -destination 'platform=iOS Simulator,name=Whirr Test iPhone 17' \
-  -parallel-testing-enabled NO \
+  -collect-test-diagnostics never -parallel-testing-enabled NO \
   CODE_SIGNING_ALLOWED=NO \
-  test-without-building
+  test-without-building -skip-testing:WhirrTests/PlaybackFixtureIntegrationTests
+xcodebuild \
+  -project App/Whirr.xcodeproj \
+  -scheme Whirr \
+  -destination 'platform=iOS Simulator,name=Whirr Test iPhone 17' \
+  -collect-test-diagnostics never -parallel-testing-enabled NO \
+  CODE_SIGNING_ALLOWED=NO \
+  test-without-building -only-testing:WhirrTests/PlaybackFixtureIntegrationTests
 ```
 
 `build-for-testing` compiles `App/WhirrTests` but never runs it; `test-without-building` is the
@@ -242,6 +249,50 @@ Where a test needs the nth occurrence of something rather than a condition, use
 `TestSupport.TestCountRecorder` instead of a private counting actor. It is bounded the same way and
 reports the count it actually saw; four suites had each grown an unbounded copy, and a count that
 never arrived hung the run with nothing said about how far it got.
+
+## Simulators
+
+The simulators run the app's real sync, playback and download code against a fake server, fake
+devices and a controlled clock, through random histories, and check rules after every step. Each
+history comes from a seed, so a failure can be run again.
+
+An ordinary Core run does a sample: every hand-written history and saved regression, a few random
+histories, and one planted fault in most suites to show that the rules can still fail.
+`WHIRR_SIM_FULL=1` adds the rest of the fixed seeds, the repeats and the shrinking tests. Run it when
+you change a simulator:
+
+```sh
+WHIRR_SIM_FULL=1 swift test --package-path Packages/Core --filter 'SyncEngineTests.*Simulator'
+```
+
+A long run is opt-in, by naming seeds. Build it in release, or it takes about three times as long:
+
+```sh
+swift build --package-path Packages/Core -c release -Xswiftc -enable-testing --build-tests
+WHIRR_SIM_MEDIA=watch WHIRR_SIM_SEEDS=1-2000 WHIRR_SIM_LOG=/tmp/watch.txt \
+  swift test --package-path Packages/Core -c release -Xswiftc -enable-testing --skip-build \
+  --filter SyncSimulatorTests/seedsKeepEveryRule
+```
+
+| Simulator | Seeds variable | `--filter` |
+|---|---|---|
+| Server sync | `WHIRR_SIM_SEEDS`, with `WHIRR_SIM_MEDIA` empty for audiobooks, or `reading`, `episodes`, `watch` or `handover` | `SyncSimulatorTests/seedsKeepEveryRule` |
+| RSS phone and Watch handover | `WHIRR_RSS_HANDOVER_SEEDS` (one range) | `RSSHandoverSimulatorTests` |
+| RSS podcasts through iCloud | `WHIRR_PODCAST_SIM_SEEDS` (one range) | `PodcastCloudSimulatorTests` |
+| Downloads | `WHIRR_DOWNLOAD_SIM_SEEDS` | `DownloadSimulatorTests/everySeedKeepsEveryRule` |
+| Accounts | `WHIRR_ACCOUNT_SIM_SEEDS` | `AccountLifecycleSimulatorTests/everySeedKeepsEveryRule` |
+| Player | `WHIRR_PLAYER_SIM_SEEDS` | `PlayerSeedHuntTests` |
+| Queue advance | `WHIRR_QUEUE_SIM_SEEDS` (one range) | `QueueAdvanceSimulatorTests` |
+| Up Next editing | `WHIRR_UP_NEXT_SIM_SEEDS` | `UpNextEditSimulatorTests/upNextHolds` |
+| A download finishing while its title streams | `WHIRR_PROMOTION_SIM_SEEDS` | `DownloadPromotionSimulatorTests` |
+
+Except where the table says one range, seeds are ranges and single seeds, such as `1-1000,2040`. The
+server sync, downloads and accounts simulators also take these, after the same prefix: `LOG` names a
+file for the results, `TWICE=1` runs every seed twice and fails on any difference, `SHRINKS` is how
+many failures of each rule to shrink, and `STOP_AFTER` ends the run after that many failures.
+
+After a fix, run 2,000 seeds of each simulator it could affect, and every seed that has failed
+before. A new simulator gets 10,000 of its own (SIM-OD22 in the sync plan).
 
 ## On-disk database cap
 

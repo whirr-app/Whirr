@@ -132,6 +132,19 @@ public actor ReadingSessionTracker {
     }
   }
 
+  /// Takes where an opening came to rest as the saved place. Call it before yielding that position,
+  /// which then writes nothing but can still raise the finish offer.
+  package func landed(at position: ReadingPosition) {
+    guard case .open = phase else { return }
+    latestPosition = position
+    lastEmittedPosition = position
+  }
+
+  /// The owner has finished its stream. Drain its last buffered page before close cancels consumption.
+  package func drainFinishedPositions() async {
+    await positionTask?.value
+  }
+
   /// Ends the opening after an immediate final flush. Any position already in flight is allowed
   /// to finish; a newer position observed during it receives one close-triggered trailing flush.
   public func close() async {
@@ -207,12 +220,11 @@ public actor ReadingSessionTracker {
     guard case .open(let sessionID) = phase else { return }
     cancelDebounceTask()
 
-    if hasPendingPosition {
-      if emissionTask == nil {
-        startEmission(sessionID: sessionID, force: true)
-      } else {
-        flushAfterEmission = true
-      }
+    if emissionTask != nil {
+      // The in-flight write can change the baseline even if the reader just returned to it.
+      flushAfterEmission = true
+    } else if hasPendingPosition {
+      startEmission(sessionID: sessionID, force: true)
     }
 
     while let emissionTask {
@@ -288,13 +300,12 @@ public actor ReadingSessionTracker {
     cancelPositionAndDebounceTasks()
     phase = .closing(sessionID)
 
-    if hasPendingPosition {
-      if emissionTask == nil {
-        startEmission(sessionID: sessionID, force: true)
-      } else {
-        flushAfterEmission = true
-      }
-    } else if emissionTask == nil {
+    if emissionTask != nil {
+      // The in-flight write can change the baseline even if the reader just returned to it.
+      flushAfterEmission = true
+    } else if hasPendingPosition {
+      startEmission(sessionID: sessionID, force: true)
+    } else {
       finishClosing(sessionID: sessionID)
     }
   }

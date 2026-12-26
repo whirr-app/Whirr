@@ -18,12 +18,16 @@ extension PodcastCloudLocalCatalogue {
     let publishedAt: Date?
     let duration: Double?
 
-    /// The full wire identity. Callers that publish a narrower value build its fields themselves
-    /// rather than widening a record by accident.
-    var fields: PodcastCloudEpisodeIdentityFields {
+    /// The full wire identity. Each record's encoder writes only the fields its type declares, so
+    /// a Saved register or archive drops the descriptive metadata here.
+    var fields: PodcastCloudEpisodeIdentityFields { fields(updatedAt: nil) }
+
+    /// The wire identity with the episode-state row's `updatedAt`, which only episode state carries.
+    func fields(updatedAt: Date?) -> PodcastCloudEpisodeIdentityFields {
       PodcastCloudEpisodeIdentityFields(
         identityKey: identityKey, alternateIdentityKey: alternateIdentityKey, guid: guid,
-        enclosureURL: enclosureURL, title: title, publishedAt: publishedAt, duration: duration)
+        enclosureURL: enclosureURL, title: title, publishedAt: publishedAt, duration: duration,
+        updatedAt: updatedAt)
     }
   }
 

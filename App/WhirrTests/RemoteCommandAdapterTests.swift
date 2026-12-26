@@ -169,6 +169,25 @@ struct RemoteCommandAdapterTests {
     #expect(player.sentIntents.isEmpty)
   }
 
+  @Test("skips and scrubs are kept while a stalled stream is opened again")
+  func movesAreKeptWhileAStreamIsReopened() {
+    let center = FakeRemoteCommandRegistering()
+    let player = FakeAdapterPlaybackControlling()
+    player.state = Self.loadedState()
+    let availability = FakePlaybackAvailability()
+    availability.keepsMoves = true
+    let adapter = RemoteCommandAdapter(
+      center: center, controller: player, rateCoordinator: PlaybackRateCoordinatorBox(),
+      playbackAvailability: availability)
+    adapter.register()
+
+    #expect(center.skipForwardHandler?() == .success)
+    #expect(center.changePlaybackPositionHandler?(40) == .success)
+
+    #expect(availability.keptMoves == [.skip(by: 30), .seek(toGlobalOffset: 40)])
+    #expect(player.sentIntents.isEmpty)
+  }
+
   @Test("pause never consults the sleep-timer latch")
   func pauseNeverConsultsTheSleepTimerLatch() {
     let center = FakeRemoteCommandRegistering()
@@ -222,8 +241,8 @@ struct RemoteCommandAdapterTests {
     #expect(player.sentIntents.first == .pause)
   }
 
-  @Test("stop command sends .stop and reports success")
-  func stopCommandForwardsStop() {
+  @Test("stop pauses and leaves the book available for remote play")
+  func stopCommandPreservesPlayback() {
     let center = FakeRemoteCommandRegistering()
     let player = FakeAdapterPlaybackControlling()
     player.state = Self.loadedState()
@@ -233,7 +252,9 @@ struct RemoteCommandAdapterTests {
 
     let status = center.stopHandler?()
 
-    #expect(player.sentIntents == [.stop])
+    #expect(player.sentIntents == [.pause])
+    #expect(center.playHandler?() == .success)
+    #expect(player.sentIntents == [.pause, .play])
     #expect(status == .success)
   }
 

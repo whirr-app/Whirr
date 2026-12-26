@@ -87,6 +87,10 @@ struct LibraryTitleGridTile: View {
     }
     .buttonStyle(.plain)
     .ablatable(HarnessSwitch.skipsTileAccessibility) { $0.accessibilityElement(children: .combine) }
+    .accessibilityLabel { label in
+      label
+      if playbackStatus == .finished { Text(ItemFinishedCopy.badgeLabel) }
+    }
     .unavailableOfflineAccessibility(isUnplayableOffline)
     .libraryBrowseTitleInteractions(
       item: item,
@@ -160,8 +164,15 @@ struct LibraryTitleGridTile: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
+      if let notice = MissingItemCopy.notice(for: item) {
+        Text(notice)
+          .font(WhirrTypeToken.caption.font)
+          .foregroundStyle(WhirrColorToken.textSecondary.color)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
       HStack(spacing: WhirrSpacing.xSmall) {
-        if let playbackStatus {
+        if let playbackStatus, playbackStatus != .finished {
           Text(playbackStatus.label)
             .font(WhirrTypeToken.caption.font)
             .foregroundStyle(WhirrColorToken.textSecondary.color)

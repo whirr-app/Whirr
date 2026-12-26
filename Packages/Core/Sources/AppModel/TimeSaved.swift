@@ -53,13 +53,15 @@ public struct TimeSavedTotals: Sendable, Equatable {
 /// only when `flush` is called, because every defaults write costs an iCloud settings pass.
 @MainActor
 public protocol TimeSavedRecording: AnyObject, Sendable {
+  /// Local Trim Silences savings at playback speed. Zero removes a completed episode.
+  subscript(trimFor itemID: String, episode episodeID: String) -> Double { get set }
   /// Adds `seconds` to a source's total. Undo passes a negative length.
   func add(_ seconds: Double, to source: TimeSavedSource)
   /// Writes the totals out. Called when playback pauses or ends and when the item unloads.
   func flush()
 }
 
-extension PlaybackModel {
+extension PlaybackAudioEnhancements {
 
   /// Records an ingested event's speed and silence savings, and writes the totals out when
   /// playback stops moving.
@@ -77,7 +79,7 @@ extension PlaybackModel {
   /// that ends it. The duration is an estimate, so that clamp can be slightly off either way.
   internal func adSeconds(of range: PlayerSkipRange) -> Double {
     var end = range.end
-    if range.endsItem, let item = player.state.item, item.id == loadedItemID {
+    if range.endsItem, let item = player.state.item, item.id == loadedContext()?.itemID {
       end = min(end, item.timeline.totalDuration)
     }
     let length = end - range.start

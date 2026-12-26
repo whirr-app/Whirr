@@ -80,6 +80,16 @@ public struct RSSWatchCopy: Codable, Equatable, Sendable, FetchableRecord, Persi
     self.updatedAt = updatedAt
     self.failedAt = failedAt
   }
+
+  /// Whether the next offer lists this row. One declined for storage stays: the Watch forgets an
+  /// episode an offer leaves out, and takes a declined one back only while it still has it.
+  public var isOffered: Bool {
+    switch state {
+    case .removed: false
+    case .declined: declineReason == .storageFull
+    case .wanted, .waitingForWatch, .sending, .delivered, .failed: true
+    }
+  }
 }
 
 /// The `rssWatchCopySet` row: the active Watch's identity, the desired-set generation, and what

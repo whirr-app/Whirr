@@ -5,6 +5,7 @@ import WatchProtocol
 
 /// The phone's side of the pause request: before a live phone play, ask the Watch to pause, but only when its
 /// latest `WatchPlayingReport` says it is playing. It never denies a start; any failure plays on.
+/// A Watch that is not playing has said in that report where it stopped (`placeLeftOnWatch`).
 @MainActor
 final class WatchPhoneHandoffAsker {
   typealias Send = @MainActor (_ request: Data, _ wait: Duration) async -> Data?
@@ -17,7 +18,7 @@ final class WatchPhoneHandoffAsker {
   private let report: @MainActor () -> WatchPlayingReport?
   private let authenticatedStamp: @MainActor () -> WatchAccountStamp?
   private let send: Send
-  private let storedListen: @MainActor (_ itemID: String, _ episodeID: String?) -> Date?
+  private let stored: @MainActor (_ itemID: String, _ episodeID: String?) -> StoredAudioProgress?
   private let now: @MainActor () -> Date
   private var lastAskedAt: Date?
   /// The latest request that is not awaited, so tests can wait for it.
@@ -27,13 +28,13 @@ final class WatchPhoneHandoffAsker {
     report: @escaping @MainActor () -> WatchPlayingReport?,
     authenticatedStamp: @escaping @MainActor () -> WatchAccountStamp?,
     send: @escaping Send,
-    storedListen: @escaping @MainActor (String, String?) -> Date?,
+    stored: @escaping @MainActor (String, String?) -> StoredAudioProgress?,
     now: @escaping @MainActor () -> Date = { Date() }
   ) {
     self.report = report
     self.authenticatedStamp = authenticatedStamp
     self.send = send
-    self.storedListen = storedListen
+    self.stored = stored
     self.now = now
   }
 
@@ -63,7 +64,26 @@ final class WatchPhoneHandoffAsker {
       let reply = WatchPhoneRequestRunner.decode(WatchHandoffReply.self, from: replyData),
       reply.handoffID == request.handoffID, let position = reply.position(for: selection),
       let listenedAt = reply.lastListenedAt,
-      listenedAt > (storedListen(itemID, episodeID) ?? .distantPast)
+      listenedAt > (stored(itemID, episodeID)?.changedAt ?? .distantPast)
+    else { return nil }
+    return position
+  }
+
+  /// Where the Watch stopped listening to the title, when that is newer than what this phone has
+  /// stored. Read from the report, since a Watch whose app has closed cannot be asked. The Watch has
+  /// usually uploaded it by now, so another device may have moved on since: only a start that never
+  /// asks the server may use it.
+  ///
+  /// A reset and a finish write no listening date, so a stored row at the beginning or finished may
+  /// be newer than its date says, and keeps the phone's own place.
+  func placeLeftOnWatch(itemID: String, episodeID: String?) -> Double? {
+    guard let stamp = authenticatedStamp(), let report = report(), report.accountStamp == stamp,
+      let selection = report.selection, selection == Self.wireSelection(itemID: itemID, episodeID: episodeID),
+      let position = report.positionSeconds, let listenedAt = report.lastListenedAt,
+      listenedAt <= now().addingTimeInterval(WatchProtocolVersion.commandFutureSkewTolerance)
+    else { return nil }
+    guard let stored = stored(itemID, episodeID) else { return position }
+    guard !stored.isFinished, stored.position > 0, listenedAt > (stored.changedAt ?? .distantPast)
     else { return nil }
     return position
   }

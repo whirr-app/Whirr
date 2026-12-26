@@ -23,6 +23,10 @@ struct PodcastEpisodeCardHost {
 /// shell's card drops and pushes the show; the player's must also collapse), so the show line,
 /// not-found fallback and More From Creator go through `PodcastEpisodeCardHost`.
 struct PodcastEpisodeCardView: View {
+  let sheetWidth: CGFloat
+  @State var headerHeight: CGFloat = 0
+  @State var playbackHeight: CGFloat = 0
+  @State var notesHeight: CGFloat = 0
   @State private var deferredModel = DeferredModel<PodcastEpisodeCardModel>()
   @State private var homeWashProvider: HomeWashProvider
   @State var isConfirmingRemove = false
@@ -33,6 +37,7 @@ struct PodcastEpisodeCardView: View {
   /// Owned here, not by the status line, so the status line and the progress lines share one
   /// answer: each reads only its own property, so neither redraws the card around them.
   @State private var adSkipStatusModel: AdSkipCardStatusModel
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.displayScale) private var displayScale
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.smartLists) private var smartLists
@@ -61,6 +66,8 @@ struct PodcastEpisodeCardView: View {
   /// Offers the transcript for a downloaded episode it can transcribe; nil (a harness) offers none.
   let transcriptCoordinator: EpisodeTranscriptCoordinator?
 
+  let reportHeight: ((CGFloat) -> Void)?
+
   typealias Metric = PodcastEpisodeCardViewPresentation.Metric
 
   init(
@@ -74,8 +81,12 @@ struct PodcastEpisodeCardView: View {
     host: PodcastEpisodeCardHost,
     onSystemGlass: Bool = false,
     listContext: NavigationModel.SmartListContext? = nil,
-    transcriptCoordinator: EpisodeTranscriptCoordinator? = nil
+    transcriptCoordinator: EpisodeTranscriptCoordinator? = nil,
+    sheetWidth: CGFloat = 0,
+    reportHeight: ((CGFloat) -> Void)? = nil
   ) {
+    self.sheetWidth = sheetWidth
+    self.reportHeight = reportHeight
     self.listContext = listContext
     self.transcriptCoordinator = transcriptCoordinator
     self.itemID = itemID
@@ -128,11 +139,15 @@ struct PodcastEpisodeCardView: View {
         artworkFeedURL: presentation.artworkFeedURL))
   }
 
+  private var isLoaded: Bool {
+    if case .loaded = model.state { true } else { false }
+  }
+
   var body: some View {
     Group {
       switch model.state {
       case .loading:
-        LoadingStateView(message: "Loading episode…")
+        DelayedLoadingView(message: "Loading episode…")
       case .missing:
         // Not-found fallback: the tap degrades to the show push. `openShow()` leaves through the
         // host, which drops this card before it pushes the show.
@@ -145,6 +160,7 @@ struct PodcastEpisodeCardView: View {
       }
     }
     .safeAreaInset(edge: .bottom) { EpisodeArchiveNotice() }
+    .libraryOpenMilestones(.episode(itemID, episodeID), isTitled: isLoaded, isPopulated: isLoaded)
     .onAppear {
       model.startObserving()
       if case .loaded(let presentation) = model.state { requestWash(presentation) }
@@ -200,33 +216,21 @@ struct PodcastEpisodeCardView: View {
     // closure would put the rows inside a scope that a position tick re-runs; see
     // `PodcastEpisodeCardActionMenu`.
     let sections = actionSections(presentation)
-    return ScrollView {
-      VStack(alignment: .leading, spacing: WhirrSpacing.medium) {
-        header(presentation, sections: sections)
-        playRow(presentation, sections: sections)
-        UnavailableOfflineLine(title: OfflineTitle(itemID: itemID, episodeID: episodeID))
-
-        notesSection(presentation.notesText, supplementary: presentation.supplementaryNotesText)
-
-        if let actionErrorMessage = model.actionErrorMessage {
-          Text(actionErrorMessage)
-            .font(WhirrTypeToken.caption.font)
-            .foregroundStyle(.red)
-        }
-
-        if model.serverSaveStatus != .none,
-          let serverSaveStatusText = model.serverSaveFeedbackMessage
-        {
-          Text(serverSaveStatusText)
-            .font(WhirrTypeToken.caption.font)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(
-              NativeEpisodeServerSaveCopy.accessibilityLabel(for: model.serverSaveStatus))
+    let split = Metric.usesColumns(
+      width: sheetWidth, typeSize: typeSize, hasNotes: presentation.notesText != nil)
+    return Group {
+      if split {
+        columns(presentation, sections: sections)
+      } else {
+        stacked(presentation, sections: sections)
+      }
+    }
+    .toolbar {
+      if split {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          secondaryActions(presentation, sections: sections, inToolbar: true)
         }
       }
-      .padding(.top, Metric.topPadding)
-      .padding(.horizontal, Metric.horizontalPadding)
-      .padding(.bottom, Metric.bottomPadding)
     }
     .queueFeedbackBanner(
       message: model.queueFeedbackMessage, onDismiss: model.dismissQueueFeedback
@@ -278,13 +282,17 @@ struct PodcastEpisodeCardView: View {
   /// only its tap. Long-press raises the same menu as the ellipsis. The show line leads: as the
   /// last child of a variable-height stack beside a fixed-height cover it would move with the
   /// title's line count.
-  private func header(
-    _ presentation: PodcastEpisodeCardPresentation,
+  func header(
+    _ presentation: PodcastEpisodeCardPresentation, split: Bool,
     sections: [[PodcastEpisodeCardViewPresentation.ActionRow]]
   ) -> some View {
     let finishedBadgeMotion = ItemDetailViewPresentation.finishedBadgeMotion(
       reduceMotion: reduceMotion)
-    return HStack(alignment: .top, spacing: WhirrSpacing.small) {
+    let layout =
+      split
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.medium))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: WhirrSpacing.small))
+    return layout {
       CoverImageView(
         itemID: itemID, title: presentation.title, displaySize: Metric.artworkDisplaySize,
         client: coverClient, source: presentation.episodeArtworkSource(for: itemID),
@@ -307,11 +315,11 @@ struct PodcastEpisodeCardView: View {
       .animation(finishedBadgeMotion.animation, value: presentation.isFinished)
 
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-        showLineButton(presentation)
+        showLineButton(presentation, split: split)
 
         VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
           Text(presentation.title)
-            .font(WhirrTypeToken.headline.font)
+            .font(split ? WhirrTypeToken.title.font : WhirrTypeToken.headline.font)
             .fixedSize(horizontal: false, vertical: true)
 
           PodcastEpisodeCardProgressLines(
@@ -334,15 +342,15 @@ struct PodcastEpisodeCardView: View {
 
   /// Full contrast, not `.secondary`: a chevron alone does not carry affordance at the same weight
   /// as the date sitting two lines below it.
-  private func showLineButton(_ presentation: PodcastEpisodeCardPresentation) -> some View {
+  private func showLineButton(_ presentation: PodcastEpisodeCardPresentation, split: Bool) -> some View {
     Button(action: openShow) {
       HStack(spacing: WhirrSpacing.xxSmall) {
         Text(presentation.showTitle)
-          .lineLimit(1)
+          .lineLimit(split ? nil : 1)
         Image(systemName: "chevron.right")
           .font(.caption2.weight(.semibold))
       }
-      .font(WhirrTypeToken.caption.font.weight(.semibold))
+      .font((split ? Font.subheadline : WhirrTypeToken.caption.font).weight(.semibold))
       // Caption type is 18.9 points tall. The sheet's header stacks show name, title and date on
       // tight leading, so this claims its remaining target from the margins rather than the stack.
       .whirrMinimumHitTarget()
@@ -356,18 +364,21 @@ struct PodcastEpisodeCardView: View {
   /// detent reads as continuing, not clipped; body weight at full contrast would outrank the
   /// title. Publisher boilerplate is folded under the notes. The rule and heading row are always
   /// laid out: the heading's trailing half is the ad-skip status, which needs a permanent slot.
-  private func notesSection(_ notes: AttributedString?, supplementary: AttributedString?) -> some View {
-    VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-      Divider()
-
-      PodcastEpisodeCardNotesHeading(showsLabel: notes != nil, secondaryInk: secondaryInk) {
+  func notesSection(_ presentation: PodcastEpisodeCardPresentation, split: Bool) -> some View {
+    let notes = presentation.notesText
+    let supplementary = presentation.supplementaryNotesText
+    return VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+      if !split { Divider() }
+      PodcastEpisodeCardNotesHeading(showsLabel: notes != nil, secondaryInk: secondaryInk, split: split) {
         AdSkipCardStatusLine(model: adSkipStatusModel, secondaryInk: secondaryInk)
       }
 
+      if split { Divider() }
+
       if let notes {
         PodcastShowNotesText(text: notes)
-          .font(.callout)
-          .foregroundStyle(secondaryInk)
+          .font(split ? .body : .callout)
+          .foregroundStyle(split ? AnyShapeStyle(.primary) : secondaryInk)
           .fixedSize(horizontal: false, vertical: true)
       }
 
@@ -391,21 +402,20 @@ struct PodcastEpisodeCardView: View {
   }
 
   /// The Play capsule's fill: the show's wash once it resolves, else nil for the app tint.
-  private func playAccent(_ presentation: PodcastEpisodeCardPresentation) -> Color? {
+  func playAccent(_ presentation: PodcastEpisodeCardPresentation) -> Color? {
     let wash = homeWashProvider.wash(for: washSubject(presentation))
     return PodcastEpisodeCardViewPresentation.playAccentSource(for: wash) == .wash
       ? wash.accentColor
       : nil
   }
 
-  /// The prominent Play/Resume button, saved control, download control and ellipsis, one height so
-  /// the row reads as a cluster; the capsule sizes to its label, not the full width. Saved
+  /// The split layout moves secondary actions into the toolbar and fills the column with Play. Saved
   /// membership and the local copy are different facts: the bookmark tracks the shelf only, and
   /// deleting a download never disturbs it. The button morphs in place rather than dismissing the
   /// card, as the mini-player confirming playback is behind the sheet; only verb and glyph change
   /// ("Resume · 12 min left" → "Pause · 12 min left"), with no material swap.
-  private func playRow(
-    _ presentation: PodcastEpisodeCardPresentation,
+  func playRow(
+    _ presentation: PodcastEpisodeCardPresentation, split: Bool,
     sections: [[PodcastEpisodeCardViewPresentation.ActionRow]]
   ) -> some View {
     let motion = PodcastEpisodeCardViewPresentation.motion(reduceMotion: reduceMotion)
@@ -414,7 +424,11 @@ struct PodcastEpisodeCardView: View {
       isCurrentEpisode: playback.isLoaded(itemID: itemID, episodeID: episodeID),
       isPlaybackIntended: playback.isPlaybackIntended(for: itemID, episodeID: episodeID))
 
-    return HStack(spacing: WhirrSpacing.small) {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: WhirrSpacing.small))
+      : AnyLayout(HStackLayout(spacing: WhirrSpacing.small))
+    return layout {
       Button {
         if control.startsNewSession, let listContext, let smartLists {
           Task {
@@ -434,6 +448,7 @@ struct PodcastEpisodeCardView: View {
           playGlyph(control, motion: motion)
         }
         .playCapsuleLabel()
+        .frame(maxWidth: split ? .infinity : nil)
         // Named explicitly: `.borderedProminent` paints its label white whatever the tint is, and
         // `AppChrome.tint` is near-white in dark mode (see `AppChrome.onTint`).
         .foregroundStyle(AppChrome.onTint)
@@ -447,13 +462,27 @@ struct PodcastEpisodeCardView: View {
           listName: listContext?.name, startsRun: control.startsNewSession && smartLists != nil)
           ?? "")
 
-      Spacer(minLength: WhirrSpacing.xSmall)
-
-      savedControl()
-      downloadControl(presentation)
-      PodcastEpisodeCardActionMenu(itemID: itemID, episodeID: episodeID, sections: sections, perform: perform)
-        .equatable()
+      if !split {
+        if !typeSize.isAccessibilitySize { Spacer(minLength: WhirrSpacing.xSmall) }
+        HStack(spacing: WhirrSpacing.small) {
+          secondaryActions(presentation, sections: sections, inToolbar: false)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      }
     }
+  }
+
+  @ViewBuilder
+  private func secondaryActions(
+    _ presentation: PodcastEpisodeCardPresentation, sections: [[PodcastEpisodeCardViewPresentation.ActionRow]],
+    inToolbar: Bool
+  ) -> some View {
+    savedControl(inToolbar: inToolbar)
+    downloadControl(presentation, inToolbar: inToolbar)
+    PodcastEpisodeCardActionMenu(
+      itemID: itemID, episodeID: episodeID, sections: sections, perform: perform, inToolbar: inToolbar
+    )
+    .equatable()
   }
 
   /// The canonical menu's rows for this episode as the card currently knows it. Membership and

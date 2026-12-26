@@ -241,8 +241,10 @@ public protocol PlaybackSyncing: Sendable {
   func streamAuthorization(renewing: Bool) async throws -> PlaybackStreamAuthorization?
 
   /// Stops the locally active session, if any: freezes its final position and durably persists
-  /// `closePending` before any network close (API-CONVENTIONS.md rule 9). A failed network attempt
-  /// is not an error; the outbox row left behind is drained later.
+  /// `closePending` before any network close (API-CONVENTIONS.md rule 9). Returns without waiting
+  /// for the server, so a download can start while it is stalled; a caller whose next write must
+  /// follow the close sends `.catchUp` after this. A failed network attempt is not an error; the
+  /// outbox row left behind is drained later.
   func stopSession() async throws
 
   /// Reports PlayerCore's current coarse phase for the active session, driving the cadence state
@@ -271,9 +273,8 @@ public protocol PlaybackSyncing: Sendable {
   /// `GET /api/session/{id}`, closing it locally if the server says it is gone, and
   /// best-effort-queries `/api/sessions/open` for this installation's device id to close a
   /// post-`/play` orphan that never reached local persistence. Never touches another device's
-  /// session. Composition calls this once, before accepting any play intent; it shares the
-  /// device-keyed chain with `startSession`/`stopSession`, so a following `/play` sees what it
-  /// closed.
+  /// session. Composition calls this once before accepting any play intent. Local playback can
+  /// proceed after local reconciliation. A following server `/play` waits for the probes too.
   func recoverOpenSessions() async
 
   /// Logout preflight. Stops accepting new playback work (`startSession` throws
@@ -341,7 +342,8 @@ public enum PlaybackImmediateSyncTrigger: Sendable, Equatable {
   case closing
   /// A lifecycle catch-up (launch, foreground, explicit refresh). Nothing playback-shaped
   /// happened, but stranded outbox rows (a sessionless progress PATCH after a session died, a
-  /// retry-waiting sync with no cadence left to wake it) need a send opportunity.
+  /// retry-waiting sync with no cadence left to wake it) need a send opportunity. Returns once
+  /// everything queued before it, a stop's close included, has had its attempt.
   case catchUp
 }
 

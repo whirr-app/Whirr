@@ -16,19 +16,12 @@ extension PlaybackModel {
   /// rebuild. Replace the policies that depend on the signed-in account before publication.
   internal func rebind(to dependencies: AppDependencies, rateCoordinator: PlaybackRateCoordinator) {
     account = dependencies.account
-    listeningQueue = dependencies.listeningQueueStoring
-    continuation = dependencies.playbackContinuation
+    queue.sources = .init(store: dependencies.listeningQueueStoring, continuation: dependencies.playbackContinuation)
     requestReachabilityProbe = dependencies.requestReachabilityProbe
     nativePodcastSubscriptions = dependencies.nativePodcastSubscriptionsReading
     observeRuntimeSources(dependencies.listeningQueueReading)
     self.rateCoordinator = rateCoordinator
     rateCoordinator.itemDidLoad(loadedItemID)
-    for task in trimObservationTasks { task.cancel() }
-    trimObservationTasks.removeAll()
-    trim = dependencies.trim
-    if hasLoadedTrimTarget, let trim {
-      observeTrimChanges(trim)
-      refreshLoadedTrim()
-    }
+    enhancements.rebind(to: dependencies.trim)
   }
 }

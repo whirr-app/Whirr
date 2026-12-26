@@ -106,6 +106,10 @@ public struct ABSWatchCopyStore: Sendable {
       if replaced == false, set.installID == inventory.watchInstallID, sequence <= set.sequence {
         return ABSWatchCopyInventoryOutcome(applied: false, changedKeys: [], installReplaced: false)
       }
+      // A newer inventory from the same install can outlive the account's Watch ledger.
+      let reset =
+        set.installID == inventory.watchInstallID
+        && WatchCopyArithmetic.saturated(inventory.acknowledgedGeneration) < set.acknowledged
       var changes = Changes()
       if replaced {
         for copy in try Self.fetchAll(db, accountId: accountId) { changes.note(copy.key) }
@@ -131,7 +135,7 @@ public struct ABSWatchCopyStore: Sendable {
       if context.membershipChanged { set.generation = WatchCopyArithmetic.incremented(set.generation) }
       for key in try context.settle(
         rows: &rows, inventory: inventory, acknowledged: set.acknowledged,
-        generation: set.generation, in: db)
+        generation: set.generation, reset: reset, in: db)
       {
         changes.note(key)
       }

@@ -789,6 +789,15 @@ struct WatchPhoneSetupModelTests {
     #expect(model.linkStatus == .serverUnreachable)
   }
 
+  @Test func signedOutWatchStillAcceptsNativeEpisodes() throws {
+    let model = makeModel(installState: .ready)
+    model.bind(account: account, reading: WatchSetupReading())
+    model.acceptStatusReport(
+      try WatchStatusReport(accountStamp: nil, capabilities: [WatchStatusCapability.enclosureFetch]))
+    #expect(model.absReadiness == .setUpWatch)
+    #expect(model.watchAppReadiness == .canFetch)
+  }
+
   @Test func aPushedStatusReportCannotRollBackOrClearTheConfirmation() throws {
     let at = Date()
     let checkedAt = at.addingTimeInterval(-60)

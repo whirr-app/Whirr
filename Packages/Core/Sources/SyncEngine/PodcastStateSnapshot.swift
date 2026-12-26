@@ -1,4 +1,5 @@
 import Foundation
+import Persistence
 
 public struct PodcastStateSnapshot: Codable, Sendable, Equatable {
   public static let format = "com.remoteconcern.whirr.podcasts"
@@ -137,6 +138,20 @@ public struct FeedSettingsSnapshot: Codable, Sendable, Equatable {
     self.stamp = stamp
   }
 }
+
+extension FeedSettingsSnapshot {
+  /// The same settings with every setting an older build leaves out written as its default.
+  var writingDefaults: FeedSettingsSnapshot {
+    FeedSettingsSnapshot(
+      autoDownload: autoDownload, keepLatest: keepLatest, deleteAfterPlayed: deleteAfterPlayed,
+      rateStep: rateStep, includeInLatest: includeInLatest, notificationOverride: notificationOverride,
+      trimSilencesOverride: trimSilencesOverride ?? TrimSilencesShowOverride.inherit.rawValue,
+      voiceBoostOverride: voiceBoostOverride ?? VoiceBoostShowOverride.inherit.rawValue,
+      episodeSortOrder: episodeSortOrder ?? Self.defaultSortOrder,
+      introSeconds: introSeconds ?? 0, outroSeconds: outroSeconds ?? 0, stamp: stamp)
+  }
+}
+
 public struct EpisodeIdentitySnapshot: Codable, Sendable, Equatable {
   public let subscriptionUUID: UUID
   public let generationUUID: UUID

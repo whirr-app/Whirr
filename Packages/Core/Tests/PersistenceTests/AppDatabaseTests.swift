@@ -36,6 +36,27 @@ import Testing
     }
   }
 
+  /// Compaction holds the writer, so it runs only for a lot of space and most of the file.
+  @Test func compactionRunsOnlyWhenItGivesBackEnoughOfTheFile() async throws {
+    try await withOnDiskDatabases { scope in
+      let database = try scope.open()
+      try await database.writeAsync { db in
+        try db.execute(sql: "CREATE TABLE probe (id INTEGER PRIMARY KEY, body BLOB)")
+        for _ in 0..<400 { try db.execute(sql: "INSERT INTO probe (body) VALUES (randomblob(10000))") }
+      }
+      #expect(try await database.compactIfMostlyFree(minimumFreeBytes: 1) == false, "nothing is free")
+
+      try await database.writeAsync { db in try db.execute(sql: "DELETE FROM probe WHERE id <= 100") }
+      #expect(try await database.compactIfMostlyFree(minimumFreeBytes: 1) == false, "most of it is in use")
+
+      try await database.writeAsync { db in try db.execute(sql: "DELETE FROM probe WHERE id <= 390") }
+      #expect(try await database.compactIfMostlyFree() == false, "too little to be worth it")
+      #expect(try await database.compactIfMostlyFree(minimumFreeBytes: 1_000_000))
+      let left = try await database.readAsync { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM probe") }
+      #expect(left == 10)
+    }
+  }
+
   @Test func inMemoryDatabasesDoNotShareRows() async throws {
     let first = try AppDatabase.inMemory()
     let second = try AppDatabase.inMemory()

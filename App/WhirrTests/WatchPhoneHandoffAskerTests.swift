@@ -17,7 +17,7 @@ struct WatchPhoneHandoffAskerTests {
   @MainActor
   final class Link {
     var report: WatchPlayingReport?
-    var stored: [String: Date] = [:]
+    var stored: [String: StoredAudioProgress] = [:]
     var sent: [(request: WatchHandoffRequest, wait: Duration)] = []
     var replyFor: (WatchHandoffRequest) -> WatchHandoffReply? = { _ in nil }
     var clock = Date(timeIntervalSinceReferenceDate: 5_000)
@@ -30,7 +30,7 @@ struct WatchPhoneHandoffAskerTests {
           self.sent.append((request, wait))
           return self.replyFor(request).flatMap { try? WatchWireCodec.encode($0) }
         },
-        storedListen: { item, _ in self.stored[item] }, now: { self.clock })
+        stored: { item, _ in self.stored[item] }, now: { self.clock })
     }
   }
 
@@ -38,6 +38,17 @@ struct WatchPhoneHandoffAskerTests {
     try WatchPlayingReport(
       accountStamp: account, selection: WatchABSSelection(itemID: item, episodeID: nil), playing: playing,
       observedAt: observedAt ?? now)
+  }
+
+  private func heard(_ position: Double = 50, finished: Bool = false, at date: Date?) -> StoredAudioProgress {
+    StoredAudioProgress(position: position, isFinished: finished, changedAt: date)
+  }
+
+  /// The report of a Watch that has stopped `item` at 900 s, last heard a minute ago.
+  private func left(item: String = "book", position: Double = 900, listened: Date? = nil) throws -> WatchPlayingReport {
+    try WatchPlayingReport(
+      accountStamp: account, selection: WatchABSSelection(itemID: item, episodeID: nil), playing: false,
+      observedAt: now, positionSeconds: position, lastListenedAt: listened ?? now.addingTimeInterval(-60))
   }
 
   private func paused(
@@ -76,7 +87,7 @@ struct WatchPhoneHandoffAskerTests {
   func sameTitleUsesANewerReplyPosition() async throws {
     let link = Link()
     link.report = try report(playing: true)
-    link.stored["book"] = now.addingTimeInterval(-600)
+    link.stored["book"] = heard(at: now.addingTimeInterval(-600))
     link.replyFor = { try? self.paused($0, position: 321, listened: self.now) }
 
     let position = await link.asker(stamp: account).positionForStart(itemID: "book", episodeID: nil)
@@ -90,7 +101,7 @@ struct WatchPhoneHandoffAskerTests {
   func olderReplyIsIgnored() async throws {
     let link = Link()
     link.report = try report(playing: true)
-    link.stored["book"] = now
+    link.stored["book"] = heard(at: now)
     link.replyFor = { try? self.paused($0, position: 321, listened: self.now.addingTimeInterval(-5)) }
 
     let position = await link.asker(stamp: account).positionForStart(itemID: "book", episodeID: nil)
@@ -203,6 +214,62 @@ struct WatchPhoneHandoffAskerTests {
     #expect(position == nil)
     #expect(resume == nil)
     #expect(link.sent.isEmpty)
+  }
+
+  @Test("the place a stopped Watch left the title at is used when it was heard after the phone last played")
+  func thePlaceLeftOnTheWatchIsUsedWhenNewer() throws {
+    let link = Link()
+    link.report = try left()
+    let asker = link.asker(stamp: account)
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == 900, "the phone has never played it")
+    link.stored["book"] = heard(at: now.addingTimeInterval(-600))
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == 900)
+    link.stored["book"] = heard(at: now.addingTimeInterval(-60))
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil, "the phone has the same listen")
+    link.stored["book"] = heard(at: now)
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    #expect(link.sent.isEmpty, "a stopped Watch is not asked")
+  }
+
+  @Test("a title the Watch finished starts from the beginning")
+  func aTitleTheWatchFinishedStartsAtTheBeginning() throws {
+    let link = Link()
+    link.report = try left(position: 0)
+    link.stored["book"] = heard(at: now.addingTimeInterval(-600))
+    #expect(link.asker(stamp: account).placeLeftOnWatch(itemID: "book", episodeID: nil) == 0)
+  }
+
+  /// Neither writes a listening date, so the row still carries the one from before.
+  @Test("a title reset or finished on the phone keeps the phone's place")
+  func aResetOrFinishedTitleKeepsThePhonesPlace() throws {
+    let link = Link()
+    link.report = try left()
+    let asker = link.asker(stamp: account)
+    for date in [now.addingTimeInterval(-600), nil] {
+      link.stored["book"] = heard(0, at: date)
+      #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+      link.stored["book"] = heard(1_000, finished: true, at: date)
+      #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    }
+  }
+
+  @Test("a report for another title or account, from the future, playing, or without a place gives none")
+  func onlyAUsableReportGivesAPlace() throws {
+    let link = Link()
+    let asker = link.asker(stamp: account)
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    link.report = try left(item: "other")
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    link.report = try left()
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: "episode") == nil)
+    let other = try WatchAccountStamp(accountIdentityHash: "other", serverIdentityHash: "server-hash")
+    #expect(link.asker(stamp: other).placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    link.report = try left(listened: now.addingTimeInterval(WatchProtocolVersion.commandFutureSkewTolerance + 1))
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    link.report = try report(playing: true)
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil)
+    link.report = try report(playing: false)
+    #expect(asker.placeLeftOnWatch(itemID: "book", episodeID: nil) == nil, "an older Watch sends no place")
   }
 
   @Test("a resume while the Watch is not playing asks nothing")

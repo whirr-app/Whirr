@@ -13,6 +13,26 @@ import Testing
 @Suite struct ReaderModelTests {
   // MARK: - Open and download
 
+  @Test func closingDuringWifiRetryEndsObservation() async {
+    let state = TestReaderStateReading()
+    let model = makeModel(stateReading: state)
+    await open(model, stateReading: state, state: .downloadFailed)
+    var retryEnded = false
+    let retry = Task {
+      await model.retryDownload()
+      retryEnded = true
+    }
+    await state.waitUntilSubscribed(count: 2)
+    state.push(.downloadHeld(reason: .waitingForWiFi, progress: 0))
+    await waitUntil { model.state == .downloadHeld(reason: .waitingForWiFi) }
+    await model.close()
+    await waitUntil { retryEnded }
+    // A late download update must not remount a dismissed reader.
+    state.push(.downloadedReady(fileURL: URL(fileURLWithPath: "/tmp/downloaded.epub")))
+    await retry.value
+    #expect(!model.isPageMounted)
+  }
+
   @Test("open requests an EPUB download before opening the renderer")
   func openWithDownloadFirstSequencesDownloadThenOpen() async {
     let itemID = "book-1"
@@ -97,8 +117,8 @@ import Testing
     #expect(await progress.writtenPositions.isEmpty)
   }
 
-  @Test("a throwing restore read is swallowed and the book still opens")
-  func restoreReadFailureDoesNotFailOpen() async {
+  @Test("a failed restore saves only a move away from the fallback page", arguments: [false, true])
+  func restoreReadFailureDoesNotFailOpen(move: Bool) async {
     let stateReading = TestReaderStateReading()
     let progress = TestReaderProgressAccess(fetchError: .restore)
     let renderer = FakeEPUBRendering()
@@ -109,9 +129,19 @@ import Testing
     #expect(model.state == .reading)
     #expect(renderer.goToPositions.isEmpty)
     #expect(renderer.goToTotalProgressions.isEmpty)
+    let fallback = position(total: 0, href: "chapter-1")
+    renderer.emit(fallback)
+    await waitUntil { model.currentPosition == fallback }
+    let next = position(total: 0.1, href: "chapter-2")
+    if move {
+      renderer.emit(next)
+      await waitUntil { model.currentPosition == next }
+    }
+    await model.close()
+    #expect(await progress.writtenPositions == (move ? [next] : []))
   }
 
-  @Test("a throwing preference read takes the existing recoverable open failure path")
+  @Test("a preference read failure must not offer to purge the downloaded book")
   func preferenceReadFailureIsRecoverable() async {
     let stateReading = TestReaderStateReading()
     let preferences = TestReaderPreferencesStore(fetchError: .preferences)
@@ -121,8 +151,8 @@ import Testing
 
     await open(model, stateReading: stateReading)
 
-    #expect(model.state == .recoverableError)
-    #expect(renderer.openedLocalFileURLs.isEmpty)
+    #expect(!model.canRetryDownload)
+    #expect(model.state == .reading)
   }
 
   @Test("the open request carries the stored preferences and exact saved position")
@@ -237,6 +267,21 @@ import Testing
 
     await open(model, stateReading: stateReading)
 
+    #expect(renderer.submittedPreferences.isEmpty)
+  }
+
+  @Test("opening with a stored Sepia daytime page keeps it and submits nothing")
+  func openKeepsStoredAutoDaytimePage() async {
+    let stored = ReaderPreferences(theme: .system, autoDayTheme: .sepia, reflowable: true)
+    let stateReading = TestReaderStateReading()
+    let preferences = TestReaderPreferencesStore(value: stored)
+    let renderer = FakeEPUBRendering(publication: OpenedEPUBPublication(reflowable: true))
+    let model = makeModel(
+      stateReading: stateReading, preferences: preferences, renderer: renderer)
+
+    await open(model, stateReading: stateReading)
+
+    #expect(model.preferences.autoDayTheme == .sepia)
     #expect(renderer.submittedPreferences.isEmpty)
   }
 
@@ -368,7 +413,8 @@ import Testing
     let model = makeModel(
       itemID: itemID, stateReading: stateReading, downloads: downloads, renderer: renderer)
 
-    let openTask = Task { await model.open() }
+    let requested = position(total: 0.6, href: "chapter-5")
+    let openTask = Task { await model.open(initialTarget: .position(requested)) }
     await stateReading.waitUntilSubscribed()
     stateReading.push(.downloadFailed)
     await openTask.value
@@ -388,7 +434,54 @@ import Testing
         .requestEbookDownload(itemID: itemID),
       ])
     #expect(renderer.openedLocalFileURLs == [fileURL])
+    #expect(renderer.openRequests.first?.initialLocation == .position(requested))
     #expect(model.state == .reading)
+  }
+
+  /// The retry re-opens with the caller's target even when the saved position cannot be read, so
+  /// the landing is a real move and is saved; a close while the retry waits for the file ends it.
+  @Test(
+    "a retry after a failed restore read keeps the requested target and ends on close",
+    arguments: [false, true])
+  func retryAfterFailedRestoreReadKeepsTarget(closesDuringRetry: Bool) async {
+    let stateReading = TestReaderStateReading()
+    let progress = TestReaderProgressAccess(fetchError: .restore)
+    let renderer = FakeEPUBRendering()
+    let model = makeModel(stateReading: stateReading, progress: progress, renderer: renderer)
+
+    let requested = position(total: 0.6, href: "chapter-5")
+    let openTask = Task { await model.open(initialTarget: .position(requested)) }
+    await stateReading.waitUntilSubscribed()
+    stateReading.push(.downloadFailed)
+    await openTask.value
+
+    var retryEnded = false
+    let retryTask = Task {
+      await model.retryDownload()
+      retryEnded = true
+    }
+    await stateReading.waitUntilSubscribed(count: 2)
+    let fileURL = URL(fileURLWithPath: "/tmp/book.epub")
+    if closesDuringRetry {
+      await model.close()
+      // Only cancellation can end the retry here: no state has arrived to end its observation.
+      let ended = await waitUntil("the retry ends on close") { retryEnded }
+      #expect(ended)
+      stateReading.push(.downloadedReady(fileURL: fileURL))
+      await retryTask.value
+      #expect(renderer.openRequests.isEmpty)
+      #expect(!model.isPageMounted)
+      return
+    }
+    stateReading.push(.downloadedReady(fileURL: fileURL))
+    await retryTask.value
+    #expect(renderer.openRequests.first?.initialLocation == .position(requested))
+    #expect(model.state == .reading)
+    let landed = position(total: 0.6, href: "chapter-5")
+    renderer.emit(landed)
+    await waitUntil { model.currentPosition == landed }
+    await model.close()
+    #expect(await progress.writtenPositions == [landed])
   }
 
   /// The reason behind `.recoverableError` is remembered, not derived from current state, so it

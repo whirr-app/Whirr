@@ -48,15 +48,15 @@ extension DownloadCoordinator {
     await finishPurge(markedRows, source: source)
   }
 
-  /// Reaper-only RSS purge. The active-playback predicate comes from the RSS playback tracker and
-  /// is evaluated inside the deletion transaction, not against the candidate-selection snapshot.
-  /// ABS callers use the ordinary item/episode purge path.
+  /// Reaper-only purge. Every exclusion is evaluated inside the transaction that marks the row,
+  /// not against the candidate-selection snapshot. RSS playback comes from the tracker behind
+  /// `activePlaybackExclusion`; ABS playback is a `playbackSession` row, which the claim reads.
   public func purgeEpisodeDownload(
     itemID: String, episodeID: String, source: DownloadPurgeSource,
     activePlaybackExclusion: @escaping @Sendable (Int64) -> Bool
   ) async throws {
     guard let feedId = PodcastSourceIdentity(itemId: itemID)?.rssFeedId else {
-      try await purgeEpisodeDownload(itemID: itemID, episodeID: episodeID, source: source)
+      try await purgeReapableEpisodeDownload(itemID: itemID, episodeID: episodeID, source: source)
       return
     }
     let didPurge = try await onChain { [self] in
@@ -65,6 +65,22 @@ extension DownloadCoordinator {
         activePlaybackExclusion: activePlaybackExclusion)
     }
     if didPurge { await schedule() }
+  }
+
+  private func purgeReapableEpisodeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws {
+    guard
+      let (itemRowId, episodeRowId) = try await resolveEpisodeRowIDs(
+        itemID: itemID, episodeID: episodeID)
+    else {
+      tracePurge(scope: .episode, source: source, rows: 0)
+      return
+    }
+    let claimedRows = try await downloadStore.claimReapableAsync(
+      itemId: itemRowId, podcastEpisodeId: episodeRowId)
+    tracePurge(scope: .episode, source: source, rows: claimedRows.count)
+    await finishPurge(claimedRows, source: source)
   }
 
   /// Purges only ebook rows for `itemID`. `purgeItemDownload` still removes all media, for the
@@ -123,10 +139,10 @@ extension DownloadCoordinator {
   ) async throws -> Bool {
     if let activePlaybackExclusion {
       guard let rssDownloadStore, let rssFileStore else { return false }
-      // Phase one: recheck and claim, atomically. Both predicates are evaluated by the same
-      // transaction that marks the row, so a promotion to manual or a playback start after
-      // candidate selection is seen. A row that fails a recheck is left unchanged, so the next
-      // pass can offer it again.
+      // Phase one: recheck and claim, atomically. Every predicate is evaluated by the same
+      // transaction that marks the row, so a promotion to manual, a playback start or an Up Next
+      // addition after candidate selection is seen. A row that fails a recheck is left unchanged,
+      // so the next pass can offer it again.
       let claimed = try await database.writeAsync { db -> RSSDownloadRecord? in
         guard
           let row = try RSSDownloadRecord.fetchOne(
@@ -136,6 +152,9 @@ extension DownloadCoordinator {
               FROM rssDownload AS download
               JOIN rssEpisode AS episode ON episode.id = download.episodeId
               WHERE episode.feedId = ? AND episode.identityKey = ?
+                AND NOT EXISTS (
+                  SELECT 1 FROM rssListeningQueueEntry WHERE rssEpisodeId = download.episodeId
+                )
               """,
             arguments: [feedId, episodeID]),
           row.id != nil,
@@ -170,6 +189,9 @@ extension DownloadCoordinator {
     if source.isAutomatic, Self.isInFlight(row.state) {
       return false
     }
+    if source.isHandRemoval {
+      try? await rssDownloadStore.declineAutomaticDownload(ofEpisode: row.episodeId, at: now())
+    }
     if row.state != .deleting {
       _ = try await rssDownloadStore.transitionAsync(downloadId: id, to: .deleting)
     }
@@ -201,7 +223,12 @@ extension DownloadCoordinator {
         return
       }
     }
-    let markedRows = try await downloadStore.markDeletingAsync(itemId: itemId)
+    let markedRows =
+      if source == .activityCancel {
+        try await downloadStore.markActivityCancellationAsync(itemId: itemId)
+      } else {
+        try await downloadStore.markDeletingAsync(itemId: itemId)
+      }
     tracePurge(scope: .item, source: source, rows: markedRows.count)
     await finishPurge(markedRows, source: source)
   }
@@ -314,9 +341,12 @@ extension DownloadCoordinator {
   private func finishPurge(
     _ rows: [DownloadRecord], source: DownloadPurgeSource, scheduleAtEnd: Bool = true
   ) async {
+    if source.isHandRemoval {
+      try? await downloadStore.declineAutomaticDownloads(of: rows, at: now())
+    }
     for row in rows {
       guard let downloadId = row.id else { continue }
-      authRetriedDownloadIds.remove(downloadId)
+      authRenewedAt[downloadId] = nil
       // A held or paused row can still own a suspended adapter task that outlives its row.
       let ownsTask =
         liveTaskOwnedDownloadIds.contains(downloadId) || suspendedTaskDownloadIds.contains(downloadId)

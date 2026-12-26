@@ -8,6 +8,9 @@ import SyncEngine
 /// disabled Remove entry beside an episode never on the server and making the separate save/remove
 /// uncertainty copy unreachable.
 public enum NativeEpisodeServerSavePhase: Sendable, Equatable {
+  /// The show's own creation is unknown. Recovery settles this by itself, by looking the show up,
+  /// so it is never offered as a retry.
+  case create
   case save
   case remove
 }
@@ -58,7 +61,9 @@ public enum NativeEpisodeServerSaveStatus: Sendable, Equatable {
       return .removing
     case .removed:
       return .removed
-    case .createUncertain, .uncertain:
+    case .createUncertain:
+      return .uncertain(category, phase: .create)
+    case .uncertain:
       return .uncertain(category, phase: .save)
     case .deleteUncertain:
       return .uncertain(category, phase: .remove)
@@ -99,6 +104,9 @@ public enum NativeEpisodeServerSaveDisabledReason: Sendable, Equatable {
 public enum NativeEpisodeServerSaveAvailability: Sendable, Equatable {
   case hidden
   case enabled
+  /// A single save whose outcome is unknown, offered again by hand. Separate from `enabled` so
+  /// batch save and Save Show, which take only `enabled`, never resend one.
+  case retry
   case disabled(NativeEpisodeServerSaveDisabledReason)
 }
 
@@ -121,13 +129,15 @@ extension NativeEpisodeServerSaveStatus {
       return .enabled
     // A failed save may be retried by hand. A failed removal leaves the episode on the server,
     // so offering Save there would duplicate the row and the file.
-    case .failed(_, .save):
+    case .failed(_, .save), .failed(_, .create):
       return .enabled
     case .failed(_, .remove):
       return .hidden
-    // Neither uncertainty is safe to resend: the episode may already be on the server. The entry
-    // stays visible so the reason is readable, but it is never a plain retry.
-    case .uncertain:
+    // The episode may already be on the server, so this is never a plain save: the coordinator's
+    // retry looks first and sends only for a proven absence.
+    case .uncertain(_, .save):
+      return .retry
+    case .uncertain(_, .create), .uncertain(_, .remove):
       return .disabled(.uncertainOutcome)
     // Preparing has sent nothing. A durable preparing row outlives a dismissed destination sheet
     // or an interrupted launch and recovery never revisits it, so hiding Save would lock the
@@ -138,6 +148,12 @@ extension NativeEpisodeServerSaveStatus {
     case .requested, .saved, .removing:
       return .hidden
     }
+  }
+
+  /// A save the Save action hands to the coordinator's retry instead of starting afresh.
+  var isRetryableSave: Bool {
+    if case .uncertain(_, .save) = self { return true }
+    return false
   }
 
   /// The status half of `removeAvailability`: a confirmed copy, or a removal that stalled and is
@@ -176,7 +192,7 @@ extension NativeEpisodeServerSaveStatus {
     case .uncertain(_, .remove), .failed(_, .remove):
       return .enabled
     // A save that never confirmed put nothing on the server that this action could remove.
-    case .uncertain(_, .save), .failed(_, .save):
+    case .uncertain(_, .save), .failed(_, .save), .uncertain(_, .create), .failed(_, .create):
       return .hidden
     case .none, .preparing, .requested, .removed:
       return .hidden

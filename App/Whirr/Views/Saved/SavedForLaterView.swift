@@ -351,62 +351,8 @@ struct SavedForLaterView: View {
     _ entry: SavedShelfItem, summary: ItemSummary, isSelecting: Bool, showsSeparator: Bool
   ) -> some View {
     let title = entry.subjectTitle.isEmpty ? summary.title : entry.subjectTitle
-    let subtitle = entry.contextTitle ?? summary.author
-    let durationText = ItemDetailDurationPresentation.durationText(
-      category: entry.category, durationSeconds: summary.durationSeconds)
-    let metadata = [
-      HomeRowPresentation.badgeLabel(
-        for: entry.category, hasReadableEbook: summary.hasReadableEbook),
-      durationText,
-    ].compactMap { $0 }.joined(separator: " · ")
-    let row = WideCompactCard(
-      item: summary.washSubject,
-      provider: homeWashProvider,
-      coverClient: coverClient,
-      title: title,
-      subtitle: subtitle,
-      metadata: metadata,
-      accessibilityLabel: [
-        title, subtitle,
-        HomeRowPresentation.badgeLabel(
-          for: entry.category, hasReadableEbook: summary.hasReadableEbook),
-        durationText.map { _ in PodcastCopy.spokenDuration(seconds: summary.durationSeconds) },
-      ].compactMap { $0 }.joined(separator: ", "),
-      showsSeparator: showsSeparator,
-      offlineTitle: OfflineTitle(itemID: summary.serverItemId, category: entry.category),
-      coverAuthor: summary.author,
-      inlineContent: {
-        OfflineBadgeRow(
-          itemID: summary.serverItemId, downloadStatus: downloadStatus, isCompact: true)
-      },
-      trailingContent: {
-        EmptyView()
-      },
-      bookZoomSource: bookZoomTransition?.source(
-        item: summary,
-        occurrence: "saved-\(bookZoomOccurrenceID.uuidString)/\(summary.serverItemId)")
-    ) { summaryRow in
-      // While selecting, the list cell owns the tap. A button over the card would swallow it,
-      // and there is nothing to zoom to because the tap ticks a checkbox.
-      if isSelecting {
-        summaryRow.contentShape(Rectangle())
-      } else {
-        Button {
-          if bookZoomTransition?.selectBook(
-            summary,
-            occurrence: "saved-\(bookZoomOccurrenceID.uuidString)/\(summary.serverItemId)",
-            artworkRole: .libraryThumbnail, displaySize: Self.coverSize) != true
-          {
-            onSelectItem(summary)
-          }
-        } label: {
-          summaryRow
-        }
-        .buttonStyle(.plain)
-      }
-    }
-    .accessibilityIdentifier(HomeAccessibilityID.moreItemRowPrefix + summary.serverItemId)
-
+    let row = itemCard(
+      entry, summary: summary, title: title, isSelecting: isSelecting, showsSeparator: showsSeparator)
     let menuRow = Group {
       if !isSelecting {
         row.itemContextMenu(
@@ -415,17 +361,7 @@ struct SavedForLaterView: View {
             coverClient: coverClient, source: nil, revision: summary.artworkRevision,
             playback: playback, actions: actions),
           placement: .savedForLaterRow,
-          onOpen: {
-            if let bookZoomTransition,
-              bookZoomTransition.selectBook(
-                summary,
-                occurrence: "saved-\(bookZoomOccurrenceID.uuidString)/\(summary.serverItemId)",
-                artworkRole: .libraryThumbnail, displaySize: Self.coverSize)
-            {
-            } else {
-              onSelectItem(summary)
-            }
-          },
+          onOpen: { openItem(summary) },
           onRead: {
             onPresentReader(summary.serverItemId, summary.title, entry.category)
           },
@@ -440,6 +376,68 @@ struct SavedForLaterView: View {
         category: entry.category, hasReadableEbook: summary.hasReadableEbook),
       isSelecting: isSelecting,
       carriesMenuTwin: false)
+  }
+
+  private func itemCard(
+    _ entry: SavedShelfItem, summary: ItemSummary, title: String, isSelecting: Bool, showsSeparator: Bool
+  ) -> some View {
+    let subtitle = entry.contextTitle ?? summary.author
+    let durationText = ItemDetailDurationPresentation.durationText(
+      category: entry.category, durationSeconds: summary.durationSeconds)
+    let badge = HomeRowPresentation.badgeLabel(
+      for: entry.category, hasReadableEbook: summary.hasReadableEbook)
+    let metadata = [badge, durationText].compactMap { $0 }.joined(separator: " · ")
+    return WideCompactCard(
+      item: summary.washSubject,
+      provider: homeWashProvider,
+      coverClient: coverClient,
+      title: title,
+      subtitle: subtitle,
+      metadata: metadata,
+      accessibilityLabel: [
+        title, subtitle,
+        badge,
+        durationText.map { _ in PodcastCopy.spokenDuration(seconds: summary.durationSeconds) },
+      ].compactMap { $0 }.joined(separator: ", "),
+      showsSeparator: showsSeparator,
+      offlineTitle: OfflineTitle(itemID: summary.serverItemId, category: entry.category),
+      coverAuthor: summary.author,
+      inlineContent: {
+        OfflineBadgeRow(
+          itemID: summary.serverItemId, downloadStatus: downloadStatus, isCompact: true)
+      },
+      trailingContent: {
+        EmptyView()
+      },
+      bookZoomSource: bookZoomTransition?.source(item: summary, occurrence: zoomOccurrence(for: summary))
+    ) { summaryRow in
+      // While selecting, the list cell owns the tap. A button over the card would swallow it,
+      // and there is nothing to zoom to because the tap ticks a checkbox.
+      if isSelecting {
+        summaryRow.contentShape(Rectangle())
+      } else {
+        Button {
+          openItem(summary)
+        } label: {
+          summaryRow
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .accessibilityIdentifier(HomeAccessibilityID.moreItemRowPrefix + summary.serverItemId)
+  }
+
+  private func zoomOccurrence(for summary: ItemSummary) -> String {
+    "saved-\(bookZoomOccurrenceID.uuidString)/\(summary.serverItemId)"
+  }
+
+  private func openItem(_ summary: ItemSummary) {
+    if bookZoomTransition?.selectBook(
+      summary, occurrence: zoomOccurrence(for: summary),
+      artworkRole: .libraryThumbnail, displaySize: Self.coverSize) != true
+    {
+      onSelectItem(summary)
+    }
   }
 
   private func episodeRow(
@@ -499,7 +497,9 @@ struct SavedForLaterView: View {
     let coverAuthor = entry.episode?.showAuthor ?? entry.itemSummary?.author
     let subtitle = entry.episode == nil ? nil : entry.contextTitle
     let unavailableMetadata =
-      entry.episode == nil ? HomeCopy.savedItemUnavailable : PodcastCopy.unavailableOnServer
+      entry.episode == nil
+      ? HomeCopy.savedItemUnavailable
+      : HomeViewPresentation.unavailableEpisodeText(for: entry.identity)
     let row = WideCompactCard(
       item: entry.washSubject,
       provider: homeWashProvider,

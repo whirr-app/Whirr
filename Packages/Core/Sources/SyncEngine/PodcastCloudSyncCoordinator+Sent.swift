@@ -118,6 +118,7 @@ extension PodcastCloudSyncCoordinator {
     let applier = applier
     let receivedAt = now()
     let key = recordNameKeys.current
+    let cloudPlayback = self.cloudPlayback()
     let monotonic = monotonic
     do {
       let (pending, drained) = try await database.writeAsync { db -> (PodcastCloudPendingSend?, Bool) in
@@ -125,7 +126,7 @@ extension PodcastCloudSyncCoordinator {
         return (
           try Self.resolveConflict(
             in: db, namespace: namespace, recordName: recordName, server: server, receivedAt: receivedAt,
-            applier: applier, monotonic: monotonic), drained
+            applier: applier, key: key, cloudPlayback: cloudPlayback, monotonic: monotonic), drained
         )
       }
       if drained { await outboxDidChange() }
@@ -138,7 +139,8 @@ extension PodcastCloudSyncCoordinator {
 
   static func resolveConflict(
     in db: Database, namespace: Data, recordName: String, server: PodcastCloudFetchedRecord,
-    receivedAt: Date, applier: any PodcastCloudRemoteApplying, monotonic: PodcastCloudMonotonicSource
+    receivedAt: Date, applier: any PodcastCloudRemoteApplying, key: PodcastCloudRecordNameKey?,
+    cloudPlayback: PodcastCloudPlayback, monotonic: PodcastCloudMonotonicSource
   ) throws -> PodcastCloudPendingSend? {
     try PodcastCloudTransportStore.recordSystemFields(
       in: db, namespace: namespace, recordName: recordName, archive: server.systemFields)
@@ -147,36 +149,48 @@ extension PodcastCloudSyncCoordinator {
         in: db, namespace: namespace, recordName: recordName),
       current.isPhysicalDeletion == false
     else { return nil }
+    try observeConflictStamp(in: db, server: server, monotonic: monotonic)
     let local = try PodcastCloudRecordPayload.decode(current.payload)
-    let hasUnsentListening = Self.isUnsentListeningPending(local: local, server: server.fields)
-    switch try PodcastCloudRecordMerge.merge(
+    let hasUnsentListening = try Self.isUnsentListeningPending(
+      local: local, server: server.fields, key: key, cloudPlayback: cloudPlayback, in: db)
+    let outcome = try PodcastCloudRecordMerge.merge(
       local: local, server: server.fields, hasUnsentListening: hasUnsentListening)
+    switch try Self.apply(
+      outcome: outcome, local: local, server: server, superseding: current,
+      reacceptLocalWhenUnchanged: true, namespace: namespace, receivedAt: receivedAt,
+      applier: applier, monotonic: monotonic, in: db)
     {
-    case .keepServer:
-      try PodcastCloudTransportStore.supersede(
-        in: db, namespace: namespace, recordName: recordName, generation: current.generation)
-      try Self.accept(server.fields, receivedAt: receivedAt, applier: applier, in: db)
+    case .keptServer:
       return nil
-    case .publish(let merged):
-      if merged != local {
-        // Parts of the server's record won: project them here too, then publish the union.
-        try Self.accept(merged, receivedAt: receivedAt, applier: applier, in: db)
-        try PodcastCloudTransportStore.enqueue(
-          in: db, recordName: recordName, payload: try PodcastCloudRecordPayload.encode(merged))
-      } else {
-        try PodcastCloudLocalPublication.recordAccepted(local, in: db)
-      }
-      return try PodcastCloudTransportStore.pendingSend(
-        in: db, namespace: namespace, recordName: recordName)
-    case .adoptLocalAsExplicit(let localFields):
-      // This device's own value stays local and is republished as a fresh explicit action;
-      // the local row is left untouched (never passed to `accept`), so a playing session's
-      // sequence is not advanced by the reset it is refusing to adopt.
-      try Self.republishAsExplicit(
-        localFields, over: server, receivedAt: receivedAt, monotonic: monotonic, in: db)
+    case .unchanged, .republished:
+      // The send that goes again: the rebased union, the re-stamped local value, or the local
+      // value as it was, now conditional on the server's archive.
       return try PodcastCloudTransportStore.pendingSend(
         in: db, namespace: namespace, recordName: recordName)
     }
+  }
+
+  /// Advances the local clock past the record a save met, as a fetch does. Without it this device's
+  /// next edit can be stamped older than the value it replaces, and every other device ignores it.
+  /// A stamp the clock refuses is left to the fetch of the same record, which holds it and says so.
+  private static func observeConflictStamp(
+    in db: Database, server: PodcastCloudFetchedRecord, monotonic: PodcastCloudMonotonicSource
+  ) throws {
+    guard let stamp = try PodcastCloudRecordMerge.governingStamp(of: server.fields),
+      let date = server.serverModificationDate,
+      let clockFields = try PodcastCloudInstallationStore.clock(in: db)
+    else { return }
+    var clock = monotonic.clock(try PodcastCloudClockState(clockFields))
+    do {
+      try clock.observe(
+        stamp,
+        serverModificationMilliseconds: Int64((date.timeIntervalSince1970 * 1000).rounded(.down)),
+        monotonicMilliseconds: monotonic.nowMilliseconds())
+    } catch PodcastCloudClock.Error.quarantined {
+      return
+    }
+    try PodcastCloudInstallationStore.advance(in: db, clock: PodcastCloudClockFields(clock.state))
+    monotonic.remember(clock)
   }
 
   /// Stamps and enqueues local edits the dirty log holds before a remote value is admitted, in the

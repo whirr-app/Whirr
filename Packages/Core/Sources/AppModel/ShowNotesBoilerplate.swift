@@ -47,6 +47,11 @@ public struct ShowNotesBoilerplate: Sendable, Equatable {
   }
 
   public func contains(paragraph: String) -> Bool {
+    contains(paragraph: paragraph, exact: false)
+  }
+
+  /// Require the same word pairs when a recurring introduction may name a different guest.
+  func contains(paragraph: String, exact: Bool) -> Bool {
     guard samples.isEmpty == false, let pairs = Self.wordPairs(paragraph) else { return false }
 
     // A quarter of the window, and never fewer than three: at 20 episodes a standing plug in 10 to
@@ -54,7 +59,10 @@ public struct ShowNotesBoilerplate: Sendable, Equatable {
     // shared paragraph (2 of 20) and a one-off sponsor read (1 of 20) stay visible.
     let threshold = max(3, Int((Double(sampleCount) * 0.25).rounded(.up)))
     var matches = 0
-    for description in samples where description.contains(where: { Self.isMatch(pairs, $0) }) {
+    for description in samples
+    where description.contains(where: {
+      exact ? pairs == $0 : Self.isMatch(pairs, $0)
+    }) {
       matches += 1
       if matches >= threshold { return true }
     }

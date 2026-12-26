@@ -87,6 +87,10 @@ nonisolated struct PlaybackRatePresetConfiguration: Equatable, Sendable {
     rate.formatted(.number.precision(.fractionLength(0...2)).grouping(.never).locale(locale))
   }
 
+  static func spokenRate(_ rate: Double) -> String {
+    String(localized: "\(rate.formatted(.number.precision(.fractionLength(0...2)))) times normal speed")
+  }
+
   static func display(_ rate: Double) -> String {
     PlaybackRateCopy.display(rate)
   }

@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.remoteconcern.whirr.podcast-refresh</string>
+		<string>com.remoteconcern.whirr.spotlight-fill</string>
 		<string>com.remoteconcern.whirr.adskip-analysis</string>
 		<string>com.remoteconcern.whirr.transcript.*</string>
 	</array>

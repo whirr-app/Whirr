@@ -1,0 +1,2780 @@
+{
+  "duration": 7200,
+  "measuredOn": [
+    "2.35.1",
+    "2.39.0"
+  ],
+  "scenarios": [
+    {
+      "name": "reading creates a row at the start of the audio",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading leaves the listening position and stamps the row",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "repeated identical reading",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading without a location keeps the old one",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.3
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.3,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading with lastUpdate takes the sent stamp",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "offline listening from before a reading update is refused",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "offline listening from before reading that created the row is refused",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "offline listening after a reading update sent with its own time",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "listening keeps the reading place",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "streaming keeps the reading place",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "s",
+            "device": "d"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "s",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "s"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading keeps a finish",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading to the end does not finish",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 1,
+              "ebookLocation": "epubcfi(/6/4!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 1,
+              "ebookLocation": "epubcfi(/6/4!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish keeps the reading place",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a reading reset on a finished row clears the listening position",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": false,
+              "ebookProgress": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a reading reset on an unfinished row keeps the listening position",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": false,
+              "ebookProgress": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "DELETE takes the reading place too, and reading alone restores it",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading creates a row",
+      "media": "ebook",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.3,
+              "ebookLocation": "epubcfi(/6/4!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.3,
+              "ebookLocation": "epubcfi(/6/4!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "reading to the end does not finish an ebook",
+      "media": "ebook",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 1,
+              "ebookLocation": "epubcfi(/6/4!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 1,
+              "ebookLocation": "epubcfi(/6/4!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an ebook finish, repeated, then more reading",
+      "media": "ebook",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/4!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/4!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an ebook reset",
+      "media": "ebook",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": false,
+              "ebookProgress": 0
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an ebook DELETE",
+      "media": "ebook",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.9,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.1,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.1,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a position creates a row and overwrites",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100,
+              "progress": 0.013888888888888888
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100,
+              "progress": 0.013888888888888888
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 50,
+              "progress": 0.006944444444444444
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 50,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stale position takes the sent stamp",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 200
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 200,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish on an episode never streamed, repeated",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a finish at an unknown length, repeated",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a repeated finish of unknown length keeps the place a newer offline session set",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 2,
+            "body": {
+              "currentTime": 5,
+              "timeListening": 5
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 5,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 5.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "isFinished": true
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 5,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "finish, mark unplayed, finish",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "progress": 0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "mark unplayed on an unfinished episode",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 0,
+              "progress": 0,
+              "isFinished": false
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a position un-finishes a finished episode",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100,
+              "progress": 0.013888888888888888
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an older offline session counts listening only",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a newer offline session applies, then finishes",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 120,
+            "body": {
+              "currentTime": 7200,
+              "timeListening": 120
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 120.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a newer offline session un-finishes",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 7200,
+              "progress": 1,
+              "isFinished": true,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 7200,
+              "duration": 7200,
+              "isFinished": true,
+              "hasFinishDate": true,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": 60,
+            "body": {
+              "currentTime": 5,
+              "timeListening": 5
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 5,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 5.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an offline session with no row creates one",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -600,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "b",
+            "stampOffset": -300,
+            "body": {
+              "currentTime": 300,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": false,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 120.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "play, sync and close",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "s",
+            "device": "d"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "s",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "s",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 90,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "unchanged"
+            },
+            "listened": 90.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a body-less close leaves progress alone",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "play",
+            "session": "s",
+            "device": "d"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 100,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "close",
+            "session": "s"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a restart forgets an open session",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "play",
+            "session": "s",
+            "device": "d"
+          },
+          "observed": {
+            "status": 200,
+            "currentTime": 0,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "s",
+            "body": {
+              "currentTime": 60,
+              "timeListened": 60,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "restart"
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "sync",
+            "session": "s",
+            "body": {
+              "currentTime": 90,
+              "timeListened": 30,
+              "duration": 7200
+            }
+          },
+          "observed": {
+            "status": 404,
+            "row": {
+              "number": 0,
+              "currentTime": 60,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "unchanged",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "DELETE takes the row and a new one differs",
+      "media": "episode",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "delete",
+            "row": 0
+          },
+          "observed": {
+            "status": 200,
+            "row": null,
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 20
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 1,
+              "currentTime": 20,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "no row: reading, same reading restamped, later listening",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "no row: reading, only lastUpdate, later listening",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {},
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "no row: reading only fraction, restamped, later listening",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 0,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": null,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": null,
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "row: listened, reading stamped just before older listening",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "currentTime": 100
+            }
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -61
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 100,
+              "duration": 0,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 0.0
+          }
+        },
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "no row: listening, then reading stamped older",
+      "media": "mixed",
+      "steps": [
+        {
+          "send": {
+            "op": "localAll",
+            "session": "a",
+            "stampOffset": -60,
+            "body": {
+              "currentTime": 500,
+              "timeListening": 60
+            }
+          },
+          "observed": {
+            "status": 200,
+            "success": true,
+            "progressSynced": true,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0,
+              "ebookLocation": null,
+              "lastUpdate": "arrival",
+              "startedAt": "arrival"
+            },
+            "listened": 60.0
+          }
+        },
+        {
+          "send": {
+            "op": "patch",
+            "body": {
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)"
+            },
+            "stampOffset": -600
+          },
+          "observed": {
+            "status": 200,
+            "row": {
+              "number": 0,
+              "currentTime": 500,
+              "duration": 7200,
+              "isFinished": false,
+              "hasFinishDate": false,
+              "ebookProgress": 0.2,
+              "ebookLocation": "epubcfi(/6/2!/4/2)",
+              "lastUpdate": "sent",
+              "startedAt": "unchanged"
+            },
+            "listened": 60.0
+          }
+        }
+      ]
+    }
+  ]
+}

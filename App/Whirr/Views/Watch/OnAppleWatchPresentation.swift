@@ -179,6 +179,8 @@ enum OnAppleWatchPresentation {
   static let audiobooksHeader = "Audiobooks"
   static let episodesHeader = "Episodes"
   static let setUpWatchTitle = "Set up Whirr on your Watch"
+  static let offerLimitedNote =
+    "Some Audiobookshelf titles didn’t fit in the latest request. Remove a title to make room."
   static let setUpWatchMessage =
     "Sign in on your Watch with this account to see its audiobooks and episodes here."
   static let removeSwipe = MediaActionCopy.removeFromWatch.title

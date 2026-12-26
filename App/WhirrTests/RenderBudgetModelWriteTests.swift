@@ -111,9 +111,22 @@ struct RenderBudgetModelWriteTests {
       await settle(host, probe: probe)
       let mounted = probe.runs(of: "DownloadedFeedRow")
       #expect(mounted >= ScriptedRSSDownloadsReading.feedCount, "only \(mounted) feed rows rendered")
+      // Until the rows' comparison goes live, a fraction of a second after mount, every step redraws
+      // every row without calling `==` (`awaitEquatableComparisonLive`). The row type is private to
+      // its screen, so unmeasured steps stand in for a sentinel.
+      var comparesRows = false
+      for bytes in Int64(11)...40 where comparesRows == false {
+        probe.reset()
+        reading.send(ScriptedRSSDownloadsReading.feeds(transferredBytes: bytes))
+        await settle(host, probe: probe)
+        comparesRows = probe.runs(of: "DownloadedFeedRow") < ScriptedRSSDownloadsReading.feedCount
+      }
+      #expect(
+        comparesRows,
+        "every step redrew every feed row: their comparison never went live, or each row really redraws")
 
       probe.reset()
-      reading.send(ScriptedRSSDownloadsReading.feeds(transferredBytes: 12))
+      reading.send(ScriptedRSSDownloadsReading.feeds(transferredBytes: 50))
       await settle(host, probe: probe)
       #expect(probe.runs(of: "DownloadsView") == 0, "the page rebuilt for a transfer step")
       let rebuilt = probe.runs(of: "DownloadedFeedRow")
@@ -163,6 +176,54 @@ struct RenderBudgetModelWriteTests {
       await settle(host, probe: probe)
       #expect(probe.runs(of: "SmartListView") == 0, "the screen rebuilt for one episode's download")
       #expect(probe.runs(of: "PodcastEpisodeCardWithMenu") == 0, "rows rebuilt for one episode's download")
+    }
+  }
+
+  /// A progress tick redraws the download bubble's ring, never the menu around it: a menu rebuilt
+  /// under the finger loses the tap on its Pause.
+  @Test func aDownloadTickRedrawsTheRingNotItsMenu() async {
+    let reading = ScriptedItemDownloadReading()
+    let model = ItemDownloadModel(
+      itemID: "item", downloadReading: reading, downloadIntents: NoOpDownloadIntents())
+    let probe = RenderProbe()
+    let page = NavigationStack {
+      Color.clear.toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          ItemDetailDownloadBubbleView(model: model, category: .audiobook, hasReadableEbook: false)
+        }
+      }
+    }
+    .environment(\.renderProbe, probe)
+    let menu = "ItemDetailDownloadBubbleMenu"
+    let label = "ItemDetailDownloadBubbleMenuLabel"
+
+    await withKeyWindow(bounds: RenderBudget.phoneBounds) { scope in
+      let host = scope.host(page)
+      func advance(to percent: Int) async {
+        let fraction = Double(percent) / 100
+        reading.send(fraction)
+        await waitUntil("the tick reaches the model") { @MainActor in
+          model.status == .downloading(progressFraction: fraction)
+            && model.formatStatus.audio == .downloading(progressFraction: fraction)
+        }
+        await settle(host, probe: probe)
+      }
+      await advance(to: 1)
+      await settle(host, probe: probe, until: { probe.runs(of: menu) > 0 })
+      // Until the comparison goes live, a fraction of a second after mount, `.equatable()` reports
+      // a change without calling `==` (`awaitEquatableComparisonLive`).
+      var holds = false
+      for percent in 2...40 where holds == false {
+        probe.reset()
+        await advance(to: percent)
+        holds = probe.runs(of: menu) == 0 && probe.runs(of: label) > 0
+      }
+      #expect(holds, "every tick rebuilt the menu, or no tick reached its label")
+
+      probe.reset()
+      for percent in 41...45 { await advance(to: percent) }
+      #expect(probe.runs(of: menu) == 0, "a progress tick rebuilt the menu")
+      #expect(probe.runs(of: label) >= 1, "the ring never redrew")
     }
   }
 
@@ -341,4 +402,57 @@ private final class ScriptedListeningStatsProviding: ListeningStatsProviding, @u
   func refreshListeningStats(
     trigger: ListeningStatsRefreshTrigger, beforeFetch: @escaping @concurrent @Sendable () async -> Void
   ) async -> Bool { true }
+}
+
+/// One item's download, advancing only when the case says so, in both its status projections.
+private struct ScriptedItemDownloadReading: DownloadReading {
+  private let base = NoOpDownloadReading()
+  private let statuses = AsyncStream.makeStream(of: ItemDownloadStatus.self)
+  private let formats = AsyncStream.makeStream(of: ItemFormatDownloadStatus.self)
+
+  func send(_ fraction: Double) {
+    statuses.continuation.yield(.downloading(progressFraction: fraction))
+    formats.continuation.yield(
+      ItemFormatDownloadStatus(audio: .downloading(progressFraction: fraction)))
+  }
+
+  func currentItemDownloadStatus(itemId: String) -> ItemDownloadStatus {
+    .downloading(progressFraction: 0)
+  }
+
+  func currentItemDownloadStatusAsync(itemId: String) async -> ItemDownloadStatus {
+    currentItemDownloadStatus(itemId: itemId)
+  }
+
+  func observeItemDownloadStatus(itemId: String) -> AsyncStream<ItemDownloadStatus> {
+    statuses.stream
+  }
+
+  func currentItemFormatDownloadStatus(itemId: String) -> ItemFormatDownloadStatus {
+    ItemFormatDownloadStatus(audio: .downloading(progressFraction: 0))
+  }
+
+  func currentItemFormatDownloadStatusAsync(itemId: String) async -> ItemFormatDownloadStatus {
+    currentItemFormatDownloadStatus(itemId: itemId)
+  }
+
+  func observeItemFormatDownloadStatus(itemId: String) -> AsyncStream<ItemFormatDownloadStatus> {
+    formats.stream
+  }
+
+  func observeItemDownloadAggregate(itemId: String) -> AsyncStream<DownloadAggregate> {
+    base.observeItemDownloadAggregate(itemId: itemId)
+  }
+
+  func observeItemDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+    base.observeItemDownloadPresence()
+  }
+
+  func observeItemAudioDownloadPresence() -> AsyncStream<[String: ItemDownloadPresence]> {
+    base.observeItemAudioDownloadPresence()
+  }
+
+  func observeEpisodeDownloadPresence() -> AsyncStream<[EpisodeDownloadKey: ItemDownloadPresence]> {
+    base.observeEpisodeDownloadPresence()
+  }
 }

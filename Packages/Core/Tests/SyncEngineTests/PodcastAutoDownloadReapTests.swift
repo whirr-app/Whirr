@@ -221,6 +221,136 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: fixture.fileURL.path) == false)
   }
 
+  @Test("an RSS episode queued after selection keeps its download")
+  func rssEpisodeQueuedAfterSelectionIsNotReaped() async throws {
+    let fixture = try await makeRSSReapFixture()
+    let database = fixture.harness.database
+    let identity = try #require(
+      ListeningIdentity.rssEpisode(
+        feedID: fixture.episode.feedId, episodeID: fixture.episode.identityKey))
+    let provider = EditAfterSelection(
+      store: RSSPodcastAutoDownloadReapStore(database: database)
+    ) {
+      try await ListeningQueueStore(database: database).append(identity: identity)
+    }
+
+    await PodcastAutoDownloadReaper(
+      reapCandidateProvider: provider, purging: fixture.harness.coordinator
+    ).reap()
+
+    #expect(
+      try await fixture.harness.rssDownloadStore.fetchAsync(downloadId: fixture.downloadID)?.state
+        == .completed)
+    #expect(FileManager.default.fileExists(atPath: fixture.fileURL.path))
+  }
+
+  @Test("an ordinary automatic Audiobookshelf download is still reaped")
+  func ordinaryAutomaticABSDownloadIsStillReaped() async throws {
+    let fixture = try await makeABSReapFixture()
+
+    try await reapABS(fixture) {}
+
+    #expect(try fixture.harness.downloadStore.fetch(downloadId: fixture.downloadID) == nil)
+    #expect(FileManager.default.fileExists(atPath: fixture.fileURL.path) == false)
+  }
+
+  @Test("an Audiobookshelf episode queued after selection keeps its download")
+  func absEpisodeQueuedAfterSelectionIsNotReaped() async throws {
+    let fixture = try await makeABSReapFixture()
+
+    try await reapABS(fixture) { try await fixture.enqueueInUpNext() }
+
+    try expectABSDownloadKept(fixture)
+  }
+
+  @Test("an Audiobookshelf download promoted to manual after selection is kept")
+  func absPromotionAfterSelectionIsNotReaped() async throws {
+    let fixture = try await makeABSReapFixture()
+
+    try await reapABS(fixture) {
+      _ = try await fixture.harness.downloadStore.promoteToManualAsync(
+        downloadId: fixture.downloadID)
+    }
+
+    try expectABSDownloadKept(fixture)
+    #expect(
+      try fixture.harness.downloadStore.fetch(downloadId: fixture.downloadID)?.origin == .manual)
+  }
+
+  @Test("an Audiobookshelf episode that starts playing after selection keeps its download")
+  func absPlaybackStartingAfterSelectionIsNotReaped() async throws {
+    let fixture = try await makeABSReapFixture()
+    let harness = fixture.harness
+
+    try await reapABS(fixture) {
+      try await harness.database.writeAsync { db in
+        var session = PlaybackSessionRecord(
+          accountId: harness.accountId, clientSessionId: UUID().uuidString,
+          itemId: harness.podcastItemRowId, podcastEpisodeId: fixture.episodeRowID,
+          startedAt: Date(), updatedAt: Date(), state: .active)
+        try session.insert(db)
+      }
+    }
+
+    try expectABSDownloadKept(fixture)
+  }
+
+  @Test(
+    "a queued Audiobookshelf episode is still deleted by explicit removal and finished auto-delete",
+    arguments: [DownloadPurgeSource.podcastEpisodeRemoval, .finishedDownloadAutoDelete])
+  func queuedABSEpisodeIsStillDeletedOutsideTheReaper(source: DownloadPurgeSource) async throws {
+    let fixture = try await makeABSReapFixture()
+    try await fixture.enqueueInUpNext()
+
+    try await fixture.harness.coordinator.purgeEpisodeDownload(
+      itemID: DownloadCoordinatorHarness.podcastItemID, episodeID: ABSReapFixture.episodeID,
+      source: source)
+
+    #expect(try fixture.harness.downloadStore.fetch(downloadId: fixture.downloadID) == nil)
+    #expect(FileManager.default.fileExists(atPath: fixture.fileURL.path) == false)
+  }
+
+  @Test("finished auto-delete leaves an Audiobookshelf transfer in flight alone")
+  func finishedAutoDeleteLeavesAnABSTransferAlone() async throws {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    let episode = try await harness.seedPodcastEpisode(episodeID: "episode-a")
+    let row = try harness.downloadStore.enqueue(
+      accountId: harness.accountId, itemId: harness.podcastItemRowId,
+      podcastEpisodeId: episode.id, serverFileIno: "in-flight", orderIndex: 0,
+      destinationRelativePath: "show/in-flight.mp3", expectedBytes: 50,
+      expectedMimeType: "audio/mpeg", fileDurationSeconds: 30, origin: .automatic)
+    let downloadID = try #require(row.id)
+    _ = try harness.downloadStore.transition(downloadId: downloadID, to: .downloading)
+
+    try await harness.coordinator.purgeEpisodeDownload(
+      itemID: DownloadCoordinatorHarness.podcastItemID, episodeID: "episode-a",
+      source: .finishedDownloadAutoDelete)
+
+    #expect(try harness.downloadStore.fetch(downloadId: downloadID)?.state == .downloading)
+  }
+
+  private func reapABS(
+    _ fixture: ABSReapFixture, afterSelection edit: @escaping @Sendable () async throws -> Void
+  ) async throws {
+    let store = PodcastAutoDownloadReapStore(
+      database: fixture.harness.database, accountId: fixture.harness.accountId)
+    #expect(
+      try await store.reapCandidates() == [
+        EpisodeDownloadKey(
+          itemID: DownloadCoordinatorHarness.podcastItemID, episodeID: ABSReapFixture.episodeID)
+      ], "the episode is a candidate before the late edit")
+    await PodcastAutoDownloadReaper(
+      reapCandidateProvider: EditAfterSelection(store: store, edit: edit),
+      purging: fixture.harness.coordinator
+    ).reap()
+  }
+
+  private func expectABSDownloadKept(_ fixture: ABSReapFixture) throws {
+    #expect(
+      try fixture.harness.downloadStore.fetch(downloadId: fixture.downloadID)?.state == .completed)
+    #expect(FileManager.default.fileExists(atPath: fixture.fileURL.path))
+  }
+
   private func makeRSSReapFixture() async throws -> RSSReapFixture {
     let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
     let claimed = try await harness.seedRSSDownload(bytes: 50)
@@ -297,6 +427,18 @@ import Testing
     func reapCandidates() async throws -> [EpisodeDownloadKey] {
       let candidates = try await store.reapCandidates()
       _ = try await downloads.promoteToManualAsync(downloadId: downloadID)
+      return candidates
+    }
+  }
+
+  /// Kept for the same reason: commits an edit between the candidate read and the first purge.
+  private struct EditAfterSelection: PodcastAutoDownloadReapCandidateProviding {
+    let store: any PodcastAutoDownloadReapCandidateProviding
+    let edit: @Sendable () async throws -> Void
+
+    func reapCandidates() async throws -> [EpisodeDownloadKey] {
+      let candidates = try await store.reapCandidates()
+      try await edit()
       return candidates
     }
   }
@@ -428,6 +570,45 @@ import Testing
   }
 
   // MARK: - Fixtures
+
+  private struct ABSReapFixture: Sendable {
+    static let episodeID = "episode-b"
+    let harness: DownloadCoordinatorHarness
+    let downloadID: Int64
+    let episodeRowID: Int64
+    let fileURL: URL
+
+    func enqueueInUpNext() async throws {
+      let identity = try #require(
+        ListeningIdentity.podcastEpisode(
+          itemID: DownloadCoordinatorHarness.podcastItemID, episodeID: Self.episodeID))
+      try await ListeningQueueStore(database: harness.database, accountId: harness.accountId)
+        .append(identity: identity)
+    }
+  }
+
+  /// One completed automatic download that Keep Latest 1 puts outside the window.
+  private func makeABSReapFixture() async throws -> ABSReapFixture {
+    let harness = try await DownloadCoordinatorHarness(startSubscriptions: false)
+    try await insertShowOverride(
+      harness.database, accountId: harness.accountId, itemId: harness.podcastItemRowId)
+    _ = try await PersistenceFixtures.insertEpisode(
+      harness.database, accountId: harness.accountId, itemId: harness.podcastItemRowId,
+      serverEpisodeId: "episode-a", publishedAt: Date(timeIntervalSince1970: 2_000))
+    let episodeRowID = try await PersistenceFixtures.insertEpisode(
+      harness.database, accountId: harness.accountId, itemId: harness.podcastItemRowId,
+      serverEpisodeId: ABSReapFixture.episodeID, publishedAt: Date(timeIntervalSince1970: 1_000))
+    let downloadID = try insertDownload(
+      harness.downloadStore, accountId: harness.accountId, itemId: harness.podcastItemRowId,
+      episodeId: episodeRowID, fileIno: ABSReapFixture.episodeID)
+    let fileURL = harness.downloadFileStore.absoluteURL(
+      forRelativePath: "show/\(ABSReapFixture.episodeID).mp3")
+    try FileManager.default.createDirectory(
+      at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(repeating: 0x42, count: 500).write(to: fileURL)
+    return ABSReapFixture(
+      harness: harness, downloadID: downloadID, episodeRowID: episodeRowID, fileURL: fileURL)
+  }
 
   private struct Show {
     let itemRowId: Int64

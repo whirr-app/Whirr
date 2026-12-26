@@ -101,16 +101,17 @@ struct DownloadedEpisodeLabel: View, Equatable {
   /// `detail` as VoiceOver reads it, the length in words.
   let spokenDetail: String
   let sizeText: String?
+  var isDetail = false
 
   var body: some View {
     HStack {
       VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
         Text(title)
-          .font(WhirrTypeToken.subheadline.font.weight(.semibold))
+          .font(isDetail ? .headline : WhirrTypeToken.subheadline.font.weight(.semibold))
           .lineLimit(2)
         if detail.isEmpty == false {
           Text(detail)
-            .font(WhirrTypeToken.caption2.font)
+            .font(isDetail ? .subheadline : WhirrTypeToken.caption2.font)
             .foregroundStyle(WashInk.secondary)
             .lineLimit(1)
         }
@@ -118,7 +119,7 @@ struct DownloadedEpisodeLabel: View, Equatable {
       Spacer(minLength: WhirrSpacing.small)
       if let sizeText {
         Text(sizeText)
-          .font(WhirrTypeToken.caption.font)
+          .font(isDetail ? .subheadline : WhirrTypeToken.caption.font)
           .monospacedDigit()
           .foregroundStyle(WashInk.secondary)
       }
@@ -163,10 +164,11 @@ extension View {
   /// The episode row's `List` traits. They must be applied outside any `.equatable()` wrapping
   /// the row: `List` does not read row traits from inside an `EquatableView`, and the row falls
   /// back to the system inset, separator and fill.
-  func downloadedEpisodeListRowTraits() -> some View {
+  func downloadedEpisodeListRowTraits(leading: CGFloat = DownloadsViewPresentation.episodeRowLeadingInset) -> some View
+  {
     listRowInsets(
       EdgeInsets(
-        top: 0, leading: DownloadsViewPresentation.episodeRowLeadingInset, bottom: 0,
+        top: 0, leading: leading, bottom: 0,
         trailing: WhirrSpacing.medium)
     )
     .listRowSeparator(.hidden)

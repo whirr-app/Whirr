@@ -10,6 +10,7 @@ import TestSupport
 nonisolated final class FakeBackgroundDownloadTaskHandle: BackgroundDownloadTaskHandle,
   @unchecked Sendable
 {
+  let originalRequest: URLRequest?
   private let taskDescriptionBox: Locked<String?>
   private let expectedBytesBox = Locked<Int64>(0)
   private let resumeBox = Locked(0)
@@ -30,7 +31,15 @@ nonisolated final class FakeBackgroundDownloadTaskHandle: BackgroundDownloadTask
   var suspendCallCount: Int { suspendBox.value }
   var cancelCallCount: Int { cancelBox.value }
 
-  init(taskDescription: String? = nil) {
+  init(taskDescription: String? = nil, originalRequest: URLRequest? = nil) {
+    // Keep only the network flags in the task fake. The session records the full request.
+    self.originalRequest = originalRequest.map { original in
+      var flags = URLRequest(url: URL(fileURLWithPath: "/"))
+      flags.allowsCellularAccess = original.allowsCellularAccess
+      flags.allowsExpensiveNetworkAccess = original.allowsExpensiveNetworkAccess
+      flags.allowsConstrainedNetworkAccess = original.allowsConstrainedNetworkAccess
+      return flags
+    }
     taskDescriptionBox = Locked(taskDescription)
   }
 

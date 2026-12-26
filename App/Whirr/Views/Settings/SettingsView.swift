@@ -69,7 +69,7 @@ struct SettingsView<
   /// Which mode's Settings this is. Row and control presence is decided in
   /// `SettingsViewPresentation.isShown(_:mode:)`.
   private let mode: SettingsMode
-  /// The graph's setup flow, presented as a sheet by the podcasts-only row that connects a server.
+  /// The graph's setup flow for connecting a server in podcasts-only mode.
   /// Nil in compositions that have none to offer, which hides the row.
   private let setupFlow: SetupFlowModel?
   /// Settings › About › Report a Problem reads through these. Default to no-op sources and a
@@ -89,7 +89,6 @@ struct SettingsView<
   @State private var deferredArtworkCache = DeferredModel<ArtworkCacheModel>()
   @State private var deferredLibrarySelection = DeferredModel<LibrarySelectionSettingsModel>()
   @State private var nativeSubscriptionsEnabled = true
-  @State private var isConnectServerPresented = false
   private let adSkip = AdSkipSettingsModel.shared
 
   private var settingsModel: SettingsModel {
@@ -240,15 +239,6 @@ struct SettingsView<
     .toolbarColorScheme(contentColorScheme, for: .navigationBar)
     .navigationTitle("Settings")
     .navigationBarTitleDisplayMode(.inline)
-    // Setup, raised from the mode's one server-facing row. `RootView` owns the `.authenticated`
-    // observer: it rebuilds the graph, and the replacement model's dismissed Settings presentation
-    // takes this sheet with it.
-    .sheet(isPresented: $isConnectServerPresented) {
-      if let setupFlow {
-        SetupFlowView(model: setupFlow, onLoggedOut: onLoggedOut)
-          .adaptiveSheetPresentation(role: .large)
-      }
-    }
     .task {
       await resolutionModel.refresh()
       await librarySelectionModel.load()
@@ -278,7 +268,7 @@ struct SettingsView<
   }
 
   private var appearanceSection: some View {
-    Section(SettingsSection.appearance.header ?? "") {
+    Section {
       Picker("Theme", selection: appearanceStore.selection) {
         ForEach(AppAppearance.allCases) { appearance in
           Text(appearance.displayName)
@@ -286,6 +276,8 @@ struct SettingsView<
         }
       }
       .pickerStyle(.menu)
+    } header: {
+      Text(SettingsSection.appearance.header ?? "").foregroundStyle(AppChrome.promptInk)
     }
   }
 
@@ -475,20 +467,18 @@ struct SettingsView<
     .accessibilityIdentifier(ScreenAccessibilityID.settingsServerAccountLink)
   }
 
-  /// Presents setup as a sheet rather than pushing it, so Settings stays the surface underneath and
-  /// a failed sign-in can simply be dismissed back onto it.
   @ViewBuilder
   private var audiobookshelfRow: some View {
-    if setupFlow != nil {
-      Button {
-        isConnectServerPresented = true
+    if let setupFlow {
+      NavigationLink {
+        SetupFlowView(model: setupFlow, onLoggedOut: onLoggedOut)
+          .navigationBarTitleDisplayMode(.inline)
       } label: {
         settingsRow(
           title: SettingsCopy.connectServerRowTitle,
           detail: SettingsCopy.connectServerRowDetail,
           systemImage: "server.rack")
       }
-      .buttonStyle(.plain)
       .accessibilityIdentifier(ScreenAccessibilityID.settingsAudiobookshelfLink)
     }
   }

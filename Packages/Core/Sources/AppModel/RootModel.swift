@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import Persistence
 import PlayerCore
@@ -69,6 +70,7 @@ public final class RootModel {
   public private(set) var showsPodcastsTab = true
 
   private let dependencies: AppDependencies
+  private let browseFilterDefaults: any BrowseFilterDefaults
 
   @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var selectionObservationTask: Task<Void, Never>?
@@ -86,13 +88,17 @@ public final class RootModel {
   /// on them would skip it and leave a fresh login unsynced.
   @ObservationIgnored private var hasRequestedFirstCataloguePull = false
   @ObservationIgnored private(set) var pendingSelectionSnapshot: LibrarySelectionSnapshot?
+  /// The included, accessible libraries of the last applied snapshot; nil before the first.
+  @ObservationIgnored private var includedLibraryIDs: Set<String>?
 
   /// `focusSpeed` is the Focus filter's speed as the App holds it across rebuilds; this graph's
   /// rate coordinator starts under it.
   public init(
-    dependencies: AppDependencies, focusSpeed: FocusSpeed? = nil, continuing: PlaybackModel? = nil
+    dependencies: AppDependencies, focusSpeed: FocusSpeed? = nil, continuing: PlaybackModel? = nil,
+    browseFilterDefaults: any BrowseFilterDefaults = UserDefaults.standard
   ) {
     self.dependencies = dependencies
+    self.browseFilterDefaults = browseFilterDefaults
     // Every input this decision needs is synchronous (account restoration, the selection mode,
     // the removal journal, the mode flag), so the launch presentation is settled here rather than
     // a scheduling hop into the shell. A surviving removal wins outright: it gates login and setup
@@ -354,10 +360,14 @@ public final class RootModel {
 
   /// Clears account-scoped selection-application state before resetting navigation for logout.
   /// The explicit wrapper matters when logout removes the shell before a sheet's `onDismiss` can
-  /// run.
+  /// run. Also drops both browse filters, stored and live, so the next account starts unfiltered.
   public func resetForLogout() {
     isSettingsPresentationSuspended = false
     pendingSelectionSnapshot = nil
+    includedLibraryIDs = nil
+    searchModel?.discardForLogout()
+    browseModel?.clearFilters()
+    BrowseFilterStorage.clearAll(from: browseFilterDefaults)
     navigation.resetForLogout()
   }
 
@@ -385,12 +395,14 @@ public final class RootModel {
     isNoAccessibleLibrary = false
 
     if browseModel == nil || searchModel == nil {
-      let browseModel = LibraryBrowseModel(library: dependencies.library, sync: dependencies.sync)
+      let browseModel = LibraryBrowseModel(
+        library: dependencies.library, sync: dependencies.sync, defaults: browseFilterDefaults)
       self.browseModel = browseModel
       offlinePrompt.attach(browseModel)
       searchModel = SearchModel(
         library: dependencies.library, searchReading: dependencies.searchReading,
-        sync: dependencies.sync, recentSearchStore: dependencies.recentSearchStore)
+        sync: dependencies.sync, recentSearchStore: dependencies.recentSearchStore,
+        defaults: browseFilterDefaults)
     }
 
     // First resolution for a graph that gets no `.foreground` (login, endpoint switch, the recovery
@@ -431,6 +443,18 @@ public final class RootModel {
     canChooseLibraries = snapshot.libraries.contains(where: \.isAccessible)
     updatePodcastAvailability(from: snapshot)
     resolveLibraryIfAuthenticated(refreshOnFirstResolution: false)
+    rerunSearchIfLibrariesChanged(snapshot)
+  }
+
+  /// Search results read only included, accessible libraries, so a change to that set makes the
+  /// rows on screen stale.
+  private func rerunSearchIfLibrariesChanged(_ snapshot: LibrarySelectionSnapshot) {
+    let included = Set(
+      snapshot.libraries.filter { $0.isAccessible && $0.isIncluded }.map(\.serverLibraryID))
+    let previous = includedLibraryIDs
+    includedLibraryIDs = included
+    guard let previous, previous != included else { return }
+    searchModel?.rerunForChangedLibraries()
   }
 
   /// Applies one selection snapshot to the Podcasts tab's visibility. When the last accessible,

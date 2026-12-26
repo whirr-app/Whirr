@@ -228,6 +228,22 @@ import Testing
     #expect(reducer.state.phase == .paused)
   }
 
+  /// Both report `.seeking`, but only one says where the listener chose to be.
+  @Test func aReloadIsToldApartFromASeek() {
+    var reducer = Self.playingReducer()
+    _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 15), now: 15)
+    _ = reducer.handle(.pause, now: 15)
+
+    let reload = reducer.handle(Self.setMap(Self.map), now: 16)
+    _ = reducer.handle(.ready(generation: 2), now: 16.1)
+    let seek = reducer.handle(.seek(toGlobalOffset: 40), now: 17)
+
+    #expect(reload.progressEvents.map(\.phase) == [.seeking])
+    #expect(reload.progressEvents.map(\.isReload) == [true])
+    #expect(seek.progressEvents.map(\.phase) == [.seeking])
+    #expect(seek.progressEvents.map(\.isReload) == [false])
+  }
+
   @Test func aReloadFromInsideACutStartsAtItsEnd() {
     var reducer = Self.playingReducer()
     _ = reducer.handle(.positionUpdated(generation: 1, localOffset: 11), now: 11)

@@ -136,6 +136,15 @@ public enum PlayerMetric {
   public static let chromeScrubberToTransportSpacing: CGFloat = 36
   public static let chromeTransportToQuickActionsSpacing: CGFloat = 32
 
+  /// The same seams on a compact-height page, an iPhone in landscape, where the chrome stands under
+  /// the metadata in one column of about 370pt. The standard seams leave the metadata some 40pt
+  /// there, less than a title and its author; the scrubber's and quick actions' own hit targets
+  /// still separate the rows.
+  public static let compactChromeTopSeam: CGFloat = 4
+  public static let compactChromeScrubberToTransportSpacing: CGFloat = 12
+  public static let compactChromeTransportToQuickActionsSpacing: CGFloat = 12
+  public static let compactChromeBottomClearance: CGFloat = 16
+
   /// Scrubber hit-target height. The visual track is thinner (`scrubberVisualTrackHeight`,
   /// growing to `scrubberActiveTrackHeight` while a drag is in flight, like the system media
   /// scrubber); the tappable region stays at the full minimum regardless.

@@ -30,7 +30,7 @@ extension PlaybackSessionCoordinator {
     {
     case .persisted: return finish(.persisted(.cachedOnline))
     case .writeFailed: failedRoutes.append(.cachedOnline)
-    case .notActive, .suppressed: break
+    case .notActive, .suppressed, .unchanged: break
     }
 
     let rows: TickRows
@@ -50,7 +50,7 @@ extension PlaybackSessionCoordinator {
     {
     case .persisted: return finish(.persisted(.local))
     case .writeFailed: failedRoutes.append(.local)
-    case .notActive, .suppressed: break
+    case .notActive, .suppressed, .unchanged: break
     }
 
     switch persistOnlineTickIfActive(
@@ -61,15 +61,16 @@ extension PlaybackSessionCoordinator {
     {
     case .persisted: return finish(.persisted(.online))
     case .writeFailed: failedRoutes.append(.online)
-    case .notActive, .suppressed: break
+    case .notActive, .suppressed, .unchanged: break
     }
 
     switch persistSessionlessTick(
       accountId: rows.accountId, itemID: itemID, episodeID: episodeID, itemRowId: rows.itemRowId,
       episodeRowId: rows.episodeRowId, accountRecord: rows.accountRecord, currentTime: currentTime,
-      listenedDelta: listenedDelta, isFinished: isFinished, heardAt: heardAt)
+      listenedDelta: listenedDelta, isFinished: isFinished, isSeek: isSeek, heardAt: heardAt)
     {
     case .persisted: return finish(.persisted(.sessionless))
+    case .unchanged: return finish(.dropped(.placeUnchanged))
     case .writeFailed:
       failedRoutes.append(.sessionless)
       return finish(.dropped(.everyWriteFailed))
@@ -80,6 +81,7 @@ extension PlaybackSessionCoordinator {
         listenedDelta: listenedDelta, isFinished: isFinished, heardAt: heardAt)
       {
       case .persisted: return finish(.persisted(.displaced))
+      case .unchanged: return finish(.dropped(.placeUnchanged))
       case .writeFailed:
         failedRoutes.append(.displaced)
         return finish(.dropped(.everyWriteFailed))
@@ -97,12 +99,15 @@ extension PlaybackSessionCoordinator {
     case writeFailed
     /// The `ABS_VARIANT` scaffolding declined to attempt the write (sessionless branch only).
     case suppressed
+    /// Nothing to save (the branches without a session only).
+    case unchanged
   }
 
   private enum DisplacedTickBranch {
     case notActive
     case persisted
     case writeFailed
+    case unchanged
   }
 
   struct TickRows {
@@ -155,6 +160,7 @@ extension PlaybackSessionCoordinator {
     if let updated = try? tickWriter.recordNextTick(sessionId: sessionId, tick: tick) {
       target.session = updated
       cachedOnlineTickTarget = target
+      notePlayerPlace(currentTime, in: updated)
       return .persisted
     }
     progressSegmentBySessionID[sessionId] = previousSegment
@@ -208,6 +214,7 @@ extension PlaybackSessionCoordinator {
     guard (try? tickWriter.recordLocalTick(sessionId: sessionId, tick: tick)) != nil else {
       return .writeFailed
     }
+    notePlayerPlace(currentTime, in: activeLocal)
     return .persisted
   }
 
@@ -217,7 +224,7 @@ extension PlaybackSessionCoordinator {
     isFinished: Bool, isSeek: Bool, heardAt: Date?
   ) -> TickBranch {
     guard let existing = try? sessionStore.fetchActiveSession(accountId: accountId),
-      let sessionId = existing.id, existing.itemId == itemRowId,
+      !existing.closePending, let sessionId = existing.id, existing.itemId == itemRowId,
       existing.podcastEpisodeId == episodeRowId
     else { return .notActive }
 
@@ -231,6 +238,7 @@ extension PlaybackSessionCoordinator {
     cachedOnlineTickTarget = OnlineTickTarget(
       accountRecord: accountRecord, itemID: itemID, episodeID: episodeID,
       itemRowId: itemRowId, session: updated)
+    notePlayerPlace(currentTime, in: updated)
     return .persisted
   }
 
@@ -238,52 +246,31 @@ extension PlaybackSessionCoordinator {
   /// this device is still playing it, so the position is real listening that would otherwise be
   /// discarded silently. Admits only the item `performStart` most recently prepared. A
   /// switch-displaced straggler goes to `persistDisplacedTick` below; a straggler inside the
-  /// `stragglerGrace` window after a stop stays dropped, while sustained ticks beyond it re-arm
-  /// the retired item. After a logout quiesce nothing re-arms.
+  /// `stragglerGrace` window after a stop stays dropped unless it is a seek, while ticks with
+  /// listening beyond it re-arm the retired item. After a logout quiesce nothing re-arms.
   ///
   /// Position only, never a session (`recordSessionlessTick` explains why). Diagnostics are loud:
   /// a session died underneath live audio, so `PlaybackTickTrace` marks every sessionless outcome
   /// noteworthy and `persistTick` emits the line.
   private func persistSessionlessTick(
     accountId: Int64, itemID: String, episodeID: String?, itemRowId: Int64, episodeRowId: Int64?,
-    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool, heardAt: Date?
+    accountRecord: AccountRecord, currentTime: Double, listenedDelta: Double, isFinished: Bool,
+    isSeek: Bool, heardAt: Date?
   ) -> TickBranch {
     let identity = ActivePlaybackItem(
       itemID: itemID, episodeID: episodeID, itemRowId: itemRowId, episodeRowId: episodeRowId,
       accountId: accountId)
-    if activePlaybackItem != identity {
-      // Not what this device started, unless a stop retired it and the ticks never stopped. Then
-      // the audio is still playing and the stop was wrong. The same sustained-tick evidence
-      // admits a coordinator created underneath process-lifetime audio. `quiesceForLogout`
-      // retires through the same `performStop`, but ticks that outlive it belong to an account
-      // mid-removal, so no amount of live audio re-arms across that boundary.
-      if isQuiescedForLogout { return .notActive }
-      let now = clock.now()
-      if let retired = retiredPlaybackItem, retired.item == identity,
-        now.timeIntervalSince(retired.stoppedAt) > Self.stragglerGrace
-      {
-        // The retired item proved live below.
-      } else if activePlaybackItem == nil, displacedPlaybackItem == nil,
-        retiredPlaybackItem == nil
-      {
-        guard let candidate = unarmedPlaybackCandidate, candidate.item == identity else {
-          unarmedPlaybackCandidate = RetiredPlaybackItem(item: identity, stoppedAt: now)
-          return .notActive
-        }
-        guard now.timeIntervalSince(candidate.stoppedAt) > Self.stragglerGrace else {
-          return .notActive
-        }
-      } else {
-        return .notActive
-      }
-      activePlaybackItem = identity
-      retiredPlaybackItem = nil
-      unarmedPlaybackCandidate = nil
-    }
+    guard admitsSessionlessTick(for: identity, isSeek: isSeek, listenedDelta: listenedDelta) else { return .notActive }
 
     // `A`/`B` are the no-write variants of the device experiment `tracesTickOutcome` documents.
     let variant = ProcessInfo.processInfo.environment["ABS_VARIANT"]
     if variant == "A" || variant == "B" { return .suppressed }
+
+    if isAtRest(
+      at: currentTime, for: identity, listenedDelta: listenedDelta, isBoundary: isFinished || isSeek)
+    {
+      return .unchanged
+    }
 
     guard
       (try? tickWriter.recordSessionlessTick(
@@ -298,10 +285,64 @@ extension PlaybackSessionCoordinator {
           now: clock.now(), heardAt: heardAt,
           // This route writes no listening delta, so a delta gate on the write would silence the
           // safety net. Activity is audio still playing, or listening the player measured: a
-          // switch straggler arrives after the phase has moved to the new item (PSW.9).
-          isActivity: cadencePhase == .playing || listenedDelta > 0))) != nil
+          // switch straggler arrives after the phase has moved to the new item (PSW.9). So is a
+          // seek, which no session is left to send.
+          isActivity: cadencePhase == .playing || listenedDelta > 0
+            || (isSeek
+              && movesSavedPlace(
+                to: currentTime, accountId: accountId, itemRowId: itemRowId, episodeRowId: episodeRowId))
+        ))) != nil
     else { return .writeFailed }
+    lastPlayerPlace = PlayerPlace(
+      accountId: accountId, itemRowId: itemRowId, episodeRowId: episodeRowId, position: currentTime)
     return .persisted
+  }
+
+  /// Whether the sessionless net takes a tick for `identity`, re-arming the item when the ticks
+  /// prove its audio is still running.
+  private func admitsSessionlessTick(
+    for identity: ActivePlaybackItem, isSeek: Bool, listenedDelta: Double
+  ) -> Bool {
+    if activePlaybackItem == identity { return true }
+    // Not what this device started, unless a stop retired it and the ticks never stopped. Then
+    // the audio is still playing and the stop was wrong. The same sustained-tick evidence
+    // admits a coordinator created underneath process-lifetime audio. `quiesceForLogout`
+    // retires through the same `performStop`, but ticks that outlive it belong to an account
+    // mid-removal, so no amount of live audio re-arms across that boundary.
+    if isQuiescedForLogout { return false }
+    let now = clock.now()
+    if let retired = retiredPlaybackItem, retired.item == identity {
+      // Backgrounding while paused closes the session but leaves the player loaded. A seek there is
+      // the listener's own act, never a straggler, and no evidence of audio: nothing re-arms.
+      if isSeek { return true }
+      // Nor is a tick with nothing heard, such as one that restates the position when the speed
+      // changes. The phase cannot say so: the close resets it to `.idle`, under running audio too.
+      if listenedDelta <= 0 { return false }
+      guard now.timeIntervalSince(retired.stoppedAt) > Self.stragglerGrace else { return false }
+    } else {
+      guard activePlaybackItem == nil, displacedPlaybackItem == nil, retiredPlaybackItem == nil
+      else { return false }
+      guard let candidate = unarmedPlaybackCandidate, candidate.item == identity else {
+        unarmedPlaybackCandidate = RetiredPlaybackItem(item: identity, stoppedAt: now)
+        return false
+      }
+      guard now.timeIntervalSince(candidate.stoppedAt) > Self.stragglerGrace else { return false }
+    }
+    activePlaybackItem = identity
+    retiredPlaybackItem = nil
+    unarmedPlaybackCandidate = nil
+    return true
+  }
+
+  /// A reset writes 0 and then seeks a loaded player there. Sending that seek would recreate the
+  /// server's row, so only a seek that changes the saved place counts.
+  private func movesSavedPlace(
+    to position: Double, accountId: Int64, itemRowId: Int64, episodeRowId: Int64?
+  ) -> Bool {
+    let saved = try? mediaProgressDAO.fetchCurrent(
+      accountId: accountId,
+      identity: Self.progressIdentity(itemRowId: itemRowId, episodeRowId: episodeRowId))
+    return position != (saved?.currentTime ?? 0)
   }
 
   /// The switch-specific last resort. Unlike `persistSessionlessTick`, this route is not part of
@@ -316,6 +357,9 @@ extension PlaybackSessionCoordinator {
       displaced.itemID == itemID, displaced.episodeID == episodeID,
       displaced.itemRowId == itemRowId, displaced.episodeRowId == episodeRowId
     else { return .notActive }
+    if isAtRest(at: currentTime, for: displaced, listenedDelta: listenedDelta, isBoundary: isFinished) {
+      return .unchanged
+    }
 
     guard
       (try? tickWriter.recordSessionlessTick(
@@ -362,8 +406,18 @@ extension PlaybackSessionCoordinator {
     let nextLocalSequence: Int64 =
       advanceSequenceInStore ? 0 : max(existing.lastLocalSequence, progress?.localSequence ?? 0) + 1
     // A seek whose own event still carried the old position lands its destination on the next
-    // tick with nothing listened. Moving away from the saved position is activity too.
-    let moved = progress.map { abs($0.currentTime - currentTime) > Self.activityMoveTolerance } ?? false
+    // tick with nothing listened. Moving away from the saved position is activity too. Being where
+    // the player already was is not, nor, until a local session has any activity, being where it
+    // opened: a pull may have moved the saved place meanwhile. With no saved place, only the player
+    // can have moved it, by skipping opening silence, say.
+    let opened = existing.lastActivityAt == nil ? existing.startPosition : nil
+    let playerPlace = knownPlayerPlace(
+      accountId: existing.accountId, itemRowId: itemRowId, episodeRowId: existing.podcastEpisodeId)
+    let moved =
+      progress.map { saved in
+        [saved.currentTime, opened, playerPlace].compactMap(\.self)
+          .allSatisfy { abs($0 - currentTime) > PlaybackTick.activityMoveTolerance }
+      } ?? false
 
     return PlaybackTick(
       globalPosition: currentTime,
@@ -379,9 +433,31 @@ extension PlaybackSessionCoordinator {
     )
   }
 
-  /// Player positions jitter by fractions of a second around a pause or resume, which is not the
-  /// listener moving.
-  static let activityMoveTolerance: Double = 1
+  /// Whether a player is only saying again where it was last saved. A write without a session is
+  /// unconditional, and a pull may have moved the saved place since.
+  private func isAtRest(
+    at currentTime: Double, for identity: ActivePlaybackItem, listenedDelta: Double, isBoundary: Bool
+  ) -> Bool {
+    guard listenedDelta <= 0, isBoundary == false, cadencePhase != .playing,
+      let place = knownPlayerPlace(
+        accountId: identity.accountId, itemRowId: identity.itemRowId, episodeRowId: identity.episodeRowId)
+    else { return false }
+    return abs(place - currentTime) <= PlaybackTick.activityMoveTolerance
+  }
+
+  private func notePlayerPlace(_ position: Double, in session: PlaybackSessionRecord) {
+    lastPlayerPlace = PlayerPlace(
+      accountId: session.accountId, itemRowId: session.itemId, episodeRowId: session.podcastEpisodeId,
+      position: position)
+  }
+
+  /// Nil when the last saved tick was for another title.
+  func knownPlayerPlace(accountId: Int64, itemRowId: Int64, episodeRowId: Int64?) -> Double? {
+    guard let place = lastPlayerPlace, place.accountId == accountId, place.itemRowId == itemRowId,
+      place.episodeRowId == episodeRowId
+    else { return nil }
+    return place.position
+  }
 
   static func progressIdentity(
     itemRowId: Int64, episodeRowId: Int64?

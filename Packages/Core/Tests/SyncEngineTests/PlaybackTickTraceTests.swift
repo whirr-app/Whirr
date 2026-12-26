@@ -45,7 +45,7 @@ import Testing
   @Test func everyDroppedTickIsWorthALine() {
     for reason in [
       PlaybackTickTrace.DropReason.noAccountRow, .noItemRow, .noEpisodeRow, .everyWriteFailed,
-      .notPlayingThisItem, .suppressedByVariant,
+      .notPlayingThisItem, .placeUnchanged, .suppressedByVariant,
     ] {
       #expect(record(outcome: .dropped(reason)).isNoteworthy, "\(reason) must be visible")
     }

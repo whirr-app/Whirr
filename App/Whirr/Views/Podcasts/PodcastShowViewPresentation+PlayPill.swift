@@ -67,9 +67,9 @@ nonisolated extension PodcastShowViewPresentation {
     case .unplayed:
       return PlayPill(
         state: PodcastEpisodePlayPillState(
-          glyph: .play, text: duration.map(DurationText.compact) ?? playPillPlay,
+          glyph: .play, text: duration.map(DurationText.short) ?? playPillPlay,
           widthClass: .idle,
-          accessibilityLabel: spokenAction(playPillPlay, duration.map(spokenDuration))),
+          accessibilityLabel: spokenAction(playPillPlay, duration.map { spokenDuration($0, isLength: true) })),
         tap: control == .resume ? .toggleLoaded(pause: false) : .start(fromStart: false))
     }
   }
@@ -80,9 +80,11 @@ nonisolated extension PodcastShowViewPresentation {
 
   /// "1 hour 17 minutes", "45 minutes", "2 hours", "less than a minute": the pill's printed
   /// figure in words, on the same minute rounding as `DurationText.compact`.
-  static func spokenDuration(_ seconds: Double) -> String {
+  static func spokenDuration(_ seconds: Double, isLength: Bool = false) -> String {
+    // An episode length uses the row’s whole minutes. Remaining time follows the rounded player clock.
+    if isLength && seconds > 0 && seconds < 60 { return "1 minute" }
     guard seconds.isFinite, seconds >= 60 else { return "less than a minute" }
-    let totalMinutes = Int((min(seconds, 1e9) / 60).rounded())
+    let totalMinutes = Int((min(seconds, 1e9) / 60).rounded(isLength ? .down : .toNearestOrAwayFromZero))
     let hours = totalMinutes / 60
     let minutes = totalMinutes % 60
     let hourText = hours == 1 ? "1 hour" : "\(hours) hours"

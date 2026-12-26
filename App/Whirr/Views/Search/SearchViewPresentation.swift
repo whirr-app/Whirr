@@ -41,7 +41,7 @@ struct SearchViewPresentation {
   /// Whether a change to the search field's text is news to the model, or the field catching up
   /// to a query the model set itself (`selectRecent`, or `showSearch` from another tab). Echoing
   /// it back through `updateQuery` would cancel the undebounced search those paths just started
-  /// and restart it behind the 300 ms debounce. `.onChange(of:)` fires identically for a
+  /// and restart it behind the search debounce. `.onChange(of:)` fires identically for a
   /// keystroke and a programmatic mirror, so comparing against the model is the only test.
   static func shouldPushFieldTextToModel(fieldText: String, modelQuery: String) -> Bool {
     fieldText != modelQuery
@@ -62,6 +62,8 @@ struct SearchViewPresentation {
   /// wrong. The local-first phase of every search is incomplete, so it must not caveat.
   static func resultsBanner(for completeness: SearchModel.ResultsCompleteness) -> String? {
     switch completeness {
+    case .localOnly:
+      return "Searching this device. Submit to search the server."
     case .awaitingServer, .complete:
       // Still fetching, or nothing missing. The search field shows its own activity.
       return nil

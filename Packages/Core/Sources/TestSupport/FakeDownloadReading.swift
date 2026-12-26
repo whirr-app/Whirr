@@ -56,9 +56,17 @@ public final class FakeDownloadReading: DownloadReading, @unchecked Sendable {
   /// stream was consumed. A test of deferred construction asserts it stays 0.
   public var statusObservationCount: Int { statusObservationCountBox.value }
 
+  public let itemObservationTerminations = TestCountRecorder(label: "item status and format streams")
+
+  public func finishItemObservations(itemId: String) {
+    for continuation in statusContinuations.value[itemId] ?? [] { continuation.finish() }
+    for continuation in formatStatusContinuations.value[itemId] ?? [] { continuation.finish() }
+  }
+
   public func observeItemDownloadStatus(itemId: String) -> AsyncStream<ItemDownloadStatus> {
     statusObservationCountBox.withValue { $0 += 1 }
     return AsyncStream { continuation in
+      continuation.onTermination = { [itemObservationTerminations] _ in itemObservationTerminations.record() }
       statusContinuations.withValue { $0[itemId, default: []].append(continuation) }
     }
   }
@@ -82,6 +90,7 @@ public final class FakeDownloadReading: DownloadReading, @unchecked Sendable {
     -> AsyncStream<ItemFormatDownloadStatus>
   {
     AsyncStream { continuation in
+      continuation.onTermination = { [itemObservationTerminations] _ in itemObservationTerminations.record() }
       formatStatusContinuations.withValue { $0[itemId, default: []].append(continuation) }
     }
   }

@@ -1,4 +1,5 @@
 import ABSApi
+import DesignSystem
 import Foundation
 import SyncEngine
 import UIKit
@@ -144,6 +145,8 @@ final class DrawnArtwork {
   private var key: ArtworkKey?
   private var image: UIImage?
 
+  private var generated: GeneratedCoverArt?
+
   init() {}
 
   /// Records the finished cover for `key`: the one a body pass drew, or `nil` when it drew a seed
@@ -151,6 +154,7 @@ final class DrawnArtwork {
   func note(_ image: UIImage?, for key: ArtworkKey) {
     requestedKey = key
     self.key = key
+    generated = nil
     self.image = image
   }
 
@@ -158,16 +162,24 @@ final class DrawnArtwork {
   /// Keep the request separately so a reused anchor cannot borrow the previous episode's image.
   func noteDisplay(
     primary: UIImage?, fallback: UIImage?, standIn: UIImage?, for request: ArtworkKey,
-    fallbackSource: ArtworkSource?
+    fallbackSource: ArtworkSource?, generated: GeneratedCoverArt? = nil
   ) -> Fallback? {
     guard primary == nil, let substitute = fallback ?? standIn,
       let displayed = request.fallingBack(to: fallbackSource)
     else {
+      if primary == nil, let generated, !generated.displayTitle.isEmpty {
+        if key != request || self.generated != generated {
+          note(nil, for: request)
+          self.generated = generated
+        }
+        return nil
+      }
       note(primary, for: request)
       return nil
     }
     requestedKey = request
     key = displayed
+    self.generated = nil
     image = substitute
     return fallback == nil ? nil : Fallback(requested: request, displayed: displayed)
   }
@@ -178,6 +190,15 @@ final class DrawnArtwork {
 
   /// The image last recorded for `key`.
   func image(for key: ArtworkKey) -> UIImage? {
-    self.key == key ? image : nil
+    guard self.key == key else { return nil }
+    // Only the player transition needs pixels for the SwiftUI paperback. Keep them local
+    // to this draw so a generated image never counts as a prepared server cover.
+    if image == nil, let generated,
+      let bitmap = GeneratedCoverArtRasterizer.cgImage(
+        for: generated, pixelWidth: key.variant.pixelWidth)
+    {
+      image = UIImage(cgImage: bitmap)
+    }
+    return image
   }
 }

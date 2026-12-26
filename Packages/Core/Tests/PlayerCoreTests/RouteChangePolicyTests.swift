@@ -13,10 +13,17 @@ import Testing
     #expect(action == .pause)
   }
 
-  @Test func oldDeviceUnavailableWhileNotPlayingTakesNoAction() {
+  @Test func oldDeviceUnavailableWithoutPlaybackIntentTakesNoAction() {
     let policy = RouteChangePolicy()
     #expect(policy.handle(.oldDeviceUnavailable, phase: .paused) == .none)
     #expect(policy.handle(.oldDeviceUnavailable, phase: .buffering) == .none)
+  }
+
+  @Test(arguments: [PlayerPhase.preparing, .buffering, .seeking])
+  func outputLossPausesOnlyIntendedWaits(phase: PlayerPhase) {
+    let policy = RouteChangePolicy()
+    #expect(policy.handle(.oldDeviceUnavailable, phase: phase, isPlaybackIntended: true) == .pause)
+    #expect(policy.handle(.oldDeviceUnavailable, phase: phase, isPlaybackIntended: false) == .none)
   }
 
   @Test func newDeviceAvailableTakesNoAction() {

@@ -21,6 +21,7 @@ public enum MediaFilterPickerStyle: Equatable, Sendable {
 /// (ARCHITECTURE.md layering). The App target maps `MediaFilter.allCases`/
 /// `MediaFilterCopy.label(for:)` to `labels` and reads the chosen index back the same way.
 public struct MediaFilterPicker: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   public let title: String
@@ -122,36 +123,38 @@ public struct MediaFilterPicker: View {
         title: title, labels: labels, selectedIndex: selectedIndex, reduceMotion: reduceMotion,
         onSelect: onSelect)
     case .chips:
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: WhirrSpacing.xSmall) {
-          ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
-            let isDisabled = isDisabled(index)
-            Button {
-              guard isDisabled == false else { return }
-              onSelect(index)
-            } label: {
-              FilterChipLabel(
-                label: label, isSelected: isSelected(index), selectionInk: selectionInk
-              )
-              .padding(.horizontal, WhirrSpacing.small)
-              .padding(.vertical, WhirrSpacing.xSmall)
-              .background(
-                isSelected(index) ? AnyShapeStyle(selectionFill) : AnyShapeStyle(WashFill.control),
-                in: Capsule()
-              )
-              .opacity(isDisabled ? 0.45 : 1)
+      ScrollViewReader { proxy in
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: WhirrSpacing.xSmall) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+              let isDisabled = isDisabled(index)
+              Button {
+                guard isDisabled == false else { return }
+                onSelect(index)
+              } label: {
+                FilterChipLabel(
+                  label: label, isSelected: isSelected(index), selection: selectionColors,
+                  usesCover: selectionTint != nil
+                )
+                .opacity(isDisabled ? 0.45 : 1)
+              }
+              .buttonStyle(.plain)
+              .accessibilityAddTraits(isSelected(index) ? .isSelected : [])
+              .disabled(isDisabled)
+              .id(index)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected(index) ? .isSelected : [])
-            .disabled(isDisabled)
           }
+          .padding(.horizontal, WhirrSpacing.medium)
+          .animation(
+            Self.chipSelectionAnimation(reduceMotion: reduceMotion), value: selectedIndex)
         }
-        .padding(.horizontal, WhirrSpacing.medium)
-        .animation(
-          Self.chipSelectionAnimation(reduceMotion: reduceMotion), value: selectedIndex)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .onChange(of: selectedIndex, initial: true) { _, index in
+          proxy.scrollTo(index)
+        }
+        .onChange(of: typeSize) { _, _ in proxy.scrollTo(selectedIndex) }
       }
-      .accessibilityElement(children: .contain)
-      .accessibilityLabel(title)
     }
   }
 }
@@ -163,9 +166,21 @@ public struct MediaFilterPicker: View {
 private struct FilterChipLabel: View {
   let label: String
   let isSelected: Bool
-  let selectionInk: Color
+  let selection: (fill: Color, ink: Color)
+  let usesCover: Bool
+  @Environment(\.coverWash) private var wash
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  private var coverFill: Color? {
+    guard usesCover else { return nil }
+    return WashInk.lightWash(
+      colorScheme: scheme, wash: wash, increasedContrast: contrast == .increased
+    )?.lightSelectedChipFill?.color
+  }
 
   var body: some View {
+    let fill = coverFill
     ZStack {
       Text(label)
         .font(.subheadline.weight(.regular))
@@ -173,8 +188,17 @@ private struct FilterChipLabel: View {
         .opacity(isSelected ? 0 : 1)
       Text(label)
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(selectionInk)
+        .foregroundStyle(fill == nil ? selection.ink : Color.white)
         .opacity(isSelected ? 1 : 0)
+    }
+    .padding(.horizontal, WhirrSpacing.small)
+    .padding(.vertical, WhirrSpacing.xSmall)
+    .background {
+      if let fill {
+        Capsule().fill(isSelected ? fill : Color.white.opacity(0.62))
+      } else {
+        Capsule().fill(isSelected ? AnyShapeStyle(selection.fill) : AnyShapeStyle(WashFill.control))
+      }
     }
     // One label for both copies: VoiceOver would otherwise read it twice, or skip the one at zero
     // opacity.

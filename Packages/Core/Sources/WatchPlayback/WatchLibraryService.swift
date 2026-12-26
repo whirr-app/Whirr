@@ -42,6 +42,8 @@ public protocol WatchDownloadService: Sendable {
 public protocol WatchOfflineUploadService: Sendable {
   func syncLocalSessions(account: TokenAccount, sessions: [LocalPlaybackSession]) async throws
     -> LocalSessionSyncOutcome
+  /// Marks the title of an uploaded session finished, leaving its place alone.
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws
 }
 
 public typealias WatchLibraryService = WatchAccountService & WatchCatalogueService & WatchPlaybackService

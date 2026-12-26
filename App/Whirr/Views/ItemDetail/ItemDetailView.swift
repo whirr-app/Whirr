@@ -256,8 +256,8 @@ struct ItemDetailView: View {
   /// The overflow menu. It presents `ItemContextMenuContent`, the rows the long-press menu builds
   /// from the same policies, narrowed by `BookMenuSurface.itemDetail` to the entries this screen
   /// has no control for. Play, Save for Later, the download and the author and narrator links are
-  /// already on screen, which leaves the queue pair and the progress actions. Look Back and
-  /// Listening History lead it when they apply.
+  /// already on screen, which leaves the queue pair, the Watch and e-reader sends, and the progress
+  /// actions. Look Back leads it when it applies; Listening History heads the progress section.
   ///
   /// Never empty: `MediaProgressActionPolicy.actions` returns at least one entry per playback
   /// status (an unstarted ebook has only Mark as Finished). The button stays rather than coming
@@ -277,14 +277,7 @@ struct ItemDetailView: View {
           Label(LookBackCopy.menuTitle, systemImage: LookBackCopy.menuSymbol)
         }
       }
-      if historyModel.tracksListeningHistory {
-        Button {
-          isHistorySheetPresented = true
-        } label: {
-          Label(MediaActionCopy.listeningHistory.title, systemImage: MediaActionCopy.listeningHistory.systemImage)
-        }
-      }
-      if offersLookBack || historyModel.tracksListeningHistory {
+      if offersLookBack {
         Divider()
       }
       ItemContextMenuContent(
@@ -308,6 +301,8 @@ struct ItemDetailView: View {
         actions: actions,
         placement: .itemDetail,
         bookSurface: .itemDetail,
+        onListeningHistory: historyModel.tracksListeningHistory
+          ? { isHistorySheetPresented = true } : nil,
         onOpen: {},
         onRead: { onPresentReader(item.serverItemId, item.title, item.category, .offeringPickUp) },
         // The menu hands back one whole credit string. This screen supplied the author, so
@@ -333,6 +328,7 @@ struct ItemDetailView: View {
       let _ = renderProbe?.count("ItemDetailView")
     #endif
     detailSheets(pageAlerts)
+      .libraryOpenMilestones(.book(itemId), isTitled: isDetailLoaded, isPopulated: isDetailLoaded)
       // Leaving stops a listen offer's run and releases the recogniser.
       .onDisappear { models.listenOffer?.cancel() }
   }
@@ -392,7 +388,7 @@ struct ItemDetailView: View {
     Group {
       switch model.state {
       case .loading:
-        LoadingStateView(message: "Loading…")
+        DelayedLoadingView(message: "Loading…")
       case .notFound:
         EmptyStateView(
           title: "Item Not Found",
@@ -547,13 +543,7 @@ struct ItemDetailView: View {
       ToolbarItem(placement: .topBarTrailing) {
         ItemDetailDownloadBubbleView(
           model: downloadModel, category: downloadCategory,
-          hasReadableEbook: downloadHasReadableEbook
-        )
-        .sensoryFeedback(
-          trigger: ItemDetailViewPresentation.controlKind(for: downloadModel.status)
-        ) { old, new in
-          ItemDetailViewPresentation.downloadHaptic(from: old, to: new)
-        }
+          hasReadableEbook: downloadHasReadableEbook)
       }
     }
     if case .loaded(let item) = model.state, let actions, capability != .unsupportedDocument {

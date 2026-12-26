@@ -1,8 +1,10 @@
 import Persistence
+import SyncEngine
 
 /// The result delivered by a successful episode intent action.
 public enum PodcastEpisodeActionOutcome: Sendable, Equatable {
   case completed
+  case queued(ListeningQueueAppendOutcome)
   case saved(SavedShelfSaveOutcome)
 }
 
@@ -50,8 +52,7 @@ public final class PodcastEpisodeIntentExecutor {
         try await intents.playNext(itemID: itemID, episodeID: episodeID)
         outcome = .completed
       case .addToUpNext:
-        try await intents.addToUpNext(itemID: itemID, episodeID: episodeID)
-        outcome = .completed
+        outcome = .queued(try await intents.addToUpNext(itemID: itemID, episodeID: episodeID))
       case .saveForLater:
         let saveOutcome = try await intents.saveForLater(itemID: itemID, episodeID: episodeID)
         outcome = .saved(saveOutcome)
@@ -68,7 +69,8 @@ public final class PodcastEpisodeIntentExecutor {
         try await intents.resumeDownload(itemID: itemID, episodeID: episodeID)
         outcome = .completed
       case .removeDownload:
-        try await intents.removeDownload(itemID: itemID, episodeID: episodeID)
+        try await intents.removeDownload(
+          itemID: itemID, episodeID: episodeID, source: .podcastEpisodeRemoval)
         outcome = .completed
       case .markAsFinished:
         try await intents.markAsFinished(

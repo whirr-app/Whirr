@@ -4,7 +4,7 @@ import Foundation
 import Persistence
 import SwiftUI
 
-/// One book on the phone layout, with the section it came from: the spoken label names the series
+/// One book on the row layout, with the section it came from: the spoken label names the series
 /// a row belongs to even where the row does not draw it.
 struct AuthorSeriesBookEntry: Identifiable, Equatable {
   let row: SearchResultRow
@@ -15,8 +15,8 @@ struct AuthorSeriesBookEntry: Identifiable, Equatable {
   var id: String { "\(section.id)/\(row.entityID)" }
 }
 
-/// The phone layout of the author and series destinations, derived from the model's sections
-/// without changing them: the regular-width grid still draws those sections as cards.
+/// The row layout of the author and series destinations, derived from the model's sections
+/// without changing them: narrators still draw their sections as cards.
 enum AuthorSeriesRowsLayout: Equatable {
   /// An author's series, one row each that opens the series's own page, then the books that belong
   /// to no series.
@@ -35,12 +35,14 @@ enum AuthorSeriesRowsLayout: Equatable {
 enum AuthorSeriesRowsPresentation {
   static let seriesHeading = "Series"
 
-  /// Rows are the compact layout. A narrator page keeps its cards: a series row there would open
+  static func authorColumns(width: CGFloat, typeSize: DynamicTypeSize) -> Int {
+    width.isFinite && width >= 800 && typeSize <= .xLarge ? 2 : 1
+  }
+
+  /// A narrator page keeps its cards: a series row there would open
   /// the whole series, not the narrator's share of it, and the series page has no narrator filter.
-  static func drawsRows(
-    target: AuthorSeriesModel.Target, sizeClass: UserInterfaceSizeClass?
-  ) -> Bool {
-    sizeClass == .compact && target.isNarratorDestination == false
+  static func drawsRows(target: AuthorSeriesModel.Target) -> Bool {
+    !target.isNarratorDestination
   }
 
   static func layout(
@@ -110,7 +112,8 @@ enum AuthorSeriesRowsPresentation {
   /// By name, the way an item's series link opens it: the section carries the series's name as
   /// its books state it, not the server's series id.
   static func seriesRoute(for section: AuthorSeriesSection) -> NavigationModel.Route {
-    ItemMetadataNavigationPresentation.route(for: .series(name: section.displayName))
+    ItemMetadataNavigationPresentation.route(
+      for: .series(name: section.displayName, author: AuthorSeriesCopy.seriesSummary(for: section)))
   }
 
   /// The kinds a series's books come in, in `ItemMediaCategory` order so a row's glyphs never

@@ -9,7 +9,7 @@ import Testing
 
 @testable import AppModel
 
-/// `PlaybackModel+Trim`: the map rides on the load when it is ready in time, follows as an
+/// `PlaybackAudioEnhancements+Trim`: the map rides on the load when it is ready in time, follows as an
 /// intent when it is not, and follows the default, the show's own setting and the analysis
 /// while the episode plays.
 @MainActor
@@ -408,5 +408,32 @@ struct PlaybackTrimModelTests {
 
     #expect(await waitUntil { harness.model.trimStatus == .trimming(savedThisEpisode: 3) })
     #expect(harness.timeSaved.total(.silence) == 6)
+  }
+
+  @Test func savingsSurviveSwitchAndCloseUntilPlaybackEnds() async {
+    let harness = Harness()
+    await harness.start()
+    _ = harness.model.ingest(
+      progressEvent: PlaybackProgressEvent(
+        sequence: 1, itemId: "show", episodeID: "episode-a", phase: .playing,
+        currentTime: 10, listenedDelta: 1, trimmedDelta: 1.5))
+    await harness.start("episode-b")
+    #expect(harness.model.trimStatus == .trimming(savedThisEpisode: 0))
+    await harness.start()
+    #expect(harness.model.trimStatus == .trimming(savedThisEpisode: 1.5))
+    _ = harness.model.ingest(
+      progressEvent: PlaybackProgressEvent(
+        sequence: 2, itemId: "show", episodeID: "episode-a", phase: .paused,
+        currentTime: 20, listenedDelta: 1, trimmedDelta: 2))
+    await harness.model.close()
+    await harness.start()
+    #expect(harness.model.trimStatus == .trimming(savedThisEpisode: 3.5))
+    _ = harness.model.ingest(
+      progressEvent: PlaybackProgressEvent(
+        sequence: 3, itemId: "show", episodeID: "episode-a", phase: .ended,
+        currentTime: 100, listenedDelta: 1, trimmedDelta: 1))
+    await harness.model.stop()
+    await harness.start()
+    #expect(harness.model.trimStatus == .trimming(savedThisEpisode: 0))
   }
 }

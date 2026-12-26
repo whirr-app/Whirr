@@ -35,7 +35,8 @@ import Testing
         #expect(row["deadLetterReason"] as String == OutboxStore.quarantinedItemDeadLetterReason)
       }
 
-      #expect(try ItemRecord.fetchOne(db, key: fixture.quarantinedItemID) != nil)
+      // Counted, not decoded: today's record needs columns this schema does not have yet.
+      #expect(try ItemRecord.filter(key: fixture.quarantinedItemID).fetchCount(db) == 1)
       #expect(
         try MediaProgressRecord
           .filter(Column("itemId") == fixture.quarantinedItemID)

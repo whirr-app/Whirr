@@ -208,6 +208,10 @@ public protocol NativeEpisodeServerSaving: Sendable {
     choice: ServerPodcastSaveChoice?
   ) async -> NativeEpisodeServerSaveOutcome
 
+  /// The listener's explicit retry of a save whose outcome is unknown. It looks at the server
+  /// first and sends only when a complete episode list proves the episode absent.
+  func retry(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome
+
   func remove(attemptID: Int64) async -> NativeEpisodeServerSaveOutcome
 }
 

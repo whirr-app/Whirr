@@ -46,6 +46,9 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
   let onSelectEntity: (LibraryEntityGroup) -> Void
   let onPresentReader: (String, String, ItemMediaCategory) -> Void
   let onSearch: (String) -> Void
+  /// The mode's loading, empty or error state, drawn below the controls.
+  let placeholder: LibraryBrowsePresentation.Placeholder?
+  let onRetry: () -> Void
   let onJumpToTarget: (String) -> Void
   /// The root's reselect counter and the latest A-Z jump, both executed by the collection view.
   let scrollToTopRequest: Int
@@ -73,6 +76,8 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
     onSelectEntity: @escaping (LibraryEntityGroup) -> Void,
     onPresentReader: @escaping (String, String, ItemMediaCategory) -> Void,
     onSearch: @escaping (String) -> Void,
+    placeholder: LibraryBrowsePresentation.Placeholder?,
+    onRetry: @escaping () -> Void,
     onJumpToTarget: @escaping (String) -> Void,
     scrollToTopRequest: Int,
     jumpRequest: LibraryBrowseJumpRequest?,
@@ -97,6 +102,8 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
     self.onSelectEntity = onSelectEntity
     self.onPresentReader = onPresentReader
     self.onSearch = onSearch
+    self.placeholder = placeholder
+    self.onRetry = onRetry
     self.onJumpToTarget = onJumpToTarget
     self.scrollToTopRequest = scrollToTopRequest
     self.jumpRequest = jumpRequest
@@ -137,7 +144,10 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
   private func controlsRow(availableSectionIDs: Set<String>) -> some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.small) {
       HStack(alignment: .center, spacing: WhirrSpacing.small) {
+        // Both this and the prompt below carry the page inset for the list; the grid's section has
+        // it already, so it is taken back to line them up with the covers.
         modePicker
+          .padding(.leading, -WhirrSpacing.medium)
         Spacer(minLength: WhirrSpacing.small)
         LibraryBrowseAlphabetJumpMenu(
           availableSectionIDs: availableSectionIDs,
@@ -145,6 +155,7 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
           onSelect: { jumpToSection($0, availableSectionIDs: availableSectionIDs) })
       }
       offlinePrompt
+        .padding(.leading, -WhirrSpacing.medium)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -219,14 +230,23 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
         banner: LibraryBrowsePresentation.banner(
           for: browseModel.state, filters: browseModel.filters),
         values: sections.values,
-        sections: sections.indexed)
+        sections: sections.indexed,
+        hasPlaceholder: placeholder != nil)
     case .entities(let sections):
       return .entities(
         mode: mode,
         rows: rows,
         hasMore: entityModel?.hasMore ?? false,
         values: sections.values,
-        sections: sections.indexed)
+        sections: sections.indexed,
+        hasPlaceholder: placeholder != nil)
+    }
+  }
+
+  @ViewBuilder
+  private var placeholderContent: some View {
+    if let placeholder {
+      LibraryBrowsePlaceholderView(placeholder: placeholder, onRetry: onRetry)
     }
   }
 
@@ -245,7 +265,9 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
         query: query,
         offersClearFilters: offersClearFilters,
         onClearFilters: browseModel.clearFilters)
-    case .rows, .none:
+    case .none:
+      placeholderContent
+    case .rows:
       EmptyView()
     }
   }
@@ -263,6 +285,8 @@ struct LibraryBrowseRegularContent<ModePicker: View, OfflinePrompt: View>: View 
       ) { availableWidth in
         controlsRow(availableSectionIDs: availableSectionIDs)
           .padding(.bottom, WhirrSpacing.small)
+
+        placeholderContent
 
         regularModeRows(availableWidth: availableWidth, projection: projection)
           .transition(.opacity)

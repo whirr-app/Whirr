@@ -117,6 +117,9 @@ final class AppRuntime {
         makeComposition(.automatic, launch.database, launch.accountState, nil)
       }
       stored = graph
+      if #available(iOS 27.0, *), self === AppRuntime.shared {
+        LibraryDiscovery.shared.bind(graph, database: launch.database)
+      }
       setReadiness(.ready)
       return graph
     }
@@ -187,20 +190,9 @@ final class AppRuntime {
   /// otherwise drop the user on Home. Every graph reads the process-wide
   /// `AppEnvironment.sharedLifecycle`, which `SceneRegistry` alone feeds.
   func rebuild(keepingPreparedArtwork: Bool = false, keepingNavigation: Bool = false) {
-    let outgoing = composition
-    // Stop the outgoing engine and, at an account boundary, purge prepared artwork before
-    // discarding the graph.
-    outgoing.environment.shutDownSync()
-    if keepingPreparedArtwork == false {
-      outgoing.environment.purgePreparedArtwork()
-    }
-    let fresh = compose(.runtime, continuing: outgoing.environment.runtimePlayback)
-    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
-    if keepingNavigation {
-      fresh.root.navigation.adoptLocation(from: outgoing.root.navigation)
-      fresh.root.offlinePrompt.adoptDismissal(from: outgoing.root.offlinePrompt)
-    }
-    install(fresh)
+    let fresh = replace(
+      outgoing: composition, with: .runtime,
+      options: .rebuild(keepingPreparedArtwork: keepingPreparedArtwork, keepingNavigation: keepingNavigation))
     fresh.root.resolveLibraryIfAuthenticated()
   }
 
@@ -208,20 +200,7 @@ final class AppRuntime {
   /// state is reset and a setup graph replaces it. A notification route from the outgoing account
   /// must not reach the next one, whether or not a phone scene is attached to clear it.
   func resetAfterLogout() {
-    let outgoing = composition
-    // The sign-out has completed, so the previous account's Watch set can go now. `logoutPreflight`
-    // is the protocol type, whose only requirement is the pre-logout hook; the account-removed
-    // hook exists only on the App's composition.
-    if let preflight = outgoing.logoutPreflight as? PlaybackLogoutPreflight {
-      Task { await preflight.accountRemoved() }
-    }
-    clearNotificationRoutes()
-    outgoing.root.resetForLogout()
-    outgoing.environment.shutDownSync()
-    outgoing.environment.purgePreparedArtwork()
-    let fresh = compose(.automatic)
-    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
-    install(fresh)
+    replace(outgoing: composition, with: .automatic, options: .logout)
   }
 
   /// Enters the device-local podcasts-only mode from setup's control. The flag is written first
@@ -236,10 +215,79 @@ final class AppRuntime {
       outgoing.root.navigation.presentation == .setup, case .idle = setup.state
     else { return false }
     setPodcastsOnlyModeEnabled()
-    let fresh = compose(.automatic)
-    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
-    install(fresh)
+    replace(outgoing: outgoing, with: .automatic, options: .podcastsOnlyEntry)
     return true
+  }
+
+  /// What one way of replacing the graph does beyond the steps every replacement shares. Each
+  /// field is a step of `replace(outgoing:with:options:)`; a path that skips one says so here.
+  private struct ReplacementOptions {
+    /// The outgoing account is gone: the Watch drops its set, the notification route is cleared
+    /// and the outgoing root is reset, before its engine stops.
+    var endsAccount: Bool
+    /// Stops the outgoing graph's sync engine and reachability drain, which the process-wide
+    /// lifecycle would otherwise keep driving.
+    var stopsOutgoingSync: Bool
+    /// Purges the process-wide prepared artwork and detail shapes at an account boundary.
+    var purgesPreparedArtwork: Bool
+    /// Offers the outgoing player to the incoming graph, which keeps it only for the same identity.
+    var offersPlayback: Bool
+    /// Carries the outgoing location and offline-prompt dismissal into the incoming graph.
+    var keepsNavigation: Bool
+
+    /// Login or an endpoint switch.
+    static func rebuild(keepingPreparedArtwork: Bool, keepingNavigation: Bool) -> Self {
+      Self(
+        endsAccount: false, stopsOutgoingSync: true, purgesPreparedArtwork: !keepingPreparedArtwork,
+        offersPlayback: true, keepsNavigation: keepingNavigation)
+    }
+
+    /// A confirmed logout or a completed removal.
+    static let logout = Self(
+      endsAccount: true, stopsOutgoingSync: true, purgesPreparedArtwork: true,
+      offersPlayback: false, keepsNavigation: false)
+
+    /// Setup's podcasts-only control. There is no account to end and no account's artwork to
+    /// purge. The engine is stopped anyway: the guard admits any graph presenting welcome-capable
+    /// setup, and a `.runtime` graph composed with no account is one of those and has an engine
+    /// (`AppRuntimeTests`). On the setup graph, which has none, the stop is a no-op.
+    static let podcastsOnlyEntry = Self(
+      endsAccount: false, stopsOutgoingSync: true, purgesPreparedArtwork: false,
+      offersPlayback: false, keepsNavigation: false)
+  }
+
+  /// The one sequence every account-boundary replacement runs, in this order: end the outgoing
+  /// account, stop its engine, purge artwork, compose the incoming graph, stop the outgoing
+  /// downloads, carry navigation, install. The outgoing steps precede composing, the order all
+  /// three paths had when each listed its own steps.
+  @discardableResult
+  private func replace(
+    outgoing: RootComposition,
+    with mode: AppEnvironment.Mode,
+    options: ReplacementOptions
+  ) -> RootComposition {
+    if options.endsAccount { endAccount(of: outgoing) }
+    if options.stopsOutgoingSync { outgoing.environment.shutDownSync() }
+    if options.purgesPreparedArtwork { outgoing.environment.purgePreparedArtwork() }
+    let fresh = compose(mode, continuing: options.offersPlayback ? outgoing.environment.runtimePlayback : nil)
+    tearDownDownloads(from: outgoing, ifDifferentFrom: fresh)
+    if options.keepsNavigation {
+      fresh.root.navigation.adoptLocation(from: outgoing.root.navigation)
+      fresh.root.offlinePrompt.adoptDismissal(from: outgoing.root.offlinePrompt)
+    }
+    install(fresh)
+    return fresh
+  }
+
+  /// The sign-out has completed, so the previous account's Watch set can go now. `logoutPreflight`
+  /// is the protocol type, whose only requirement is the pre-logout hook; the account-removed hook
+  /// exists only on the App's composition.
+  private func endAccount(of outgoing: RootComposition) {
+    if let preflight = outgoing.logoutPreflight as? PlaybackLogoutPreflight {
+      Task { await preflight.accountRemoved() }
+    }
+    clearNotificationRoutes()
+    outgoing.root.resetForLogout()
   }
 
   /// Stops the outgoing graph's download coordinator reading transfer, network and preference
@@ -266,6 +314,9 @@ final class AppRuntime {
 
   private func install(_ fresh: RootComposition) {
     stored = fresh
+    if #available(iOS 27.0, *), self === AppRuntime.shared, let database {
+      LibraryDiscovery.shared.bind(fresh, database: database)
+    }
     carPlayActionsCache = nil
     carPlayBrowseCache = nil
     generation += 1

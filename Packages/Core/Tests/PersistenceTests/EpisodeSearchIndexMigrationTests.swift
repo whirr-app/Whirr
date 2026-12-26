@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import TestSupport
 import Testing
 
 @testable import Persistence
@@ -32,12 +33,12 @@ import Testing
     var library = LibraryRecord(
       accountId: accountId, serverLibraryId: "lib-1", mediaType: "podcast", name: "Podcasts")
     try library.insert(db)
-    var show = ItemRecord(
+    let show = ItemRecord(
       accountId: accountId, libraryId: library.id!, serverItemId: "show-1", mediaKind: "podcast",
       title: "A Show", sortTitle: "a show")
-    try show.insert(db)
+    let showId = try PersistenceFixtures.insertItem(show, inOlderSchema: db)
     var episode = PodcastEpisodeRecord(
-      accountId: accountId, itemId: show.id!, serverEpisodeId: "ep-1", title: "Unrelated",
+      accountId: accountId, itemId: showId, serverEpisodeId: "ep-1", title: "Unrelated",
       episodeDescription: description, lastSeenGeneration: 1)
     try episode.insert(db)
     return episode.id!

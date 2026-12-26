@@ -214,7 +214,6 @@ public enum PodcastSmartListsSnapshotCodec {
     var outcome = RestoreOutcome()
     guard let section else { return outcome }
     let store = SmartListStore(database: database)
-    let hiddenStore = SmartListHiddenEpisodeStore(database: database)
 
     var storedByAddress: [String: (id: Int64, stored: String)] = [:]
     for feed in try await RSSFeedStore(database: database).fetchFeeds().sorted(by: { ($0.id ?? 0) > ($1.id ?? 0) }) {
@@ -257,13 +256,15 @@ public enum PodcastSmartListsSnapshotCodec {
         if present == false { absent += 1 }
         selections.append(SmartListShowSelection(ref: ref, role: show.role, titleSnapshot: show.titleSnapshot))
       }
-      let created: SmartList
+      let hidden = hiddenEpisodes(of: list, storedByAddress: storedByAddress)
       do {
-        created = try await store.create(name: name, rules: list.rules, shows: selections)
+        try await store.create(
+          name: name, rules: list.rules, shows: selections, hiddenEpisodes: hidden)
       } catch SmartListStoreError.listLimitReached {
         outcome.listsDroppedOverLimit += 1
         continue
-      } catch {
+      } catch is SmartListStoreError {
+        // Any other error is the database's: the section fails, and a retry adds this list whole.
         outcome.listsSkippedInvalid += 1
         continue
       }
@@ -271,25 +272,26 @@ public enum PodcastSmartListsSnapshotCodec {
       outcome.listsAdded += 1
       outcome.showsRestored += selections.count
       outcome.showsNotOnDevice += absent
-      for episode in list.hiddenEpisodes {
-        switch episode.source {
-        case .native:
-          guard let address = episode.feedURL, let feed = storedByAddress[address] else {
-            outcome.hiddenEpisodesDropped += 1
-            continue
-          }
-          try await hiddenStore.hide(listID: created.id, itemID: "rss:\(feed.id)", episodeID: episode.episodeID)
-        case .server:
-          guard let itemID = episode.itemID else {
-            outcome.hiddenEpisodesDropped += 1
-            continue
-          }
-          try await hiddenStore.hide(listID: created.id, itemID: itemID, episodeID: episode.episodeID)
-        }
-        outcome.hiddenEpisodesRestored += 1
-      }
+      outcome.hiddenEpisodesRestored += hidden.count
+      outcome.hiddenEpisodesDropped += list.hiddenEpisodes.count - hidden.count
     }
     return outcome
+  }
+
+  /// A list's hidden episodes as this device names them, without those of a feed not followed here.
+  private static func hiddenEpisodes(
+    of list: SmartListBackupSnapshot, storedByAddress: [String: (id: Int64, stored: String)]
+  ) -> [(itemID: String, episodeID: String)] {
+    list.hiddenEpisodes.compactMap { episode in
+      switch episode.source {
+      case .native:
+        guard let address = episode.feedURL, let feed = storedByAddress[address] else { return nil }
+        return ("rss:\(feed.id)", episode.episodeID)
+      case .server:
+        guard let itemID = episode.itemID else { return nil }
+        return (itemID, episode.episodeID)
+      }
+    }
   }
 
   private static func reference(

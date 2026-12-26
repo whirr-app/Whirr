@@ -39,18 +39,19 @@ import Testing
     }
 
     static func make(
-      key: PodcastCloudRecordNameKey, server: FakePodcastCloudServer, enable: Bool = true,
-      activeEpisodeRowIDs: @escaping @Sendable () -> Set<Int64> = { [] }
+      key: PodcastCloudRecordNameKey, server: FakePodcastCloudServer, database: AppDatabase? = nil,
+      enable: Bool = true,
+      cloudPlayback: @escaping @Sendable () -> PodcastCloudPlayback = { .idle }
     )
       async throws -> Device
     {
-      let database = try AppDatabase.inMemory()
+      let database = try database ?? AppDatabase.inMemory()
       let keys = PodcastCloudRecordNameKeyBox(key)
       let coordinator = PodcastCloudSyncCoordinator(
         database: database,
         applier: PodcastCloudProjectingApplier(recordNameKeys: keys, now: { [server] in server.now }),
         recordNameKeys: keys, now: { [server] in server.now },
-        activeEpisodeRowIDs: activeEpisodeRowIDs, monotonic: monotonic(server))
+        cloudPlayback: cloudPlayback, monotonic: monotonic(server))
       let engine = FakePodcastCloudEngine(server: server, handler: coordinator)
       await coordinator.attach(engine)
       var device = Device(
@@ -462,6 +463,104 @@ import Testing
 
   // MARK: - Episode state
 
+  /// The same settings under the same stamp, written by a build that predates a setting, is the
+  /// same mutation: it must not hold the record and ask for attention for ever.
+  @Test(arguments: [false, true])
+  func anOlderBuildsCopyOfTheSameSettingsIsNotHeld(sending: Bool) async throws {
+    let server = FakePodcastCloudServer()
+    var device = try await Device.make(key: key, server: server)
+    let feed = try await device.subscribe()
+    let store = RSSFeedSettingsStore(database: device.database)
+    try await store.setKeepLatestOverride(feedId: feed, count: 3)
+    try await Self.settle([device])
+
+    let (recordName, published) = try #require(
+      server.fields.compactMap { name, fields in
+        (try? PodcastCloudRecordCodec.decodeFeedSettings(fields)).map { (name, $0) }
+      }.first)
+    let olderBuild = FeedSettingsSnapshot(
+      autoDownload: published.autoDownload, keepLatest: published.keepLatest,
+      deleteAfterPlayed: published.deleteAfterPlayed, rateStep: published.rateStep,
+      includeInLatest: published.includeInLatest, notificationOverride: published.notificationOverride,
+      stamp: published.stamp)
+    server.saveAsAnotherDevice(
+      try PodcastCloudRecordCodec.encode(feedSettings: olderBuild, recordName: recordName))
+    if sending {
+      // The same value goes out again over the changed record, so it meets it as a save conflict.
+      let accepted = try #require(
+        try await device.database.readAsync { db in
+          try PodcastCloudRegistryStore.acceptedPayload(in: db, recordName: recordName)
+        })
+      _ = try await PodcastCloudTransportStore(database: device.database).enqueue(
+        recordName: recordName, payload: accepted)
+      await device.coordinator.outboxDidChange()
+      try await device.engine.sendChanges()
+    }
+    try await Self.settle([device])
+
+    #expect(await device.coordinator.hasHeldRecords() == false)
+    #expect(await device.coordinator.currentStatus == .upToDate)
+    #expect(try await store.settings(feedId: feed)?.keepLatest == 3)
+
+    // A hold an earlier build took goes once v131 has closed the barrier and all is fetched again.
+    let namespace = try PodcastCloudSyncCoordinator.namespace(for: Self.fence)
+    let heldAt = server.now
+    try await device.database.writeAsync { db in
+      try PodcastCloudTransportStore.hold(
+        in: db, namespace: namespace, recordName: recordName, generation: nil,
+        category: PodcastCloudHoldCategory.unmergeable.rawValue, observedAt: heldAt)
+      try db.execute(sql: "UPDATE podcastCloudTransport SET bootstrapComplete = 0, engineState = NULL")
+    }
+    try await device.relaunch()
+    #expect(await device.coordinator.hasHeldRecords() == false)
+    #expect(await device.coordinator.currentStatus == .upToDate)
+
+    // The register still moves: a later edit is published over the older build's copy.
+    server.advance(by: 10)
+    try await store.setKeepLatestOverride(feedId: feed, count: 7)
+    try await Self.settle([device])
+    let latest = try PodcastCloudRecordCodec.decodeFeedSettings(try #require(server.fields[recordName]))
+    #expect(latest.keepLatest == 7)
+    try await Self.expectQuiet([device], server: server)
+  }
+
+  @Test func manualFinishesRemoveUnplayedEpisodesFromTheOtherDevicesLatestList() async throws {
+    let server = FakePodcastCloudServer()
+    let a = try await Device.make(key: key, server: server)
+    let b = try await Device.make(key: key, server: server)
+    try await a.subscribe()
+    let one = try await a.addEpisode("one")
+    let two = try await a.addEpisode("two")
+    let three = try await a.addEpisode("three")
+    try await Self.settle([a, b])
+    _ = try await b.addEpisode("one")
+    _ = try await b.addEpisode("two")
+
+    func latest() async throws -> Set<String> {
+      let date = server.now
+      try await b.database.writeAsync { db in
+        try db.execute(sql: "UPDATE rssEpisode SET publishedAt = ? WHERE publishedAt IS NULL", arguments: [date])
+      }
+      var rows = RSSLatestPodcastEpisodesReading(database: b.database)
+        .observeLatestPodcastEpisodes(cutoff: { date.addingTimeInterval(-3600) }, limit: 10)
+        .makeAsyncIterator()
+      let episodes = try #require(await rows.next())
+      return Set(episodes.map(\.episodeID))
+    }
+
+    #expect(try await latest() == ["guid:one", "guid:two"])
+    let store = RSSEpisodeStateStore(database: a.database)
+    _ = try await store.setFinished(episodeId: one, finished: true, now: a.now)
+    try await Self.settle([a, b])
+    #expect(try await latest() == ["guid:two"])
+    try await store.setFinished(episodeIds: [two, three], finished: true, now: a.now)
+    try await Self.settle([a, b])
+    let late = try await b.addEpisode("three")
+    #expect(try await b.state(late)?.finished == true)
+    #expect(try await latest().isEmpty)
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
   /// B's still-unsent tick outranks A's later, newer finish, and B's session keeps its sequence
   /// rather than being refused as stale.
   @Test func progressTravelsAndAnUnsentTickOutranksALaterFinish() async throws {
@@ -502,6 +601,41 @@ import Testing
       episodeId: bEpisode, position: 420, finished: false, capturedSequence: bSequence + 1, now: b.now)
     try await Self.settle([a, b])
     try await Self.expectQuiet([a, b], server: server)
+  }
+
+  /// The app was killed before it stamped a place, and next opened the following day. The place is
+  /// as old as the listening, so what another device heard overnight is the later. A place from a
+  /// restored backup is the same.
+  @Test(arguments: [false, true]) func aPlaceStampedLateIsAsOldAsItsListening(restored: Bool) async throws {
+    let server = FakePodcastCloudServer()
+    var phone = try await Device.make(key: key, server: server)
+    let pad = try await Device.make(key: key, server: server)
+    try await phone.subscribe()
+    try await phone.sync()
+    try await pad.sync()
+    let onPhone = try await phone.addEpisode()
+    let onPad = try await pad.addEpisode()
+
+    _ = try await RSSEpisodeStateStore(database: phone.database).recordTick(
+      episodeId: onPhone, position: 600, finished: false, capturedSequence: 0, now: server.now)
+    if restored {
+      // A backup brings settings back with its places.
+      try await phone.database.writeAsync { db in
+        try PodcastCloudDirtyLog.markRestoredEpisodeState(episodeID: onPhone, in: db)
+      }
+      try await NativePodcastSettingsStore(database: phone.database).setGlobalKeepLatestCount(7)
+    }
+    server.advance(by: 8 * 3_600)
+    _ = try await RSSEpisodeStateStore(database: pad.database).recordTick(
+      episodeId: onPad, position: 120, finished: false, capturedSequence: 0, now: server.now)
+    try await pad.sync()
+    server.advance(by: 8 * 3_600)
+    try await phone.relaunch()
+    try await phone.sync()
+    try await pad.sync()
+
+    #expect(try await phone.state(onPhone)?.position == 120)
+    #expect(try await pad.state(onPad)?.position == 120)
   }
 
   @Test func aStateForAnEpisodeNotYetSeenIsHeldUntilTheRefreshThatBringsIt() async throws {
@@ -663,6 +797,48 @@ import Testing
     try await Self.expectQuiet([a, b], server: server)
   }
 
+  @Test func existingArchiveArrivesBeforeEpisodeAndRestoreSurvivesUndoExpiry() async throws {
+    let server = FakePodcastCloudServer(now: Date())
+    var a = try await Device.make(key: key, server: server, enable: false)
+    let feed = try await a.subscribe()
+    let episode = try await a.addEpisode()
+    let id = try #require(ListeningIdentity.rssEpisode(feedID: feed, episodeID: "guid:ep1"))
+    let store = EpisodeArchiveStore(database: a.database)
+    _ = try await store.set([id], archived: true)
+    // Bootstrap must rediscover existing archives even with no pending changes.
+    try await a.database.writeAsync { db in
+      try db.execute(sql: "DELETE FROM podcastCloudDirty")
+    }
+    try await a.enable()
+    let b = try await Device.make(key: key, server: server)
+    try await Self.settle([a, b])
+    let other = try await b.addEpisode()
+    let remote = EpisodeArchiveStore(database: b.database)
+    var rows = remote.observe().makeAsyncIterator()
+    let archived = try #require(await rows.next()?.first)
+    #expect(try await b.state(other) == nil)
+
+    server.advance(by: 10)
+    let restore = try await remote.set([archived.id], archived: false)
+    try await remote.expire(restore)
+    try await Self.settle([a, b])
+    var local = store.observe().makeAsyncIterator()
+    #expect(await local.next()?.isEmpty == true)
+    #expect(try await a.state(episode) == nil)
+
+    server.advance(by: 10)
+    let change = try await store.set([id], archived: true)
+    try await Self.settle([a, b])
+    var again = remote.observe().makeAsyncIterator()
+    #expect(await again.next()?.first?.id == archived.id)
+    server.advance(by: 10)
+    _ = try await store.undo(change)
+    try await Self.settle([a, b])
+    var afterUndo = remote.observe().makeAsyncIterator()
+    #expect(await afterUndo.next()?.isEmpty == true)
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
   // MARK: - Saved for Later
 
   @Test func saveAndUnsaveTravelAndFinishingRemovesEverywhere() async throws {
@@ -689,6 +865,64 @@ import Testing
     try await Self.settle([a, b])
     #expect(try await a.isSaved(aEpisode) == false)
     try await Self.expectQuiet([a, b], server: server)
+  }
+
+  // MARK: - Wire identity
+
+  /// What each episode record carries of the episode's identity. Episode state carries the
+  /// descriptive metadata and the state row's `updatedAt`; the Saved register carries only the
+  /// matching keys, whatever its encoder is handed.
+  @Test func eachEpisodeRecordCarriesTheIdentityItsTypeDeclares() async throws {
+    let server = FakePodcastCloudServer()
+    let a = try await Device.make(key: key, server: server)
+    try await a.subscribe()
+    let feedId = try #require(try await a.feedID())
+    let published = Date(timeIntervalSince1970: 1_000)
+    let episodeId = try await a.database.writeAsync { db -> Int64 in
+      try db.execute(
+        sql: """
+          INSERT INTO rssEpisode (
+            feedId, identityKey, alternateIdentityKey, guid, title, enclosureURL, publishedAt,
+            durationSeconds, lastSeenGeneration)
+          VALUES (?, 'guid:ep1', 'url:ep1', 'ep1', 'Episode One', 'https://example.com/ep1.mp3', ?, 42, 0)
+          """, arguments: [feedId, published])
+      return db.lastInsertedRowID
+    }
+    await a.coordinator.feedRefreshCommitted(feedId: feedId)
+    _ = try await RSSEpisodeStateStore(database: a.database).recordTick(
+      episodeId: episodeId, position: 120, finished: false, capturedSequence: 0, now: a.now)
+    let stateUpdatedAt = try #require(try await a.state(episodeId)?.updatedAt)
+    let shelf = SavedShelfIdentity.rssEpisode(
+      itemID: try #require(PodcastSourceIdentity.rss(feedId: feedId)?.itemId), episodeID: "guid:ep1")
+    try await NativeSavedShelfStore(database: a.database).save(shelf)
+    try await Self.settle([a])
+
+    let records = server.fields.values
+    let state = try #require(records.first { $0.recordType == PodcastCloudRecordLayout.episodeState.name })
+    let saved = try #require(records.first { $0.recordType == PodcastCloudRecordLayout.savedEpisode.name })
+    let stamp = { (prefix: String) in
+      ["PhysicalMilliseconds", "LogicalCounter", "InstallationUUID", "MutationUUID"].map { prefix + $0 }
+    }
+    let matching: [String: PodcastCloudRecordValue] = [
+      "identityKey": .string("guid:ep1"), "alternateIdentityKey": .string("url:ep1"),
+      "guid": .string("ep1"), "enclosureURL": .string("https://example.com/ep1.mp3"),
+    ]
+
+    #expect(
+      Set(state.encrypted.keys)
+        == Set(matching.keys).union(["title", "publishedAt", "duration", "updatedAt"])
+        .union(["position", "isFinished", "isDismissed"])
+        .union(stamp("explicitEpoch")).union(stamp("write")))
+    for (name, value) in matching { #expect(state.encrypted[name] == value, "\(name)") }
+    #expect(state.encrypted["title"] == .string("Episode One"))
+    #expect(state.encrypted["publishedAt"] == .date(published))
+    #expect(state.encrypted["duration"] == .double(42))
+    #expect(state.encrypted["updatedAt"] == .date(stateUpdatedAt))
+
+    #expect(
+      Set(saved.encrypted.keys)
+        == Set(matching.keys).union(["isSaved", "savedAt"]).union(stamp("saved")))
+    for (name, value) in matching { #expect(saved.encrypted[name] == value, "\(name)") }
   }
 
   // MARK: - Bookmark
@@ -773,25 +1007,6 @@ import Testing
   }
 
   // MARK: - Unsent listening beats a reset
-
-  /// A settable stand-in for `RSSActivePlaybackTracker.activeEpisodeRowIDs`, so a test can start a
-  /// device with no episode playing and mark one active only once it exists.
-  final class MutableActiveEpisodeSet: @unchecked Sendable {
-    private let lock = NSLock()
-    private var rowIDs: Set<Int64> = []
-
-    func set(_ rowIDs: Set<Int64>) {
-      lock.lock()
-      defer { lock.unlock() }
-      self.rowIDs = rowIDs
-    }
-
-    func read() -> Set<Int64> {
-      lock.lock()
-      defer { lock.unlock() }
-      return rowIDs
-    }
-  }
 
   /// A conflict retry hands over a server record the fetch path never admitted, so the clock has
   /// not observed its epoch. The re-stamp must still outrank it, or the reset wins after all.
@@ -879,14 +1094,50 @@ import Testing
     try await Self.expectQuiet([a, b, c], server: server)
   }
 
-  /// B is playing the episode with nothing dirty when the reset arrives. Its next
-  /// tick is accepted rather than refused as stale, and the fleet converges on B's position.
-  @Test func theEpisodePlayingRightNowIsProtectedWithNoDirtyEntry() async throws {
+  enum PauseDelivery: Sendable { case settled, pendingFetch, pendingConflict }
+
+  @Test(arguments: [PauseDelivery.settled, .pendingFetch, .pendingConflict])
+  func aPausedEpisodeAcceptsARemoteFinish(_ delivery: PauseDelivery) async throws {
     let server = FakePodcastCloudServer()
-    let activePlayback = MutableActiveEpisodeSet()
+    let paused = Locked<PodcastCloudPlayback>(.idle)
     let a = try await Device.make(key: key, server: server)
     let b = try await Device.make(
-      key: key, server: server, activeEpisodeRowIDs: { activePlayback.read() })
+      key: key, server: server, cloudPlayback: { paused.value })
+    try await a.subscribe()
+    let one = try await a.addEpisode()
+    try await Self.settle([a, b])
+    let other = try await b.addEpisode()
+    let store = RSSEpisodeStateStore(database: b.database)
+    _ = try await store.recordTick(
+      episodeId: other, position: 100, finished: false, capturedSequence: 0, now: b.now)
+    try await Self.settle([a, b])
+    paused.value = .paused(other)
+    if delivery != .settled {
+      let sequence = try #require(try await b.state(other)?.localSequence)
+      _ = try await store.recordTick(
+        episodeId: other, position: 120, finished: false, capturedSequence: sequence, now: b.now)
+      await b.coordinator.publishLocalChanges()
+    }
+    server.advance(by: 10)
+    _ = try await RSSEpisodeStateStore(database: a.database).setFinished(
+      episodeId: one, finished: true, now: a.now)
+    try await a.sync()
+    if delivery == .pendingConflict { try await b.engine.sendChanges() }
+    try await Self.settle([a, b])
+    #expect(try await a.state(one)?.finished == true)
+    #expect(try await b.state(other)?.finished == true)
+    try await Self.expectQuiet([a, b], server: server)
+  }
+
+  /// B is playing the episode with nothing dirty when a finish or reset arrives. Its next
+  /// tick is accepted rather than refused as stale, and the fleet converges on B's position.
+  @Test(arguments: [true, false])
+  func theEpisodePlayingRightNowIsProtectedWithNoDirtyEntry(finish: Bool) async throws {
+    let server = FakePodcastCloudServer()
+    let activePlayback = Locked<PodcastCloudPlayback>(.idle)
+    let a = try await Device.make(key: key, server: server)
+    let b = try await Device.make(
+      key: key, server: server, cloudPlayback: { activePlayback.value })
     try await a.subscribe()
     let aEpisode = try await a.addEpisode()
     try await Self.settle([a, b])
@@ -901,13 +1152,20 @@ import Testing
     #expect(try await b.state(bEpisode)?.position == 1_200)
 
     // B is playing, with no local edit since the last sync: nothing dirty, nothing pending.
-    activePlayback.set([bEpisode])
+    activePlayback.value = .playing(bEpisode)
     #expect(try await b.pendingWork().isEmpty)
 
-    _ = try await aStore.resetProgress(episodeId: aEpisode, now: a.now)
+    server.advance(by: 10)
+    if finish {
+      _ = try await aStore.setFinished(episodeId: aEpisode, finished: true, now: a.now)
+    } else {
+      _ = try await aStore.resetProgress(episodeId: aEpisode, now: a.now)
+    }
     try await Self.settle([a, b])
 
-    #expect(try await b.state(bEpisode)?.position == 1_200, "B's row is untouched by the reset")
+    #expect(try await a.state(aEpisode)?.finished == false)
+    #expect(try await b.state(bEpisode)?.finished == false)
+    #expect(try await b.state(bEpisode)?.position == 1_200)
     #expect(try await a.state(aEpisode)?.position == 1_200, "A adopts B's re-stamped listening")
 
     // The session's next tick is accepted rather than refused as stale: admission never bumped
@@ -1036,10 +1294,10 @@ import Testing
   /// and it adopts whatever wins, which is B's re-stamped value once it reaches C.
   @Test func aMixedFleetConvergesOnTheNewRuleDevicesValue() async throws {
     let server = FakePodcastCloudServer()
-    let activePlayback = MutableActiveEpisodeSet()
+    let activePlayback = Locked<PodcastCloudPlayback>(.idle)
     let a = try await Device.make(key: key, server: server)
     let b = try await Device.make(
-      key: key, server: server, activeEpisodeRowIDs: { activePlayback.read() })
+      key: key, server: server, cloudPlayback: { activePlayback.value })
     let c = try await Device.make(key: key, server: server)
     try await a.subscribe()
     let aEpisode = try await a.addEpisode()
@@ -1057,7 +1315,7 @@ import Testing
 
     // Both B and C are playing the episode, with nothing dirty; only B reports it. C's
     // coordinator has no active-episode provider, as on an older build.
-    activePlayback.set([bEpisode])
+    activePlayback.value = .playing(bEpisode)
 
     _ = try await aStore.resetProgress(episodeId: aEpisode, now: a.now)
     try await Self.settle([a, b, c])

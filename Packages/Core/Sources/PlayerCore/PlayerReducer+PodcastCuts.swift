@@ -109,6 +109,6 @@ extension PlayerReducer {
 
   mutating func finishPodcast(now: Double) -> PlayerStepResult {
     let behavior = endBehaviorAtItemEnd()
-    return completeItem(now: now, endBehavior: behavior, expiresTimer: behavior == .stop, carryCountdown: true)
+    return completeItem(now: now, endBehavior: behavior, expiresTimer: behavior == .stop)
   }
 }

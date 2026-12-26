@@ -417,7 +417,7 @@ import Testing
     #expect(recovered.state == .downloading)
     #expect(recovered.podcastEpisodeId == episodeRowId)
     #expect(recovered.destinationRelativePath == relativePath)
-    #expect(reopened.backgroundTransferring.calls.isEmpty)
+    #expect(reopened.backgroundTransferring.calls == [.resume(identity: .abs(rowID: downloadId))])
   }
 
   @Test
@@ -449,7 +449,7 @@ import Testing
     #expect(recovered.state == .downloading)
     #expect(recovered.mediaKind == .ebook)
     #expect(recovered.destinationRelativePath == relativePath)
-    #expect(reopened.backgroundTransferring.calls.isEmpty)
+    #expect(reopened.backgroundTransferring.calls == [.resume(identity: .abs(rowID: downloadID))])
   }
 
   // MARK: - 4. Failed-transfer restart

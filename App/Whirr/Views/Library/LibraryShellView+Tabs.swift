@@ -7,6 +7,48 @@ import ReaderCore
 import SwiftUI
 import SyncEngine
 
+/// What the shell draws: the connected library shell, or the podcasts-only one. A Library or
+/// Search tab needs its browse and search models, so the type system rules out mounting one
+/// without them; the podcasts-only shell carries its own local `PodcastSearchModel` and no
+/// library browse model. The connected shell carries the same local model as `directFeeds`, read
+/// beside the library search for followed direct feeds.
+enum LibraryShellContent {
+  case library(browse: LibraryBrowseModel, search: SearchModel, directFeeds: PodcastSearchModel)
+  case podcastsOnly(search: PodcastSearchModel)
+
+  /// The models in a connected shell, and `nil` in the mode. The shell stores this value only, so
+  /// a dependency slot can never drift from the composition that built it.
+  var browseModel: LibraryBrowseModel? {
+    switch self {
+    case .library(let browse, _, _): browse
+    case .podcastsOnly: nil
+    }
+  }
+
+  var searchModel: SearchModel? {
+    switch self {
+    case .library(_, let search, _): search
+    case .podcastsOnly: nil
+    }
+  }
+
+  /// The mode's search model, and `nil` in the connected shell.
+  var podcastSearchModel: PodcastSearchModel? {
+    switch self {
+    case .library: nil
+    case .podcastsOnly(let search): search
+    }
+  }
+
+  /// The connected Search's direct-feed model, and `nil` in the mode (its Search is that model).
+  var directFeedSearchModel: PodcastSearchModel? {
+    switch self {
+    case .library(_, _, let directFeeds): directFeeds
+    case .podcastsOnly: nil
+    }
+  }
+}
+
 extension LibraryShellView {
   /// One tab per drawn `NavigationModel.Section`, with the adaptive `.sidebarAdaptable`/
   /// `.tabBarMinimizeBehavior` styling. Split out from `body` so `.tabViewBottomAccessory` can
@@ -56,6 +98,7 @@ extension LibraryShellView {
     // Let the search tab own activation; manual focus requests race its native tab-bar morph.
     .tabViewSearchActivation(.searchTabSelection)
     .tabViewStyle(.sidebarAdaptable)
+    .tint(AppChrome.tabTint(for: horizontalSizeClass, placement: tabPlacement, scheme: colorScheme))
     // A design choice, not a performance one. Minimising puts the accessory at `.inline`, where
     // `MiniPlayerView.showsSkipControls` is false, so a scroll would silently remove skip-back,
     // the control an audiobook listener reaches for most. Extra bottom viewport is not worth that.

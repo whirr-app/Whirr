@@ -65,7 +65,7 @@ extension PodcastCloudSyncCoordinator {
     let key = recordNameKeys.current
     // Snapshotted once, outside the transaction: admission only asks whether the episode this record
     // names is playing right now, not a value the write needs to observe transactionally.
-    let activeEpisodeRowIDs = self.activeEpisodeRowIDs()
+    let cloudPlayback = self.cloudPlayback()
     let monotonic = monotonic
     let outcome: FetchedOutcome
     var drained = false
@@ -75,7 +75,7 @@ extension PodcastCloudSyncCoordinator {
         return (
           try Self.admitFetched(
             in: db, record: record, stamp: stamp, namespace: namespace, receivedAt: receivedAt,
-            applier: applier, key: key, activeEpisodeRowIDs: activeEpisodeRowIDs, monotonic: monotonic),
+            applier: applier, key: key, cloudPlayback: cloudPlayback, monotonic: monotonic),
           drained
         )
       }
@@ -99,7 +99,7 @@ extension PodcastCloudSyncCoordinator {
   static func admitFetched(
     in db: Database, record: PodcastCloudFetchedRecord, stamp: PodcastCloudMutationStamp?,
     namespace: Data, receivedAt: Date, applier: any PodcastCloudRemoteApplying,
-    key: PodcastCloudRecordNameKey?, activeEpisodeRowIDs: Set<Int64>,
+    key: PodcastCloudRecordNameKey?, cloudPlayback: PodcastCloudPlayback,
     monotonic: PodcastCloudMonotonicSource
   ) throws -> FetchedOutcome {
     let fields = record.fields
@@ -112,13 +112,13 @@ extension PodcastCloudSyncCoordinator {
     try recordFetchedArchive(in: db, namespace: namespace, record: record)
     if let outcome = try admitOverPendingSend(
       in: db, namespace: namespace, record: record, receivedAt: receivedAt, applier: applier,
-      monotonic: monotonic)
+      key: key, cloudPlayback: cloudPlayback, monotonic: monotonic)
     {
       return outcome
     }
     if let outcome = try admitOverAcceptedValue(
-      in: db, fields: fields, record: record, receivedAt: receivedAt, applier: applier, key: key,
-      activeEpisodeRowIDs: activeEpisodeRowIDs, monotonic: monotonic)
+      in: db, namespace: namespace, fields: fields, record: record, receivedAt: receivedAt,
+      applier: applier, key: key, cloudPlayback: cloudPlayback, monotonic: monotonic)
     {
       return outcome
     }
@@ -170,7 +170,8 @@ extension PodcastCloudSyncCoordinator {
   /// against (or it is a deletion), so admission falls through to the accepted value.
   private static func admitOverPendingSend(
     in db: Database, namespace: Data, record: PodcastCloudFetchedRecord, receivedAt: Date,
-    applier: any PodcastCloudRemoteApplying, monotonic: PodcastCloudMonotonicSource
+    applier: any PodcastCloudRemoteApplying, key: PodcastCloudRecordNameKey?,
+    cloudPlayback: PodcastCloudPlayback, monotonic: PodcastCloudMonotonicSource
   ) throws -> FetchedOutcome? {
     let fields = record.fields
     let recordName = fields.recordName
@@ -180,28 +181,15 @@ extension PodcastCloudSyncCoordinator {
       pending.isPhysicalDeletion == false
     else { return nil }
     let local = try PodcastCloudRecordPayload.decode(pending.payload)
-    let hasUnsentListening = Self.isUnsentListeningPending(local: local, server: fields)
-    switch try PodcastCloudRecordMerge.merge(
+    let hasUnsentListening = try Self.isUnsentListeningPending(
+      local: local, server: fields, key: key, cloudPlayback: cloudPlayback, in: db)
+    let outcome = try PodcastCloudRecordMerge.merge(
       local: local, server: fields, hasUnsentListening: hasUnsentListening)
-    {
-    case .keepServer:
-      try PodcastCloudTransportStore.supersede(
-        in: db, namespace: namespace, recordName: recordName, generation: pending.generation)
-      try Self.accept(fields, receivedAt: receivedAt, applier: applier, in: db)
-      return .applied
-    case .publish(let merged):
-      guard merged != local else { return .ignored }
-      try Self.accept(merged, receivedAt: receivedAt, applier: applier, in: db)
-      try PodcastCloudTransportStore.enqueue(
-        in: db, recordName: recordName, payload: try PodcastCloudRecordPayload.encode(merged))
-      return .republish
-    case .adoptLocalAsExplicit(let localFields):
-      // Leave the local row untouched (`fields`, the reset, is never accepted here) and
-      // republish this device's own value as a fresh explicit action.
-      try Self.republishAsExplicit(
-        localFields, over: record, receivedAt: receivedAt, monotonic: monotonic, in: db)
-      return .republish
-    }
+    return FetchedOutcome(
+      try Self.apply(
+        outcome: outcome, local: local, server: record, superseding: pending,
+        reacceptLocalWhenUnchanged: false, namespace: namespace, receivedAt: receivedAt,
+        applier: applier, monotonic: monotonic, in: db))
   }
 
   /// Merges against the value this device last accepted. A stamp alone cannot decide this: an
@@ -209,9 +197,9 @@ extension PodcastCloudSyncCoordinator {
   /// order registers win independently. The accepted record is kept for this comparison.
   /// `nil` means there is no accepted value for this record.
   private static func admitOverAcceptedValue(
-    in db: Database, fields: PodcastCloudRecordFields, record: PodcastCloudFetchedRecord,
+    in db: Database, namespace: Data, fields: PodcastCloudRecordFields, record: PodcastCloudFetchedRecord,
     receivedAt: Date, applier: any PodcastCloudRemoteApplying, key: PodcastCloudRecordNameKey?,
-    activeEpisodeRowIDs: Set<Int64>, monotonic: PodcastCloudMonotonicSource
+    cloudPlayback: PodcastCloudPlayback, monotonic: PodcastCloudMonotonicSource
   ) throws -> FetchedOutcome? {
     let recordName = fields.recordName
     guard
@@ -226,27 +214,15 @@ extension PodcastCloudSyncCoordinator {
     // the episode playing right now. `accepted` already equals the local episode-state row when
     // nothing is dirty, so it is what gets re-stamped.
     let hasUnsentListening = try Self.isActivelyPlayingEpisode(
-      accepted: accepted, key: key, activeEpisodeRowIDs: activeEpisodeRowIDs, in: db)
-    switch try PodcastCloudRecordMerge.merge(
+      accepted: accepted, server: fields, key: key, cloudPlayback: cloudPlayback, in: db)
+    let outcome = try PodcastCloudRecordMerge.merge(
       local: accepted, server: fields, hasUnsentListening: hasUnsentListening)
-    {
-    case .keepServer:
-      try Self.accept(fields, receivedAt: receivedAt, applier: applier, in: db)
-      return .applied
-    case .publish(let merged):
-      // The delivery is older than what this device already holds.
-      guard merged != accepted else { return .ignored }
-      // A union neither side holds, such as one device's follow with the other's order:
-      // apply it here and publish it, so the server reaches it too.
-      try Self.accept(merged, receivedAt: receivedAt, applier: applier, in: db)
-      try PodcastCloudTransportStore.enqueue(
-        in: db, recordName: recordName, payload: try PodcastCloudRecordPayload.encode(merged))
-      return .republish
-    case .adoptLocalAsExplicit(let localFields):
-      try Self.republishAsExplicit(
-        localFields, over: record, receivedAt: receivedAt, monotonic: monotonic, in: db)
-      return .republish
-    }
+    // `unchanged` here is a delivery older than what this device already holds.
+    return FetchedOutcome(
+      try Self.apply(
+        outcome: outcome, local: accepted, server: record, superseding: nil,
+        reacceptLocalWhenUnchanged: false, namespace: namespace, receivedAt: receivedAt,
+        applier: applier, monotonic: monotonic, in: db))
   }
 
   /// No accepted value, only a stamp (a row from before v69): newer applies, and an equal
@@ -278,31 +254,50 @@ extension PodcastCloudSyncCoordinator {
   /// explicit action) whose position differs from the incoming value. `false`, harmlessly, for
   /// every other record type or an undecodable value.
   static func isUnsentListeningPending(
-    local: PodcastCloudRecordFields, server: PodcastCloudRecordFields
-  ) -> Bool {
+    local: PodcastCloudRecordFields, server: PodcastCloudRecordFields, key: PodcastCloudRecordNameKey?,
+    cloudPlayback: PodcastCloudPlayback, in db: Database
+  ) throws -> Bool {
     guard local.recordType == PodcastCloudRecordLayout.episodeState.name,
-      let localState = try? PodcastCloudRecordCodec.decodeEpisodeState(local).state,
+      let decoded = try? PodcastCloudRecordCodec.decodeEpisodeState(local),
       let serverState = try? PodcastCloudRecordCodec.decodeEpisodeState(server).state
     else { return false }
-    return PodcastCloudRecordMerge.isUnsentTick(local: localState, server: serverState)
+    // A pause flushes its last tick before sending. That tick must not reopen a finished
+    // episode, whether the finish arrives by fetch or a conditional save conflict.
+    if serverState.isFinished, case .paused(let pausedID) = cloudPlayback, let key,
+      try resolveLocalEpisodeId(
+        recordName: local.recordName, identityKey: decoded.identity.identityKey, key: key, in: db) == pausedID
+    {
+      return false
+    }
+    return PodcastCloudRecordMerge.isUnsentTick(local: decoded.state, server: serverState)
   }
 
   /// Condition (b): no pending send exists, so the only way `accepted`'s episode counts as unsent
-  /// listening is that it is playing right now, per the row ids `activeEpisodeRowIDs` snapshotted
+  /// listening is that it is playing right now, per the playback state snapshotted
   /// before this transaction opened.
   static func isActivelyPlayingEpisode(
-    accepted: PodcastCloudRecordFields, key: PodcastCloudRecordNameKey?,
-    activeEpisodeRowIDs: Set<Int64>, in db: Database
+    accepted: PodcastCloudRecordFields, server: PodcastCloudRecordFields, key: PodcastCloudRecordNameKey?,
+    cloudPlayback: PodcastCloudPlayback, in db: Database
   ) throws -> Bool {
-    guard activeEpisodeRowIDs.isEmpty == false, let key,
+    guard case .playing(let playingID) = cloudPlayback, let key,
       accepted.recordType == PodcastCloudRecordLayout.episodeState.name,
-      let identity = try? PodcastCloudRecordCodec.decodeEpisodeState(accepted).identity
+      let decoded = try? PodcastCloudRecordCodec.decodeEpisodeState(accepted),
+      let incoming = try? PodcastCloudRecordCodec.decodeEpisodeState(server).state
     else { return false }
+    // Playback can still report playing just after this device reset or finished. Those
+    // explicit values are not listening. A defended position is itself explicit: until
+    // the next tick, let two such positive positions settle by stamp instead of repeatedly
+    // promoting each over the other. A fresh reset or finish still meets live listening.
+    let local = decoded.state
+    guard local.position > 0, !local.isFinished,
+      local.explicitEpoch < local.writeStamp || incoming.position == 0 || incoming.isFinished
+    else { return false }
+    let identity = decoded.identity
     guard
       let episodeId = try resolveLocalEpisodeId(
         recordName: accepted.recordName, identityKey: identity.identityKey, key: key, in: db)
     else { return false }
-    return activeEpisodeRowIDs.contains(episodeId)
+    return playingID == episodeId
   }
 
   /// The local `rssEpisode.id` a followed episode-state record name resolves to, matched by the
@@ -313,26 +308,20 @@ extension PodcastCloudSyncCoordinator {
   private static func resolveLocalEpisodeId(
     recordName: String, identityKey: String, key: PodcastCloudRecordNameKey, in db: Database
   ) throws -> Int64? {
-    let parts = recordName.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-    guard parts.count >= 4, parts[0] == PodcastCloudIdentity.version else { return nil }
-    for entry in try PodcastCloudRegistryStore.allEntries(in: db) where entry.isFollowed {
-      guard
-        let keyed = try PodcastCloudEpisodeStateResolution.keyedParent(
-          subscriptionUUID: entry.subscriptionUUID, generationUUID: entry.generationUUID, key: key),
-        keyed.subscription == parts[2], keyed.generation == parts[3]
-      else { continue }
-      let feedIDs = try PodcastCloudLocalCatalogue.feedIDs(in: db, subscriptionUUID: entry.subscriptionUUID)
-      guard feedIDs.isEmpty == false else { return nil }
-      let placeholders = Array(repeating: "?", count: feedIDs.count).joined(separator: ", ")
-      return try Int64.fetchOne(
-        db,
-        sql: """
-          SELECT id FROM rssEpisode
-          WHERE feedId IN (\(placeholders)) AND (identityKey = ? OR alternateIdentityKey = ?)
-          """,
-        arguments: StatementArguments(feedIDs) + StatementArguments([identityKey, identityKey]))
-    }
-    return nil
+    guard
+      let entry = try PodcastCloudEpisodeStateResolution.followedEntry(
+        forChildRecordName: recordName, key: key, in: db)
+    else { return nil }
+    let feedIDs = try PodcastCloudLocalCatalogue.feedIDs(in: db, subscriptionUUID: entry.subscriptionUUID)
+    guard feedIDs.isEmpty == false else { return nil }
+    let placeholders = Array(repeating: "?", count: feedIDs.count).joined(separator: ", ")
+    return try Int64.fetchOne(
+      db,
+      sql: """
+        SELECT id FROM rssEpisode
+        WHERE feedId IN (\(placeholders)) AND (identityKey = ? OR alternateIdentityKey = ?)
+        """,
+      arguments: StatementArguments(feedIDs) + StatementArguments([identityKey, identityKey]))
   }
 
   /// Publishes this device's own episode state as a fresh explicit action over `remote`, leaving

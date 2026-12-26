@@ -120,6 +120,7 @@ public final class ReadAlongModel {
 
   /// The transport's close: stops following and leaves the audio playing.
   public func stop() {
+    resumesInForeground = false
     tearDown()
     status = nil
   }
@@ -144,7 +145,6 @@ public final class ReadAlongModel {
 
   /// Ends following for good: the reader closed or the book was marked finished.
   public func end() {
-    resumesInForeground = false
     stop()
   }
 

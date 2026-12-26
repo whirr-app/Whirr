@@ -87,6 +87,18 @@ import Testing
     #expect(WatchResumePosition.start(handoff: nil, local: [], shared: finishedElsewhere) == 0)
   }
 
+  /// Finished elsewhere without moving the place: "mark as finished", or stopping within the last seconds.
+  @Test func aTitleFinishedWhereTheWatchStoppedStartsFromZero() {
+    let finished = WatchResumePosition.Candidate(
+      position: 600.5, listenedAt: base.addingTimeInterval(500), finished: true)
+    #expect(WatchResumePosition.start(handoff: nil, local: [at(600, 100)], shared: finished) == 0)
+    #expect(WatchResumePosition.start(handoff: nil, local: [at(600, nil)], shared: finished) == 0)
+    // Listening here since then carries on.
+    #expect(WatchResumePosition.start(handoff: nil, local: [at(600, 900)], shared: finished) == 600)
+    // A paused title that is still loaded is not started again.
+    #expect(!WatchResumePosition.sharedSupersedes(local: at(600, 100), shared: finished))
+  }
+
   @Test func onlyTheWinningWatchCandidatesFinishedFlagCounts() {
     let oldFinished = WatchResumePosition.Candidate(position: 3_600, listenedAt: base, finished: true)
     let newer = at(700, 900)

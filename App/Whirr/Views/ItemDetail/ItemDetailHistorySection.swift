@@ -12,7 +12,11 @@ struct ItemDetailHistorySection: View {
   let book: ItemDetailHistoryBook
   let onSelectPosition: (Double) -> Void
 
+  /// At accessibility sizes the clock would squeeze the place label beside it into a few letters.
+  static func stacksClock(at size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
   @Environment(\.coverAccent) private var accent
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   /// Grouped only when the entries or the book change, never per render: grouping sorts every
   /// session and builds formatters, and an open sheet can re-render while it scrolls.
   @State private var days: [ItemDetailHistoryDay] = []
@@ -101,15 +105,7 @@ struct ItemDetailHistorySection: View {
   /// listened takes the headline and is not repeated beneath.
   private func sittingDetails(_ sitting: ItemDetailHistorySitting) -> some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(sitting.placeLabel ?? sitting.summaryLabel)
-          .font(WhirrTypeToken.body.font.weight(.semibold))
-          .lineLimit(2)
-        Spacer(minLength: WhirrSpacing.xSmall)
-        Text(sitting.clockLabel)
-          .font(WhirrTypeToken.subheadline.font.monospacedDigit())
-          .foregroundStyle(WhirrColorToken.textSecondary.color)
-      }
+      sittingHeadline(sitting)
       if sitting.spans.isEmpty == false {
         ItemDetailHistorySpanBar(spans: sitting.spans, tint: accent)
           .padding(.vertical, WhirrSpacing.xxSmall)
@@ -122,11 +118,41 @@ struct ItemDetailHistorySection: View {
     }
   }
 
+  @ViewBuilder
+  private func sittingHeadline(_ sitting: ItemDetailHistorySitting) -> some View {
+    if Self.stacksClock(at: dynamicTypeSize) {
+      VStack(alignment: .leading, spacing: WhirrSpacing.xxSmall) {
+        placeText(sitting)
+        clockText(sitting)
+      }
+    } else {
+      HStack(alignment: .firstTextBaseline) {
+        placeText(sitting)
+          .lineLimit(2)
+        Spacer(minLength: WhirrSpacing.xSmall)
+        clockText(sitting)
+      }
+    }
+  }
+
+  private func placeText(_ sitting: ItemDetailHistorySitting) -> some View {
+    Text(sitting.placeLabel ?? sitting.summaryLabel)
+      .font(WhirrTypeToken.body.font.weight(.semibold))
+  }
+
+  private func clockText(_ sitting: ItemDetailHistorySitting) -> some View {
+    Text(sitting.clockLabel)
+      .font(WhirrTypeToken.subheadline.font.monospacedDigit())
+      .foregroundStyle(WhirrColorToken.textSecondary.color)
+  }
+
   /// Shows that a row plays; the row itself is the one button.
   private var playGlyph: some View {
     Image(systemName: "play.fill")
       .font(WhirrTypeToken.caption.font.weight(.bold))
       .foregroundStyle(accent)
+      // The circle is fixed, so the glyph stops growing before it spills out.
+      .dynamicTypeSize(...DynamicTypeSize.xLarge)
       .frame(width: 32, height: 32)
       .background(Circle().fill(accent.opacity(0.14)))
       .accessibilityHidden(true)

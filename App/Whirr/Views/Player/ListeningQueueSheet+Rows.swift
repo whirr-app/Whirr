@@ -29,12 +29,28 @@ extension ListeningQueueSheet {
     }
   }
 
-  /// The Next row is an editorial card on its own cover's wash; the rest sit clear on the canvas,
-  /// in the card's content column.
+  /// Inline, the playing item's canvas supplies the card colour. Sheets and tabs use the next cover.
   @ViewBuilder private func queueRowChrome(
     _ content: some View, row: ListeningQueueViewPresentation.Row, total: Int
   ) -> some View {
-    if row.isNext {
+    if row.isNext, let inlineCanvas {
+      let insets = EditorialCardListRowModifier.insets(
+        horizontalInset: ListeningQueueSheetPresentation.nextCardInset, verticalInset: WhirrSpacing.xSmall)
+      let shape = RoundedRectangle(cornerRadius: EditorialCardSurfaceModifier.cornerRadius, style: .continuous)
+      content
+        .padding(EditorialCardListRowModifier.contentPadding)
+        .listRowInsets(insets)
+        .listRowBackground(
+          shape.fill(
+            InlineUpNextPresentation.cardFill(
+              background: inlineCanvas.backgroundRGB, light: inlineCanvas.mode == .light
+            ).color
+          )
+          .overlay { if queueContrast == .increased { shape.strokeBorder(inlineCanvas.ink, lineWidth: 1) } }
+          .padding(insets)
+        )
+        .listRowSeparator(.hidden)
+    } else if row.isNext {
       content
         .editorialCardListRow(
           nextCardWash(row), horizontalInset: ListeningQueueSheetPresentation.nextCardInset

@@ -152,10 +152,15 @@ public struct WatchPlayingReport: WatchWireValue, Equatable {
   public let nativeSelection: WatchNativeSelection?
   public let playing: Bool
   public let observedAt: Date
+  /// Where a Watch that is not playing left `selection`, and when it was last listened to there.
+  /// Both or neither, and absent from an older Watch. The phone cannot ask a Watch whose app has
+  /// closed (a message from the phone does not wake it), so the report itself carries the place.
+  public let positionSeconds: Double?
+  public let lastListenedAt: Date?
 
   public init(
     accountStamp: WatchAccountStamp, selection: WatchABSSelection?, playing: Bool, observedAt: Date,
-    nativeSelection: WatchNativeSelection? = nil
+    nativeSelection: WatchNativeSelection? = nil, positionSeconds: Double? = nil, lastListenedAt: Date? = nil
   ) throws {
     self.version = WatchProtocolVersion.current
     self.accountStamp = accountStamp
@@ -163,6 +168,8 @@ public struct WatchPlayingReport: WatchWireValue, Equatable {
     self.nativeSelection = nativeSelection
     self.playing = playing
     self.observedAt = observedAt
+    self.positionSeconds = positionSeconds
+    self.lastListenedAt = lastListenedAt
     try validate()
   }
 
@@ -174,7 +181,7 @@ public struct WatchPlayingReport: WatchWireValue, Equatable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case version, accountStamp, selection, nativeSelection, playing, observedAt
+    case version, accountStamp, selection, nativeSelection, playing, observedAt, positionSeconds, lastListenedAt
   }
   public func validate() throws {
     guard version == WatchProtocolVersion.current else { throw WatchProtocolCodingError.unsupportedVersion(version) }
@@ -184,6 +191,11 @@ public struct WatchPlayingReport: WatchWireValue, Equatable {
     guard observedAt.timeIntervalSinceReferenceDate.isFinite,
       selection == nil || nativeSelection == nil,
       !playing || selection != nil || nativeSelection != nil
+    else { throw WatchHandoffError.invalidValue }
+    guard positionSeconds != nil || lastListenedAt != nil else { return }
+    guard !playing, selection != nil, let positionSeconds, positionSeconds.isFinite, positionSeconds >= 0,
+      positionSeconds <= WatchHandoffLimits.maxPositionSeconds, let lastListenedAt,
+      lastListenedAt.timeIntervalSinceReferenceDate.isFinite
     else { throw WatchHandoffError.invalidValue }
   }
 }

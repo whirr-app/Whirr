@@ -50,6 +50,7 @@ public actor PinnedListDownloadReconciler: CoalescedPassHost {
   private let accountID: Int64
   private let store: any PinnedListDownloadStoring
   private let requesting: any PinnedListDownloadRequesting
+  private let closePlayback: @Sendable (DownloadRemoval) async -> Void
   private let diagnostics: any DiagnosticsRecording
   private let now: @Sendable () -> Date
 
@@ -60,16 +61,19 @@ public actor PinnedListDownloadReconciler: CoalescedPassHost {
   var passSlot = CoalescedPassSlot<Void>()
   var joinedFlightCount: Int { passSlot.joinedCount }
 
+  /// - Parameter closePlayback: closes a title playing from files the listener chose to remove.
   public init(
     accountID: Int64,
     store: any PinnedListDownloadStoring,
     requesting: any PinnedListDownloadRequesting,
+    closePlayback: @escaping @Sendable (DownloadRemoval) async -> Void = { _ in },
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
     now: @escaping @Sendable () -> Date = Date.init
   ) {
     self.accountID = accountID
     self.store = store
     self.requesting = requesting
+    self.closePlayback = closePlayback
     self.diagnostics = diagnostics
     self.now = now
   }
@@ -102,6 +106,12 @@ public actor PinnedListDownloadReconciler: CoalescedPassHost {
     for member in try await store.unpin(accountID: accountID, key: key) {
       guard try await store.isKeptBesidesPins(accountID: accountID, member: member, excluding: nil) == false
       else { continue }
+      // The listener chose Remove Downloads, unlike a pass, which only lets go of what left a list.
+      if let episodeID = member.serverEpisodeID {
+        await closePlayback(.episode(itemID: member.serverItemID, episodeID: episodeID))
+      } else {
+        await closePlayback(.item(member.serverItemID))
+      }
       try? await release(member)
     }
   }

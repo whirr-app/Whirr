@@ -132,7 +132,7 @@ nonisolated enum ListeningQueueSheetPresentation {
   static let title = "Up Next"
 
   static let emptyTitle = "Nothing Up Next"
-  static let emptyMessage = "Use Play Next or Add to Up Next from any book or episode."
+  static let emptyMessage = "Use Play Next or Play Last from any book or episode."
 
   static let clearedTitle = ListeningQueueCopy.cleared
   static let undoLabel = "Undo"

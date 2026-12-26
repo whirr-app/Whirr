@@ -11,7 +11,11 @@ public struct LibraryTraversalPlanner: Sendable {
     public let itemIds: [String]
     public let reportedTotal: Int
 
-    public init(pageNumber: Int, itemIds: [String], reportedTotal: Int) {
+    /// Count before the decoder discarded malformed entries.
+    public let wireCount: Int
+
+    public init(pageNumber: Int, itemIds: [String], reportedTotal: Int, wireCount: Int? = nil) {
+      self.wireCount = wireCount ?? itemIds.count
       self.pageNumber = pageNumber
       self.itemIds = itemIds
       self.reportedTotal = reportedTotal
@@ -24,17 +28,12 @@ public struct LibraryTraversalPlanner: Sendable {
     case finish(Outcome)
   }
 
-  /// How the traversal ended. Names mirror `SyncRunState` (Persistence), which it maps to
-  /// directly.
+  /// How the traversal ended. Names mirror `SyncRunState` (Persistence), except that a
+  /// `.shortfall` or `.droppedIdentity` walk is recorded `.completed` without deletion inference.
   public enum Outcome: Sendable, Equatable {
-    /// The total was covered or the server returned a short/empty page (both end-of-data
-    /// signals), with no total-change or id-overlap anomaly. `seenItemIds` is every id observed,
-    /// deduplicated; only a `.complete` run may drive deletion inference.
+    /// Distinct IDs covered the total without loss or drift. Only this outcome permits deletion.
     case complete(seenItemIds: Set<String>)
-    /// Upserts happened (`seenItemIds` reflects them) but the run ended with an instability
-    /// signal: total changed mid-run, ids reappeared across page boundaries, or the page budget
-    /// ran out. No deletion inference; the caller schedules a backoff refresh, not an immediate
-    /// loop.
+    /// Keep useful upserts without inferring deletion. The reason determines retry pacing.
     case incomplete(reason: IncompleteReason, seenItemIds: Set<String>)
     /// The page stream is untrustworthy: the server repeated a page's content verbatim (a
     /// non-advancing cursor). No id set is returned, so an aborted run cannot drive deletion
@@ -47,6 +46,10 @@ public struct LibraryTraversalPlanner: Sendable {
     /// single total-change does not itself abort the page loop (small drift while a library
     /// is being concurrently modified is expected); it disqualifies the run from `.complete`.
     case totalChanged
+    /// A short wire page ended the walk below the reported total.
+    case shortfall
+    /// At least one wire entry failed to yield an identity.
+    case droppedIdentity
     /// An id from an earlier page reappeared, but the page was not a verbatim repeat of its
     /// predecessor (that is `AbortReason.unstablePagination`). Tolerated with dedup, but it
     /// disqualifies the run from `.complete`.
@@ -70,6 +73,7 @@ public struct LibraryTraversalPlanner: Sendable {
   private var previousPageItemIds: [String]?
   private var totalEverChanged = false
   private var overlapEverObserved = false
+  private var droppedIdentity = false
   private var finished = false
 
   public init(pageSize: Int) {
@@ -109,7 +113,8 @@ public struct LibraryTraversalPlanner: Sendable {
     seenItemIds.formUnion(incomingIds)
     previousPageItemIds = page.itemIds
 
-    let isShortPage = page.itemIds.count < pageSize
+    if page.wireCount > page.itemIds.count { droppedIdentity = true }
+    let isShortPage = page.wireCount < pageSize
     let totalCovered = seenItemIds.count >= (initialTotal ?? 0)
 
     if isShortPage || totalCovered {
@@ -118,6 +123,12 @@ public struct LibraryTraversalPlanner: Sendable {
       }
       if overlapEverObserved {
         return finish(.incomplete(reason: .idsRepeatedAcrossPageBoundaries, seenItemIds: seenItemIds))
+      }
+      if droppedIdentity {
+        return finish(.incomplete(reason: .droppedIdentity, seenItemIds: seenItemIds))
+      }
+      if !totalCovered {
+        return finish(.incomplete(reason: .shortfall, seenItemIds: seenItemIds))
       }
       return finish(.complete(seenItemIds: seenItemIds))
     }

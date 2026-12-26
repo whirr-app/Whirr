@@ -115,6 +115,7 @@ public final class FakePlaybackSyncing: PlaybackSyncing, @unchecked Sendable {
   public let stopSessionGate = TestGate<Void>(
     label: "FakePlaybackSyncing.stopSession", ignoresCancellation: true)
   public let recoverOpenSessionsGate = TestGate<Void>(label: "FakePlaybackSyncing.recoverOpenSessions")
+  public let immediateSyncTriggerGate = TestGate<Void>(label: "FakePlaybackSyncing.notifyImmediateSyncTrigger")
   public let recordProgressTickGate = TestGate<Void>(label: "FakePlaybackSyncing.recordProgressTick")
   public let streamAuthorizationGate = TestGate<Void>(
     label: "FakePlaybackSyncing.streamAuthorization", ignoresCancellation: true)
@@ -165,6 +166,8 @@ public final class FakePlaybackSyncing: PlaybackSyncing, @unchecked Sendable {
   /// Test-only: makes the next (and every subsequent, until released) `startSession` call park
   /// instead of returning immediately.
   public func holdStartSession() { startSessionGate.hold() }
+
+  public var parkedStartSessionCount: Int { startSessionGate.parkedCount }
 
   /// Test-only: resumes every currently-parked `startSession` call with `result`.
   public func releaseStartSession(with result: Result<PreparedPlayback, Error>) {
@@ -251,6 +254,7 @@ public final class FakePlaybackSyncing: PlaybackSyncing, @unchecked Sendable {
 
   public func notifyImmediateSyncTrigger(_ trigger: PlaybackImmediateSyncTrigger) async {
     record(.notifyImmediateSyncTrigger(trigger))
+    await immediateSyncTriggerGate.pass()
   }
 
   public func handleAppBackgrounded() async {

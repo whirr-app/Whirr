@@ -16,7 +16,7 @@ extension AppEnvironment {
     let authRecoveryModel: AuthRecoveryModel?
     let connectivityModel: ConnectivityModel?
     let endpointSwitchCoordinator: EndpointSwitchCoordinator?
-    let downloadCoordinator: DownloadCoordinator
+    let downloadCoordinator: DownloadCoordinator?
     let serverAddressesModel: ServerAddressesModel?
     let readerStateReading: any ReaderStateReading
     let supplementReading: any ItemSupplementReading
@@ -26,10 +26,10 @@ extension AppEnvironment {
     let readerProgress: any ReaderProgressAccessing
     let readerPreferencesStore: any ReaderPreferencesStoring
     let requestLocalSessionUploadDrain: @concurrent @Sendable () async -> Void
-    let smartListServices: SmartListServices
-    let followedShowArtworkWarmPass: FollowedShowArtworkWarmPass
-    let coverPaletteBackfill: CoverPaletteBackfill
-    let libraryCacheLifecycleTask: Task<Void, Never>
+    let smartListServices: SmartListServices?
+    let followedShowArtworkWarmPass: FollowedShowArtworkWarmPass?
+    let coverPaletteBackfill: CoverPaletteBackfill?
+    let libraryCacheLifecycleTask: Task<Void, Never>?
     let downloadAutomationTasks: [Task<Void, Never>]
     let nativeEpisodeServerSaveRecoveryTask: Task<Void, Never>?
     let outboxReachabilityDrainTask: Task<Void, Never>?
@@ -39,6 +39,40 @@ extension AppEnvironment {
     let trimSilencesShowSettings: RoutingTrimSilencesShowSettingsAccess?
     let voiceBoostShowSettings: RoutingVoiceBoostShowSettingsAccess?
     let syncEngine: SyncEngine?
+
+    /// The setup and removal-only graphs: no runtime, so every runtime-only service is inert.
+    /// Only the dependencies and the cover client differ between them.
+    static func inert(dependencies: AppDependencies, coverImageClient: CoverImageClient) -> Self {
+      Self(
+        dependencies: dependencies,
+        coverImageClient: coverImageClient,
+        authRecoveryModel: nil,
+        connectivityModel: nil,
+        endpointSwitchCoordinator: nil,
+        downloadCoordinator: nil,
+        serverAddressesModel: nil,
+        readerStateReading: NoOpReaderStateReading(),
+        supplementReading: NoOpItemSupplementReading(),
+        readerTableOfContents: NoOpEPUBTableOfContentsReading(),
+        readerContentsAccess: NoOpEbookTableOfContentsAccess(),
+        readerText: NoOpEPUBTextReading(),
+        readerProgress: NoOpReaderProgressAccess(),
+        readerPreferencesStore: NoOpReaderPreferencesStore(),
+        requestLocalSessionUploadDrain: {},
+        smartListServices: nil,
+        followedShowArtworkWarmPass: nil,
+        coverPaletteBackfill: nil,
+        libraryCacheLifecycleTask: nil,
+        downloadAutomationTasks: [],
+        nativeEpisodeServerSaveRecoveryTask: nil,
+        outboxReachabilityDrainTask: nil,
+        queueAutoDownloadReconciler: nil,
+        storageCeilingCoordinator: nil,
+        storageCeilingSummaryReading: NoOpStorageCeilingSummaryStore(),
+        trimSilencesShowSettings: nil,
+        voiceBoostShowSettings: nil,
+        syncEngine: nil)
+    }
   }
 
   /// The head of the runtime graph: the device-owned services, the shared-services bundle, and the
@@ -97,7 +131,7 @@ extension AppEnvironment {
     diagnosticsRootURL: URL,
     owner: RuntimeOwner,
     artwork: ArtworkComposition,
-    setupAccountLifecycle: AccountLifecycleService,
+    fallbackAccountLifecycle: AccountLifecycleService,
     podcastsOnlyModeEnabled: Bool,
     removalIsPending: Bool,
     tokenStore: KeychainTokenStore,
@@ -113,7 +147,7 @@ extension AppEnvironment {
       database: database,
       owner: owner,
       artwork: artwork,
-      setupAccountLifecycle: setupAccountLifecycle,
+      fallbackAccountLifecycle: fallbackAccountLifecycle,
       tokenStore: tokenStore,
       customHeaderStore: customHeaderStore,
       feedCredentialStore: feedCredentialStore,
@@ -192,7 +226,7 @@ extension AppEnvironment {
       diagnosticsStore: diagnostics,
       networkConditions: deviceServices.networkConditions,
       accountLifecycle: audiobookshelfWithRuntime?.runtime?.accountLifecycle
-        ?? setupAccountLifecycle,
+        ?? fallbackAccountLifecycle,
       audiobookshelf: audiobookshelfWithRuntime,
       libraryReading: library.reading,
       removalIsPending: removalIsPending,
@@ -262,7 +296,7 @@ extension AppEnvironment {
     database: AppDatabase,
     owner: RuntimeOwner,
     artwork: ArtworkComposition,
-    setupAccountLifecycle: AccountLifecycleService,
+    fallbackAccountLifecycle: AccountLifecycleService,
     tokenStore: KeychainTokenStore,
     customHeaderStore: KeychainCustomHeaderStore,
     feedCredentialStore: KeychainFeedCredentialStore,
@@ -295,7 +329,7 @@ extension AppEnvironment {
       feedCredentialStore: feedCredentialStore,
       database: database,
       diagnostics: diagnostics,
-      accountLifecycle: setupAccountLifecycle,
+      accountLifecycle: fallbackAccountLifecycle,
       appLifecycle: lifecycle,
       networkConditions: deviceServices.networkConditions,
       podcastSettingsReading: deviceServices.podcastSettingsAccess,
@@ -363,9 +397,11 @@ extension AppEnvironment {
       audiobookshelf: base.audiobookshelf,
       itemProgress: playback.itemProgressCoordinator)
     let downloadIntents = Self.makeDownloadIntentsComposition(
+      playbackOwner: playbackOwner,
       database: database,
       audiobookshelf: base.audiobookshelf,
       downloadCoordinator: accountFree.downloadCoordinator,
+      downloadStore: accountFree.downloadStore,
       diagnostics: diagnostics,
       smartListDownloadStore: accountFree.smartListDownloadStore)
     let storage = Self.makeStorageComposition(

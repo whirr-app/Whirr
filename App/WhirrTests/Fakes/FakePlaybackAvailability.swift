@@ -37,4 +37,20 @@ final class FakePlaybackAvailability: PlaybackAvailabilityProviding {
     freshLocalSessionResumeCallCount += 1
     return freshLocalSessionResumeResult
   }
+
+  var keepsMoves = false
+  private(set) var keptMoves: [PlayerIntent] = []
+
+  func keepMoveWhileReopening(_ intent: PlayerIntent) -> Bool {
+    if keepsMoves { keptMoves.append(intent) }
+    return keepsMoves
+  }
+
+  var interruptionResumeResult = false
+  private(set) var interruptionResumeCallCount = 0
+
+  func resumeAfterInterruptionThroughFreshSessionIfNeeded() -> Bool {
+    interruptionResumeCallCount += 1
+    return interruptionResumeResult
+  }
 }

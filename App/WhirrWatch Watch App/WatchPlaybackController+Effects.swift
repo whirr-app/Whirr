@@ -41,7 +41,17 @@ extension WatchPlaybackController {
   func runCatchUp(selection: WatchSelection, id: Attempt) async {
     await attempt(id) {
       do {
-        try await catchUpToSharedProgress(selection, id)
+        let shared = try await sharedResumePosition(selection, id)
+        // Avoid seeking the old remote asset when a download has finished while paused.
+        if streaming, let group = downloads.first(where: { $0.selection == selection })?.downloadGroupID,
+          let downloadStore, await downloadStore.isGroupComplete(groupID: group)
+        {
+          await complete(.caughtUp(id, downloadPosition: shared ?? audio.position))
+          return
+        }
+        try Task.checkCancellation()
+        // Before the row reopens: a row opened at the old place would report it as a newer listen.
+        if let shared { try await coordinator.seek(to: shared) }
         await reopenRow()
         await complete(.caughtUp(id))
       } catch {

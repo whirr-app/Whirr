@@ -118,4 +118,17 @@ public struct ABSWatchLibraryService: WatchLibraryService, Sendable {
   {
     try await client.syncLocalSessions(account: account, sessions: sessions)
   }
+  public func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    try await client.markFinished(account: account, session: session)
+  }
+}
+
+extension ABSClient {
+  /// The duration goes with it, because a finish does not stick on a row that has none, and the time it
+  /// was heard, because a row an upload made is dated on arrival (API-CONVENTIONS rule 11).
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    try await updateProgress(
+      account: account, libraryItemID: session.libraryItemID, episodeID: session.episodeID,
+      update: ProgressUpdate(isFinished: true, duration: session.duration, lastUpdate: session.updatedAt))
+  }
 }

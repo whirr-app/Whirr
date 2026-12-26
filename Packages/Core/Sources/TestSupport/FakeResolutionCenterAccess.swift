@@ -16,6 +16,8 @@ public final class FakeResolutionCenterAccess: ResolutionCenterAccess, @unchecke
     case takeServerSkew(operationId: Int64, sessionId: Int64)
     case discardDeadLetter(operationId: Int64)
     case refreshMetadataDeadLetter(operationId: Int64)
+    case takeServerAfterReset(operationId: Int64)
+    case restoreSavedPlace(operationId: Int64)
     case requestReAuthentication
   }
 
@@ -144,6 +146,24 @@ public final class FakeResolutionCenterAccess: ResolutionCenterAccess, @unchecke
     if let error = errorBox.value { throw error }
     removeItem {
       if case .deadLetter(let opId, _) = $0 { return opId == operationId }
+      return false
+    }
+  }
+
+  public func takeServerAfterReset(operationId: Int64) async throws {
+    callsBox.withValue { $0.append(.takeServerAfterReset(operationId: operationId)) }
+    if let error = errorBox.value { throw error }
+    removeItem {
+      if case .heldReset(let opId, _) = $0 { return opId == operationId }
+      return false
+    }
+  }
+
+  public func restoreSavedPlace(operationId: Int64) async throws {
+    callsBox.withValue { $0.append(.restoreSavedPlace(operationId: operationId)) }
+    if let error = errorBox.value { throw error }
+    removeItem {
+      if case .heldReset(let opId, _) = $0 { return opId == operationId }
       return false
     }
   }

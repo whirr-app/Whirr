@@ -43,9 +43,13 @@ extension WatchPlaybackController {
     listening.noteListening(selection, at: .now)
     listenedRevision &+= 1
   }
-  /// A listener's seek counts as a listen of the title here.
+  /// A listener's seek counts as a listen of the title here. While paused, nothing else would tell
+  /// the phone that the place it was given has moved.
   func recordSeek(to target: Double) async {
     if let currentSelection { noteListening(currentSelection) }
+    // A start that fails before it plays reports the bookmark, so that has to move too.
+    saveBookmark()
+    if case .paused = machine.phase { publishPlayingReport(playing: false) }
     guard let localProgress else { return }
     do {
       if try await localProgress.seek(to: target) == .upload { requestUpload() }
@@ -61,11 +65,31 @@ extension WatchPlaybackController {
     else { return }
     publishPlayingReport(playing: true)
   }
-  /// The phone reads this before it starts, to know whether to ask the Watch to pause.
+  /// The Audiobookshelf title the Watch is not playing and where it left it: the one still loaded,
+  /// or the one it closed last. `nil` when that title has no listening date, or with no account.
+  private var placeLeft: (selection: WatchABSSelection, position: Double, listenedAt: Date)? {
+    let left: WatchResumeCandidates.Bookmark? =
+      if let currentSelection {
+        currentSelection == loadedSelection
+          ? .init(
+            selection: currentSelection, position: audio.position,
+            listenedAt: listening.lastListened(currentSelection)) : nil
+      } else {
+        bookmark
+      }
+    guard authenticatedStamp != nil, let left, let listenedAt = left.listenedAt,
+      (0...WatchHandoffLimits.maxPositionSeconds).contains(left.position),
+      let selection = try? WatchABSSelection(selection: left.selection)
+    else { return nil }
+    return (selection, left.position, listenedAt)
+  }
+  /// The phone reads this before it starts, to know whether to ask the Watch to pause, or where the
+  /// Watch left the title.
   func publishPlayingReport(playing: Bool) {
     if !playing { playingReportedAt = nil }
     guard let stamp = ownerStamp else { return }
-    let selection = currentSelection.flatMap { try? WatchABSSelection(selection: $0) }
+    let left = playing ? nil : placeLeft
+    let selection = left?.selection ?? currentSelection.flatMap { try? WatchABSSelection(selection: $0) }
     // A received copy is named on its own field: the wire never claims Watch playability for an RSS
     // row, and the phone reads this to avoid a concurrent start (ADR 0019).
     let native = currentSelection.flatMap { WatchNativeSelection($0) }
@@ -73,21 +97,22 @@ extension WatchPlaybackController {
       let report = try? WatchPlayingReport(
         accountStamp: stamp, selection: selection,
         playing: playing && (selection != nil || native != nil), observedAt: .now,
-        nativeSelection: native),
+        nativeSelection: native, positionSeconds: left?.position, lastListenedAt: left?.listenedAt),
       let data = try? WatchWireCodec.encode(report)
     else { return }
     guard model.applicationContext.publishPlayingReport(data) else { return }
     if report.playing { playingReportedAt = report.observedAt }
   }
-  /// Refreshes server progress, giving up after a short wait so an offline Watch still plays.
-  func refreshSharedProgress() async {
+  /// Refreshes server progress, giving up after a short wait so an offline Watch still plays. Returns
+  /// whether the server's whole answer arrived. The titles read after it may still be on their way.
+  @discardableResult
+  func refreshSharedProgress() async -> Bool {
     let catalogue = model.catalogue
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { await catalogue.refreshContinueListening() }
-      group.addTask { try? await Task.sleep(for: Self.sharedProgressWait) }
-      await group.next()
-      group.cancelAll()
-    }
+    let id = UUID()
+    let refresh = Task { await catalogue.refreshContinueListening(id: id) }
+    await WatchBoundedWait.wait(for: refresh, atMost: Self.sharedProgressWait)
+    refresh.cancel()
+    return catalogue.completeReadID == id
   }
   /// Records the last tick and closes the open row. `ending` also unloads the local title's
   /// progress. Returns whether a closed row now waits for upload.
@@ -142,6 +167,11 @@ extension WatchPlaybackController {
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(2))
         guard let self, !Task.isCancelled, token == self.sessionEpoch else { return }
+        // The system can pause the audio before anything here hears of it, as when AirPods come out, and a
+        // pause then finds nothing playing to date. Not worth telling observers every two seconds.
+        if self.audio.isPlaying, let selection = self.currentSelection {
+          self.listening.noteListening(selection, at: .now)
+        }
         self.refreshPlayingReport()
         let due = self.model.offlineSync.checkpointDue(playing: self.audio.isPlaying)
         self.send(.tick(checkpointDue: due))
@@ -178,10 +208,16 @@ extension WatchPlaybackController {
   func saveBookmark(position override: Double? = nil) {
     let position = override ?? audio.position
     guard let selection = loadedSelection ?? currentSelection, position.isFinite,
-      let stamp = ownerStamp,
-      let bookmark = try? WatchResumeBookmark(accountStamp: stamp, selection: selection, position: position),
+      let stamp = ownerStamp
+    else { return }
+    let listenedAt =
+      listening.lastListened(selection) ?? (selection == retainedSelection ? retainedListenedAt : nil)
+    guard
+      let bookmark = try? WatchResumeBookmark(
+        accountStamp: stamp, selection: selection, position: position, listenedAt: listenedAt),
       let data = try? JSONEncoder().encode(bookmark)
     else { return }
+    retainedListenedAt = listenedAt
     retainedSelection = selection
     retainedPosition = position
     // The newest position replaces any bookmark, read or not; before first unlock the write
@@ -194,6 +230,15 @@ extension WatchPlaybackController {
     model.protectedStore.read(key: Self.bookmarkKey) {
       try JSONDecoder().decode(WatchResumeBookmark.self, from: $0)
     }.value
+  }
+  /// At launch. A new process begins with an empty application context and its first status report
+  /// replaces the one that the phone would read, so where the last process left the title goes in again.
+  func restoreBookmark(for stamp: WatchAccountStamp) {
+    guard let saved = savedBookmark(), saved.accountStamp == stamp else { return }
+    retainedPosition = saved.position
+    retainedListenedAt = saved.listenedAt
+    retainedSelection = saved.selection
+    if currentSelection == nil, placeLeft != nil { publishPlayingReport(playing: false) }
   }
   func clearBookmark() {
     try? model.protectedStore.clear(key: Self.bookmarkKey)

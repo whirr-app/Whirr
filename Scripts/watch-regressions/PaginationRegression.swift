@@ -14,11 +14,18 @@ private actor CatalogueHarness {
     let page: Int
   }
 
+  private let rejectOverlap: Bool
+
+  init(rejectOverlap: Bool = false) {
+    self.rejectOverlap = rejectOverlap
+  }
+
   private var nextID = 0
   private var calls: [Call] = []
   private var waiters: [Int: CheckedContinuation<WatchLibraryPage, Error>] = [:]
 
   func load(libraryID: String, page: Int, limit: Int) async throws -> WatchLibraryPage {
+    precondition(!rejectOverlap || waiters.isEmpty, "double tap issued two page requests")
     nextID += 1
     let id = nextID
     calls.append(Call(id: id, libraryID: libraryID, page: page))
@@ -151,12 +158,13 @@ struct PaginationRegression {
   }
 
   private static func doubleTapLoadsOneLibraryPage() async {
-    let harness = CatalogueHarness()
+    let harness = CatalogueHarness(rejectOverlap: true)
     let model = await makeModel(catalogue: harness)
     let first = Task { await model.selectLibrary("library") }
     await waitForCall { await harness.callsSnapshot().count == 1 }
-    let second = Task { await model.loadMore() }
-    await Task.yield()
+    // Deliver the second tap before completing the first request. A yield can leave the
+    // tap queued until page zero has arrived, when it legitimately requests page one.
+    await model.loadMore()
     let requestCount = await harness.callsSnapshot().count
     precondition(requestCount == 1, "double tap issued two page requests")
     let calls = await harness.callsSnapshot()
@@ -164,7 +172,6 @@ struct PaginationRegression {
     await harness.finish(
       call.id, with: page(catalogueItem("page-0", libraryID: "library"), libraryID: "library", page: 0))
     await first.value
-    await second.value
     let loadedIDs = await model.items.map(\.id)
     let loadedPages = (await harness.callsSnapshot()).map(\.page)
     precondition(loadedIDs == ["page-0"])

@@ -60,6 +60,9 @@ nonisolated final class BackgroundDownloadSessionAdapter: NSObject, BackgroundTr
     var redirectHop = 0
   }
 
+  // Retire obsolete requests on the same serial queue as delegate delivery. A finish
+  // either lands before retirement or sees a cleared description and cannot touch the new file.
+  private let delegateQueue = OperationQueue()
   private let lock = NSLock()
   private var session: BackgroundDownloadSessionProviding!
   private var stateByIdentity: [TransferIdentity: TaskState] = [:]
@@ -97,7 +100,8 @@ nonisolated final class BackgroundDownloadSessionAdapter: NSObject, BackgroundTr
     super.init()
     // `self` is only usable as the delegate argument once every stored property above is set,
     // so `session` is constructed last, after `super.init()`.
-    session = sessionFactory(sessionIdentifier, self, nil)
+    delegateQueue.maxConcurrentOperationCount = 1
+    session = sessionFactory(sessionIdentifier, self, delegateQueue)
     reattachExistingTasks()
   }
 
@@ -167,6 +171,34 @@ nonisolated final class BackgroundDownloadSessionAdapter: NSObject, BackgroundTr
     // implemented, so there is nothing to hand back. The cancellation still surfaces as
     // `.failed` through the ordinary `didCompleteWithError` path.
     task(for: identity)?.cancel()
+  }
+
+  func retireIncompatibleTasks(allowCellular: Bool) async -> Set<TransferIdentity> {
+    await withCheckedContinuation { continuation in
+      delegateQueue.addOperation { [self] in
+        let obsolete = lock.withLock {
+          let tasks = stateByIdentity.compactMapValues { state -> BackgroundDownloadTaskHandle? in
+            guard let task = state.task else { return nil }
+            if let request = task.originalRequest,
+              request.allowsCellularAccess == allowCellular,
+              request.allowsExpensiveNetworkAccess == allowCellular,
+              request.allowsConstrainedNetworkAccess == allowCellular
+            {
+              return nil
+            }
+            return task
+          }
+          for (identity, task) in tasks {
+            // Every delegate entry decodes this description, including didCompleteWithError.
+            task.taskDescription = nil
+            stateByIdentity.removeValue(forKey: identity)
+          }
+          return tasks
+        }
+        for task in obsolete.values { task.cancel() }
+        continuation.resume(returning: Set(obsolete.keys))
+      }
+    }
   }
 
   func currentTasks() async -> [BackgroundTransferSnapshot] {
@@ -281,7 +313,7 @@ nonisolated final class BackgroundDownloadSessionAdapter: NSObject, BackgroundTr
 
   /// Translates `didFinishDownloadingTo`. Runs the mover synchronously: the platform deletes the
   /// temp file the instant the delegate method returns, so the wrapper calls this with no `await`.
-  /// A `401` reports `.authChallenge` (the coordinator's one renewed retry), not `.finished`; a
+  /// A `401` reports `.authChallenge` (the coordinator renews or asks for sign-in), not `.finished`; a
   /// mover failure reports `.failed`, so `DownloadFileStore` never hears of a file that did not
   /// land.
   func handleFinishedDownloading(

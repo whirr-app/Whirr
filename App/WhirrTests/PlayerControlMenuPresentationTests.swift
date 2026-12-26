@@ -19,12 +19,12 @@ struct PlayerControlMenuPresentationTests {
         == [.sleepTimer, .playbackRate, .audioRoute, .upNext])
   }
 
-  @Test("overflow menu offers a download before the progress actions and a removal after them")
+  @Test("overflow menu offers progress before the download, and the removal last")
   func overflowMenuActionOrder() {
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .download, includesHistory: false, playbackStatus: .inProgress)
-        == [.viewDetails, .download, .markAsFinished, .resetProgress])
+        == [.viewDetails, .markAsFinished, .resetProgress, .download])
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .remove, includesHistory: false, playbackStatus: .inProgress)
@@ -55,7 +55,7 @@ struct PlayerControlMenuPresentationTests {
         downloadAction: .download,
         includesHistory: false,
         playbackStatus: .inProgress)
-        == [.viewDetails, .download, .markAsFinished, .resetProgress])
+        == [.viewDetails, .markAsFinished, .resetProgress, .download])
   }
 
   /// Past sessions live on the item-detail History tab, which a Continue Listening tap skips. It
@@ -66,16 +66,16 @@ struct PlayerControlMenuPresentationTests {
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .download, includesHistory: true, playbackStatus: .inProgress)
-        == [.viewDetails, .history, .download, .markAsFinished, .resetProgress])
+        == [.viewDetails, .history, .markAsFinished, .resetProgress, .download])
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .remove, includesHistory: true, playbackStatus: .inProgress)
         == [.viewDetails, .history, .markAsFinished, .resetProgress, .deleteDownload])
   }
 
-  /// The companion PDF is "about this book" and changes nothing, so it closes the surface group:
-  /// after History, before the download.
-  @Test("a companion PDF follows History and precedes the download")
+  /// The companion PDF is "about this book" and changes nothing, so it follows History, ahead of
+  /// the progress entries that share its section.
+  @Test("a companion PDF follows History and precedes the progress entries")
   func supplementJoinsTheSurfaceGroup() {
     let withHistory = PlayerOverflowMenuPresentation.actions(
       downloadAction: .remove, includesHistory: true, supplementCount: 2,
@@ -84,23 +84,24 @@ struct PlayerControlMenuPresentationTests {
       withHistory
         == [.viewDetails, .history, .viewSupplement, .markAsFinished, .resetProgress, .deleteDownload])
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewSupplement, in: withHistory) == false)
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.markAsFinished, in: withHistory) == false)
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.deleteDownload, in: withHistory))
 
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .download, includesHistory: false, supplementCount: 1,
         playbackStatus: nil)
-        == [.viewDetails, .viewSupplement, .download, .markAsFinished])
+        == [.viewDetails, .viewSupplement, .markAsFinished, .download])
     #expect(
       PlayerOverflowMenuPresentation.actions(
         downloadAction: .download, includesHistory: true, supplementCount: 0,
         playbackStatus: nil)
-        == [.viewDetails, .history, .download, .markAsFinished])
+        == [.viewDetails, .history, .markAsFinished, .download])
   }
 
-  /// The ways into the book's or episode's text form their own section, between the bookmark and
-  /// the "about this item" surfaces, so three similar-sounding entries read as one family.
-  @Test("Read Along, Read from Here and Look Back form a text section ahead of View Details")
+  /// The ways into the ebook form their own section, between the playhead entries and the "about
+  /// this item" surfaces. Look Back reads the audio, not the ebook, so it sits with Add Bookmark.
+  @Test("Read Along and Read from Here form a text section between the playhead and View Details")
   func textEntriesFormTheirOwnSectionAheadOfDetails() {
     let offered = PlayerOverflowMenuPresentation.actions(
       downloadAction: .remove, includesHistory: true, supplementCount: 1,
@@ -108,17 +109,19 @@ struct PlayerControlMenuPresentationTests {
       includesReadAlong: true, playbackStatus: .inProgress)
     #expect(
       PlayerOverflowMenuPresentation.sections(offered) == [
-        [.action(.addBookmark)],
-        [.action(.readAlong), .action(.readFromHere), .action(.lookBack)],
-        [.action(.viewDetails), .action(.history), .action(.viewSupplement)],
-        [.submenu(.progress, [.markAsFinished, .resetProgress])],
+        [.action(.addBookmark), .action(.lookBack)],
+        [.action(.readAlong), .action(.readFromHere)],
+        [
+          .action(.viewDetails), .action(.history), .action(.viewSupplement),
+          .submenu(.progress, [.markAsFinished, .resetProgress]),
+        ],
         [.action(.deleteDownload)],
       ])
-    for action: PlayerOverflowMenuPresentation.Action in [
-      .transcript, .lookBack, .readFromHere, .readAlong,
-    ] {
+    for action: PlayerOverflowMenuPresentation.Action in [.transcript, .readFromHere, .readAlong] {
       #expect(PlayerOverflowMenuPresentation.group(action) == .text)
     }
+    #expect(PlayerOverflowMenuPresentation.group(.addBookmark) == .playhead)
+    #expect(PlayerOverflowMenuPresentation.group(.lookBack) == .playhead)
   }
 
   /// Each text entry is offered only when asked for, so the section disappears with its members.
@@ -131,12 +134,16 @@ struct PlayerControlMenuPresentationTests {
     ] {
       #expect(none.contains(action) == false)
     }
-    #expect(PlayerOverflowMenuPresentation.sections(none).first == [.action(.viewDetails), .action(.history)])
+    #expect(
+      PlayerOverflowMenuPresentation.sections(none).first == [
+        .action(.viewDetails), .action(.history),
+        .submenu(.progress, [.markAsFinished, .resetProgress]),
+      ])
 
     let lookBackOnly = PlayerOverflowMenuPresentation.actions(
       downloadAction: .download, includesHistory: true, includesLookBack: true,
       playbackStatus: .inProgress)
-    #expect(lookBackOnly == [.lookBack, .viewDetails, .history, .download, .markAsFinished, .resetProgress])
+    #expect(lookBackOnly == [.lookBack, .viewDetails, .history, .markAsFinished, .resetProgress, .download])
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: lookBackOnly))
   }
 
@@ -181,8 +188,9 @@ struct PlayerControlMenuPresentationTests {
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: withHistory) == false)
     // Both are surfaces to look at, so they stay one block.
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.history, in: withHistory) == false)
+    // Progress is about the item too, so it joins Details and History.
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.markAsFinished, in: withHistory) == false)
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.download, in: withHistory))
-    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.markAsFinished, in: withHistory))
     // Both write progress, so they stay one block.
     #expect(
       PlayerOverflowMenuPresentation.dividerPrecedes(.resetProgress, in: withHistory) == false)
@@ -192,8 +200,8 @@ struct PlayerControlMenuPresentationTests {
       downloadAction: .download, includesHistory: false, playbackStatus: .inProgress)
     #expect(
       PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: withoutHistory) == false)
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.markAsFinished, in: withoutHistory) == false)
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.download, in: withoutHistory))
-    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.markAsFinished, in: withoutHistory))
   }
 
   /// The player is the one surface that can start a title without ever showing its page: a
@@ -223,10 +231,8 @@ struct PlayerControlMenuPresentationTests {
       includesLookBack: true, playbackStatus: .inProgress)
     #expect(
       PlayerOverflowMenuPresentation.sections(actions) == [
-        [.action(.addBookmark)],
-        [.action(.lookBack)],
-        [.action(.viewDetails), .action(.history)],
-        [.submenu(.progress, [.markAsFinished, .resetProgress])],
+        [.action(.addBookmark), .action(.lookBack)],
+        [.action(.viewDetails), .action(.history), .submenu(.progress, [.markAsFinished, .resetProgress])],
         [.action(.deleteDownload)],
       ])
 
@@ -235,7 +241,7 @@ struct PlayerControlMenuPresentationTests {
       downloadAction: .download, includesHistory: false, playbackStatus: .finished)
     #expect(
       PlayerOverflowMenuPresentation.sections(finished)
-        == [[.action(.viewDetails)], [.action(.download)], [.action(.resetProgress)]])
+        == [[.action(.viewDetails), .action(.resetProgress)], [.action(.download)]])
   }
 
   /// Transcript and Look Back are frequent actions (owner constraint): never behind a submenu.
@@ -260,10 +266,15 @@ struct PlayerControlMenuPresentationTests {
     }
   }
 
-  @Test("View Details and History are the same family, so no separator divides them")
-  func viewDetailsSharesTheSurfaceGroupWithHistory() {
-    #expect(PlayerOverflowMenuPresentation.group(.viewDetails) == .surface)
-    #expect(PlayerOverflowMenuPresentation.group(.history) == .surface)
+  /// Details, History and Progress are all "about this item", so one section holds them, as the
+  /// book page's History sits beside its Progress.
+  @Test("View Details, History and the progress entries are the same family")
+  func viewDetailsSharesTheSurfaceGroupWithHistoryAndProgress() {
+    for action: PlayerOverflowMenuPresentation.Action in [
+      .viewDetails, .history, .viewSupplement, .markAsFinished, .resetProgress,
+    ] {
+      #expect(PlayerOverflowMenuPresentation.group(action) == .surface)
+    }
   }
 
   @Test("the overflow menu is offered for a podcast episode as well as an item")
@@ -580,10 +591,10 @@ struct PlayerControlMenuPresentationTests {
     #expect(SleepTimerMenuPresentation.offersExtension(for: .afterChapters(count: 2)) == false)
   }
 
-  @Test("End of Chapter with under a minute left names and times the next chapter")
-  func theBoundaryRowSkipsAChapterAlmostOver() {
+  @Test("End of Chapter with under a minute left still names and times the playing chapter")
+  func theBoundaryRowKeepsAChapterAlmostOver() {
     #expect(
-      SleepTimerMenuPresentation.stoppingChapter(in: Self.fourChapters, at: 970)?.title == "Ch 2")
+      SleepTimerMenuPresentation.stoppingChapter(in: Self.fourChapters, at: 970)?.title == "Ch 1")
     #expect(
       SleepTimerMenuPresentation.stoppingChapter(in: Self.fourChapters, at: 900)?.title == "Ch 1")
   }

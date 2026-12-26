@@ -18,100 +18,13 @@ extension PlaybackModel {
     await startQueueRow(queueItem, origin: .requested, displacing: nowPlayingIdentity)
   }
 
-  /// Skips the displayed item named by `itemID` by `delta` seconds, clamped at zero. The
-  /// already-active item is skipped synchronously against `currentTime`, with no `await` before the
-  /// `.seek` intent (like `play(itemID:)`'s fast path), bypassing the coalescer. A not-yet-active
-  /// item must first `start`; see `retainedSkipPreparationTask` for coalescing taps meanwhile.
-  ///
-  /// The in-flight-preparation check runs before the already-active check: `start` sets
-  /// `activeItemID` well before `startSession` resolves, so a tap during our own coalesced
-  /// preparation would look active and seek at once instead of folding into the accumulated offset.
-  public func skip(itemID: String, by delta: Double) async {
-    guard let item = displayedItem, item.serverItemId == itemID else { return }
-    await skip(itemID: itemID, episodeID: item.episodeID, by: delta)
-  }
-
-  /// Bounded relative movement for surfaces that are a scrub rather than a skip, such as the
-  /// scrubber's VoiceOver adjustable action. It can never finish the item: an assistive nudge along
-  /// a slider must not consume an Up Next row. The Skip Forward control remains available and does.
-  public func adjust(itemID: String, episodeID: String?, by delta: Double) async {
-    if activeItemID == itemID, activeEpisodeID == episodeID,
-      loadedItemID == itemID, loadedEpisodeID == episodeID
-    {
-      seek(itemID: itemID, toGlobalOffset: max(0, currentTime + delta))
-      return
-    }
-    await skip(itemID: itemID, episodeID: episodeID, by: delta)
-  }
-
-  public func skip(itemID: String, episodeID: String?, by delta: Double) async {
-    let targetEpisodeID = episodeID
-    if let inFlight = retainedSkipPreparationTask,
-      retainedSkipPreparationItemID == itemID,
-      retainedSkipPreparationEpisodeID == targetEpisodeID
-    {
-      pendingRetainedSkipOffset += delta
-      await inFlight.value
-      return
-    }
-
-    if activeItemID == itemID, activeEpisodeID == targetEpisodeID,
-      loadedItemID == itemID, loadedEpisodeID == targetEpisodeID
-    {
-      // Relative, not an absolute seek to `currentTime + delta`: only the skip intent is allowed to
-      // run past the end and finish the item, and PlayerCore resolves the target from the position
-      // it actually holds rather than this model's mirrored copy of it.
-      skipLoaded(itemID: itemID, episodeID: targetEpisodeID, by: delta)
-      return
-    }
-
-    // `activeItemID` changes before preparation finishes, while `loadedItemID` still identifies
-    // the previous player item. Controls are disabled in this state; this guard also makes the
-    // model boundary safe if an already-enqueued tap arrives anyway.
-    if activeItemID == itemID, loadedItemID != itemID { return }
-    guard let item = displayedItem, item.serverItemId == itemID,
-      item.episodeID == targetEpisodeID
-    else { return }
-
-    let savedPosition = displayedItemPositionSeconds
-    pendingRetainedSkipOffset = delta
-    retainedSkipPreparationItemID = itemID
-    retainedSkipPreparationEpisodeID = targetEpisodeID
-    let task = Task { [weak self] () -> Void in
-      guard let self else { return }
-      await self.performRetainedSkipPreparation(
-        itemID: itemID, episodeID: item.episodeID, savedPosition: savedPosition)
-    }
-    retainedSkipPreparationTask = task
-    await task.value
-  }
-
-  /// Sole owner of the in-flight `start` for a retained-item skip, and applies the accumulated
-  /// offset once. `start`'s failure contract already records the failure report
-  /// (`startFailureMessage`) and leaves `activeItemID`/`displayedItem` untouched, so on failure
-  /// this only skips the seek.
-  private func performRetainedSkipPreparation(
-    itemID: String, episodeID: String?, savedPosition: Double
-  ) async {
-    await start(itemID: itemID, episodeID: episodeID)
-    defer {
-      retainedSkipPreparationTask = nil
-      retainedSkipPreparationItemID = nil
-      retainedSkipPreparationEpisodeID = nil
-      pendingRetainedSkipOffset = 0
-    }
-    guard loadedItemID == itemID else { return }
-    seek(itemID: itemID, toGlobalOffset: max(0, savedPosition + pendingRetainedSkipOffset))
-  }
-
   /// Runs completion policy without retaining the model across SyncEngine or queue awaits. The
   /// bridge owns the durable task, so an async instance-method callback would otherwise form
   /// `model → bridge → task → model` while a non-cooperative close was suspended.
   internal static func driveCompletion(
     model: @escaping @MainActor () -> PlaybackModel?,
     sync: any PlaybackSyncing,
-    listeningQueue: any ListeningQueueStoring,
-    continuation: any PlaybackContinuationSource = NoOpPlaybackContinuationSource(),
+    queue: PlaybackQueueCoordinator,
     envelope: PlaybackEventBridge.Envelope,
     shouldAdvance: Bool
   ) async {
@@ -124,6 +37,7 @@ extension PlaybackModel {
       model()?.beginCompletion(envelope) == true
     else { return }
 
+    let sources = queue.sources
     await sync.notifyImmediateSyncTrigger(.closing)
     guard model()?.isCurrent(envelope) == true else { return }
     do {
@@ -143,35 +57,10 @@ extension PlaybackModel {
       return
     }
 
-    // The completed identity's own row goes first. An identity can be both Now Playing and
-    // queued, and peeking before removing it would return the item that just finished.
-    guard model()?.ownsGeneration(generation) == true else { return }
-    do {
-      // Narrowed: only a whole-book row goes. The book's queued chapter rows are the listener's
-      // planned stories and play next.
-      try await listeningQueue.acknowledgeStarted(identity: identity, rowID: nil)
-    } catch {
-      model()?.applyQueueAdvanceFailure(generation: generation, identity: identity)
-      return
+    let decision = await queue.decide(after: identity, clearing: .wholeBookRow, using: sources) {
+      model()?.ownsGeneration(generation) == true
     }
-    guard model()?.ownsGeneration(generation) == true else { return }
-
-    // An active smart list plays before Up Next (ADR 0016). Its success or failure never falls
-    // through to the queue; only a drained list does.
-    switch await driveListAdvance(
-      model: model, continuation: continuation, generation: generation, finished: identity)
-    {
-    case .advanced, .stopped: return
-    case .noRun, .drained: break
-    }
-
-    // Peek the first live row (tombstones skipped, never deleted) and start it through this same
-    // model. `start` acknowledges it only once preparation has succeeded, so a failed start
-    // leaves the row where it was.
-    let next = await model()?.nextPlayableQueueRow()
-    guard model()?.ownsGeneration(generation) == true else { return }
-    guard let next else { return }
-    await model()?.start(queueItem: next, origin: .queueAdvance)
+    await model()?.apply(decision, after: identity, generation: generation, play: true)
   }
 
   /// A queued chapter reached its end: the player has paused there, mid-book. The book is not
@@ -181,16 +70,16 @@ extension PlaybackModel {
   /// of Up Next, unless the row is the book's own chapter.
   internal static func driveSegmentAdvance(
     model: @escaping @MainActor () -> PlaybackModel?,
-    listeningQueue: any ListeningQueueStoring,
     envelope: PlaybackEventBridge.Envelope
   ) async {
-    let generation = envelope.modelGeneration
     guard envelope.event.segmentEnd == .reached, envelope.event.phase != .ended,
       model()?.isCurrent(envelope) == true
     else { return }
-    let book = model()?.takeChapterHandOff()
-    let next = await model()?.nextPlayableQueueRow()
-    guard model()?.ownsGeneration(generation) == true, let next else { return }
+    // Not the event's own: it may have waited while the finished download took over the title.
+    let generation = model()?.playbackGeneration
+    let book = model()?.queue.takeChapterHandOff()
+    let next = await model()?.queue.nextPlayableQueueRow()
+    guard let generation, model()?.ownsGeneration(generation) == true, let next else { return }
     await model()?.startQueueRow(next, origin: .queueAdvance, displacing: book)
   }
 
@@ -216,52 +105,47 @@ extension PlaybackModel {
   /// banner visible). A failure before `start` leaves presence `nil`, where no surface exists, so
   /// it is logged and nothing is presented.
   internal func prepareContinuationPaused(
-    after finished: ListeningIdentity, clearing: FinishedRowClearing, generation: Int
+    after finished: ListeningIdentity, clearing: PlaybackQueueCoordinator.FinishedRowClearing, generation: Int
   ) async {
     guard ownsGeneration(generation), activeItemID == nil else { return }
 
-    // The finished title's rows go before the peek, so it cannot return the title that just
-    // finished. A book that played to its end keeps its queued chapter rows; one the
-    // listener marked finished loses every row.
-    do {
-      switch clearing {
-      case .wholeBookRow: try await listeningQueue.acknowledgeStarted(identity: finished, rowID: nil)
-      case .everyRow: try await listeningQueue.remove(identity: finished)
-      }
-    } catch {
-      Self.log.error(
-        "Continuation preparation could not clear the finished title's row: \(String(describing: type(of: error)), privacy: .public)"
-      )
-      return
+    let decision = await queue.decide(after: finished, clearing: clearing, using: queue.sources) {
+      ownsGeneration(generation) && activeItemID == nil
     }
-    guard ownsGeneration(generation), activeItemID == nil else { return }
-
-    // An active smart list comes first (ADR 0016). Every start bumps the generation, so the
-    // generation checks after this call cover a Play tapped during any of its awaits.
-    switch await Self.driveListAdvance(
-      model: { [weak self] in self }, continuation: continuation, generation: generation,
-      finished: finished, playAfterStart: false, reportsFailure: false)
-    {
-    case .advanced, .stopped: return
-    case .noRun, .drained: break
-    }
-
-    guard ownsGeneration(generation), activeItemID == nil else { return }
-    guard let next = await nextPlayableQueueRow() else { return }
-    guard ownsGeneration(generation), activeItemID == nil else { return }
-    await start(
-      itemID: next.identity.itemID, episodeID: next.identity.episodeID, fromStart: false,
-      origin: .queueAdvance, forceFreshSession: false, expectedGeneration: generation,
-      playAfterStart: false,
-      extent: QueueStartExtent(next))
+    await apply(decision, after: finished, generation: generation, play: false)
   }
 
-  /// Which of a finished title's Up Next rows go before the next continuation is peeked.
-  internal enum FinishedRowClearing: Sendable {
-    /// The title played to its end: its whole-book or episode row, as a start consumes it.
-    case wholeBookRow
-    /// The listener marked the title finished: every row, its queued chapters too.
-    case everyRow
+  private func apply(
+    _ decision: PlaybackQueueCoordinator.Decision, after finished: ListeningIdentity,
+    generation: Int, play: Bool
+  ) async {
+    guard ownsGeneration(generation), play || activeItemID == nil else { return }
+    switch decision {
+    case .finish:
+      // A countdown carries into the next title, and there is none, unless the listener has just
+      // chosen one. A paused preparation follows a timer that fired or a stop, which have ended it
+      // already.
+      if play, startsUnderWay == 0 { player.send(.endSleepTimer) }
+    case .failure(let origin):
+      if play {
+        setQueueAdvanceFailure(identity: finished, origin: origin)
+      } else {
+        Self.log.error("Could not prepare paused continuation (\(String(describing: origin), privacy: .public))")
+      }
+    case .list(let candidate):
+      await start(
+        itemID: candidate.itemID, episodeID: candidate.episodeID, fromStart: false,
+        origin: .listAdvance, forceFreshSession: false, expectedGeneration: generation, playAfterStart: play)
+    case .row(let row):
+      if play {
+        await start(queueItem: row, origin: .queueAdvance)
+        return
+      }
+      await start(
+        itemID: row.identity.itemID, episodeID: row.identity.episodeID, fromStart: false,
+        origin: .queueAdvance, forceFreshSession: false, expectedGeneration: generation,
+        playAfterStart: false, extent: QueueStartExtent(row))
+    }
   }
 
   /// What a start from an Up Next row plays: the whole title, or one chapter of a book. A chapter
@@ -308,13 +192,16 @@ extension PlaybackModel {
   }
 
   /// The failure state of an automatic start nobody is watching: the player shows the reason in
-  /// `.recoverableError` and its Retry starts `failedStartIdentity` again.
+  /// `.recoverableError` and its Retry starts `failedStartIdentity` again, with the run and queue
+  /// row the refused start carried.
   internal func setAutomaticStartFailure(
-    itemID: String, episodeID: String?, origin: PlaybackStartFailure.Origin, message: String
+    itemID: String, episodeID: String?, origin: PlaybackStartFailure.Origin, message: String,
+    run: RunIntent? = nil, extent: QueueStartExtent? = nil
   ) {
     setPhase(.recoverableError)
     failedStartIdentity = (itemID: itemID, episodeID: episodeID)
-    failedStartExtent = nil
+    failedStartRun = run
+    failedStartExtent = extent
     setStartFailure(PlaybackStartFailure(message: message, origin: origin))
   }
 
@@ -324,25 +211,5 @@ extension PlaybackModel {
     setLoaded(itemID: nil, episodeID: nil, isStreaming: false)
     setPhase(.idle)
     return true
-  }
-
-  private func applyQueueAdvanceFailure(generation: Int, identity: ListeningIdentity) {
-    guard ownsGeneration(generation) else { return }
-    setQueueAdvanceFailure(identity: identity, origin: .queueAdvance)
-  }
-
-  /// `start` writes the retained bookmark when preparation succeeds, so on relaunch its first
-  /// projection can name an identity whose queue row was never acknowledged before the process
-  /// ended. One idempotent, position-independent `acknowledgeStarted` closes that window. It never
-  /// starts playback, and it skips a finished bookmark: that title is not presented, so removing
-  /// its Up Next row would silently lose a row while nothing is on screen.
-  internal func reconcileQueueWithRetainedIdentityIfNeeded(_ bookmark: PlaybackBookmark?) async {
-    guard hasReconciledRetainedIdentity == false, let bookmark, bookmark.isFinished == false
-    else { return }
-    hasReconciledRetainedIdentity = true
-    guard
-      let identity = ListeningIdentity.resolving(itemID: bookmark.serverItemId, episodeID: bookmark.episodeID)
-    else { return }
-    try? await listeningQueue.acknowledgeStarted(identity: identity, rowID: nil)
   }
 }

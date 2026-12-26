@@ -108,6 +108,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
       pendingPositioningGeneration: { [weak self] in self?.pendingPositioningGeneration },
       currentGeneration: { [weak self] in self?.currentGeneration ?? 0 },
       pendingPositioningTarget: { [weak self] in self?.pendingPositioningTarget },
+      pendingPositioningOrigin: { [weak self] in self?.pendingPositioningOrigin },
       positioningLanded: { [weak self] generation in self?.positioningLanded(generation: generation) },
       trim: { [weak self] in self?.currentItem?.trim },
       emit: { [weak self] event in self?.emit(event) }
@@ -122,16 +123,24 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   /// identical `timeControlStatus` notifications a real player emits (`handleBufferingChanged`).
   /// `nil` until the first signal after a load, so that first real state always surfaces.
   private var lastBufferingState: Bool?
-  /// The generation whose load-time seek is issued but unconfirmed. A fresh item's clock reads zero
-  /// until it lands, so no position is worth reporting yet; `PlayerReducer` refuses such a tick
-  /// too, but only this side knows when the wait ends.
+  /// The generation whose seek is issued but unconfirmed. A fresh item's clock reads zero until it
+  /// lands, and a playing one's reads the place being left, so no position is worth reporting yet;
+  /// `PlayerReducer` refuses such a tick too, but only this side knows when the wait ends.
   private var pendingPositioningGeneration: Int?
   /// The item-clock (played) time that wait's seek is heading for.
   private var pendingPositioningTarget: Double?
+  /// The item-clock time that wait's seek is leaving, or `nil` in a fresh item.
+  private var pendingPositioningOrigin: Double?
+  /// Counts seeks. AVFoundation completes a superseded seek too, and that says nothing about where
+  /// the player is, so only the newest one's completion is reported.
+  private var positioningRequest = 0
   /// The rate most recently requested via `load`/`setRate`. Reasserted after every `play()`,
   /// because `AVPlayer.play()` equals setting `rate` to `defaultRate` (1.0), discarding the rate
   /// in effect before a pause.
   private var currentRate = 1.0
+  private var volume = 1.0
+  /// How far the ad skip chime is holding the programme down; 1 when it is not.
+  private var dip = 1.0
   /// Counts play, pause and stop commands, so a play whose session handshake is still running can
   /// tell whether it has been superseded by the time the handshake returns.
   private var transportRequest = 0
@@ -342,9 +351,12 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
       completion(false)
       return
     }
-    currentItem.seek(
-      to: Self.seekTime(seconds: playedOffset(offset, in: currentItem)), toleranceBefore: .zero,
-      toleranceAfter: .zero, completion: completion)
+    let target = Self.seekTime(seconds: playedOffset(offset, in: currentItem))
+    currentItem.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] landed in
+      // A skip back straight away must know the place it is leaving.
+      if landed, let self, self.currentItem === currentItem { positionObserver.seekLanded(at: target.seconds) }
+      completion(landed)
+    }
   }
 
   func seek(toLocalOffset offset: Double) {
@@ -355,14 +367,14 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
       let handle = flagItem
       let token = handle?.skipTrace.begin(from: handle?.sourceClock, target: offset)
     #endif
-    currentItem.seek(
-      to: Self.seekTime(seconds: playedOffset(offset, in: currentItem)), toleranceBefore: .zero,
-      toleranceAfter: .zero
-    ) { [weak self] finished in
+    let target = Self.seekTime(seconds: playedOffset(offset, in: currentItem))
+    let request = beginPositioning(
+      generation: generation, target: target, origin: positionObserver.lastKnownClock)
+    currentItem.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
       #if DEBUG || PERF_INVESTIGATION
         if let token, let handle { handle.skipTrace.finish(token, success: finished, at: handle.sourceClock) }
       #endif
-      self?.emitReadyIfAlreadyReady(item: currentItem, generation: generation)
+      self?.positioningCompleted(request: request, item: currentItem, generation: generation)
     }
   }
 
@@ -376,8 +388,14 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   }
 
   func setVolume(_ volume: Double) {
-    let clamped = volume.isFinite ? min(max(volume, 0), 1) : 1
-    queuePlayer.volume = Float(clamped)
+    self.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
+    queuePlayer.volume = Float(self.volume * dip)
+  }
+
+  /// Scales whatever `setVolume` last asked for, so a sleep fade carries on through a dip.
+  func setDip(_ level: Double) {
+    dip = level
+    queuePlayer.volume = Float(volume * dip)
   }
 
   func stop() {
@@ -415,6 +433,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     if let currentItem, currentItem !== item {
       unwireCallbacks(currentItem)
     }
+    if replaying == false { positionObserver.forgetClock() }
     if lookaheadItem === item {
       lookaheadItem = nil
     }
@@ -447,6 +466,7 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     let wasPlaying = queuePlayer.rate != 0
     tearDownCurrentItems()
     queuePlayer.removeAllItems()
+    positionObserver.forgetClock()
 
     currentGeneration = generation
     let item = makeConfiguredItem(resource: resource, prepared: prepared)
@@ -476,15 +496,13 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
   private func seekToLoadedOffset(
     _ item: AudioPlayerItemHandle, localOffset: Double, generation: Int
   ) {
-    pendingPositioningGeneration = generation
     let target = Self.seekTime(seconds: playedOffset(localOffset, in: item))
-    pendingPositioningTarget = target.seconds
+    let request = beginPositioning(generation: generation, target: target, origin: positionObserver.lastKnownClock)
     item.seek(
       to: target, toleranceBefore: .zero,
       toleranceAfter: .zero
     ) { [weak self] _ in
-      self?.finishPositioning(generation: generation)
-      self?.emitReadyIfAlreadyReady(item: item, generation: generation)
+      self?.positioningCompleted(request: request, item: item, generation: generation)
     }
   }
 
@@ -603,12 +621,27 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
     lookaheadItem = nil
   }
 
-  /// Ends the positioning wait opened by a load, unless a newer load has opened its own. A
-  /// superseded seek's completion still fires and must not unblock its successor's window.
+  private func beginPositioning(generation: Int, target: CMTime, origin: Double?) -> Int {
+    pendingPositioningGeneration = generation
+    pendingPositioningTarget = target.seconds
+    pendingPositioningOrigin = origin
+    positioningRequest += 1
+    return positioningRequest
+  }
+
+  private func positioningCompleted(request: Int, item: AudioPlayerItemHandle, generation: Int) {
+    guard request == positioningRequest else { return }
+    finishPositioning(generation: generation)
+    emitReadyIfAlreadyReady(item: item, generation: generation)
+  }
+
+  /// Ends the positioning wait opened by a seek, unless a newer load has opened its own.
   private func finishPositioning(generation: Int) {
     guard pendingPositioningGeneration == generation else { return }
+    if let pendingPositioningTarget { positionObserver.seekLanded(at: pendingPositioningTarget) }
     pendingPositioningGeneration = nil
     pendingPositioningTarget = nil
+    pendingPositioningOrigin = nil
   }
 
   /// A tick read at the target before the seek's completion arrived (`EnginePositionObserver`).
@@ -621,14 +654,24 @@ final class AVQueuePlayerAudioEngine: AudioEngine {
 
   private func handleReady(item: AudioPlayerItemHandle, generation: Int) {
     guard generation == currentGeneration else { return }
-    emitObservedDuration(of: item, generation: generation)
-    emit(.ready(generation: generation))
+    emitReady(item: item, generation: generation)
   }
 
   private func emitReadyIfAlreadyReady(item: AudioPlayerItemHandle, generation: Int) {
     guard generation == currentGeneration, item.isReady else { return }
+    emitReady(item: item, generation: generation)
+  }
+
+  /// `.ready` reads as audio running. An item can become ready, or a seek land, while the player is
+  /// still waiting for data, and the wait was reported before: say it again, or a stream with no
+  /// signal shows as playing, counts listening and is never given up on. A local file is only ever
+  /// waiting for an instant, and its opening ad is judged by a first tick that must read as playing.
+  private func emitReady(item: AudioPlayerItemHandle, generation: Int) {
     emitObservedDuration(of: item, generation: generation)
     emit(.ready(generation: generation))
+    if isPlaybackRequested, lastBufferingState == true, !item.url.isFileURL {
+      emit(.buffering(generation: generation))
+    }
   }
 
   private func handleDurationChanged(_ seconds: Double, generation: Int) {

@@ -4,10 +4,15 @@
 public struct NetworkConditionsSnapshot: Sendable, Equatable {
   public let isLowPowerMode: Bool
   public let isConstrainedOrCellular: Bool
+  /// Download policy's wider test (rule 25): also true on an expensive link such as a personal
+  /// hotspot, which a background task without expensive access cannot use.
+  public let isMetered: Bool
 
-  public init(isLowPowerMode: Bool, isConstrainedOrCellular: Bool) {
+  /// `isMetered` defaults to `isConstrainedOrCellular` for callers without expensive-link data.
+  public init(isLowPowerMode: Bool, isConstrainedOrCellular: Bool, isMetered: Bool? = nil) {
     self.isLowPowerMode = isLowPowerMode
     self.isConstrainedOrCellular = isConstrainedOrCellular
+    self.isMetered = isMetered ?? isConstrainedOrCellular
   }
 
   /// API-CONVENTIONS rule 7's degraded-cadence predicate: either condition alone is sufficient
@@ -16,7 +21,7 @@ public struct NetworkConditionsSnapshot: Sendable, Equatable {
 }
 
 /// Degraded-cadence inputs for API-CONVENTIONS rule 7 (60 s under Low Power Mode or
-/// cellular) and rule 25's cellular-download opt-in.
+/// cellular) and rule 25's cellular-download opt-in (`isMetered`).
 ///
 /// No Core target may import Network or read `ProcessInfo` power state directly; the
 /// `NWPathMonitor`/`ProcessInfo` adapter lives in App (ARCHITECTURE.md).
@@ -25,8 +30,18 @@ public struct NetworkConditionsSnapshot: Sendable, Equatable {
 /// snapshot, then each change, so several subsystems can observe one conformance without racing.
 public protocol NetworkConditions: Sendable {
   var isLowPowerMode: Bool { get }
+  /// Rule 7's degraded-cadence input: cellular or constrained. Not true on expensive Wi-Fi, so
+  /// sync cadence and refresh work run normally on a personal hotspot.
   var isConstrainedOrCellular: Bool { get }
+  /// Download admission's input (rule 25): cellular, constrained or expensive. Every gate that
+  /// decides whether a transfer may start or continue reads this, because the background task
+  /// carries matching network-access flags and would otherwise stall.
+  var isMetered: Bool { get }
   var changes: AsyncStream<NetworkConditionsSnapshot> { get }
+}
+
+extension NetworkConditions {
+  public var isMetered: Bool { isConstrainedOrCellular }
 }
 
 /// One foreground/background transition. Only the direction matters to the sync trigger: no

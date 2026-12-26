@@ -101,6 +101,12 @@ extension NativeEpisodeServerSaveCoordinator {
       return .inconclusive(attemptID: attemptID, state: initialState, category: .accountReplaced)
     }
 
+    return await reconcileFlight(flight, attemptID: attemptID, sharedDetail: sharedDetail)
+  }
+
+  private func reconcileFlight(
+    _ flight: NativeEpisodeServerSaveFlight, attemptID: Int64, sharedDetail: ItemDetailRead?
+  ) async -> NativeEpisodeServerSaveReconciliationOutcome {
     let currentRecord: NativeEpisodeServerSaveAttemptRecord
     do {
       currentRecord = try await fencer.verifyFence(flight, scope: .account, on: self)
@@ -126,6 +132,14 @@ extension NativeEpisodeServerSaveCoordinator {
         flight: flight)
     }
 
+    return await observeServerItem(
+      flight: flight, attemptID: attemptID, currentRecord: currentRecord, sharedDetail: sharedDetail)
+  }
+
+  private func observeServerItem(
+    flight: NativeEpisodeServerSaveFlight, attemptID: Int64,
+    currentRecord: NativeEpisodeServerSaveAttemptRecord, sharedDetail: ItemDetailRead?
+  ) async -> NativeEpisodeServerSaveReconciliationOutcome {
     let read: ItemDetailRead
     if let sharedDetail, sharedDetail.detail.id == flight.attempt.serverItemId {
       read = sharedDetail
@@ -155,6 +169,13 @@ extension NativeEpisodeServerSaveCoordinator {
       }
     }
 
+    return await reconcileEpisode(in: read, flight: flight, attemptID: attemptID, currentRecord: currentRecord)
+  }
+
+  private func reconcileEpisode(
+    in read: ItemDetailRead, flight: NativeEpisodeServerSaveFlight, attemptID: Int64,
+    currentRecord: NativeEpisodeServerSaveAttemptRecord
+  ) async -> NativeEpisodeServerSaveReconciliationOutcome {
     guard read.detail.id == flight.attempt.serverItemId else {
       return await fenced(
         .inconclusive(
@@ -215,6 +236,14 @@ extension NativeEpisodeServerSaveCoordinator {
         .absent(attemptID: attemptID, state: currentRecord.state), flight: flight)
     }
 
+    return await confirmEpisode(
+      serverEpisodeID, flight: flight, attemptID: attemptID, priorState: currentRecord.state)
+  }
+
+  private func confirmEpisode(
+    _ serverEpisodeID: String, flight: NativeEpisodeServerSaveFlight,
+    attemptID: Int64, priorState: NativeEpisodeServerSaveAttemptState
+  ) async -> NativeEpisodeServerSaveReconciliationOutcome {
     do {
       try await fencer.persistServerEpisodeID(
         serverEpisodeID, flight: flight, attemptID: attemptID, scope: .account, on: self)
@@ -228,16 +257,16 @@ extension NativeEpisodeServerSaveCoordinator {
         on: self)
     } catch let failure as NativeEpisodeServerSaveFenceFailure {
       return .inconclusive(
-        attemptID: attemptID, state: currentRecord.state, category: NativeEpisodeServerSaveFencer.fenceCategory(failure)
+        attemptID: attemptID, state: priorState, category: NativeEpisodeServerSaveFencer.fenceCategory(failure)
       )
     } catch let error as NativeEpisodeServerSaveAttemptStoreError {
       return .inconclusive(
-        attemptID: attemptID, state: currentRecord.state,
+        attemptID: attemptID, state: priorState,
         category: NativeEpisodeServerSaveFencer.isAccountFenceError(error) ? .accountReplaced : .localPersistence)
     } catch is CancellationError {
-      return .inconclusive(attemptID: attemptID, state: currentRecord.state, category: .cancelled)
+      return .inconclusive(attemptID: attemptID, state: priorState, category: .cancelled)
     } catch {
-      return .inconclusive(attemptID: attemptID, state: currentRecord.state, category: .localPersistence)
+      return .inconclusive(attemptID: attemptID, state: priorState, category: .localPersistence)
     }
 
     return await fenced(

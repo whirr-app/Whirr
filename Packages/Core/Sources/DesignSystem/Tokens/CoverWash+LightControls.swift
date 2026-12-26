@@ -21,8 +21,16 @@ extension CoverWash {
   /// keeps: enough to name the hue beside black text, not so much that copy reads as a link.
   static let lightSecondaryInkLightness = 0.47
   static let lightSecondaryInkChroma = 0.035
-  /// Secondary copy owes AA on the darkest ground it can land on, the control fill.
-  static let lightSecondaryInkMinimumRatio = 4.5
+  /// Leave room for both ink and fill to round to 8-bit sRGB and still clear 4.5:1.
+  static let lightControlTextMinimumRatio = 4.6
+
+  /// The cover fade can be darker than the page. Allow for a background luminance of
+  /// 0.25 (just below the darkest sampled fade) and shade the accent towards black.
+  var lightSelectedChipFill: WhirrRGBColor? {
+    guard let lightAccent else { return nil }
+    return nonTextContrastColor(
+      preferred: lightAccent.rgbColor, on: WhirrRGBColor(0.54, 0.54, 0.54), minimumRatio: 3.1)
+  }
 
   /// The fill under an unselected chip and the play pill, or nil on a wash with no hue.
   public var lightControlFill: CoverWashValue? {
@@ -52,7 +60,7 @@ extension CoverWash {
         chroma: OKLab.displayableChroma(
           lightness: lightness, hueRadians: hue, upTo: Self.lightSecondaryInkChroma),
         hueRadians: hue)
-      if contrastRatio(ink.rgbColor, fill) >= Self.lightSecondaryInkMinimumRatio { return ink }
+      if contrastRatio(ink.rgbColor, fill) >= Self.lightControlTextMinimumRatio { return ink }
       lightness -= 0.005
     }
     return nil
@@ -62,6 +70,6 @@ extension CoverWash {
   /// far as AA requires. Returned unchanged on a wash with no hue, which paints no fill of its own.
   public func lightControlMark(_ mark: WhirrRGBColor) -> WhirrRGBColor {
     guard let fill = lightControlFill?.rgbColor else { return mark }
-    return nonTextContrastColor(preferred: mark, on: fill, minimumRatio: 4.5)
+    return nonTextContrastColor(preferred: mark, on: fill, minimumRatio: Self.lightControlTextMinimumRatio)
   }
 }

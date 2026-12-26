@@ -4,6 +4,7 @@ import DesignSystem
 import Persistence
 import SwiftUI
 import SyncEngine
+import UIKit
 
 /// Library search over `SearchModel`'s sectioned, local-first state. Idle-screen recents are
 /// `SearchIdleView` and the sectioned results list is `SearchResultsList`, each in its own file so
@@ -71,7 +72,10 @@ struct SearchView: View {
     #endif
     content
       .navigationTitle("Search")
-      .searchable(text: $queryText, prompt: Text(SearchViewPresentation.idlePrompt))
+      .searchable(
+        text: $queryText, prompt: Text(SearchViewPresentation.idlePrompt)
+      )
+      .background(SearchPromptContrast())
       .searchFocused($searchIsFocused)
       // Selecting the tab activates search, and by default an active search hides the bar, so
       // the shell's funnel and gear drew for a few frames and then faded on every visit. Keeping
@@ -355,6 +359,42 @@ struct SearchView: View {
       episodeShowTitles = Dictionary(
         uniqueKeysWithValues: resolved.map { ($0.serverItemId, $0.title) })
       break
+    }
+  }
+}
+
+/// UIKit discards SwiftUI foreground styles when it converts a searchable prompt to a string.
+/// Only style the navigation item's own field, leaving the native search interaction intact.
+struct SearchPromptContrast: UIViewControllerRepresentable {
+  func makeUIViewController(context: Context) -> Controller { Controller() }
+
+  func updateUIViewController(_ controller: Controller, context: Context) {
+    controller.view.setNeedsLayout()
+  }
+
+  final class Controller: UIViewController {
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      applyColor()
+    }
+
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      applyColor()
+    }
+
+    private func applyColor() {
+      var host = parent
+      while let current = host {
+        if let field = current.navigationItem.searchController?.searchBar.searchTextField,
+          let prompt = field.placeholder, !prompt.isEmpty
+        {
+          let styled = NSAttributedString(string: prompt, attributes: [.foregroundColor: UIColor(AppChrome.promptInk)])
+          if field.attributedPlaceholder != styled { field.attributedPlaceholder = styled }
+          return
+        }
+        host = current.parent
+      }
     }
   }
 }

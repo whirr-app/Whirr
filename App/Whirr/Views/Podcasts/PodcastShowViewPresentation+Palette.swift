@@ -50,6 +50,11 @@ nonisolated extension PodcastShowViewPresentation {
     /// The wash painted flat behind the whole page, or nil for a plain page.
     let headerWash: CoverWash?
 
+    /// Caption-sized actions need the text contrast floor, even when the chip uses the raw accent.
+    var pageText: Color {
+      headerWash?.accentColor(on: .page, minimumRatio: 4.6) ?? WhirrColorToken.brandInk.color
+    }
+
     var usesWashAccent: Bool { accent != nil }
     /// Rows with no card of their own need a hairline to be told apart; a card row separates
     /// itself. Derived, so the two cannot disagree.

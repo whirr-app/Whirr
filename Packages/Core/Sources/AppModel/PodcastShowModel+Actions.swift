@@ -101,9 +101,10 @@ extension PodcastShowModel {
   }
 
   /// Runs `action` over the eligible selected episodes and returns the ones that succeeded, so the
-  /// screen can leave exactly the failures selected. Marking is one bulk call, so it reports every
-  /// target or none. Episodes not reached after the show changed or the task was cancelled are not
-  /// reported.
+  /// screen can leave exactly the failures selected. Marking finished is one bulk call, so it
+  /// reports every target or none. Reset is the single reset per episode: only that deletes a
+  /// server episode's progress row (ADR 0011) and rewinds the episode under the playhead. Episodes
+  /// not reached after the show changed or the task was cancelled are not reported.
   @discardableResult
   public func performSelectedAction(
     _ action: MediaItemAction, episodeIDs: Set<String>,
@@ -115,14 +116,12 @@ extension PodcastShowModel {
     let targets = selectedActionTargets(action, episodeIDs: episodeIDs, nowPlaying: nowPlaying)
     guard targets.isEmpty == false else { return [] }
     let itemID = self.itemID
-    if action == .markAsFinished || action == .resetProgress {
-      let finished = action == .markAsFinished
+    if action == .markAsFinished {
       let changes = targets.map {
-        EpisodeProgressChange(
-          episodeID: $0.id, currentTime: finished ? max(0, $0.durationSeconds ?? 0) : 0)
+        EpisodeProgressChange(episodeID: $0.id, currentTime: max(0, $0.durationSeconds ?? 0))
       }
       let didMark = await performBulk {
-        try await episodeIntents.markAll(itemID: itemID, episodes: changes, isFinished: finished)
+        try await episodeIntents.markAll(itemID: itemID, episodes: changes, isFinished: true)
       }
       return didMark ? Set(targets.map(\.id)) : []
     }
@@ -218,7 +217,11 @@ extension PodcastShowModel {
           self.queueFeedbackMessage = ListeningQueueCopy.playNextConfirmation(
             afterList: self.activeSmartListName())
         case .addToUpNext:
-          self.queueFeedbackMessage = ListeningQueueCopy.addedToUpNext
+          if case .queued(let queued) = outcome {
+            self.queueFeedbackMessage = ListeningQueueCopy.addToUpNextConfirmation(queued)
+          } else {
+            self.queueFeedbackMessage = ListeningQueueCopy.addedToUpNext
+          }
         case .saveForLater:
           if case .saved(.alreadySaved) = outcome {
             self.savedFeedbackMessage = SavedForLaterCopy.alreadySaved

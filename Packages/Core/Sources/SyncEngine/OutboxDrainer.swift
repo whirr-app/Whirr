@@ -33,7 +33,7 @@ public actor OutboxDrainer {
   let podcastEpisodes: PodcastEpisodeDAO
   /// The ebook acknowledgement path updates the progress row and deletes the dedicated operation
   /// in one `writeAsync` transaction; a plain `OutboxStore.acknowledge` would lose that atomicity.
-  private let mediaProgressDAO: MediaProgressDAO
+  let mediaProgressDAO: MediaProgressDAO
   let absClient: ABSClient
   let account: TokenAccount
   let accountId: Int64
@@ -55,6 +55,8 @@ public actor OutboxDrainer {
   /// Operations whose `local-all` row came back `progressSynced: false`, between the send that
   /// learned it and the acknowledgement that applies it (PSW.5). `AttemptOutcome` cannot carry it.
   var progressNotSyncedOperationIDs: Set<Int64> = []
+  /// In-progress uploads finished with but never sent, so the server has nothing from them.
+  var droppedUnsentOperationIDs: Set<Int64> = []
 
   /// Float tolerance for comparing a close row's sent position against authoritative server
   /// progress during close-ambiguity reconciliation. Never an exact `==` on a value that crossed
@@ -74,6 +76,20 @@ public actor OutboxDrainer {
   /// Set by a call that arrived while a drain was running; consumed by one follow-up pass once the
   /// in-flight one finishes.
   var localSessionUploadDrainRequestedAgain = false
+
+  /// Read when a timestamp is clamped, never replaced by a pass's fixed `now`: a pass can stall for
+  /// minutes and still send rows committed during it, which would then look ahead of time.
+  let clock: @Sendable () -> Date
+
+  /// Set when something that withheld local uploads leaves the queue (a `progressReset`, an ebook
+  /// position, a later sitting's first in-progress upload, or an in-progress upload its close
+  /// supersedes), since those uploads have no trigger of their own; consumed by the end of the
+  /// `drainOutbox` pass.
+  var releasedLocalUploads = false
+
+  /// Books whose reading position waits for older listening. Nothing else would send it once that
+  /// listening has gone; consumed at the end of either drain.
+  var booksWithAWaitingReading: Set<String> = []
 
   /// Test-substitutable device-trace sink. The production sink is DEBUG-only; the seam pins that
   /// the records are wired to the local-all control flow.
@@ -101,7 +117,8 @@ public actor OutboxDrainer {
     diagnostics: any DiagnosticsRecording = NoOpDiagnosticsRecording(),
     notifySessionGoneRecovery: @escaping @Sendable (_ itemID: String, _ episodeID: String?) async -> Void = {
       _, _ in
-    }
+    },
+    clock: @escaping @Sendable () -> Date = Date.init
   ) {
     self.outboxStore = outboxStore
     sessionStore = PlaybackSessionStore(database: database, outbox: outboxStore)
@@ -115,6 +132,7 @@ public actor OutboxDrainer {
     self.policy = policy
     self.diagnostics = diagnostics
     self.notifySessionGoneRecovery = notifySessionGoneRecovery
+    self.clock = clock
   }
 
   /// Drains every entity key with queued (`pending`/`retryWaiting`) operations. Different
@@ -126,9 +144,21 @@ public actor OutboxDrainer {
   /// preserved-position `progress` row whose key may not be in the first snapshot, and waiting
   /// for the next lifecycle trigger could strand it overnight. Only never-seen keys start another
   /// wave, so a row parked as `retryWaiting` cannot spin the loop.
+  /// Session rows withheld behind a reset appear in the same way once it completes.
   public func drainOutbox(
     now: Date = Date(),
     randomUnit: @Sendable @escaping () -> Double = { Double.random(in: 0...1) }
+  ) async {
+    await drainEntityQueues(now: now, randomUnit: randomUnit)
+    if releasedLocalUploads {
+      releasedLocalUploads = false
+      await drainLocalSessionUploads(now: now, randomUnit: randomUnit)
+    }
+    await drainWaitingReadings(now: now, randomUnit: randomUnit)
+  }
+
+  private func drainEntityQueues(
+    now: Date, randomUnit: @Sendable @escaping () -> Double
   ) async {
     var drainedKeys: Set<String> = []
     while true {
@@ -144,7 +174,7 @@ public actor OutboxDrainer {
     }
   }
 
-  private func drainEntityQueue(
+  func drainEntityQueue(
     _ entityKey: String,
     now: Date,
     randomUnit: @Sendable @escaping () -> Double
@@ -169,8 +199,23 @@ public actor OutboxDrainer {
       // be attempted out of turn either.
       guard isDue(head, now: now) else { break }
       guard inFlightOperationIDs.contains(operationId) == false else { break }
-      // A stale online session's queued `/sync` rows would each overwrite newer progress on
-      // arrival; convert them to a newer-wins `local-all` tail first (PSW.11), then re-read.
+      // The queue stops here rather than skipping it: a finish or reset queued later must not
+      // overtake the reading.
+      if await isBehindListening(head) {
+        booksWithAWaitingReading.insert(entityKey)
+        break
+      }
+      if head.unverifiedSyncDelta != nil, head.unverifiedSyncSequence == nil,
+        let id = head.playbackSessionId,
+        (try? await sessionStore.convertStaleSessionTail(sessionId: id)) == true
+      {
+        // Pre-v126 pending syncs have no reliable boundary between an uncertain prefix
+        // and later ticks. A replacement upload includes the whole session exactly once.
+        // When it cannot be replaced, the ledger check below treats the whole payload as
+        // the uncertain prefix, which can only under-send.
+        continue
+      }
+      // A stale /sync overwrites progress on arrival. Convert to a newer-wins tail first.
       if await convertStaleSessionTailIfNeeded(head, now: now) { continue }
 
       inFlightOperationIDs.insert(operationId)
@@ -191,10 +236,35 @@ public actor OutboxDrainer {
   /// pass.
   private func attempt(_ operation: OutboxOperationRecord, now: Date, randomUnit: Double) async -> Bool {
     guard let operationId = operation.id,
-      let sending = try? outboxStore.transition(operationId: operationId, to: .sending)
+      let claimed = try? outboxStore.transition(operationId: operationId, to: .sending)
     else { return false }
 
-    let outcome = await send(sending, now: now)
+    let sending: OutboxOperationRecord
+    do {
+      switch try await prepareForDispatch(claimed, id: operationId) {
+      case .send(let prepared):
+        sending = prepared
+      case .acknowledged:
+        return true
+      case .undetermined:
+        // Back off like a transport failure rather than reading the ledger on every pass. A
+        // session left idle past the stale threshold is replaced by its tail upload instead.
+        let decision = policy.decide(
+          outcome: .apiFailure(.transport), attempts: claimed.attempts, now: now, randomUnit: randomUnit)
+        if case .retryWaiting(let delay) = decision {
+          _ = try? outboxStore.transition(
+            operationId: operationId, to: .retryWaiting, nextAttemptAt: now.addingTimeInterval(delay))
+        } else {
+          _ = try? outboxStore.transition(operationId: operationId, to: .pending)
+        }
+        return false
+      }
+    } catch {
+      _ = try? outboxStore.transition(operationId: operationId, to: .pending)
+      return false
+    }
+    var acknowledgedAt = now
+    let outcome = await send(sending, now: now, acknowledgedAt: &acknowledgedAt)
     await recordEbookDiagnosticIfNeeded(operation: sending, outcome: outcome)
 
     // Session-gone 404s are classified ahead of the generic permanent-error branch. Only session
@@ -216,7 +286,7 @@ public actor OutboxDrainer {
           return false
         }
         return true
-      case .didNotLand:
+      case .didNotLand, .sessionGone:
         break  // Fall through: the ordinary policy replays it, which is now known to be safe.
       case .inconclusive:
         // No evidence either way. Retaining costs a delayed upload; resending blind risks the
@@ -226,11 +296,32 @@ public actor OutboxDrainer {
       }
     }
 
-    let decision = policy.decide(outcome: outcome, attempts: sending.attempts, now: now, randomUnit: randomUnit)
+    return await finishAttempt(
+      sending, id: operationId, outcome: outcome, now: now, acknowledgedAt: acknowledgedAt, randomUnit: randomUnit)
+  }
 
+  private func finishAttempt(
+    _ sending: OutboxOperationRecord, id operationId: Int64, outcome: OutboxAcknowledgementPolicy.AttemptOutcome,
+    now: Date, acknowledgedAt: Date, randomUnit: Double
+  ) async -> Bool {
+    let decision = policy.decide(outcome: outcome, attempts: sending.attempts, now: now, randomUnit: randomUnit)
+    // A failed acknowledgement must keep the evidence for the next pass.
+    if sending.unverifiedSyncDelta != nil, decision != .acknowledge {
+      try? await sessionStore.clearSyncAttempt(operationId: operationId)
+    }
+
+    // Deferred so the row has left the queue before a concurrent pass can consume the flag.
+    defer {
+      let withheldListening =
+        sending.operationKind == OutboxOperationKind.progressReset.rawValue
+        || sending.operationKind == OutboxOperationKind.ebookPosition.rawValue
+      if withheldListening, decision.leavesTheQueue {
+        releasedLocalUploads = true
+      }
+    }
     switch decision {
     case .acknowledge:
-      guard await acknowledgeSuccess(sending, acknowledgedAt: now) else {
+      guard await acknowledgeSuccess(sending, acknowledgedAt: acknowledgedAt) else {
         _ = try? outboxStore.transition(operationId: operationId, to: .pending)
         return false
       }
@@ -244,6 +335,9 @@ public actor OutboxDrainer {
       return true
     case .retainAndHaltQueue, .cancelledRequeue, .awaitReauthentication:
       _ = try? outboxStore.transition(operationId: operationId, to: .pending)
+      return false
+    case .holdForReview:
+      _ = try? outboxStore.transition(operationId: operationId, to: .needsResolution)
       return false
     }
   }
@@ -305,7 +399,7 @@ public actor OutboxDrainer {
       return .success
     case .cancelled:
       return .cancelled
-    case .decodeAmbiguous, .localReferenceGone:
+    case .decodeAmbiguous, .localReferenceGone, .heldForReview:
       return .clientError
     case .apiFailure(let error):
       switch error {
@@ -378,7 +472,9 @@ public actor OutboxDrainer {
 
   /// Routes each persisted operation kind to its field-specific wire leg while keeping the common
   /// `OutboxAcknowledgementPolicy.AttemptOutcome` contract unchanged.
-  private func send(_ operation: OutboxOperationRecord, now: Date) async -> OutboxAcknowledgementPolicy.AttemptOutcome {
+  private func send(_ operation: OutboxOperationRecord, now: Date, acknowledgedAt: inout Date) async
+    -> OutboxAcknowledgementPolicy.AttemptOutcome
+  {
     switch operation.operationKind {
     case OutboxOperationKind.sessionSync.rawValue, OutboxOperationKind.sessionClose.rawValue:
       return await sendSessionOperation(operation)
@@ -391,7 +487,7 @@ public actor OutboxDrainer {
       // progress PATCH it would be deleted on success and the session's listening lost.
       return .decodeAmbiguous
     case OutboxOperationKind.ebookPosition.rawValue:
-      return await sendEbookPosition(operation)
+      return await sendEbookPosition(operation, now: now, acknowledgedAt: &acknowledgedAt)
     case OutboxOperationKind.ebookReset.rawValue:
       return await sendEbookReset(operation)
     case OutboxOperationKind.progressReset.rawValue:

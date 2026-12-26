@@ -4,6 +4,39 @@ import GRDB
 extension PlaybackSessionStore {
   // MARK: - Acknowledgement
 
+  /// The row is already claimed, so later ticks go to a separate row. Account for a landed
+  /// prefix and freeze the remaining request together, before another additive send can start.
+  public func prepareSyncAttempt(
+    operationId: Int64, landedPrefix: Bool
+  ) async throws -> OutboxOperationRecord {
+    try await database.writeAsync { db in
+      guard var row = try OutboxOperationRecord.fetchOne(db, key: operationId), row.state == .sending,
+        let id = row.playbackSessionId, var session = try PlaybackSessionRecord.fetchOne(db, key: id),
+        row.operationKind == OutboxOperationKind.sessionSync.rawValue
+      else { throw OutboxStoreError.operationNotFound(operationId) }
+      if landedPrefix, let delta = row.unverifiedSyncDelta {
+        session.listenedDeltaSeconds -= delta
+        session.acknowledgedListenedSeconds += delta
+        try session.update(db)
+        row.payloadAccumulatedDeltaSeconds = (row.payloadAccumulatedDeltaSeconds ?? 0) - delta
+      }
+      row.unverifiedSyncDelta = row.payloadAccumulatedDeltaSeconds
+      row.unverifiedSyncSequence = row.localSequence
+      try row.update(db)
+      return row
+    }
+  }
+
+  /// Clear only after a definitive rejection or a negative ledger check. A failed local
+  /// acknowledgement of a successful send must retain its evidence.
+  public func clearSyncAttempt(operationId: Int64) async throws {
+    try await database.writeAsync { db in
+      _ = try OutboxOperationRecord.filter(key: operationId)
+        .filter(Column("state") == OutboxOperationState.sending.rawValue)
+        .updateAll(db, Column("unverifiedSyncDelta").set(to: nil), Column("unverifiedSyncSequence").set(to: nil))
+    }
+  }
+
   /// Subtracts `operationId`'s frozen delta from the session's unacknowledged total, keeping any
   /// delta a concurrent tick accrued afterwards, then deletes the outbox row, all in one
   /// transaction (`OutboxStore.acknowledge`).

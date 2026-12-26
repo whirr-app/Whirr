@@ -117,11 +117,11 @@ extension PlaybackModelTests {
 
   static func bookmark(
     itemID: String, episodeID: String? = nil, isFinished: Bool = false,
-    positionSeconds: Double = 10
+    positionSeconds: Double = 10, durationSeconds: Double? = 100
   ) -> PlaybackBookmark {
     PlaybackBookmark(
       serverItemId: itemID, episodeID: episodeID, title: "Title \(itemID)",
-      author: "Author", durationSeconds: 100, positionSeconds: positionSeconds,
+      author: "Author", durationSeconds: durationSeconds, positionSeconds: positionSeconds,
       isFinished: isFinished)
   }
 
@@ -152,6 +152,16 @@ extension PlaybackModelTests {
       chapters: chapters,
       source: source
     )
+  }
+
+  /// The real player adopts a load at once, clamped to the timeline; the fake only records it. Seeds
+  /// the state a reader finds once a start of `prepared` at `position` has returned.
+  static func adoptLoad(
+    of prepared: PreparedPlayback, at position: Double, by player: FakePlaybackControlling
+  ) throws {
+    let item = try PlaybackModel.makePlayerItem(itemID: prepared.itemID, prepared: prepared)
+    player.state.item = item
+    player.state.globalPosition = min(position, item.timeline.totalDuration)
   }
 
   static func loadedItems(from intents: [PlayerIntent]) -> [PlayerItem] {

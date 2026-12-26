@@ -202,6 +202,52 @@ struct StreamingPlaybackJourneyTests {
     }.reduce(0, +)
     #expect(observedDelta == 25, "20 s before the boundary + 5 s after; the buffering gap contributed nothing")
   }
+
+  /// A seek or a pause asks for a sync at once. On a poor connection the answer can take many seconds,
+  /// and a move made meanwhile must be saved before the title is closed or changed.
+  @Test(
+    arguments: [PlayerPhase.playing, .paused], [(place: 50.0, isClosing: true), (50, false), (500, true), (500, false)])
+  func aMoveMadeWhileTheServerIsSlowIsSaved(
+    phase: PlayerPhase, then move: (place: Double, isClosing: Bool)
+  ) async throws {
+    let env = try await JourneyEnvironment()
+    let gate = TestGate<Void>(label: "sync answer")
+    env.http.setHandler { request in
+      let path = request.url.path
+      if path.hasSuffix("/play") {
+        let itemID =
+          path.contains(JourneyEnvironment.soloItemID) ? JourneyEnvironment.soloItemID : JourneyEnvironment.multiItemID
+        return JourneyEnvironment.playResponse(itemID: itemID, currentTime: 0, duration: 600)
+      }
+      if path.hasSuffix("/sync") { await gate.pass() }
+      return HTTPResponse(statusCode: path.hasSuffix("/open") ? 404 : 200, headers: [:], body: Data())
+    }
+    let h = try await env.makeHarness()
+    func push(_ phase: PlayerPhase, at place: Double) {
+      h.player.pushProgress(
+        JourneyEnvironment.event(
+          itemID: JourneyEnvironment.soloItemID, phase: phase, currentTime: place, listenedDelta: 0))
+    }
+    await h.model.start(itemID: JourneyEnvironment.soloItemID)
+    gate.hold()
+    push(.playing, at: 0)
+    push(.seeking, at: 300)
+    push(phase, at: 300)
+    await h.http.waitForRequests { $0.contains { $0.url.path.hasSuffix("/sync") } }
+
+    push(.seeking, at: move.place)
+    push(phase, at: move.place)
+    await env.waitUntilPosition(h, equals: move.place)
+    let ending = Task {
+      if move.isClosing { await h.model.close() } else { await h.model.start(itemID: JourneyEnvironment.multiItemID) }
+    }
+    await waitUntil { h.model.activeItemID != JourneyEnvironment.soloItemID }
+    gate.release()
+    await ending.value
+
+    let saved = try env.fetchProgress(accountId: h.accountId, itemRowId: h.soloItemRowId)
+    #expect(saved?.currentTime == move.place)
+  }
 }
 
 // MARK: - Harness

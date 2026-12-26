@@ -112,6 +112,19 @@ struct LibraryBrowsePresentationTests {
         == "Sea Change, Unknown author, Audiobook, Finished")
   }
 
+  @Test("an item whose files the server lost says so, and any other says nothing")
+  func missingItemIsLabelled() {
+    let missing = ItemSummary(
+      serverItemId: "1", mediaKind: "book", title: "Sea Change", author: "Ada Finch",
+      durationSeconds: nil, isMissing: true)
+
+    #expect(MissingItemCopy.notice(for: missing) == "Missing from server")
+    #expect(MissingItemCopy.notice(for: Self.item(id: "2", title: "Catching Fire")) == nil)
+    #expect(
+      LibraryBrowsePresentation.rowAccessibilityLabel(item: missing, playbackStatus: .inProgress)
+        == "Sea Change, Ada Finch, Audiobook, In progress, Missing from server")
+  }
+
   @Test("each library media kind has the corresponding spoken symbol label")
   func rowAccessibilityLabelDistinguishesMediaKinds() {
     let labels = ItemMediaCategory.allCases.map { category in
@@ -186,6 +199,17 @@ struct LibraryBrowsePresentationTests {
     let state = LibraryBrowseModel.State.staleOffline(items)
 
     #expect(LibraryBrowsePresentation.banner(for: state, filters: .unfiltered) == state.copyText(for: .unfiltered))
+  }
+
+  @MainActor
+  @Test("an entity mode's placeholder exists only for the states its rows leave blank")
+  func entityPlaceholders() {
+    let placeholder = LibraryBrowseRootView.entityPlaceholder
+    #expect(placeholder(.loading, .author) == .loading(message: "Loading authors…"))
+    #expect(placeholder(.empty, .series)?.allowsHitTesting == false)
+    #expect(placeholder(.error, .series)?.action == .retry)
+    #expect(placeholder(.loaded, .author) == nil)
+    #expect(placeholder(.filteredEmpty, .author) == nil)
   }
 
   // MARK: - The funnel and the filtered-empty state

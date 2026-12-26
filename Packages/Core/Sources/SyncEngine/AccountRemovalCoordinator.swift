@@ -56,8 +56,6 @@ public actor AccountRemovalCoordinator {
   private let tokenStore: any TokenStoring
   private let customHeaderStore: any CustomHeaderStoring
   private let serverConfigFactory: ABSServerConfigFactory
-  private let accountDAO: AccountDAO
-  private let accountEndpointDAO: AccountEndpointDAO
   private let journalStore: AccountRemovalJournalStore
   private let accountRemover: AccountRemover
   private let makeClient: ClientFactory
@@ -89,6 +87,7 @@ public actor AccountRemovalCoordinator {
   /// What the app publishes for its widgets: the App Group folder the extension reads (snapshot
   /// and covers) and the app-private token map. Empty skips them, like the optional roots above.
   private let widgetRootURLs: [URL]
+  private let clearSearchIndex: @Sendable () async -> Void
   private let clearCachedArtwork: @Sendable () async throws -> Void
 
   /// In-memory only: `true` while this process is running the sequence. Distinct from
@@ -105,8 +104,6 @@ public actor AccountRemovalCoordinator {
 
   public init(
     tokenStore: any TokenStoring,
-    accountDAO: AccountDAO,
-    accountEndpointDAO: AccountEndpointDAO,
     journalStore: AccountRemovalJournalStore,
     accountRemover: AccountRemover,
     customHeaderStore: any CustomHeaderStoring = InMemoryCustomHeaderStore(),
@@ -120,13 +117,12 @@ public actor AccountRemovalCoordinator {
     coverCacheRootURL: URL? = nil,
     exportedDiagnosticsRootURL: URL? = nil,
     widgetRootURLs: [URL] = [],
+    clearSearchIndex: @escaping @Sendable () async -> Void = {},
     clearCachedArtwork: @escaping @Sendable () async throws -> Void = {}
   ) {
     self.tokenStore = tokenStore
     self.customHeaderStore = customHeaderStore
     serverConfigFactory = ABSServerConfigFactory(customHeaderStore: customHeaderStore)
-    self.accountDAO = accountDAO
-    self.accountEndpointDAO = accountEndpointDAO
     self.journalStore = journalStore
     self.accountRemover = accountRemover
     self.makeClient =
@@ -147,6 +143,7 @@ public actor AccountRemovalCoordinator {
     self.coverCacheRootURL = coverCacheRootURL
     self.exportedDiagnosticsRootURL = exportedDiagnosticsRootURL
     self.widgetRootURLs = widgetRootURLs
+    self.clearSearchIndex = clearSearchIndex
     self.clearCachedArtwork = clearCachedArtwork
   }
 
@@ -158,15 +155,15 @@ public actor AccountRemovalCoordinator {
 
   /// The confirmed-removal entry point, called only once the user has confirmed. Cancelling at
   /// the warning never calls it, so no journal is written.
-  public func confirmRemoval() async throws {
-    try await runSequence()
+  public func confirmRemoval(tokenlessClientUUID: String? = nil) async throws {
+    try await runSequence(resuming: false, tokenlessClientUUID: tokenlessClientUUID)
   }
 
   /// The launch-time recovery entry point: a no-op if no journal survived a previous session,
   /// otherwise resumes the sequence `confirmRemoval()` runs. Safe to call on every launch.
   public func resumeIfNeeded() async throws {
     guard try await journalStore.fetchAsync() != nil else { return }
-    try await runSequence()
+    try await runSequence(resuming: true, tokenlessClientUUID: nil)
   }
 
   /// Test-only: makes the sequence throw `SimulatedCrashForTesting(step:)` immediately after
@@ -180,11 +177,11 @@ public actor AccountRemovalCoordinator {
     recordedSteps
   }
 
-  private func runSequence() async throws {
+  private func runSequence(resuming: Bool, tokenlessClientUUID: String?) async throws {
     if let activeRemovalTask {
       return try await activeRemovalTask.value
     }
-    let task = Task { try await self.performSequence() }
+    let task = Task { try await self.performSequence(resuming: resuming, tokenlessClientUUID: tokenlessClientUUID) }
     activeRemovalTask = task
     do {
       try await task.value
@@ -195,41 +192,48 @@ public actor AccountRemovalCoordinator {
     }
   }
 
-  private func performSequence() async throws {
+  private func performSequence(resuming: Bool, tokenlessClientUUID: String?) async throws {
     isRemovalInProgress = true
     defer { isRemovalInProgress = false }
 
-    let journal: AccountRemovalJournalRecord
-    var isConfirmedRun = false
-    if let existing = try await journalStore.fetchAsync() {
-      // Resuming: the account row may already be gone, so every remaining step works from the
-      // journal's recorded identity, never `accountDAO.fetchAsync()`.
-      journal = existing
-    } else {
-      guard let account = try await accountDAO.fetchAsync(), let accountId = account.id else {
-        // Nothing signed in and no prior journal: nothing to remove.
-        return
+    let start = try await journalStore.begin(resuming: resuming) { [tokenStore] account in
+      // Another scene may have signed in while Welcome was asking for confirmation.
+      if let tokenlessClientUUID {
+        guard account.clientUUID == tokenlessClientUUID,
+          try tokenStore.load(for: account.credentialTokenAccount) == nil
+        else { throw AccountRemovalError.deletionFailed }
       }
-      let fresh = AccountRemovalJournalRecord(
-        serverBaseURL: account.serverBaseURL,
-        serverUserId: account.serverUserId,
-        credentialNamespace: account.credentialNamespace,
-        endpointURLs: try accountEndpointDAO.fetchAll(accountId: accountId).map(\.normalizedURL),
-        accountRowId: accountId,
-        downloadsRootRelativePath: String(accountId),
-        createdAt: Date()
-      )
-      // The first durable step, before any destructive side effect.
-      journal = try await journalStore.createAsync(fresh)
-      isConfirmedRun = true
-      try recordAndCheckCrash(.journalWritten)
     }
+    guard let (journal, isConfirmedRun) = start else { return }
+    if isConfirmedRun { try recordAndCheckCrash(.journalWritten) }
 
+    try await stopAccountActivity(drainOutbox: isConfirmedRun)
+    let serverLogoutFailed = try await clearCredentials(journal: journal)
+    // Headerless accounts still own cached covers, decoded palettes, and persisted derived
+    // palette rows. Clearing is unconditional rather than coupled to whether a header changed.
+    do {
+      try await clearCachedArtwork()
+    } catch {
+      throw AccountRemovalError.deletionFailed
+    }
+    await clearSearchIndex()
+    try recordAndCheckCrash(.serverLogoutAttempted)
+
+    try removeAndVerifyLocalData(journal: journal)
+    try await journalStore.clearAsync()
+    try recordAndCheckCrash(.journalCleared)
+
+    if serverLogoutFailed {
+      Self.logger.error("Server logout was not confirmed after local account removal completed")
+    }
+  }
+
+  private func stopAccountActivity(drainOutbox: Bool) async throws {
     await downloadCoordinator?.beginAccountRemoval()
     try recordAndCheckCrash(.intentsStopped)
 
     await playback?.quiesceForLogout()
-    if isConfirmedRun {
+    if drainOutbox {
       await Self.run(drainOutboxBeforeRemoval, for: outboxDrainBound)
     }
     try recordAndCheckCrash(.quiesced)
@@ -245,7 +249,11 @@ public actor AccountRemovalCoordinator {
       }
     }
     try recordAndCheckCrash(.transfersCancelled)
+  }
 
+  /// An unconfirmed remote logout is reportable after removal. Any local credential failure
+  /// throws instead, keeping the journal for recovery.
+  private func clearCredentials(journal: AccountRemovalJournalRecord) async throws -> Bool {
     var serverLogoutFailed = false
     guard let serverURL = URL(string: journal.serverBaseURL) else {
       throw AccountRemovalError.credentialClearFailed
@@ -287,6 +295,13 @@ public actor AccountRemovalCoordinator {
       serverLogoutFailed = true
     }
 
+    try await clearLegacyCredentialsAndVerify(tokenAccount: tokenAccount, legacyAccounts: legacyAccounts)
+    return serverLogoutFailed
+  }
+
+  private func clearLegacyCredentialsAndVerify(
+    tokenAccount: TokenAccount, legacyAccounts: [(url: URL, account: TokenAccount)]
+  ) async throws {
     do {
       for legacy in legacyAccounts {
         try tokenStore.clear(for: legacy.account)
@@ -305,15 +320,9 @@ public actor AccountRemovalCoordinator {
     } catch {
       throw AccountRemovalError.credentialClearFailed
     }
-    // Headerless accounts still own cached covers, decoded palettes, and persisted derived
-    // palette rows. Clearing is unconditional rather than coupled to whether a header changed.
-    do {
-      try await clearCachedArtwork()
-    } catch {
-      throw AccountRemovalError.deletionFailed
-    }
-    try recordAndCheckCrash(.serverLogoutAttempted)
+  }
 
+  private func removeAndVerifyLocalData(journal: AccountRemovalJournalRecord) throws {
     do {
       try removeFileSystemArtifacts(journal: journal)
     } catch {
@@ -330,13 +339,6 @@ public actor AccountRemovalCoordinator {
       throw AccountRemovalError.deletionFailed
     }
     try recordAndCheckCrash(.dbRemovedAndVerified)
-
-    try await journalStore.clearAsync()
-    try recordAndCheckCrash(.journalCleared)
-
-    if serverLogoutFailed {
-      Self.logger.error("Server logout was not confirmed after local account removal completed")
-    }
   }
 
   /// Runs `operation` for at most `bound`, then cancels it and returns. It does not await the

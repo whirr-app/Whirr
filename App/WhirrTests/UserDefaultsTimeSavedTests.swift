@@ -41,6 +41,25 @@ struct UserDefaultsTimeSavedTests {
 
   // MARK: - On the device
 
+  @Test func episodeSavingsAreLocalAndCompletionDiscardsPendingSavings() throws {
+    let defaults = try makeDefaults()
+    let cloud = MemoryTimeSavedCloudStore()
+    let store = UserDefaultsTimeSaved(defaults: defaults, cloud: cloud, deviceID: "phone")
+    store[trimFor: "show", episode: "ab"] = 1.5
+    store[trimFor: "showa", episode: "b"] = 4
+    #expect(UserDefaultsTimeSaved(defaults: defaults)[trimFor: "show", episode: "ab"] == 0)
+    store.flush()
+    #expect(cloud.writtenKeys.isEmpty)
+
+    let reopened = UserDefaultsTimeSaved(defaults: defaults)
+    #expect(reopened[trimFor: "show", episode: "ab"] == 1.5)
+    reopened[trimFor: "show", episode: "ab"] = 3
+    reopened[trimFor: "show", episode: "ab"] = 0
+    reopened.flush()
+    #expect(store[trimFor: "show", episode: "ab"] == 0)
+    #expect(store[trimFor: "showa", episode: "b"] == 4)
+  }
+
   @Test("the totals persist across a flush")
   func totalsPersistAcrossAFlush() throws {
     let defaults = try makeDefaults()

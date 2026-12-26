@@ -29,6 +29,7 @@ extension WatchLibraryModel {
     _ = selection
     try await anUnreadableReceiptAnswersBusyAndIsKept()
     try await signOutClearsProtectedState()
+    try await resumeUsesNewDownload()
     try await streamedStartPausesResumesAndStops()
     try await startFailingBeforeTheRowLeavesNothingLoaded()
     try await startFailingAfterTheRowRollsItBack()
@@ -38,6 +39,7 @@ extension WatchLibraryModel {
     try await anUnauthorizedStreamRenewsOnce()
     try await aLostStreamPausesWithAMessage()
     try await anInterruptionPausesAndResumesWhatItPaused()
+    try await aPauseTheSystemMadeIsDatedByTheListening()
     try await refusedStartsSaySoOrNot()
     try await aStartAsksAPlayingPhoneOnlyAboutItsOwnTitle()
     try await aPhoneHandoffPausesAndKeepsTheTitle()
@@ -50,15 +52,42 @@ extension WatchLibraryModel {
     try await continueOnPhoneUnloadsOnlyOnceThePhoneAccepts()
     try await cancelledOperationsShowNoMessage()
     try await aTitleFinishedElsewhereReplaysFromTheStart()
+    try await aStartWithoutTheServerUsesTheLastPlaceItGave()
+    try await aNewTitleHeardToItsEndIsFinishedOnTheServer()
+    try await aRelaunchStillSaysWhereTheTitleWasLeft()
     try await groupedDownloadsKeepAccountFence()
     await cancellationBelongsToSessionLifecycle()
     await repeatedMessagesStayObservable()
     try await failedAudioIsReported()
     try await aPhoneCatalogueWithNothingWaitingStartsNoUpload()
+    try await aServerThatNeverAnswersHoldsUpNeitherPlayNorSignOut()
     print("watch playback policy regressions passed")
   }
 
   // MARK: The real controller over a host service graph
+
+  @MainActor
+  private static func resumeUsesNewDownload() async throws {
+    let host = try await HostPlayback()
+    defer { host.tearDown() }
+    let model = host.model
+    _ = await model.play(host.selection)
+    await model.seek(to: 55)
+    await model.pause()
+    precondition(model.playback.streaming && model.audio.position == 55)
+    let store = model.session.context!.downloadStore
+    let row = try await store.enqueue(
+      selection: host.selection, downloadGroupID: "book", fileID: "one", duration: 100,
+      expectedBytes: 10, expectedMIMEType: "audio/mpeg")
+    let file = host.root.appendingPathComponent("incoming")
+    try Data(repeating: 1, count: 10).write(to: file)
+    _ = try await store.commitDownloadedTemporaryFile(file, for: row.id)
+    await model.downloadsController.reloadDownloads()
+    await model.resume()
+    precondition(!model.playback.streaming && model.audio.isPlaying && model.audio.position == 55)
+    precondition(model.playback.offlineSessionID != nil)
+    await model.stopPlayback()
+  }
 
   /// A streamed start through the real controller: the 3 s shared-progress race, the independent
   /// preparation, the open progress row, the audio and the playing report, in today's order.
@@ -82,6 +111,9 @@ extension WatchLibraryModel {
     precondition(model.playback.offlineSessionID == nil, "a paused title kept its row open")
     precondition(model.playback.localPlaybackLoaded && model.currentSelection == host.selection)
     precondition(host.playingReport()?.playing == false, "a pause did not report it to the phone")
+    host.expectPlaceLeft(at: model.audio.position, "a pause")
+    await model.playback.seek(to: 250)
+    host.expectPlaceLeft(at: 250, "a seek while paused")
     await model.pause()
     precondition(model.playback.localPlaybackLoaded, "a second pause unloaded the local title")
 
@@ -94,6 +126,7 @@ extension WatchLibraryModel {
     precondition(!model.playback.localPlaybackLoaded)
     precondition(model.playback.offlineSessionID == nil)
     precondition(model.playback.retainedSelection == host.selection, "stop did not keep a bookmark")
+    host.expectPlaceLeft(at: model.playback.retainedPosition, "a stop")
   }
 
   @MainActor
@@ -328,6 +361,30 @@ extension WatchLibraryModel {
     await model.stopPlayback()
   }
 
+  /// When AirPods come out, the system has paused the audio before the pause is heard. The place is
+  /// still dated by the listening, not by when it began, or the phone takes its own for the later one.
+  @MainActor
+  private static func aPauseTheSystemMadeIsDatedByTheListening() async throws {
+    let host = try await HostPlayback()
+    defer { host.tearDown() }
+    let model = host.model
+    let started = await model.play(host.selection)
+    precondition(started)
+    let began = model.playback.lastListened(host.selection)!
+    await hostAwait(
+      "a tick to date the listening",
+      observing: { "last \(String(describing: model.playback.lastListened(host.selection))), began \(began)" },
+      until: { model.playback.lastListened(host.selection)! > began })
+    model.audio.isPlaying = false
+    model.audio.onInterruption?(.interruptionBegan)
+    await hostAwait(
+      "the pause to be reported", observing: { "report \(String(describing: host.playingReport()))" },
+      until: { host.playingReport()?.playing == false })
+    let left = host.playingReport()?.lastListenedAt
+    precondition(left.map { $0.timeIntervalSince(began) > 1 } == true, "a pause by the system was dated \(began)")
+    await model.stopPlayback()
+  }
+
   /// Every refusal says why. A native feed episode is refused with a reason too.
   @MainActor
   private static func refusedStartsSaySoOrNot() async throws {
@@ -405,6 +462,89 @@ extension WatchLibraryModel {
     precondition(started, "a finished title did not start: \(model.message ?? "no message")")
     precondition(model.audio.position == 0, "a title finished elsewhere resumed at \(model.audio.position)")
     await model.stopPlayback()
+  }
+
+  /// A relaunched Watch whose server does not answer still starts a title it did not play last where
+  /// the server last had it. The bookmark, listened to since, stands against an older saved place.
+  @MainActor
+  private static func aStartWithoutTheServerUsesTheLastPlaceItGave() async throws {
+    let row = MediaProgress(
+      libraryItemID: "book", episodeID: nil, mediaItemID: nil, mediaItemType: nil, duration: 600, progress: 0.5,
+      currentTime: 300, isFinished: false, hideFromContinueListening: false, ebookLocation: nil,
+      ebookProgress: nil, lastUpdate: Date().addingTimeInterval(-3600), startedAt: nil, finishedAt: nil)
+    /// The files of a launch that read `row` from the server and played nothing.
+    func earlierLaunch() async throws -> URL {
+      let earlier = try await HostPlayback(progress: UserProgressSnapshot(progress: [row], hiddenSeriesIDs: []))
+      await earlier.model.catalogue.refreshContinueListening()
+      earlier.model.session.lifecycle.offlineTimer?.cancel()
+      return earlier.root
+    }
+
+    let host = try await HostPlayback(root: earlierLaunch())
+    defer { host.tearDown() }
+    let model = host.model
+    model.playback.retainedSelection = .audiobookshelf(itemID: "another", episodeID: nil)
+    model.playback.retainedPosition = 90
+    var started = await model.play(host.selection)
+    precondition(started, "a title did not start without the server: \(model.message ?? "no message")")
+    precondition(model.audio.position == 300, "a title started at \(model.audio.position) without the server")
+    await model.stopPlayback()
+
+    let later = try await HostPlayback(root: earlierLaunch())
+    defer { later.tearDown() }
+    later.model.playback.retainedSelection = later.selection
+    later.model.playback.retainedPosition = 120
+    later.model.playback.retainedListenedAt = Date().addingTimeInterval(-60)
+    started = await later.model.play(later.selection)
+    precondition(started, "a title with a newer bookmark did not start")
+    precondition(later.model.audio.position == 120, "a newer bookmark lost: \(later.model.audio.position)")
+    await later.model.stopPlayback()
+  }
+
+  /// The server leaves a title its first upload put at the end unfinished, so the Watch says so
+  /// itself. What it uploaded is kept as the server's place even when the read after it fails.
+  @MainActor
+  private static func aNewTitleHeardToItsEndIsFinishedOnTheServer() async throws {
+    let host = try await HostPlayback(progress: UserProgressSnapshot(progress: [], hiddenSeriesIDs: []))
+    defer { host.tearDown() }
+    await host.service.acceptUploadsThenGoAway()
+    let started = await host.model.play(host.selection)
+    precondition(started, "the title did not start")
+    await host.model.stopPlayback(finished: true)
+    host.expectPlaceLeft(at: 0, "the end of a title")
+    await host.model.offlineSync.reconcileOfflineProgress()
+    let finished = await host.service.finished
+    precondition(finished == ["book"], "the Watch finished \(finished) on the server")
+
+    let later = try await HostPlayback(root: host.root)
+    defer { later.tearDown() }
+    let place = later.model.catalogue.serverProgress.first
+    precondition(place?.isFinished == true && place?.currentTime == 600, "the uploaded place was not kept")
+  }
+
+  /// A relaunched Watch app starts with an empty application context, and whatever it sends first
+  /// replaces the report that the phone would read.
+  @MainActor
+  private static func aRelaunchStillSaysWhereTheTitleWasLeft() async throws {
+    let store = hostProtectedStore()
+    let host = try await HostPlayback(protectedStore: store)
+    defer { host.tearDown() }
+    let started = await host.model.play(host.selection)
+    precondition(started, "the title did not start")
+    await host.model.playback.seek(to: 250)
+    await host.model.stopPlayback()
+
+    let later = try await HostPlayback(root: host.root, protectedStore: store)
+    defer { later.tearDown() }
+    later.model.playback.restoreBookmark(for: try later.stamp())
+    later.model.publishStatusReport()
+    later.expectPlaceLeft(at: 250, "a relaunch")
+
+    let other = try await HostPlayback(root: host.root, protectedStore: store)
+    defer { other.tearDown() }
+    other.model.playback.restoreBookmark(for: try WatchAccountStamp(accountIdentityHash: "a", serverIdentityHash: "s"))
+    other.model.publishStatusReport()
+    precondition(other.playingReport() == nil, "another account's bookmark was reported")
   }
 
   /// A Watch start asks the phone to pause only when it reports playing. For the phone's own
@@ -837,6 +977,45 @@ extension WatchLibraryModel {
       "a catalogue with nothing waiting sent \(WCSession.default.outstandingUserInfoTransfers.count) reports")
   }
 
+  /// A read that nothing can cancel, as behind a shared sign-in renewal. Play waits its three seconds and
+  /// sign-out its ten, and what could not be sent is still on the Watch. Takes those thirteen seconds.
+  @MainActor
+  private static func aServerThatNeverAnswersHoldsUpNeitherPlayNorSignOut() async throws {
+    let host = try await HostPlayback(progress: UserProgressSnapshot(progress: [], hiddenSeriesIDs: []))
+    defer { host.tearDown() }
+    await host.service.holdProgressReads()
+    let started = await returned(from: "Play") { await host.model.play(host.selection) }
+    precondition(started, "the title did not start: \(host.model.message ?? "no message")")
+    await host.model.playback.seek(to: 250)
+    let heldByPlay = await host.service.heldReads
+    precondition(heldByPlay == 1, "Play left \(heldByPlay) reads waiting, so it was not held up")
+
+    _ = await returned(from: "sign-out") {
+      await host.model.logout()
+      return true
+    }
+    precondition(host.model.session.context == nil && host.model.message == nil, "sign-out did not finish")
+    let held = await host.service.heldReads
+    precondition(held == 2, "sign-out left \(held - heldByPlay) reads waiting, so its upload was not held up")
+
+    await host.service.releaseProgressReads()
+    await hostAwait("the late answers", until: { await host.service.heldReads == 0 })
+    await hostAwaitQuiescence("the upload they would allow", of: { "\(await host.service.uploads)" })
+    let (rows, uploads) = (await host.rows(), await host.service.uploads)
+    precondition(rows.map(\.currentPosition) == [250], "sign-out lost the listening it could not send")
+    precondition(uploads == 0, "the listening was sent after sign-out")
+  }
+
+  /// What `work` answers, or a stop when it never does. Plainly awaiting it would hang the program.
+  @MainActor
+  private static func returned(
+    from label: String, _ work: @escaping @MainActor () async -> Bool
+  ) async -> Bool {
+    var answer: Bool?
+    Task { answer = await work() }
+    await hostAwait("\(label) to return", polls: 20_000, until: { answer != nil })
+    return answer == true
+  }
 }
 private enum HostFailure: Error { case refused, unavailable }
 
@@ -844,18 +1023,23 @@ private enum HostFailure: Error { case refused, unavailable }
 /// stores in a temporary folder.
 @MainActor
 private final class HostPlayback {
-  let model = WatchLibraryModel(companion: WatchCompanionStore(), protectedStore: hostProtectedStore())
+  let model: WatchLibraryModel
   let selection = WatchSelection.audiobookshelf(itemID: "book", episodeID: nil)
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent("watch-host-\(UUID().uuidString)")
+  /// Passed on, it stands for a relaunch over the same files.
+  let root: URL
   /// What the session's service was asked, so a native start can prove it read no server.
   let service: HostLibraryService
   private var progressStore: WatchOfflineProgressStore!
 
   init(
     detailAvailable: Bool = true, progress: UserProgressSnapshot? = nil,
+    root: URL = FileManager.default.temporaryDirectory.appendingPathComponent("watch-host-\(UUID().uuidString)"),
     receivedEpisodes: WatchReceivedEpisodeStore? = nil,
-    nativeJournal: WatchNativeProgressJournal? = nil
+    nativeJournal: WatchNativeProgressJournal? = nil,
+    protectedStore: WatchProtectedFileStore = hostProtectedStore()
   ) async throws {
+    self.root = root
+    model = WatchLibraryModel(companion: WatchCompanionStore(), protectedStore: protectedStore)
     let record = try WatchAccountRecord(serverURL: URL(string: "https://example.invalid/abs")!, userID: "user")
     let stamp = try record.authenticatedStamp()
     let tokenAccount = try record.tokenAccount()
@@ -889,8 +1073,10 @@ private final class HostPlayback {
       WatchSessionContext(
         account: record, authenticatedStamp: stamp, epoch: model.session.epoch,
         libraryClient: libraryClient,
-        service: ABSWatchLibraryService(server: server, tokenStore: tokens), coordinator: coordinator,
-        downloadStore: downloadStore, progressStore: progressStore, downloadManager: manager))
+        server: server, service: service, coordinator: coordinator,
+        downloadStore: downloadStore, progressStore: progressStore, downloadManager: manager,
+        serverProgressFile: WatchServerProgressFile(
+          directory: root.appendingPathComponent("ServerProgress"), accountStamp: stamp)))
     if let receivedEpisodes, let nativeJournal {
       model.episodes.adoptDeviceStores(store: receivedEpisodes, journal: nativeJournal)
     }
@@ -910,6 +1096,18 @@ private final class HostPlayback {
   func answer(_ request: WatchHandoffRequest) async throws -> WatchHandoffReply? {
     guard let data = await model.playback.answerHandoff(try WatchWireCodec.encode(request)) else { return nil }
     return try WatchWireCodec.decode(WatchHandoffReply.self, from: data)
+  }
+
+  /// The phone cannot ask a Watch whose app has closed, so its last report says where it left the title.
+  func expectPlaceLeft(at position: Double, _ after: String) {
+    let report = playingReport()
+    precondition(report?.playing == false, "\(after) did not report that the Watch stopped")
+    precondition(
+      report?.selection == (try? WatchABSSelection(selection: selection)), "\(after) did not name the title")
+    precondition(
+      report?.positionSeconds == position,
+      "\(after) reported \(String(describing: report?.positionSeconds)), not \(position)")
+    precondition(report?.lastListenedAt != nil, "\(after) did not date the place")
   }
 
   /// The Watch's last playing report, as the phone would read it from the application context.
@@ -1027,8 +1225,22 @@ private final class NativeCopyHost {
 private actor HostLibraryService: WatchLibraryService {
   let detailValue: ItemDetail?
   let request: AuthorizedDownloadRequest
-  let progressValue: UserProgressSnapshot?
+  private var progressValue: UserProgressSnapshot?
   private var countedRequests = 0
+  private var acceptsUploads = false
+  private var holdsProgressReads = false
+  private(set) var heldReads = 0
+  private(set) var uploads = 0
+  /// The titles marked finished.
+  private(set) var finished: [String] = []
+
+  /// Progress reads stay unanswered, cancelled or not, until they are released.
+  func holdProgressReads() { holdsProgressReads = true }
+
+  func releaseProgressReads() { holdsProgressReads = false }
+
+  /// The next upload is taken, and nothing after it is answered but a finish.
+  func acceptUploadsThenGoAway() { acceptsUploads = true }
 
   /// Every call that would have reached the server. A native start must leave it at zero.
   var requests: Int { countedRequests }
@@ -1073,6 +1285,12 @@ private actor HostLibraryService: WatchLibraryService {
   }
   func progress(account: TokenAccount) async throws -> UserProgressSnapshot {
     countedRequests += 1
+    if holdsProgressReads {
+      heldReads += 1
+      // A task of its own, so cancelling the reader does not end the wait.
+      await Task { await hostAwait("a held read's release", polls: 60_000, until: { !holdsProgressReads }) }.value
+      heldReads -= 1
+    }
     guard let progressValue else { throw HostFailure.unavailable }
     return progressValue
   }
@@ -1096,7 +1314,15 @@ private actor HostLibraryService: WatchLibraryService {
   }
   func syncLocalSessions(account: TokenAccount, sessions: [LocalPlaybackSession]) async throws
     -> LocalSessionSyncOutcome
-  { throw HostFailure.unavailable }
+  {
+    uploads += 1
+    guard acceptsUploads else { throw HostFailure.unavailable }
+    progressValue = nil
+    return LocalSessionSyncOutcome(acknowledged: Set(sessions.map(\.id)), unacknowledged: [])
+  }
+  func markFinished(account: TokenAccount, session: LocalPlaybackSession) async throws {
+    finished.append(session.libraryItemID)
+  }
 }
 
 @main struct PlaybackPolicyRegression {

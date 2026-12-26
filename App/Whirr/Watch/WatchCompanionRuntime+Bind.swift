@@ -21,17 +21,14 @@ extension WatchCompanionRuntime {
         state: { peer.peerState() }, pause: { peer.pauseForPeer() }, flush: { await peer.flushProgress() }))
     companionHandoff = peer
     let library = dependencies.library
-    phoneLastListened = { itemID, episodeID in
-      library.currentAudioProgress(itemId: itemID, episodeId: episodeID)?.changedAt
-    }
+    storedOnPhone = { itemID, episodeID in library.currentAudioProgress(itemId: itemID, episodeId: episodeID) }
     handoffAsker = WatchPhoneHandoffAsker(
       report: { [weak self] in self?.playingReport },
       authenticatedStamp: { [weak self] in self?.authenticatedStamp },
       send: { data, wait in
         await WatchPeerMessageSender.send(data, key: WatchHandoffRequest.transportKey, timeout: wait)
       },
-      storedListen: { itemID, episodeID in library.currentAudioProgress(itemId: itemID, episodeId: episodeID)?.changedAt
-      })
+      stored: { itemID, episodeID in library.currentAudioProgress(itemId: itemID, episodeId: episodeID) })
     return library
   }
 
@@ -63,7 +60,7 @@ extension WatchCompanionRuntime {
   func makeNativeStartGate() -> WatchNativeStartGate? {
     guard let database = DatabaseHardware.sharedIfAvailable() else { return nil }
     let episodes = RSSEpisodeStore(database: database)
-    let state = RSSEpisodeStateStore(database: database)
+    let listens = sharedPeerListenWriter(database: database)
     return WatchNativeStartGate(
       report: { [weak self] in self?.nativeGateReport },
       send: { data, wait in
@@ -78,7 +75,7 @@ extension WatchCompanionRuntime {
         let found = try? await episodes.fetchEpisodeIDs(
           feedId: feedId, identityKeys: [selection.episodeID])
         guard let episodeId = found?[selection.episodeID] else { return }
-        _ = try? await state.applyPeerListen(
+        _ = try? await listens.apply(
           episodeId: episodeId, position: position, finished: false, listenedAt: lastListenedAt,
           duration: nil, now: Date())
       })

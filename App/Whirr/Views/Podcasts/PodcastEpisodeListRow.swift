@@ -37,6 +37,8 @@ struct PodcastEpisodeCardWithMenu: View {
   let onSearch: (String) -> Void
   /// False for the last row of a group (a day, a list), so no hairline hangs below it.
   var showsSeparator = true
+  var isFeatured = false
+  var isPaired = false
 
   var body: some View {
     #if DEBUG
@@ -53,7 +55,10 @@ struct PodcastEpisodeCardWithMenu: View {
       isPlaying: isPlaying,
       showsDate: showsDate,
       dimsWhenUnavailableOffline: true,
-      style: Self.style,
+      style: isFeatured ? .card : Self.style,
+      isFeatured: isFeatured,
+      isRoomy: PodcastsViewPresentation.roomyEpisode(paired: isPaired, featured: isFeatured),
+      accentsShowName: placement == .podcastsTabLatestEpisodeRow,
       showsSeparator: showsSeparator,
       onSelect: onSelect,
       onPlay: {

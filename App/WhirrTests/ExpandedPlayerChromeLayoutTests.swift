@@ -585,6 +585,32 @@ struct ExpandedPlayerChromeLayoutTests {
     )
   }
 
+  // MARK: - Landscape leaves the metadata room
+
+  /// The metadata's scroll view takes what the chrome leaves. At zero height the title, author and
+  /// More button are neither visible nor reachable by scrolling.
+  @Test(
+    "an iPhone landscape page keeps a usable metadata viewport",
+    arguments: [DynamicTypeSize.large, .accessibility5])
+  func landscapeKeepsAMetadataViewport(size: DynamicTypeSize) async throws {
+    let bounds = CGRect(x: 0, y: 0, width: 874, height: 402)
+    let measurement = try await measureFixtureSequence(
+      fixtures: [.audiobook], windowBounds: bounds, dynamicTypeSize: size,
+      verticalSizeClass: .compact,
+      targetSafeAreaInsets: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62))
+    let frames = try #require(measurement.frames.first)
+    let viewport = frames.chrome.minY - WhirrSpacing.xSmall - Self.dismissHandleHeight
+
+    #expect(frames.cover.maxX < frames.chrome.minX, "the page is not side by side: \(frames)")
+    #expect(viewport >= 100, "\(size) metadata viewport is \(viewport)pt: \(frames)")
+    expectChromeInside(frames, bounds: bounds, tolerance: 1, label: "landscape \(size)")
+    if size == .large {
+      #expect(
+        frames.metadata.height <= viewport,
+        "a one-line title, author and chapter row need \(frames.metadata.height) of \(viewport)pt")
+    }
+  }
+
   // MARK: - Ordinary Dynamic Type fits without scrolling
 
   @Test("the column does not scroll at ordinary Dynamic Type")

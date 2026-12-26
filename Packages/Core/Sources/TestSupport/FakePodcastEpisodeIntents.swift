@@ -1,8 +1,9 @@
 import AppModel
 import Persistence
+import SyncEngine
 
 /// `PodcastEpisodeIntents`' fake. Every intent is recorded as a `Call` and succeeds;
-/// `saveForLater` answers the stubbed outcome (default `.saved`). `stubBeforeCall` runs before the
+/// `saveForLater` and `addToUpNext` answer the stubbed outcomes (default `.saved`, `.appended`). `stubBeforeCall` runs before the
 /// call is recorded and may suspend (a gate) or throw (a failing intent), so a throwing call is
 /// not recorded, as a refused intent would not be.
 public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked Sendable {
@@ -15,7 +16,7 @@ public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked 
     case download(String, String)
     case pauseDownload(String, String)
     case resumeDownload(String, String)
-    case removeDownload(String, String)
+    case removeDownload(String, String, DownloadPurgeSource)
     case markAsFinished(String, String, Double?)
     case resetProgress(String, String)
     case removeFromContinueListening(String, String)
@@ -26,6 +27,7 @@ public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked 
 
   private struct State {
     var saveOutcome: SavedShelfSaveOutcome
+    var appendOutcome: ListeningQueueAppendOutcome = .appended
     var beforeCall: BeforeCall?
   }
 
@@ -44,6 +46,11 @@ public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked 
     state.withValue { $0.saveOutcome = outcome }
   }
 
+  /// What `addToUpNext` returns from the next call on.
+  public func stubAppendOutcome(_ outcome: ListeningQueueAppendOutcome) {
+    state.withValue { $0.appendOutcome = outcome }
+  }
+
   /// Runs before each call is recorded; `nil` removes it.
   public func stubBeforeCall(_ hook: BeforeCall?) {
     state.withValue { $0.beforeCall = hook }
@@ -60,8 +67,12 @@ public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked 
     try await perform(.playNext(itemID, episodeID))
   }
 
-  public func addToUpNext(itemID: String, episodeID: String) async throws {
+  @discardableResult
+  public func addToUpNext(
+    itemID: String, episodeID: String
+  ) async throws -> ListeningQueueAppendOutcome {
     try await perform(.addToUpNext(itemID, episodeID))
+    return state.value.appendOutcome
   }
 
   @discardableResult
@@ -88,8 +99,10 @@ public final class FakePodcastEpisodeIntents: PodcastEpisodeIntents, @unchecked 
     try await perform(.resumeDownload(itemID, episodeID))
   }
 
-  public func removeDownload(itemID: String, episodeID: String) async throws {
-    try await perform(.removeDownload(itemID, episodeID))
+  public func removeDownload(
+    itemID: String, episodeID: String, source: DownloadPurgeSource
+  ) async throws {
+    try await perform(.removeDownload(itemID, episodeID, source))
   }
 
   public func markAsFinished(itemID: String, episodeID: String, duration: Double?) async throws {

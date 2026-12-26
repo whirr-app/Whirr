@@ -10,6 +10,11 @@ import Testing
 /// Where Home's listening-stats card appears, and what the Stats screen derives without rendering.
 @Suite("Listening stats presentation")
 struct ListeningStatsPresentationTests {
+  @Test func historyUsesInnerCardWidthOnlyWhenMonthsFit() {
+    typealias Stats = ListeningStatsScreenPresentation
+    #expect(Stats.pairedHistoryWidth(contentWidth: 1296) == 640)
+    #expect(Stats.pairedHistoryWidth(contentWidth: 736) == nil)
+  }
 
   // MARK: - Home card
 
@@ -347,5 +352,33 @@ struct ListeningStatsPresentationTests {
     #expect(
       ListeningStatsScreenPresentation.pageHorizontalInset(
         availableWidth: 0, horizontalSizeClass: .regular, baseInset: 16) == 16)
+  }
+}
+
+@Suite struct PadStatsLayoutTests {
+  @Test func chartLayoutPreservesReflow() {
+    typealias Stats = ListeningStatsScreenPresentation
+    #expect(Stats.chartLayout(regular: true, width: 834, typeSize: .large, hasActivity: false) == .empty)
+    #expect(Stats.chartLayout(regular: true, width: 834, typeSize: .large, hasActivity: true) == .paired)
+    #expect(Stats.chartLayout(regular: true, width: 700, typeSize: .large, hasActivity: true) == .stacked)
+    #expect(Stats.chartLayout(regular: true, width: 1210, typeSize: .accessibility5, hasActivity: true) == .stacked)
+    #expect(Stats.chartLayout(regular: false, width: 402, typeSize: .large, hasActivity: false) == .stacked)
+  }
+
+  @Test func pairedCardsShareTheYearGridMargins() {
+    typealias Stats = ListeningStatsScreenPresentation
+    for width: CGFloat in [800, 930, 1210, 1600] {
+      let column = (width - 2 * Stats.dashboardInset(width: width) - 16) / 2
+      #expect(column >= 350 && column <= Stats.pageMeasure)
+    }
+  }
+
+  @Test func adaptsToPane() {
+    for (width, count) in [(390, 1), (620, 1), (834, 2), (930, 2), (1210, 3)] {
+      #expect(
+        ListeningStatsScreenPresentation.cardCount(width: CGFloat(width), regular: true, accessible: false) == count)
+    }
+    #expect(ListeningStatsScreenPresentation.cardCount(width: 1210, regular: false, accessible: false) == 1)
+    #expect(ListeningStatsScreenPresentation.cardCount(width: 1210, regular: true, accessible: true) == 1)
   }
 }

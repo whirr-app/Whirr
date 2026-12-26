@@ -79,3 +79,34 @@ public struct ReaderTextAlignmentOption: Sendable, Equatable, Identifiable {
     self.accessibilityLabel = accessibilityLabel
   }
 }
+
+/// The Auto theme: a swatch ahead of the fixed themes that follows the app's appearance, showing
+/// `dayTheme` while the app is light and Dark while it is dark. The caller resolves the page; the
+/// panel only records the choice. `dayThemeOptions` are the pages Auto may show by day.
+public struct ReaderAutoThemeControl {
+  public let isOn: Binding<Bool>
+  public let dayTheme: Binding<ReaderTheme>
+  public let dayThemeOptions: [ReaderThemeOption]
+  public let title: String
+  public let accessibilityLabel: String
+  public let dayThemeLabel: String
+  public let footer: String
+
+  public init(
+    isOn: Binding<Bool>,
+    dayTheme: Binding<ReaderTheme>,
+    dayThemeOptions: [ReaderThemeOption],
+    title: String,
+    accessibilityLabel: String,
+    dayThemeLabel: String,
+    footer: String
+  ) {
+    self.isOn = isOn
+    self.dayTheme = dayTheme
+    self.dayThemeOptions = dayThemeOptions
+    self.title = title
+    self.accessibilityLabel = accessibilityLabel
+    self.dayThemeLabel = dayThemeLabel
+    self.footer = footer
+  }
+}

@@ -25,6 +25,44 @@ import Testing
     }
   }
 
+  @Test func comparisonReadsBothPositionsAndTracksResolution() async throws {
+    let h = try await ResolutionCenterHarness()
+    let id = try h.seedProgressConflict(localCurrentTime: 600, serverCurrentTime: 2)
+    let access: any ResolutionCenterAccess = h.resolutionCenter
+    let comparison = try #require(try await access.progressComparison(conflictId: id))
+    #expect(comparison.local?.seconds == 600)
+    #expect(comparison.server.seconds == 2)
+    #expect(comparison.artworkItemID == DownloadCoordinatorHarness.itemID)
+    let item = try await h.itemDAO.fetchOneAsync(id: h.itemRowId)
+    #expect(comparison.duration == item?.durationSeconds)
+    try await access.takeServerProgress(conflictId: id)
+    #expect(try await access.progressComparison(conflictId: id) == nil)
+  }
+
+  @Test func episodeComparisonUsesEpisodePositionAndDuration() async throws {
+    let h = try await ResolutionCenterHarness()
+    _ = try h.seedProgressConflict(localCurrentTime: 600)
+    let episodeId = try await h.database.writeAsync { db in
+      var episode = PodcastEpisodeRecord(
+        accountId: h.accountId, itemId: h.itemRowId, serverEpisodeId: "episode", title: "Interview",
+        durationSeconds: 1800, lastSeenGeneration: 1)
+      try episode.insert(db)
+      return try #require(episode.id)
+    }
+    let identity = MediaProgressIdentity.episode(itemId: h.itemRowId, podcastEpisodeId: episodeId)
+    _ = try h.mediaProgressDAO.applyServerResolution(
+      accountId: h.accountId, identity: identity, currentTime: 45, isFinished: false, serverUpdatedAt: nil)
+    let conflict = try h.mediaProgressDAO.recordConflict(
+      accountId: h.accountId, identity: identity, serverCurrentTime: 0, serverIsFinished: false,
+      serverUpdatedAt: nil, detectedAt: Date())
+    let id = try #require(conflict.id)
+    let details = try #require(try await h.resolutionCenter.progressComparison(conflictId: id))
+    #expect(details.episodeTitle == "Interview")
+    #expect(details.duration == 1800)
+    #expect(details.local?.seconds == 45)
+    #expect(details.server.seconds == 0)
+  }
+
   private static let fiveMinutes: TimeInterval = 5 * 60
 
   /// Inserts a second `ItemRecord` alongside the harness's own fixture item, so a bulk-resolution

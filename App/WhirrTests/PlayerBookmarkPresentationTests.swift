@@ -110,7 +110,7 @@ struct PlayerBookmarkPresentationTests {
 
   // MARK: - Overflow menu
 
-  @Test("Add Bookmark leads the overflow menu, in its own group, only when offered")
+  @Test("Add Bookmark leads the overflow menu, sharing its section only with Look Back, only when offered")
   func overflowAddBookmark() {
     let without = PlayerOverflowMenuPresentation.actions(
       downloadAction: .download, includesHistory: true, playbackStatus: nil)
@@ -122,6 +122,13 @@ struct PlayerBookmarkPresentationTests {
     #expect(with.first == .addBookmark)
     #expect(Array(with.dropFirst()) == without)
     #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.viewDetails, in: with))
+
+    let withLookBack = PlayerOverflowMenuPresentation.actions(
+      downloadAction: .download, includesHistory: true, includesAddBookmark: true,
+      includesLookBack: true, includesReadAlong: true, playbackStatus: nil)
+    #expect(Array(withLookBack.prefix(2)) == [.addBookmark, .lookBack])
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.lookBack, in: withLookBack) == false)
+    #expect(PlayerOverflowMenuPresentation.dividerPrecedes(.readAlong, in: withLookBack))
   }
 }
 

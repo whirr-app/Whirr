@@ -51,6 +51,64 @@ struct WatchDownloadStoreTests {
     }
   }
 
+  @Test func foregroundCheckRepairsOnlyMissingAndShortFiles() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stamp = try accountStamp(account: "a", server: "s")
+    let store = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+    var ids: [UUID] = []
+    for index in 0..<3 {
+      let row = try await store.enqueue(
+        selection: .audiobookshelf(itemID: "book", episodeID: nil), downloadGroupID: "book",
+        expectedTrackCount: 3, fileID: "file-\(index)", fileIndex: index, expectedBytes: 4,
+        expectedMIMEType: "audio/mpeg", origin: .phone, phoneRevision: 1)
+      ids.append(row.id)
+      let file = root.appendingPathComponent("incoming")
+      try Data(repeating: 1, count: 4).write(to: file)
+      _ = try await store.commitDownloadedTemporaryFile(file, for: row.id)
+    }
+    try FileManager.default.removeItem(at: await store.completedFileURL(for: ids[0]))
+    try Data([1]).write(to: await store.completedFileURL(for: ids[1]))
+    let reopened = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+    #expect(await reopened.allManifests().allSatisfy { $0.state == .completed })
+    try await reopened.verifyCompletedFiles()
+    let restored = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+    let group = try #require(WatchDownloadGroup.make(await restored.allManifests()))
+    #expect(group.state == .failed)
+    #expect(group.completedTrackCount == 1)
+    #expect(try WatchABSInventoryProjection.entry(for: group)?.failureReason == .invalidResponse)
+    for id in ids.prefix(2) {
+      #expect(try await restored.retry(id: id).state == .queued)
+    }
+  }
+
+  @Test func aRepairWriteThatFailedIsRetriedByTheNextCheck() async throws {
+    #if os(macOS)
+      let root = try temporaryDirectory()
+      defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        try? FileManager.default.removeItem(at: root)
+      }
+      let stamp = try accountStamp(account: "a", server: "s")
+      let store = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+      let row = try await store.enqueue(
+        selection: .audiobookshelf(itemID: "book", episodeID: nil), fileID: "file",
+        expectedBytes: 4, expectedMIMEType: "audio/mpeg")
+      let file = root.appendingPathComponent("incoming")
+      try Data(repeating: 1, count: 4).write(to: file)
+      _ = try await store.commitDownloadedTemporaryFile(file, for: row.id)
+      try FileManager.default.removeItem(at: await store.completedFileURL(for: row.id))
+      try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+      await #expect(throws: WatchDownloadStoreError.storageFailure) {
+        try await store.verifyCompletedFiles()
+      }
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+      try await store.verifyCompletedFiles()
+      let reopened = try WatchDownloadStore(rootURL: root, accountStamp: stamp)
+      #expect(await reopened.manifest(id: row.id)?.state == .failed)
+    #endif
+  }
+
   @Test("native selections, traversal inputs, symlinks, and corrupt sizes never become playable")
   func rejectsUnsafeOrInvalidFiles() async throws {
     let root = try temporaryDirectory()

@@ -22,22 +22,28 @@ enum SleepTimerEndedPresentation {
     return left > 0 ? left : nil
   }
 
-  /// "Resume · 30 min", "Resume · 3 Chapters", "Resume · End of Book".
-  static func resumeTitle(for choice: SleepTimerDuration, isEpisode: Bool) -> String {
+  /// The timer Resume starts again, shown under the strip's title: "30 min", "3 Chapters",
+  /// "End of Book". Nil when there is no timer to name. Off the button, so it stays one word and
+  /// the strip one row.
+  static func timerDetail(for choice: SleepTimerDuration, isEpisode: Bool) -> String? {
     switch choice {
-    case .off: return "Resume"
-    case .fifteenMinutes: return "Resume · 15 min"
-    case .thirtyMinutes: return "Resume · 30 min"
-    case .fortyFiveMinutes: return "Resume · 45 min"
-    case .sixtyMinutes: return "Resume · 60 min"
+    case .off: return nil
+    case .fifteenMinutes: return "15 min"
+    case .thirtyMinutes: return "30 min"
+    case .fortyFiveMinutes: return "45 min"
+    case .sixtyMinutes: return "60 min"
     case .custom(let seconds), .untilClockTime(let seconds):
       let minutes = Int((seconds / 60).rounded())
-      return minutes > 0 ? "Resume · \(minutes) min" : "Resume"
-    case .endOfChapter: return "Resume · End of Chapter"
+      return minutes > 0 ? "\(minutes) min" : nil
+    case .endOfChapter: return "End of Chapter"
     case .endOfChapters(let count):
-      return count > 1 ? "Resume · \(count) Chapters" : "Resume · End of Chapter"
-    case .endOfItem: return isEpisode ? "Resume · End of Episode" : "Resume · End of Book"
+      return count > 1 ? "\(count) Chapters" : "End of Chapter"
+    case .endOfItem: return isEpisode ? "End of Episode" : "End of Book"
     }
+  }
+
+  static func resumeAccessibilityLabel(for choice: SleepTimerDuration, isEpisode: Bool) -> String {
+    timerDetail(for: choice, isEpisode: isEpisode).map { "Resume, sleep timer \($0)" } ?? "Resume"
   }
 }
 
@@ -59,7 +65,10 @@ struct SleepTimerEndedStrip: View {
     let ending = player.sleepTimerEnding
     ZStack {
       if let shown {
-        PlayerToastBanner(systemImage: "moon.zzz", message: "Sleep timer ended") {
+        PlayerToastBanner(
+          systemImage: "moon.zzz", message: "Sleep timer ended",
+          detail: SleepTimerEndedPresentation.timerDetail(for: shown.choice, isEpisode: isEpisode)
+        ) {
           buttons(for: shown)
         }
         .transition(PlayerMotion.toastTransition(reduceMotion: reduceMotion))
@@ -69,18 +78,26 @@ struct SleepTimerEndedStrip: View {
     .task(id: ending) { await show(ending) }
   }
 
+  /// Plain text actions in the primary ink, like every other toast's. The strip sits in an overlay
+  /// outside the page's neutral tint, so it sets its own.
   private func buttons(for ending: SleepTimerEnding) -> some View {
-    HStack(spacing: WhirrSpacing.xSmall) {
-      Button(SleepTimerEndedPresentation.resumeTitle(for: ending.choice, isEpisode: isEpisode)) {
+    HStack(spacing: WhirrSpacing.small) {
+      Button("Resume") {
         start(ending.choice)
       }
+      .fontWeight(.semibold)
+      .accessibilityLabel(
+        SleepTimerEndedPresentation.resumeAccessibilityLabel(for: ending.choice, isEpisode: isEpisode))
       Button("+15 min") {
         start(.custom(seconds: SleepTimerEndedPresentation.extensionSeconds))
       }
+      .foregroundStyle(.secondary)
       .accessibilityLabel("Play for 15 more minutes")
     }
-    .buttonStyle(.bordered)
-    .controlSize(.small)
+    .buttonStyle(.borderless)
+    .tint(.primary)
+    .frame(minHeight: WhirrMetric.minimumTouchTarget)
+    .fixedSize()
   }
 
   /// The timer first, so the resume finds one running and the restart window leaves it alone.

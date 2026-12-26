@@ -69,6 +69,81 @@ import Testing
     #expect(harness.player.intents.count == intentCountAfterQuiescence)
   }
 
+  @Test(arguments: [false, true])
+  func resumeAfterStarvedPauseReplacesTheStream(readyAfterPause: Bool) async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    harness.player.state.isPlaybackIntended = false
+    await PlaybackModelTests.pushPhases(
+      readyAfterPause ? [.playing, .buffering, .paused] : [.playing, .buffering],
+      to: harness.player, model: harness.playback)
+
+    #expect(await harness.actions.resumeLastPlayed() == .performed)
+    #expect(harness.sync.calls.contains(.stopSession))
+    #expect(Self.startCalls(harness.sync).count == 2)
+    #expect(PlaybackModelTests.loadedItems(from: harness.player.intents).count == 2)
+  }
+
+  @Test func resumeReportsFailureWhenStarvedStreamCannotReopen() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    harness.player.state.isPlaybackIntended = false
+    await PlaybackModelTests.pushPhases(
+      [.playing, .buffering, .paused], to: harness.player, model: harness.playback)
+    harness.sync.stubStartSession(.failure(PlaybackCoordinatorError.unknownItem("item-1")))
+
+    #expect(await harness.actions.resumeLastPlayed() == .unavailable(.startFailed))
+  }
+
+  @Test func resumeRetriesUnreachableBufferAndHonoursStartRefusal() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    harness.playback.setPhase(.buffering)
+    harness.playback.serverReachability = { .unreachable(.serverUnreachable, since: .distantPast) }
+    harness.playback.authorizePlaybackStart = { _, _ in .denied(message: "Unavailable") }
+
+    #expect(await harness.actions.resumeLastPlayed() == .unavailable(.startFailed))
+    #expect(!harness.sync.calls.contains(.stopSession))
+
+    harness.playback.authorizePlaybackStart = { _, _ in .allowed(position: 37) }
+    #expect(await harness.actions.resumeLastPlayed() == .performed)
+    #expect(Self.startCalls(harness.sync).count == 2)
+    #expect(harness.sync.calls.contains(.stopSession))
+    #expect(harness.playback.currentTime == 37)
+  }
+
+  @Test func offlineRefusalKeepsTheStarvedSessionAndReportsFailure() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    harness.player.state.isPlaybackIntended = false
+    harness.playback.setPhase(.buffering)
+    harness.playback.isUnplayableOffline = { _, _ in true }
+    let intents = harness.player.intents
+
+    #expect(await harness.actions.resumeLastPlayed() == .unavailable(.startFailed))
+    #expect(harness.player.intents == intents)
+    #expect(!harness.sync.calls.contains(.stopSession))
+    #expect(Self.startCalls(harness.sync).count == 1)
+  }
+
+  /// A failure left by an earlier start of another title is not this resume's failure.
+  @Test func resumeIgnoresAStaleStartFailureFromAnotherTitle() async {
+    let harness = Self.makeHarness()
+    await Self.loadPlayback(harness)
+    harness.playback.isUnplayableOffline = { itemID, _ in itemID == "item-2" }
+    await harness.playback.start(itemID: "item-2")
+    #expect(harness.playback.startFailure != nil)
+    #expect(harness.playback.isLoaded(itemID: "item-1", episodeID: nil))
+    // A newer start supersedes this resume while it waits, so it returns before clearing failures.
+    let playback = harness.playback
+    playback.authorizePlaybackStart = { _, _ in
+      playback.startRequest += 1
+      return .allowed(position: nil)
+    }
+
+    #expect(await harness.actions.resumeLastPlayed() == .performed)
+  }
+
   @Test func resumeReportsNoBookmarkWithoutStartingPlayback() async {
     let harness = Self.makeHarness()
     harness.bookmarks.stubFetchBookmark(nil)

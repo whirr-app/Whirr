@@ -13,8 +13,12 @@ nonisolated extension PodcastsViewPresentation {
 
   /// The queue rows Home draws. Tombstones are skipped, not counted: a row that cannot play is
   /// not a preview of what plays next, and the sheet still lists it.
-  static func upNextPreview(_ items: [ListeningQueueItem]) -> [ListeningQueueViewPresentation.Row] {
-    Array(
+  static func upNextPreview(
+    _ items: [ListeningQueueItem], presentedRows: [ListeningQueueViewPresentation.Row]? = nil
+  ) -> [ListeningQueueViewPresentation.Row] {
+    // Removing the presenting section mid-dismissal tears down the native sheet animation.
+    if let presentedRows { return presentedRows }
+    return Array(
       ListeningQueueViewPresentation.rows(items.filter { $0.isTombstone == false })
         .prefix(upNextPreviewLimit))
   }

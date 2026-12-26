@@ -58,9 +58,10 @@ final class WatchPlaybackController {
   /// Whether the loaded title streams from the server; a download's files cannot be renewed.
   var streaming = false
   var retainedPosition: Double = 0
+  /// When the bookmark a launch restored was last listened to; `listening` knows this launch's own.
+  @ObservationIgnored var retainedListenedAt: Date?
   var retainedSelection: WatchSelection?
-  /// Listening time, and when each title was last listened to or moved by the user here. A bookmark
-  /// restored at launch has no date, so newer shared progress takes precedence over it.
+  /// Listening time, and when each title was last listened to or moved by the user in this launch.
   /// Unobserved: it ticks while playing. `listenedRevision` marks the changes Now Playing reads.
   @ObservationIgnored var listening = WatchListeningClock()
   var listenedRevision = 0

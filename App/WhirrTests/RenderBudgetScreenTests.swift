@@ -1,4 +1,5 @@
 import AppModel
+import DesignSystem
 import Foundation
 import Persistence
 import PlayerCore
@@ -122,6 +123,9 @@ struct RenderBudgetScreenTests {
   /// position, the control proving the playing title is on the page. The show's Continue slot
   /// stays empty while the show starts or plays, so the playing episode's row appears once.
   @Test func podcastShow() async throws {
+    try #require(
+      await awaitEquatableComparisonLive(
+        of: "PodcastEpisodeRowActionMenu", RenderBudgetSentinels.podcastEpisodeRow))
     let run = try #require(
       await RenderBudgetRun.playing(
         itemID: HarnessPodcastFixtures.showID, episodeID: RenderBudgetTitles.showEpisode))
@@ -241,6 +245,27 @@ nonisolated enum RenderBudgetTitles {
   /// The newest episode on the podcasts shelves (`UIHarnessFixtures.homePodcastEpisodes`).
   static let homeEpisodeShow = "home-podcast-show"
   static let homeEpisode = "home-episode-one"
+}
+
+/// Views that hold a gated view still while redrawing around it, for
+/// `awaitEquatableComparisonLive`.
+@MainActor
+enum RenderBudgetSentinels {
+  /// An episode row whose title follows `pass`; its ellipsis menu's inputs never change.
+  static func podcastEpisodeRow(pass: Int) -> PodcastEpisodeRowView {
+    PodcastEpisodeRowView(
+      title: "Pass \(pass)", synopsis: nil, dateText: "", durationText: "", progressText: nil,
+      playbackStatus: .inProgress, playbackStatusText: "", serverAvailability: .available,
+      serverAvailabilityText: "",
+      deviceStatus: PodcastEpisodeDeviceDownloadStatus(
+        kind: .notDownloaded, text: "", systemImage: "arrow.down.circle"),
+      downloadAction: nil, selectionAccessibilityHint: "",
+      contextMenuAccessibilityLabel: "Episode actions", contextMenuAccessibilityHint: "",
+      contextActionSections: [
+        [MediaContextAction(id: "play", label: "Play", hint: "", systemImage: "play.fill")]
+      ],
+      onSelect: {}, onSelectAction: { _ in })
+  }
 }
 
 @MainActor

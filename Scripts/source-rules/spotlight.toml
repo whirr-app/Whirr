@@ -1,0 +1,24 @@
+[[rule]]
+id = "spotlight-named-index-only"
+why = "Library items belong in the protected named index that the removal path can wipe."
+files = ["App/Whirr/**/*.swift"]
+forbid = 'CSSearchableIndex\s*(?:\.\s*default\b|(?:\.\s*init)?\s*\(\s*(?!\s*name\s*:))'
+example = ['CSSearchableIndex.default()', 'CSSearchableIndex()']
+ok = ['CSSearchableIndex(name: "whirr-library", protectionClass: .completeUntilFirstUserAuthentication)']
+
+[[rule]]
+id = "spotlight-no-description"
+why = "Library descriptions and show notes must stay out of system metadata (SECURITY.md 10a). Only the generated kind label may fill the result's second line."
+files = ["App/Whirr/Intents/**/*.swift"]
+forbid = '\b(?:contentDescription|showDescription)\s*(?:=(?!=)(?!\s*nil\b)(?!\s*LibraryResultLabel\.text\(for: row\)\s*(?:\n|$))|:(?!\s*(?:String\?|nil\b)))'
+example = ['item.attributeSet.contentDescription = row.details', 'showDescription: notes', 'fields.contentDescription = LibraryResultLabel.text(for: row) + notes']
+ok = ['var showDescription: String?', 'showDescription: nil', 'item.attributeSet.contentDescription = nil', 'fields.contentDescription = LibraryResultLabel.text(for: row)']
+
+[[rule]]
+id = "spotlight-entity-id-codec"
+why = "Entity ids survive in saved shortcuts. Only the codec owns their prefixes and escaping."
+files = ["App/Whirr/Intents/**/*.swift", "Packages/Core/Sources/AppModel/**/*.swift"]
+exclude = ["Packages/Core/Sources/AppModel/LibraryEntityID.swift"]
+forbid = '"(?:book|ebook|show:(?:abs|rss)|episode:(?:abs|rss)|author|series):'
+example = ['let id = "episode:rss:\(feed)/\(key)"', 'return "book:" + itemID', 'return "ebook:" + itemID']
+ok = ['let id = LibraryEntityID.book(itemID)']

@@ -65,6 +65,29 @@ struct WatchOfflineProgressStoreTests {
     #expect(await restarted.allSessions().isEmpty)
   }
 
+  @Test("only an upload the server took as its place is remembered as this Watch's own")
+  func uploadedPositionsLeaveOutARefusedPlace() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try WatchOfflineProgressStore(
+      rootURL: root, accountStamp: accountStamp(account: "a", server: "s"))
+    let taken = WatchSelection.audiobookshelf(itemID: "taken", episodeID: nil)
+    let refused = WatchSelection.audiobookshelf(itemID: "refused", episodeID: nil)
+    var ids: [WatchSelection: UUID] = [:]
+    for selection in [taken, refused] {
+      let session = try await store.startSession(selection: selection, startPosition: 0, duration: 100)
+      _ = try await store.recordProgress(sessionID: session.id, currentPosition: 40, listenedDelta: 40)
+      ids[selection] = session.id
+    }
+    let batch = try await store.pendingUploadBatch()
+    #expect(batch.count == 2)
+    let refusedID = try #require(ids[refused]).uuidString.lowercased()
+    try await store.acknowledge(
+      LocalSessionSyncOutcome(
+        acknowledged: Set(batch.map(\.id)), unacknowledged: [], progressNotSynced: [refusedID]))
+    #expect(await store.uploadedPositions == [taken: 40])
+  }
+
   @Test("an inflight batch is requeued after restart and native selections are rejected")
   func inflightRecoveryAndSourceBoundary() async throws {
     let root = try temporaryDirectory()
@@ -180,6 +203,57 @@ struct WatchOfflineProgressStoreTests {
     let restarted = try WatchOfflineProgressStore(rootURL: root, accountStamp: stamp)
     #expect(await restarted.session(id: id)?.lastKnownSharedPosition == nil)
     #expect(await restarted.session(id: id)?.lastKnownSharedObservedAt == nil)
+  }
+
+  @Test("a row moved to the chosen place keeps the date it was saved")
+  func movingARowIsNotAListen() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let clock = ProgressStoreClock(Date(timeIntervalSince1970: 100))
+    let store = try WatchOfflineProgressStore(
+      rootURL: root, accountStamp: accountStamp(account: "a", server: "s"), now: { clock.date })
+    let book = WatchSelection.audiobookshelf(itemID: "book", episodeID: nil)
+    let older = try await store.startSession(selection: book, startPosition: 0, duration: 100)
+    clock.date = Date(timeIntervalSince1970: 110)
+    try await store.recordProgress(sessionID: older.id, currentPosition: 10, listenedDelta: 10)
+    let latest = try await store.startSession(selection: book, startPosition: 10, duration: 100)
+    clock.date = Date(timeIntervalSince1970: 150)
+    try await store.recordProgress(sessionID: latest.id, currentPosition: 50, listenedDelta: 40)
+
+    clock.date = Date(timeIntervalSince1970: 1_000)
+    let plan = WatchOfflineReconciliationPlan(local: await store.allSessions(), remote: [], now: clock.date)
+    #expect(await store.apply(plan) == [older.id, latest.id])
+
+    let restarted = try WatchOfflineProgressStore(
+      rootURL: root, accountStamp: accountStamp(account: "a", server: "s"), now: { clock.date })
+    let batch = try await restarted.pendingUploadBatch()
+    #expect(batch.map(\.currentTime) == [50, 50])
+    #expect(batch.map(\.updatedAt) == [110, 150].map { Date(timeIntervalSince1970: $0) })
+  }
+
+  @Test("a row moved to the server's newer place keeps the date it was saved")
+  func adoptingTheServersPlaceIsNotAListen() async throws {
+    let root = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let clock = ProgressStoreClock(Date(timeIntervalSince1970: 100))
+    let store = try WatchOfflineProgressStore(
+      rootURL: root, accountStamp: accountStamp(account: "a", server: "s"), now: { clock.date })
+    let row = try await store.startSession(
+      selection: .audiobookshelf(itemID: "book", episodeID: nil), startPosition: 0, duration: 100)
+    clock.date = Date(timeIntervalSince1970: 110)
+    try await store.recordProgress(sessionID: row.id, currentPosition: 10, listenedDelta: 10)
+
+    clock.date = Date(timeIntervalSince1970: 1_000)
+    let server = MediaProgress(
+      libraryItemID: "book", episodeID: nil, mediaItemID: nil, mediaItemType: nil, duration: 100, progress: 0.8,
+      currentTime: 80, isFinished: false, hideFromContinueListening: false, ebookLocation: nil, ebookProgress: nil,
+      lastUpdate: Date(timeIntervalSince1970: 500), startedAt: nil, finishedAt: nil)
+    let plan = WatchOfflineReconciliationPlan(local: await store.allSessions(), remote: [server], now: clock.date)
+    #expect(await store.apply(plan) == [row.id])
+    let moved = try #require(await store.session(id: row.id))
+    #expect(moved.currentPosition == 80)
+    #expect(moved.updatedAt == Date(timeIntervalSince1970: 110))
+    #expect(moved.timeListening == 10)
   }
 
   @Test("a conflicted title does not reserve or block unrelated listening sessions")

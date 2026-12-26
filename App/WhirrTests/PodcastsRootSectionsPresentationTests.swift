@@ -200,6 +200,14 @@ struct PodcastsRootSectionsPresentationTests {
     #expect(PodcastsViewPresentation.upNextPreview([]).isEmpty)
   }
 
+  @Test("Clearing Up Next retains the presenting preview until sheet dismissal completes")
+  func clearedQueueDismissal() throws {
+    let preview = PodcastsViewPresentation.upNextPreview([try queueItem(1, episode: "a")])
+    let dismissing = PodcastsViewPresentation.upNextPreview([], presentedRows: preview)
+    #expect(dismissing.map(\.id) == [1])
+    #expect(PodcastsViewPresentation.upNextPreview([], presentedRows: nil).isEmpty)
+  }
+
   @Test("Continue Listening drops an entry whose show and episode are in Up Next")
   func continueListeningDedupe() throws {
     let queued = [try #require(ListeningIdentity.podcastEpisode(itemID: "show", episodeID: "a"))]
@@ -211,6 +219,24 @@ struct PodcastsRootSectionsPresentationTests {
     let kept = PodcastsViewPresentation.continueListening(items, excluding: queued)
     #expect(kept.map(\.episodeID) == ["b", "a"])
     #expect(kept.map(\.serverItemId) == ["show", "other"])
+  }
+
+  /// The empty state is drawn over the sections, so any one section must rule it out.
+  @Test("each kind of section rules out the empty state on its own", arguments: 0..<7)
+  func anySectionIsRootContent(index: Int) {
+    #expect(hasRootContent(only: index))
+  }
+
+  @Test("no sections leaves the empty state")
+  func noSectionsIsNotRootContent() {
+    #expect(hasRootContent(only: nil) == false)
+  }
+
+  private func hasRootContent(only index: Int?) -> Bool {
+    PodcastsViewPresentation.hasRootContent(
+      hasContinueListening: index == 0, hasLatestEpisodes: index == 1, hasSmartLists: index == 2,
+      hasUpNext: index == 3, hasSavedForLater: index == 4, hasRecentlyFinished: index == 5,
+      showsSectionIsReachable: index == 6)
   }
 
   @Test("an audiobook entry matches only an audiobook identity with no episode")

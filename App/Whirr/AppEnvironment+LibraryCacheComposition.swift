@@ -123,7 +123,8 @@ extension AppEnvironment {
             }
           }
           Task { [weak coverCacheAllCoordinator] in
-            _ = await coverCacheAllCoordinator?.topUp()
+            let outcome = await coverCacheAllCoordinator?.topUp()
+            if #available(iOS 27.0, *), let outcome, outcome.fetched > 0 { LibraryDiscovery.shared.coversArrived() }
             // The sweep only deletes, so it runs whether or not the top-up was allowed to. A
             // finished pass has already swept; the day stamp keeps this to once a day otherwise.
             guard CoverSweepSchedule.isDue() else { return }

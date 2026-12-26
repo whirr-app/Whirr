@@ -31,14 +31,17 @@ public enum RSSEpisodePeerListen {
   }
 
   /// `phone` is the stored row, or `nil` when the episode has no state yet. `duration` is the
-  /// best-known episode length, used only to bound a corrupt position.
+  /// best-known episode length, used only to bound a corrupt position. `replacesOwnListen` says the
+  /// row is still what the Watch's own earlier listen left. There is then no second device for the
+  /// tie rule to protect, so a skip back on the Watch stands.
   public static func resolve(
     watchPosition: Double,
     watchFinished: Bool,
     watchListenedAt: Date,
     phone: (position: Double, finished: Bool, updatedAt: Date)?,
     duration: Double?,
-    now: Date
+    now: Date,
+    replacesOwnListen: Bool = false
   ) -> Outcome {
     guard valid(watchPosition, duration: duration),
       watchListenedAt.timeIntervalSince1970.isFinite
@@ -66,6 +69,8 @@ public enum RSSEpisodePeerListen {
       // and stamp the write with this device's clock.
       return watchFurther ? .apply(updatedAt: max(now, phone.updatedAt)) : .reject(.phoneFurther)
     }
+
+    if replacesOwnListen { return .apply(updatedAt: max(watchListenedAt, phone.updatedAt)) }
 
     if abs(watchListenedAt.timeIntervalSince(phone.updatedAt)) <= tieWindow {
       return watchFurther

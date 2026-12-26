@@ -11,6 +11,21 @@ import Testing
 @MainActor
 @Suite struct NavigationModelPodcastsOnlyTests {
 
+  @Test func genreBackReturnsToSearchAfterOpeningAShow() {
+    let model = NavigationModel(presentation: .podcastsOnly)
+    model.showSearchRoot()
+    model.navigate(to: .podcastGenre("Health & Fitness"))
+    let genre = model.current
+    #expect(NavigationModel.Destination(deepLinkPath: genre.deepLinkPath) == genre)
+    #expect(NavigationModel.Destination(deepLinkPath: "search/podcast-genre/Unknown") == nil)
+    model.navigate(to: .podcastShow(itemID: "rss:1"))
+    model.pop()
+    #expect(model.current == genre)
+    model.pop()
+    #expect(model.section == .search)
+    #expect(model[pathFor: .search].isEmpty)
+  }
+
   // MARK: - Tab set
 
   @Test func podcastsOnlyDrawsHomeLibraryAndSearch() {

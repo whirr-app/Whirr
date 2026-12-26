@@ -52,6 +52,60 @@ struct ABSWatchSendPublisherTests {
 
   // MARK: - Offers
 
+  @Test func aResetReoffersTheSameGenerationOnce() async throws {
+    let fixture = try Fixture()
+    try await fixture.request(Fixture.book, at: 10)
+    let publisher = fixture.publisher()
+    for (index, ack) in [0, 1, 0, 0].enumerated() {
+      try await fixture.applyStoreInventory(sequence: UInt64(index + 1), acknowledged: UInt64(ack))
+      publisher.refresh()
+      await publisher.settle()
+    }
+    #expect(try fixture.offers().map(\.generation) == [1, 1])
+  }
+
+  @Test(arguments: [false, true])
+  func partialOffersNeverAuthoriseOmission(longTitles: Bool) async throws {
+    let f = try Fixture()
+    try await f.applyStoreInventory(sequence: 1, acknowledged: 0)
+    let count = longTitles ? 65 : 101
+    let text = String(repeating: "a", count: longTitles ? 510 : 5)
+    for i in 0..<count {
+      try await f.store.request(
+        .init(itemId: "book-\(i)", episodeId: nil), title: text, subtitle: text,
+        declaredBytes: 10, now: Fixture.date(Double(i)))
+    }
+    _ = try await f.store.removeFromWatch(Fixture.episode, title: "Episode", subtitle: nil, now: Fixture.date(200))
+    let publisher = f.publisher()
+    var limited = false
+    publisher.onOfferLimited = { limited = $0 }
+    publisher.refresh()
+    await publisher.settle()
+    let offer = try #require(try f.offers().last)
+    #expect(offer.entries.count < count && offer.inventorySequence == nil)
+    #expect(offer.removals == [try Fixture.selection(Fixture.episode)])
+    #expect(limited)
+  }
+
+  /// A row the wire cannot carry was never trimmed, so the offer keeps its inventory authority.
+  @Test func anUnsendableRowDoesNotMakeTheOfferPartial() async throws {
+    let f = try Fixture()
+    try await f.applyStoreInventory(sequence: 1, acknowledged: 0)
+    try await f.request(Fixture.book, at: 10)
+    _ = try await f.store.request(
+      .init(itemId: "/unsafe", episodeId: nil), title: "Unsafe", subtitle: nil, declaredBytes: 10,
+      now: Fixture.date(11))
+    let publisher = f.publisher()
+    var limited: Bool?
+    publisher.onOfferLimited = { limited = $0 }
+    publisher.refresh()
+    await publisher.settle()
+    let offer = try #require(try f.offers().last)
+    #expect(offer.entries.map(\.selection) == [try Fixture.selection(Fixture.book)])
+    #expect(offer.inventorySequence == 1)
+    #expect(limited == false)
+  }
+
   @Test func anAcknowledgedGenerationIsNotSentAgain() async throws {
     let fixture = try Fixture()
     try await fixture.request(Fixture.book, at: 10)

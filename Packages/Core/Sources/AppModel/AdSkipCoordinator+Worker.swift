@@ -50,7 +50,7 @@ extension AdSkipCoordinator {
     // Ranges for what is already analysed are kept current before a long transcription starts. A
     // decode does not wait: each one changes every plan, so a recompute between decodes is wasted,
     // and decodes alone are no reason to recompute before transcribing either.
-    if work.isTranscription && isRecomputePending && isRecomputeOwedOnlyToDecodes == false
+    if work.isTranscription && pendingRecompute > .decodesOnly
       && analysesSinceRecompute == 0
     {
       try await recompute()
@@ -66,14 +66,12 @@ extension AdSkipCoordinator {
       try await dependencies.signatures.deleteAll()
       isForgetPending = false
       plans.invalidateAudioPlans()
-      isRecomputePending = true
-      isListenerRecomputeOwed = true
+      oweRecompute(.listener)
     }
     if isRestoreNoticePending {
       isRestoreNoticePending = false
       plans.invalidateAudioPlans()
-      isRecomputePending = true
-      isListenerRecomputeOwed = true
+      oweRecompute(.listener)
     }
   }
 
@@ -83,8 +81,7 @@ extension AdSkipCoordinator {
   /// change this pass's decision.
   private func applyPendingUndosIfNeeded(isEnabled: Bool) async throws -> Bool {
     guard isEnabled, try await applyPendingUndos() else { return false }
-    isRecomputePending = true
-    isListenerRecomputeOwed = true
+    oweRecompute(.listener)
     return true
   }
 
@@ -111,7 +108,7 @@ extension AdSkipCoordinator {
     if let grantedPriority, removed.contains(grantedPriority) { self.grantedPriority = nil }
     plans.forget(removed)
     plans.invalidateAudioPlans()
-    isRecomputePending = true
+    oweRecompute()
   }
 
   /// A show joined or split since the library was built changes which alignments are another
@@ -121,7 +118,7 @@ extension AdSkipCoordinator {
     let shows = AdSkipPlanBook.shows(of: Array(currentLocalEpisodes.values))
     if library.showByEpisode.contains(where: { shows[$0.key] != $0.value }) {
       plans.invalidateAudioPlans()
-      isRecomputePending = true
+      oweRecompute()
     }
   }
 
@@ -149,7 +146,7 @@ extension AdSkipCoordinator {
     // Stage 2 is planned only in memory, so a new process asks again for what an earlier one
     // queued but never heard, once analysis may run. That costs one recompute per launch on charge.
     if plans.hasPlannedStageTwo == false, isAllowed, stored.contains(where: { $0.state == .analysed }) {
-      isRecomputePending = true
+      oweRecompute()
     }
 
     // Rows without an audio print keep their older ranges until decoded.
@@ -157,7 +154,7 @@ extension AdSkipCoordinator {
       $0.state == .analysed && $0.audioPrintFileName != nil
         && $0.rulesRevision != AdSkipRules.revision
     }) {
-      isRecomputePending = true
+      oweRecompute()
     }
   }
 
@@ -167,15 +164,17 @@ extension AdSkipCoordinator {
   ) async throws {
     publishProgress(stored: stored)
     let wasPriority = work.episode.identity == priority
+    // Check Now's unit finishes and settles under its conditions even if the grant ends meanwhile.
+    if isGrantActive, work.episode.identity == grantedPriority {
+      checkNowUnit = work.episode.identity
+    }
+    defer { checkNowUnit = nil }
     let wasStored = try await perform(work)
     // Another pass follows whatever happened: the next unit, a recompute that is due, or both. A
     // deferral or an unreadable file cannot spin, since neither is chosen again this pass.
     await queue.requestPass()
     guard wasStored else { return }
-    let isOwedOnlyToDecodes =
-      work.isTranscription == false && (isRecomputePending == false || isRecomputeOwedOnlyToDecodes)
-    isRecomputePending = true
-    isRecomputeOwedOnlyToDecodes = isOwedOnlyToDecodes
+    oweRecompute(work.isTranscription ? .owed : .decodesOnly)
     guard work.isTranscription else {
       // A priority episode whose audio recurs nowhere has no windows: its decode was its only
       // unit, and only a recompute settles it. Waiting for the batch would leave the listener's
@@ -219,9 +218,11 @@ extension AdSkipCoordinator {
   }
 
   /// Whether the conditions let a recompute run: analysis is allowed, Check Now's episode is
-  /// running, whose recomputes plan its stage 2, or the listener asked.
+  /// running, whose recomputes plan its stage 2, Check Now's unit is settling after its grant
+  /// ended, or the listener asked.
   private var mayRecompute: Bool {
-    isAllowed || isGrantActive || isListenerRecomputeOwed
+    isAllowed || isGrantActive || (priorityConditionsAllowed && checkNowUnit != nil)
+      || isListenerRecomputeOwed
   }
 
   /// Recompute stops early once the setting goes off or analysis is held (it stays pending and

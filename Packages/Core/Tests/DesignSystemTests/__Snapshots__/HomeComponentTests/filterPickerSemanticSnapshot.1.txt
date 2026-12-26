@@ -2,6 +2,9 @@
   ▿ _reduceMotion: Environment<Bool>
     ▿ content: Content
       - keyPath: WritableKeyPath<EnvironmentValues, Bool>
+  ▿ _typeSize: Environment<DynamicTypeSize>
+    ▿ content: Content
+      - keyPath: WritableKeyPath<EnvironmentValues, DynamicTypeSize>
   - disabledIndices: 0 members
   ▿ labels: 4 elements
     - "All"

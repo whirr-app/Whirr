@@ -176,6 +176,9 @@ import Testing
     await handoff.flushProgress()
 
     #expect(harness.sync.calls.contains(.notifyImmediateSyncTrigger(.paused)))
+    #expect(
+      harness.sync.calls.suffix(2) == [.stopSession, .notifyImmediateSyncTrigger(.catchUp)],
+      "the peer may start only once the close has had its delivery attempt")
     #expect(harness.sync.calls.contains(.stopSession))
     #expect(harness.actions.resume() == .accepted)
     await Self.waitForLoads(2, harness)
@@ -211,7 +214,7 @@ import Testing
     harness.sync.stubStartSession(.success(Self.prepared(itemID: "book-a")))
     await harness.playback.start(itemID: "book-a")
     harness.player.state.globalPosition = 51
-    harness.player.isPlaybackIntended = false
+    await Self.reportPaused(harness, at: 51)
     harness.playback.authorizePlaybackStart = { _, _ in .allowed(position: nil) }
     harness.sync.stubStartSession(.success(Self.prepared(itemID: "book-a", startPosition: 120)))
     let handoff = CompanionPlaybackHandoff(playback: harness.playback, actions: harness.actions)
@@ -231,6 +234,57 @@ import Testing
     #expect(Self.loadPositions(harness).last == 120)
   }
 
+  /// A restart of the loaded title has just asked the peer, whose pause comes back as a report.
+  @Test("a peer report does not close the session a restart of the title is preparing")
+  func peerTookOverLeavesAPreparingStartAlone() async throws {
+    let harness = Self.makeHarness()
+    let prepared = Self.prepared(itemID: "book-a", startPosition: 120)
+    harness.sync.stubStartSession(.success(prepared))
+    await harness.playback.start(itemID: "book-a")
+    await Self.reportPaused(harness, at: 0)
+    let handoff = CompanionPlaybackHandoff(playback: harness.playback, actions: harness.actions)
+
+    harness.sync.holdStartSession()
+    let restart = Task {
+      await harness.playback.start(
+        itemID: "book-a", episodeID: nil, fromStart: false, origin: .requested, forceFreshSession: true,
+        expectedGeneration: nil)
+    }
+    await harness.sync.waitForCalls { calls in
+      calls.filter { $0 == .startSession(itemID: "book-a", episodeID: nil) }.count == 2
+    }
+    #expect(await handoff.peerTookOver(itemID: "book-a", episodeID: nil) == false)
+    harness.sync.releaseStartSession(with: .success(prepared))
+    await restart.value
+
+    #expect(harness.sync.calls.contains(.stopSession) == false)
+    #expect(harness.playback.isLoaded(itemID: "book-a", episodeID: nil))
+  }
+
+  /// The listener presses Play while the takeover is still saving the paused session's progress.
+  @Test("a takeover does not close the session of a Play pressed while it was closing the old one")
+  func aPlayDuringATakeoverKeepsItsSession() async throws {
+    let harness = Self.makeHarness()
+    harness.sync.stubStartSession(.success(Self.prepared(itemID: "book-a")))
+    await harness.playback.start(itemID: "book-a")
+    await Self.reportPaused(harness, at: 0)
+    let handoff = CompanionPlaybackHandoff(playback: harness.playback, actions: harness.actions)
+    await waitUntil("the pause has settled") {
+      harness.sync.calls.contains(.notifyImmediateSyncTrigger(.paused))
+    }
+
+    harness.sync.immediateSyncTriggerGate.hold()
+    let takeover = Task { await handoff.peerTookOver(itemID: "book-a", episodeID: nil) }
+    await waitUntil("the takeover is saving") { harness.sync.immediateSyncTriggerGate.parkedCount == 1 }
+    harness.playback.togglePlayPause()
+    await Self.waitForLoads(2, harness)
+    harness.player.isPlaybackIntended = false
+    harness.sync.immediateSyncTriggerGate.release(())
+
+    #expect(await takeover.value == false)
+    #expect(harness.sync.calls.contains(.stopSession) == false)
+  }
+
   @Test("a peer report does not take over a title the phone is playing, or one it has not loaded")
   func peerTookOverLeavesOtherCasesAlone() async throws {
     let harness = Self.makeHarness()
@@ -240,11 +294,20 @@ import Testing
 
     harness.player.isPlaybackIntended = true
     #expect(await handoff.peerTookOver(itemID: "book-a", episodeID: nil) == false)
-    harness.player.isPlaybackIntended = false
+    await Self.reportPaused(harness, at: 0)
     #expect(await handoff.peerTookOver(itemID: "book-b", episodeID: nil) == false)
 
     #expect(harness.sync.calls.contains(.stopSession) == false)
     #expect(harness.playback.nextPlayStartsFresh(itemID: "book-a", episodeID: nil) == false)
+  }
+
+  /// The player's own report that the loaded title is paused, which ends the model's preparing phase.
+  private static func reportPaused(_ harness: Harness, at position: Double) async {
+    harness.player.isPlaybackIntended = false
+    harness.player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: 1, itemId: "book-a", phase: .paused, currentTime: position, listenedDelta: 0))
+    await waitUntil("the paused phase") { harness.playback.phase == .paused }
   }
 
   private static func loadPositions(_ harness: Harness) -> [Double] {

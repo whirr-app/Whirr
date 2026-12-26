@@ -47,14 +47,8 @@ public struct HomeCardView<Cover: View>: View {
   public let cover: Cover
   public let onSelect: () -> Void
 
-  #if PERF_INVESTIGATION
-    @Environment(\.colorScheme) private var washColorScheme
-    @Environment(\.colorSchemeContrast) private var washColorSchemeContrast
-  #endif
-  #if canImport(UIKit)
-    @Environment(\.colorScheme) private var secondaryColorScheme
-    @Environment(\.colorSchemeContrast) private var secondaryColorSchemeContrast
-  #endif
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
 
   /// `progressFraction` is clamped to `0...1` here as a second layer, though `HomeRowPresentation
   /// .progressFraction` (AppModel) already clamps.
@@ -141,22 +135,33 @@ public struct HomeCardView<Cover: View>: View {
     }
   }
 
+  private var lightArtworkWash: CoverWash? {
+    guard wash?.lightAccent != nil else { return nil }
+    return WashInk.lightWash(
+      colorScheme: colorScheme, wash: wash, increasedContrast: contrast == .increased)
+  }
+
   @ViewBuilder
   private var cardButton: some View {
     let button = Button(action: onSelect) {
       cardContent
         .drawnOnCoverWash(wash)
+        .environment(\.lightCardBadgeFill, lightArtworkWash?.lightPage.color)
         .padding(wash == nil ? 0 : WhirrSpacing.small)
         .background {
-          if let wash {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+          if let artwork = lightArtworkWash {
+            LightArtworkFade(wash: artwork)
+          } else if let wash {
+            RoundedRectangle(cornerRadius: EditorialCardSurfaceModifier.cornerRadius, style: .continuous)
               .fill(resolvedCardColor(for: wash))
           }
         }
         // The cover's `CoverGlow` stops at the card's edge. Square (a no-op) on a card with no
         // wash rather than a conditional modifier: the wash can land after the card appears, and
         // a change of structure there would rebuild the cover.
-        .clipShape(RoundedRectangle(cornerRadius: wash == nil ? 0 : 20, style: .continuous))
+        .clipShape(
+          RoundedRectangle(
+            cornerRadius: wash == nil ? 0 : EditorialCardSurfaceModifier.cornerRadius, style: .continuous))
     }
     .buttonStyle(.plain)
 
@@ -182,13 +187,14 @@ public struct HomeCardView<Cover: View>: View {
     #if PERF_INVESTIGATION
       if HomeCardResolvedWashInvestigation.enabled {
         return HomeCardResolvedWashInvestigation.color(
-          for: wash, colorScheme: washColorScheme, contrast: washColorSchemeContrast)
+          for: wash, colorScheme: colorScheme, contrast: contrast)
       }
     #endif
     return wash.cardColor
   }
 
   private var resolvedSecondaryTextColor: Color {
+    if let ink = lightArtworkWash?.lightSecondaryInk { return ink.color }
     #if canImport(UIKit)
       #if PERF_INVESTIGATION
         if HomeCardDynamicSecondaryInvestigation.restoreDynamic {
@@ -197,12 +203,12 @@ public struct HomeCardView<Cover: View>: View {
       #endif
       // `WashInk.secondary`'s dark ink, resolved here to a concrete colour like the rest of this
       // card's text.
-      if wash != nil, WashInk.drawsDarkInk(colorScheme: secondaryColorScheme, isOnWash: true) {
+      if wash != nil, WashInk.drawsDarkInk(colorScheme: colorScheme, isOnWash: true) {
         return .white.opacity(
-          WashInk.darkSecondaryOpacity(increasedContrast: secondaryColorSchemeContrast == .increased))
+          WashInk.darkSecondaryOpacity(increasedContrast: contrast == .increased))
       }
       return HomeCardSecondaryTextResolver.color(
-        colorScheme: secondaryColorScheme, contrast: secondaryColorSchemeContrast)
+        colorScheme: colorScheme, contrast: contrast)
     #else
       return WhirrColorToken.textSecondary.color
     #endif
@@ -211,32 +217,20 @@ public struct HomeCardView<Cover: View>: View {
   @ViewBuilder
   private var cardContent: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
-      ZStack(alignment: .topTrailing) {
-        // Not clipped here: the cover rounds itself, so a glow it draws behind its artwork can
-        // reach the card.
-        cover
-          .aspectRatio(1, contentMode: .fit)
-          // The free corner: the kind badge holds top trailing and the finished mark bottom
-          // trailing, so all three fit without colliding. Drawn on the artwork rather than the
-          // card frame (as `CoverArtworkMarks` does), since a mark on the frame of an inset cover
-          // floats beside the art it marks.
-          .overlay(alignment: .topLeading) {
-            if let sourceMarkSymbol {
-              CoverBadgeSymbolView(systemImage: sourceMarkSymbol)
-                .padding(WhirrSpacing.xxSmall)
-            }
+      // Not clipped here: the cover rounds itself, so a glow it draws behind its artwork can
+      // reach the card.
+      cover
+        .aspectRatio(1, contentMode: .fit)
+        // Drawn on the artwork rather than the card frame (as `CoverArtworkMarks` does), since a
+        // mark on the frame of an inset cover floats beside the art it marks.
+        .overlay {
+          GeometryReader { proxy in
+            coverMarks
+              .dynamicTypeSize(
+                ...CoverArtworkMarksOverlay.typeSizeCap(
+                  forCoverSide: min(proxy.size.width, proxy.size.height)))
           }
-          // Opposite corner from the media-kind badge, in the same badge shape, so a finished
-          // cover reads as finished at a glance down a shelf.
-          .overlay(alignment: .bottomTrailing) {
-            if isFinished {
-              FinishedMarkView()
-                .padding(WhirrSpacing.xxSmall)
-            }
-          }
-        MediaKindBadgeView(kind: badgeKind, label: badgeLabel)
-          .padding(WhirrSpacing.xxSmall)
-      }
+        }
 
       titleArea
 
@@ -246,7 +240,9 @@ public struct HomeCardView<Cover: View>: View {
         .lineLimit(subtitleLineLimit)
 
       if let progressFraction {
-        PlaybackProgressBar(fraction: progressFraction, tint: progressBarTint)
+        PlaybackProgressBar(
+          fraction: progressFraction,
+          tint: lightArtworkWash?.accentColor(on: .card, minimumRatio: 3) ?? progressBarTint)
       } else if reservesProgressLine {
         // The bar itself, so the held line is exactly its height at every text size. Silent either
         // way: an unstarted card's caption already says what VoiceOver needs.
@@ -261,6 +257,30 @@ public struct HomeCardView<Cover: View>: View {
           .foregroundStyle(resolvedSecondaryTextColor)
       }
     }
+  }
+
+  private var coverMarks: some View {
+    Color.clear
+      // The free corner: the kind badge holds top trailing and the finished mark bottom trailing,
+      // so all three fit without colliding.
+      .overlay(alignment: .topLeading) {
+        if let sourceMarkSymbol {
+          CoverBadgeSymbolView(systemImage: sourceMarkSymbol)
+            .padding(WhirrSpacing.xxSmall)
+        }
+      }
+      .overlay(alignment: .topTrailing) {
+        MediaKindBadgeView(kind: badgeKind, label: badgeLabel)
+          .padding(WhirrSpacing.xxSmall)
+      }
+      // Opposite corner from the media-kind badge, in the same badge shape, so a finished cover
+      // reads as finished at a glance down a shelf.
+      .overlay(alignment: .bottomTrailing) {
+        if isFinished {
+          FinishedMarkView()
+            .padding(WhirrSpacing.xxSmall)
+        }
+      }
   }
 
   @ViewBuilder

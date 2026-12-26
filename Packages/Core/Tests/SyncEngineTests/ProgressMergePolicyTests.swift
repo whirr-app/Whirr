@@ -572,6 +572,40 @@ struct ProgressMergePolicyTests {
     #expect(policy.resolve(current: local, incoming: incoming, duration: 6_000) == .needsResolution)
   }
 
+  // MARK: - One server time, read back from the database
+
+  /// A server time comes back from the database up to a rounding step either side of the value
+  /// the next pull decodes. It is still the same time, so the tie-break decides.
+  @Test(arguments: [serverTime.nextDown, serverTime, serverTime.nextUp])
+  func aStoredServerTimeStillTiesWithTheSameTimeFromTheServer(stored: TimeInterval) {
+    let policy = ProgressMergePolicy()
+    let server = Date(timeIntervalSinceReferenceDate: Self.serverTime)
+    let local = Date(timeIntervalSinceReferenceDate: stored)
+
+    let finishedElsewhere = policy.resolveComposite(
+      current: current(currentTime: 7_191, serverUpdatedAt: local),
+      incoming: serverPull(currentTime: 7_191, isFinished: true, serverUpdatedAt: server), duration: 7_200)
+    #expect(finishedElsewhere.sharedFinish == .applyServer)
+
+    let unfinishedAtTheSameTime = policy.resolve(
+      current: current(currentTime: 5_990, isFinished: true, serverUpdatedAt: local),
+      incoming: serverPull(currentTime: 0, serverUpdatedAt: server), duration: 6_000)
+    #expect(unfinishedAtTheSameTime == .needsResolution, "not a newer unfinished row")
+
+    let reachedAtTheSameTime = policy.resolve(
+      current: current(
+        currentTime: 2_400, originKey: deviceKey, hasUnacknowledgedLocalOperation: true, pendingReachedAt: local),
+      incoming: serverPull(currentTime: 6_000, serverUpdatedAt: server))
+    #expect(reachedAtTheSameTime == .keepLocal, "not reached before the server row was written")
+
+    #expect(
+      ProgressResetEvidence.isEvidenced(
+        storedProgressID: "old", storedServerUpdatedAt: local, observedRowIDs: ["new"], winnerStartedAt: server,
+        snapshotIsComplete: true) == false)
+  }
+
+  private static let serverTime = Date(timeIntervalSince1970: 1_750_000_042_330 / 1000).timeIntervalSinceReferenceDate
+
   // MARK: - Unacknowledged writes ordered by when they were reached (PSW.6)
 
   /// The phone listened to 40:00 offline, then the iPad listened on to 100:00. The phone's

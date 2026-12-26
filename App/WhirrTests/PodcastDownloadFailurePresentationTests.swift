@@ -9,6 +9,15 @@ import Testing
 /// type existed the show row's warning triangle was an ordinary Resume button: a tap retried at
 /// once, and the only place the reason lived was VoiceOver's row value.
 @Suite struct PodcastDownloadFailurePresentationTests {
+  @Test func sizeMismatchOffersRemovalInsteadOfStaleRetry() throws {
+    let status = ItemDownloadStatus.failed(category: .sizeMismatch)
+    let alert = try #require(
+      PodcastDownloadFailurePresentation.alert(for: status, episodeID: "episode", isAvailableOnServer: true))
+    #expect(alert.recoveryAction == .removeDownload)
+    #expect(PodcastDownloadFailurePresentation.actions(for: .remove, alert: alert) == [.removeDownload])
+    #expect(PodcastDownloadFailurePresentation.actions(for: .tryAgain, alert: alert).isEmpty)
+  }
+
   private static let failures: [DownloadErrorCategory] = [
     .transport, .auth, .validation, .storage, .lowDisk, .unknown,
   ]
@@ -47,7 +56,7 @@ import Testing
           for: .failed(category: category), episodeID: "episode-1", isAvailableOnServer: false))
       #expect(alert.episodeID == "episode-1")
       #expect(alert.category == category)
-      #expect(alert.retryAction == .resumeDownload)
+      #expect(alert.recoveryAction == .resumeDownload)
       #expect(alert.message == ItemDownloadCopy.failureReason(category: category))
       #expect(alert.message.hasPrefix("Download failed") == false)
       #expect(ItemDownloadCopy.failed(category: category).hasSuffix(alert.message))
@@ -70,7 +79,7 @@ import Testing
     #expect(alert.message == "It will retry automatically.")
     #expect(alert.message.hasPrefix("Download failed") == false)
     #expect(ItemDownloadCopy.text(for: status).hasSuffix(alert.message))
-    #expect(alert.retryAction == .resumeDownload)
+    #expect(alert.recoveryAction == .resumeDownload)
     #expect(PodcastDownloadFailurePresentation.control(for: status) != nil)
   }
 

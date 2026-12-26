@@ -14,15 +14,18 @@ extension PlaybackModel {
 
     apply(displayEvent: event)
     if event.listenedDelta > 0 { lastListen = (itemID: event.itemId, episodeID: event.episodeID, at: Date()) }
-    noteSkip(in: event)
-    noteTrimmed(in: event)
-    noteTimeSaved(in: event)
+    enhancements.ingest(event)
     onTraceEvent?(event, playbackRate)
     return PlaybackEventBridge.Envelope(event: event, modelGeneration: playbackGeneration)
   }
 
+  /// What the stream sent before its downloaded copy took over is still the same listen. It can wait
+  /// in the queue behind a slow server, and dropping it would lose that listening.
   internal func isCurrent(_ envelope: PlaybackEventBridge.Envelope) -> Bool {
-    envelope.modelGeneration == playbackGeneration && isLoadedTarget(of: envelope.event)
+    let isFromReplacedStream =
+      promotedGeneration == playbackGeneration && envelope.modelGeneration == playbackGeneration - 1
+    return (envelope.modelGeneration == playbackGeneration || isFromReplacedStream)
+      && isLoadedTarget(of: envelope.event)
   }
 
   /// The model is live, the item it loaded is still the active one, and the event names it.
@@ -39,7 +42,7 @@ extension PlaybackModel {
 
   private func apply(displayEvent event: PlaybackProgressEvent) {
     let rate = player.state.rate
-    setPlaybackRate(rate)
+    presentation.setPlaybackRate(rate)
     let nextPhase = Self.mapPhase(event.phase)
     if phase != nextPhase {
       setPhase(nextPhase)
@@ -47,8 +50,8 @@ extension PlaybackModel {
         requestReachabilityProbe()
       }
     }
-    setCurrentTime(event.currentTime)
-    notePlayingQueueChapter(at: event.currentTime)
+    presentation.setCurrentTime(event.currentTime, phase: phase)
+    queue.notePlayingQueueChapter(at: event.currentTime)
     #if DEBUG
       // Diagnostic timeline for playback bug hunts: an exact, ordered phase/position trace of what
       // the display state machine did, streamed via
@@ -63,7 +66,7 @@ extension PlaybackModel {
 
   internal func handleLocalTimerExpiry(_ envelope: PlaybackEventBridge.Envelope) {
     guard isCurrent(envelope) else { return }
-    withdrawUpNextAfterChapter()
+    queue.withdrawUpNextAfterChapter()
     if envelope.event.episodeID == nil { onBookSleepTimerPause?() }
     guard isStreamingSource == false else { return }
     freshLocalSessionOnNextPlay = (

@@ -323,6 +323,29 @@ extension PlaybackModelTests {
     #expect(finalTickIndex < pauseDrainIndex, "the drain must see the pause event's final position and delta")
   }
 
+  /// A changed Trim map reloads the engine under the playhead. Forwarded as a seek, it would send
+  /// the place this player was left at over newer listening elsewhere.
+  @Test func aReloadIsNotForwardedAsASeek() async throws {
+    let (model, player, sync, _, _) = await Self.makeStartedModel()
+    _ = model
+
+    player.pushProgress(
+      PlaybackProgressEvent(
+        sequence: 1, itemId: "item-1", phase: .seeking, currentTime: 100, listenedDelta: 0, isReload: true))
+    player.pushProgress(
+      PlaybackProgressEvent(sequence: 2, itemId: "item-1", phase: .seeking, currentTime: 200, listenedDelta: 0))
+    await sync.waitForCalls { calls in
+      calls.contains {
+        if case .recordProgressTick(_, 200, _, _, _) = $0 { true } else { false }
+      }
+    }
+
+    let seeks = sync.calls.compactMap { call -> Bool? in
+      if case .recordProgressTick(_, _, _, _, let isSeek) = call { isSeek } else { nil }
+    }
+    #expect(seeks == [false, true])
+  }
+
   @Test func sleepTimerExpiryIsForwardedAfterTheFinalTickWithoutRepeatingCadencePhase() async throws {
     let (model, player, sync, _, _) = Self.makeModel()
     sync.stubStartSession(.success(Self.preparedPlayback(startPosition: 0, source: .local)))

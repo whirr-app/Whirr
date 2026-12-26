@@ -64,30 +64,55 @@ struct CoverPaletteContractTests {
     }
   }
 
-  /// End to end: nothing on disk, so the mini-player, which can only read the card, stays neutral,
-  /// and so does a Home card resolved in bulk. The expanded player joins the fetch of the cover it
-  /// draws, and both other surfaces take the row it writes.
-  @Test("A cold cover colours both players and Home from the expanded player's own fetch")
-  func aColdCoverColoursEverySurfaceFromThePlayersFetch() async throws {
+  @Test("Opening the server player before or after Home produces the same palette")
+  func playerAndHomeAgreeFromCold() async throws {
+    var palettes: [CoverPalette] = []
+    for playerFirst in [true, false] {
+      let harness = ContractHarness()
+      await harness.artwork.putOnDisk(harness.expandedKey)
+      if playerFirst {
+        try await harness.ask(.expandedPlayer)
+        #expect(harness.palette == nil)
+        #expect(await harness.extractions.value == 0)
+      }
+      // A player-first miss already has a row observer. Wait for the actual wash, not
+      // merely the presence of that observer.
+      harness.requestHomeCard(intent: .visible)
+      _ = await awaitCondition("card published", until: { harness.homeWash != nil })
+      if !playerFirst { try await harness.ask(.expandedPlayer) }
+      #expect(await harness.artwork.fetched == [harness.cardKey])
+      #expect(await harness.extractions.value == 1)
+      let palette = try #require(harness.palette)
+      #expect(harness.homeWash == CoverPaletteService.wash(from: palette))
+      palettes.append(palette)
+    }
+    #expect(palettes.first == palettes.last)
+  }
+
+  @Test("A cold RSS player shares its original with Home and the mini-player")
+  func coldRSSCoverColoursEverySurface() async throws {
     let harness = ContractHarness()
-
-    try await harness.ask(.miniPlayer)
-    #expect(harness.palette == nil)
-    let follower = Task { await harness.followAsMiniPlayer() }
+    harness.source = try Self.feedSource()
     harness.requestHomeCard(intent: .bulk)
-    // One service follows the row for the players and Home alike.
-    _ = await awaitCondition(
-      "following", until: { await harness.records.batchObserverCount >= 1 })
+    _ = await awaitCondition("following", until: { await harness.records.batchObserverCount >= 1 })
     #expect(harness.homeWash == nil)
-
+    let follower = Task { await harness.followAsMiniPlayer() }
     try await harness.ask(.expandedPlayer)
     await follower.value
-
+    try await harness.ask(.miniPlayer)
     #expect(await harness.artwork.fetched == [harness.expandedKey])
-    #expect(harness.palette != nil)
     let row = try #require(await harness.records.record(for: harness.itemID))
     _ = await awaitCondition("home adopted", until: { harness.homeWash != nil })
     #expect(harness.homeWash == harness.wash(from: row))
+    #expect(await harness.extractions.value == 1)
+  }
+
+  private static func feedSource() throws -> ArtworkSource {
+    .rss(
+      try #require(
+        RSSArtworkSource(
+          feedIdentity: "rss:contract", artworkURL: URL(string: "https://img.contract.test/show.jpg")!,
+          feedURL: URL(string: "https://feed.contract.test/show.xml")!)))
   }
 
   @Test("Palette work fetches only the cover its surface draws, and only for a visible surface")
@@ -98,9 +123,7 @@ struct CoverPaletteContractTests {
       let expected: Set<ArtworkKey> =
         switch surface {
         case .home: [harness.cardKey]
-        case .expandedPlayer: [harness.expandedKey]
-        case .itemDetail: [harness.detailKey]
-        case .miniPlayer, .backfill: []
+        case .expandedPlayer, .itemDetail, .miniPlayer, .backfill: []
         }
       #expect(await harness.artwork.fetched == expected, "\(surface)")
     }
@@ -152,6 +175,7 @@ struct CoverPaletteContractTests {
   func aCoveredShellParksOnlyHome() async throws {
     for surface in [Surface.expandedPlayer, .itemDetail] {
       let harness = ContractHarness()
+      harness.source = try Self.feedSource()
       harness.cover(true)
       harness.requestHomeCard(intent: .visible)
       try await harness.ask(surface)
@@ -241,11 +265,7 @@ struct CoverPaletteContractTests {
   @Test("A followed show's source landing late on the player adopts Home's row without extracting")
   func aLateSourceAdoptsHomesRowWithoutExtracting() async throws {
     let harness = ContractHarness()
-    let feed = ArtworkSource.rss(
-      try #require(
-        RSSArtworkSource(
-          feedIdentity: "rss:contract", artworkURL: URL(string: "https://img.contract.test/show.jpg")!,
-          feedURL: URL(string: "https://feed.contract.test/show.xml")!)))
+    let feed = try Self.feedSource()
     harness.source = feed
     await harness.artwork.putOnDisk(harness.cardKey)
     try await harness.ask(.home)
@@ -532,6 +552,11 @@ private actor ContractArtwork: ArtworkServing {
     fetched.insert(key)
     if isOffline || failing.contains(key) { throw URLError(.notConnectedToInternet) }
     let image = Self.image(for: key)
+    // RSSArtworkClient caches by URL, independent of the decoded display variant.
+    if case .rss = key.source {
+      let card = await CoverPaletteSource.cardKey(for: key)
+      onDisk[card] = image
+    }
     onDisk[key] = image
     return CoverImageResult(data: image, contentType: "image/png")
   }

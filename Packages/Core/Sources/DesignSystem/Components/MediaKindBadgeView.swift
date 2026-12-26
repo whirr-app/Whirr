@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var lightCardBadgeFill: Color? = nil
+}
+
 /// The media kinds `HomeCardView` badges a cover with.
 /// Mirrors `Persistence.ItemMediaCategory`, plus an audiobook that also carries a readable EPUB,
 /// but is decoupled from it: this target imports no `Persistence` (ARCHITECTURE.md layering), so
@@ -138,7 +142,33 @@ public struct CoverArtworkMarksOverlay: View {
     self.marks = marks
   }
 
+  /// The largest text size whose marks still fit a cover this many points across.
+  public nonisolated static func typeSizeCap(forCoverSide side: CGFloat) -> DynamicTypeSize {
+    switch side {
+    case ..<64: .xLarge
+    case ..<100: .xxxLarge
+    default: .accessibility2
+    }
+  }
+
   public var body: some View {
+    Color.clear
+      .overlay {
+        if marks.isEmpty == false {
+          // Read here, not passed in: callers know the size they request, not the size a fitted
+          // cover is drawn at.
+          GeometryReader { proxy in
+            corners
+              .dynamicTypeSize(
+                ...Self.typeSizeCap(forCoverSide: min(proxy.size.width, proxy.size.height)))
+          }
+        }
+      }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+
+  private var corners: some View {
     Color.clear
       .overlay(alignment: .topLeading) {
         if let stateSymbol = marks.stateSymbol {
@@ -158,8 +188,6 @@ public struct CoverArtworkMarksOverlay: View {
             .padding(WhirrSpacing.xxSmall)
         }
       }
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
   }
 }
 
@@ -225,6 +253,7 @@ struct CoverCountMarkView: View {
 ///
 /// A single glyph keeps the circle; `isPill` stretches it to a capsule for a row of glyphs.
 private struct CoverMarkDisc: ViewModifier {
+  @Environment(\.lightCardBadgeFill) private var lightCardBadgeFill
   var isPill = false
   var isCount = false
 
@@ -258,6 +287,12 @@ private struct CoverMarkDisc: ViewModifier {
         .padding(WhirrSpacing.xxSmall)
         .background(shape.fill(fill.color))
         .overlay(shape.strokeBorder(ink, lineWidth: 1.5))
+    } else if let lightCardBadgeFill {
+      content
+        .foregroundStyle(.black)
+        .tint(.black)
+        .padding(WhirrSpacing.xxSmall)
+        .background(shape.fill(lightCardBadgeFill))
     } else if let drainedCoverWash, let mark {
       // The tint as well as the foreground: a state mark draws its glyph in the tint.
       content

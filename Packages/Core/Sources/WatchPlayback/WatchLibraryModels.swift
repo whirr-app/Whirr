@@ -250,10 +250,14 @@ public struct WatchAudioDescription: Sendable, Equatable {
 public struct WatchServerProgress: Sendable, Equatable {
   public let rows: [MediaProgress]
   public let continued: [WatchContinueItem]
+  /// `false` when a row was dropped because it could not be read. Only a complete read says that a
+  /// missing row was reset.
+  public let isComplete: Bool
 
-  public init(rows: [MediaProgress], continued: [WatchContinueItem]) {
+  public init(rows: [MediaProgress], continued: [WatchContinueItem], isComplete: Bool = true) {
     self.rows = rows
     self.continued = continued
+    self.isComplete = isComplete
   }
 }
 

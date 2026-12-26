@@ -27,11 +27,16 @@ public struct AccountEndpointDAO: Sendable {
     }
   }
 
+  /// The final synchronous operation runs after ownership checks and SQL changes, while
+  /// the writer still excludes competing adds and journal creation. Never reenter the database.
   public func insert(
-    accountId: Int64, normalizedURL: String, preferred: Bool
+    accountId: Int64, normalizedURL: String, preferred: Bool, reachedAt: Date? = nil,
+    beforeCommit: @Sendable () throws -> Void = {}
   ) throws -> AccountEndpointRecord {
     try database.write { db in
-      guard try AccountRecord.fetchOne(db, key: accountId) != nil else {
+      guard try AccountRecord.fetchOne(db, key: accountId) != nil,
+        try AccountRemovalJournalRecord.fetchOne(db) == nil
+      else {
         throw AccountEndpointDAOError.accountNotFound
       }
       guard
@@ -52,13 +57,15 @@ public struct AccountEndpointDAO: Sendable {
         normalizedURL: normalizedURL,
         isPreferred: preferred || endpoints.isEmpty,
         sortOrder: endpoints.count,
-        addedAt: Date())
+        addedAt: Date(), lastReachedAt: reachedAt)
       try endpoint.insert(db)
+      try beforeCommit()
       return endpoint
     }
   }
 
-  public func remove(id: Int64) throws {
+  /// A failed credential clear rolls back the deletion, keeping the URL available for retry.
+  public func remove(id: Int64, beforeCommit: @Sendable (String) throws -> Void = { _ in }) throws {
     try database.write { db in
       guard let endpoint = try AccountEndpointRecord.fetchOne(db, key: id) else {
         throw AccountEndpointDAOError.endpointNotFound
@@ -85,6 +92,7 @@ public struct AccountEndpointDAO: Sendable {
             arguments: [replacement.id])
         }
       }
+      try beforeCommit(endpoint.normalizedURL)
     }
   }
 

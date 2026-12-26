@@ -92,7 +92,7 @@ struct PlayerChaptersSheet: View {
         },
       onSelect: { chapter in
         if live.hasLiveItem {
-          player.send(.selectChapter(chapter))
+          if !playback.keepMoveWhileReopening(.selectChapter(chapter)) { player.send(.selectChapter(chapter)) }
         } else {
           Task {
             await playback.startOrSeek(
@@ -162,8 +162,11 @@ struct PlayerUpNextSheet: View {
   /// Raises an episode's card over the player. Without it an episode opens its show instead.
   var onOpenEpisode: ((NavigationModel.PodcastEpisodeRef) -> Void)? = nil
   var style: ListeningQueueSheet.Style = .sheet
+  var inlineCanvas: AmbientCanvas?
   var paletteService: CoverPaletteService? = nil
   var followedShowArtworkSources: FollowedShowArtworkSources? = nil
+  /// False while the inline queue is closed but kept mounted.
+  var isShown = true
   @Binding var isPresented: Bool
 
   var body: some View {
@@ -186,8 +189,10 @@ struct PlayerUpNextSheet: View {
       onDismiss: { ListeningQueueSheetPresentation.closeQueue(&isPresented) },
       onPlayNowCommitted: onPlayNowCommitted,
       style: style,
+      inlineCanvas: inlineCanvas,
       paletteService: paletteService,
-      followedShowArtworkSources: followedShowArtworkSources
+      followedShowArtworkSources: followedShowArtworkSources,
+      isShown: isShown
     )
   }
 }

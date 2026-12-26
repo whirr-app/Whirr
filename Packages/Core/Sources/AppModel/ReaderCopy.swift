@@ -4,6 +4,7 @@ import ReaderCore
 
 /// All reader-facing copy is kept in AppModel so views never need to translate a domain outcome.
 public enum ReaderCopy {
+  public static let finishFailed = "Couldn’t mark this book as finished"
   public static let downloadFailed = "This book could not be downloaded. Try again."
 
   /// The server served a file that disagreed with the details it reported for it. Does not say
@@ -90,6 +91,13 @@ public enum ReaderCopy {
   public static let sepiaTheme = "Sepia theme"
   public static let dark = "Dark"
   public static let darkTheme = "Dark theme"
+  public static let auto = "Auto"
+  public static let autoTheme = "Auto theme, follows the app's appearance"
+  public static let daytimePage = "Daytime page"
+  public static let lightPage = "Light page"
+  public static let sepiaPage = "Sepia page"
+  public static let autoThemeFooter =
+    "Auto uses the daytime page while the app is light, and Dark while it is dark."
 
   public static let publisher = "Publisher"
   public static let publisherFont = "Publisher font"

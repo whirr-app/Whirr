@@ -42,6 +42,11 @@ public enum HTTPTransportClass: Sendable, Equatable {
 public struct HTTPRequest: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
   public static let defaultTimeout = HTTPTransportClass.ordinaryAPI.requestTimeout
 
+  /// Whether `AuthenticatedHTTPClient` may resend this request after refreshing on a 401. A
+  /// reset's DELETE and restore PATCH clear it: they were decided against a server read, and the
+  /// drainer must read again before sending them with the new token.
+  var replaysAfterRefresh = true
+
   public let method: HTTPMethod
   public let url: URL
   public let headers: [String: String]

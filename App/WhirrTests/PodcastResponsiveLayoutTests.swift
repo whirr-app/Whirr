@@ -60,7 +60,7 @@ struct PodcastResponsiveLayoutTests {
         availableWidth: 400, horizontalSizeClass: nil) == 400)
   }
 
-  @Test("header artwork is 240 in a regular window, 200 at accessibility sizes, else 120")
+  @Test("portrait phones draw the full card except at accessibility sizes")
   func headerArtworkUsesSizeClassesAndAccessibilityPolicy() {
     #expect(
       PodcastsViewPresentation.headerArtworkSize(
@@ -75,7 +75,7 @@ struct PodcastResponsiveLayoutTests {
         #expect(
           PodcastsViewPresentation.headerArtworkSize(
             horizontalSizeClass: .compact, verticalSizeClass: vertical,
-            isAccessibilitySize: accessibility) == 120)
+            isAccessibilitySize: accessibility) == (vertical == .regular && !accessibility ? 140 : 120))
       }
     }
   }

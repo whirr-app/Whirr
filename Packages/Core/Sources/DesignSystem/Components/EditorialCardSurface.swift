@@ -11,6 +11,35 @@ extension EnvironmentValues {
   }
 }
 
+/// The light Home and podcast tile backgrounds blend the card and page washes over white.
+struct LightArtworkFade: View {
+  let wash: CoverWash
+
+  // Blend the two previews after each has faded towards white, so the bottom stays pale.
+  static func stop(_ wash: CoverWash, cardOpacity: Double, pageOpacity: Double) -> WhirrRGBColor {
+    let card = wash.light.rgbColor
+    let page = wash.lightPage.rgbColor
+    func channel(_ a: Double, _ b: Double) -> Double {
+      1 - 0.2 * cardOpacity * (1 - a) - 0.8 * pageOpacity * (1 - b)
+    }
+    return WhirrRGBColor(
+      channel(card.red, page.red), channel(card.green, page.green), channel(card.blue, page.blue))
+  }
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: EditorialCardSurfaceModifier.cornerRadius, style: .continuous)
+    shape.fill(
+      LinearGradient(
+        stops: [
+          .init(color: Self.stop(wash, cardOpacity: 0.85, pageOpacity: 1).color, location: 0),
+          .init(color: Self.stop(wash, cardOpacity: 0.65, pageOpacity: 0.85).color, location: 0.48),
+          .init(color: Self.stop(wash, cardOpacity: 0.10, pageOpacity: 0.22).color, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    )
+    .overlay(shape.strokeBorder(wash.lightAccent?.color.opacity(0.14) ?? .clear, lineWidth: 0.5))
+  }
+}
+
 /// The modifier that applies the shared editorial card chrome when a wash is available.
 ///
 /// For a card that is a row in a `List`, use `editorialCardListRow` instead (see
@@ -23,7 +52,12 @@ public struct EditorialCardSurfaceModifier: ViewModifier {
 
   public let wash: CoverWash?
 
-  public init(wash: CoverWash?) {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
+  private let fadesInLightMode: Bool
+
+  public init(wash: CoverWash?, fadesInLightMode: Bool = false) {
+    self.fadesInLightMode = fadesInLightMode
     self.wash = wash
   }
 
@@ -37,8 +71,15 @@ public struct EditorialCardSurfaceModifier: ViewModifier {
         .drawnOnCoverWash(wash)
         .padding(Self.contentPadding)
         .background {
-          RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-            .fill(wash.cardColor)
+          if fadesInLightMode, wash.lightAccent != nil,
+            let artwork = WashInk.lightWash(
+              colorScheme: colorScheme, wash: wash, increasedContrast: contrast == .increased)
+          {
+            LightArtworkFade(wash: artwork)
+          } else {
+            RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+              .fill(wash.cardColor)
+          }
         }
     } else {
       content
@@ -181,8 +222,8 @@ extension View {
   /// WhirrSpacing.small inner padding. A nil wash leaves the content unchanged.
   ///
   /// For a row inside a `List`, use `editorialCardListRow` instead.
-  public func editorialCardSurface(_ wash: CoverWash?) -> some View {
-    modifier(EditorialCardSurfaceModifier(wash: wash))
+  public func editorialCardSurface(_ wash: CoverWash?, fadesInLightMode: Bool = false) -> some View {
+    modifier(EditorialCardSurfaceModifier(wash: wash, fadesInLightMode: fadesInLightMode))
   }
 
   /// Editorial card chrome for a `List` row: the same card, painted as the row's background and

@@ -156,9 +156,10 @@ public struct SmartListEpisodesReading: Sendable {
     var wanted: [SmartListWantedEpisode] = []
     for list in lists {
       guard let listID = list.id,
-        let query = try Self.query(
+        var query = try Self.query(
           db, listID: listID, nativeEnabled: nativeEnabled, now: now, unfinishedOnly: true)
       else { continue }
+      query.skipsArchived = true
       let statement = query.nextStatement(
         after: nil, excluding: [], count: list.autoDownloadLimit.rawValue)
       wanted += try Row.fetchAll(db, sql: statement.sql, arguments: statement.arguments)

@@ -375,3 +375,27 @@ forbid = 'ToolbarItem\(placement: \.principal\)'
 allow = ["App/Whirr/**/PodcastShowView.swift"]
 at_most = 1
 example = 'ToolbarItem(placement: .principal) { PodcastShowBarTitle() }'
+
+# MARK: - Episode actions
+
+[[rule]]
+id = "item-actions-episode-writes-go-through-episode-intents"
+why = """\
+An episode action reaches its store only through `PodcastEpisodeIntents`, so a rule fixed there \
+holds for every surface. `ItemActionsModel` deciding the source itself is how the swipe and the \
+show screen drifted apart (the ADR 0011 bulk reset, the Up Next outcome, malformed ids). Whole \
+titles keep the shared stores; an episode never reaches them from here."""
+files = ["Packages/Core/Sources/AppModel/ItemActionsModel*.swift"]
+forbid = 'rssFeedId|\.rssEpisode\b|requestEpisodeDownload|purgeEpisodeDownload|ListeningIdentity\.podcastEpisode|SavedShelfIdentity\.podcastEpisode'
+example = 'if PodcastSourceIdentity(itemId: itemID)?.rssFeedId != nil {'
+ok = ['try await self.episodeIntents.download(itemID: itemID, episodeID: episodeID)']
+
+[[rule]]
+id = "item-progress-interlock-does-not-test-the-source"
+why = """\
+`PodcastEpisodeIntents` trims and seeks for every episode, whatever its source, so the item path's \
+interlock acts only for a book. A source test here would bring back the per-source guards that \
+let one route trim or seek twice and the other not at all."""
+files = ["Packages/Core/Sources/AppModel/PodcastEpisodeProgressActions.swift"]
+forbid = 'rssFeedId'
+example = 'if let episodeID, PodcastSourceIdentity(itemId: itemID)?.rssFeedId == nil {'

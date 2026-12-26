@@ -17,6 +17,7 @@ struct WatchNativeProgressInboxTests {
     var episodeIDs: [Int64: [String: Int64]] = [:]
     var outcome: RSSPeerListenOutcome? = .applied(localSequence: 1)
     var playingHere: Set<Int64> = []
+    var pausedHere: Set<Int64> = []
     var applied:
       [(episodeId: Int64, position: Double, finished: Bool, listenedAt: Date, duration: Double?, now: Date)] = []
     var removed: [Int64] = []
@@ -32,7 +33,8 @@ struct WatchNativeProgressInboxTests {
           self.applied.append((episodeId, position, finished, listenedAt, duration, now))
           return self.outcome
         },
-        isPlayingHere: { self.playingHere.contains($0) },
+        isPlayingHere: { self.playingHere.contains($0) || self.pausedHere.contains($0) },
+        releasePaused: { self.pausedHere.remove($0) },
         removeFromWatch: { self.removed.append($0) },
         now: { self.clock })
     }
@@ -138,6 +140,19 @@ struct WatchNativeProgressInboxTests {
 
     #expect(inbox.pendingCount == 0)
     #expect(link.applied.count == 1)
+    #expect(link.applied.first?.position == 200)
+  }
+
+  @Test("an entry for an episode loaded but paused here is applied at once")
+  func pausedEpisodeIsReleased() async throws {
+    let link = Link()
+    link.episodeIDs = [7: ["e1": 42]]
+    link.pausedHere = [42]
+    let inbox = link.inbox()
+
+    await inbox.receive(try data(sequence: 1, entries: [try entry(position: 200)]))
+
+    #expect(inbox.pendingCount == 0)
     #expect(link.applied.first?.position == 200)
   }
 

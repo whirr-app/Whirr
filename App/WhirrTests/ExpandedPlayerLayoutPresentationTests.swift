@@ -222,7 +222,8 @@ struct ExpandedPlayerLayoutPresentationTests {
 
     #expect(side.detailColumnWidth == ExpandedPlayerLayoutPresentation.sideBySideDetailMinimumWidth)
     #expect(side.artworkSize == 287)
-    #expect(side.quickActionMinimumHeight == 72)
+    // Its chrome is capped below the accessibility sizes, so its quick actions keep their height.
+    #expect(side.quickActionMinimumHeight == PlayerMetric.quickActionMinHeight)
   }
 
   @Test("a compact-height page too narrow for two columns stays stacked")
@@ -291,6 +292,35 @@ struct ExpandedPlayerLayoutPresentationTests {
     #expect(720 >= ExpandedPlayerLayoutPresentation.shortRegularPageMaximumHeight)
   }
 
+  @Test(
+    "accessibility text on iPad landscape puts the details beside the cover",
+    arguments: [
+      CGSize(width: 1133, height: 720), CGSize(width: 1194, height: 800),
+      CGSize(width: 1366, height: 1000),
+    ])
+  func wideAccessibilityPageIsSideBySide(page: CGSize) throws {
+    func plan(isAccessibilitySize: Bool, pageSize: CGSize) -> ExpandedPlayerLayoutPresentation.Plan {
+      ExpandedPlayerLayoutPresentation.resolve(
+        widthClass: .regular, pageWidth: pageSize.width, pageHeight: pageSize.height,
+        upperRegionHeight: pageSize.height - 28, measuredMetadataHeight: 400,
+        isAccessibilitySize: isAccessibilitySize)
+    }
+
+    let side = try #require(plan(isAccessibilitySize: true, pageSize: page).sideBySidePlan)
+    #expect(side.artworkSize == 380)
+    #expect(side.detailColumnWidth <= ExpandedPlayerLayoutPresentation.regularColumnMaximum)
+    #expect(side.detailColumnWidth > side.artworkSize)
+    #expect(side.quickActionMinimumHeight == 72)
+    #expect(
+      side.horizontalPadding * 2 + side.artworkSize + side.columnSpacing
+        + side.detailColumnWidth == page.width)
+
+    // Neither ordinary text nor portrait leaves the stacked arrangement.
+    #expect(plan(isAccessibilitySize: false, pageSize: page).stackedPlan != nil)
+    let portrait = CGSize(width: page.height, height: page.width)
+    #expect(plan(isAccessibilitySize: true, pageSize: portrait).stackedPlan != nil)
+  }
+
   @Test("a short compact-width page without compact height stays stacked")
   func shortCompactWidthPageStaysStacked() {
     let plan = ExpandedPlayerLayoutPresentation.resolve(
@@ -312,7 +342,7 @@ struct ExpandedPlayerLayoutPresentationTests {
 
     #expect(ViewSourceScan.occurrences(of: ["    ScrollView {"], in: layoutText) == 1)
     // Side by side passes no mode; the stacked page passes whether it is the Up Next header.
-    let stackedPageScroll = "playerPageScrollView(isInlineQueueHeader: isShowingInlineQueue) {"
+    let stackedPageScroll = "playerPageScrollView(isInlineQueueHeader: thumbnail) {"
     #expect(ViewSourceScan.occurrences(of: ["playerPageScrollView {"], in: layoutText) == 1)
     #expect(ViewSourceScan.occurrences(of: [stackedPageScroll], in: layoutText) == 1)
     #expect(ViewSourceScan.occurrences(of: ["ScrollView"], in: chromeText) == 0)
@@ -333,10 +363,14 @@ struct ExpandedPlayerLayoutPresentationTests {
     let nextFunction = try #require(
       layoutText.range(of: "  private func stackedScrollView", range: stackedStart.upperBound..<layoutText.endIndex))
     let stackedText = String(layoutText[stackedStart.lowerBound..<nextFunction.lowerBound])
-    let scrollOffset = try #require(stackedText.range(of: "stackedScrollView("))
+    let regionOffset = try #require(stackedText.range(of: "upperRegion(plan:"))
     let chromeOffset = try #require(stackedText.range(of: "playerChrome"))
 
-    #expect(scrollOffset.lowerBound < chromeOffset.lowerBound)
+    #expect(regionOffset.lowerBound < chromeOffset.lowerBound)
+    let regionStart = try #require(stackedText.range(of: "private func upperRegion("))
+    let regionText = String(stackedText[regionStart.lowerBound...])
+    #expect(ViewSourceScan.occurrences(of: ["stackedScrollView("], in: regionText) == 1)
+    #expect(ViewSourceScan.occurrences(of: ["playerChrome"], in: regionText) == 0)
 
     let scrollStart = try #require(layoutText.range(of: "private func stackedScrollView("))
     let pageScrollStart = try #require(

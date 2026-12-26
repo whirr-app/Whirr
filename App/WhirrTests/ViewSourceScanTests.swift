@@ -58,7 +58,7 @@ struct ViewSourceScanTests {
     // One declaration from each part, and none from `PodcastsViewPresentation*.swift`.
     #expect(text.contains("struct PodcastsView: View"))
     #expect(text.contains("HomeShelfView("))
-    #expect(text.contains("var latestEpisodesSection: some View"))
+    #expect(text.contains("func latestEpisodesSection(drawn:"))
     #expect(text.contains("func showsGridSection("))
     #expect(text.contains("enum PodcastsViewPresentation") == false)
     #expect(text.contains("extension PodcastsViewPresentation") == false)

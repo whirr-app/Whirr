@@ -3,14 +3,14 @@ import Foundation
 /// Elapsed time for `PodcastCloudClock`, and the process's memory of where its server anchor sits
 /// on that timeline.
 ///
-/// An anchored clock advances only by monotonic time elapsed since the anchor was observed. Each
+/// A stamp made at the time of a drain is never behind the anchor plus the time elapsed since. Each
 /// production path builds its clock from the installation row inside one transaction, so no clock
 /// value lives long enough to carry that observation to the next stamp. This holds it between
 /// transactions: `remember` keeps the pairing `observe` made, and `clock(_:)` hands it to a clock
 /// rebuilt from a row with the same server anchor.
 ///
 /// The pairing is not persisted (a monotonic reading means nothing to a later process), so after a
-/// relaunch the clock holds its physical time until a newer server modification date is observed.
+/// relaunch the clock goes by the device's own time until a newer server date is observed.
 /// A pairing remembered in a transaction that rolls back names an anchor the row never took, so it
 /// is never matched.
 public final class PodcastCloudMonotonicSource: @unchecked Sendable {

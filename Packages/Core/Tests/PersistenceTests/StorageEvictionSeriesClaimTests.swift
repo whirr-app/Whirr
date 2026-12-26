@@ -87,6 +87,17 @@ import Testing
     #expect(try await world.store.fetchCandidates().map(\.itemId) == [book])
   }
 
+  /// A removal by hand records a claim too, to say no to the series. Downloading the book again must
+  /// not put it beyond the storage limit.
+  @Test func booksRemovedByHandAndDownloadedAgainAreCandidates() async throws {
+    let world = try await World.make()
+    let first = try await world.completedBook("first")
+    let second = try await world.completedBook("second")
+    try await world.downloads.declineAutomaticDownloads(of: world.downloads.fetchAll(), at: Date())
+
+    #expect(try await world.store.fetchCandidates().map(\.itemId) == [first, second])
+  }
+
   // MARK: - World
 
   private struct World {

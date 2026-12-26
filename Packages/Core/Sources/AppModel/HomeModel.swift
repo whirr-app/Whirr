@@ -117,6 +117,66 @@ public final class HomeModel {
   }
 
   private func subscribe(filter: MediaFilter) {
+    resetSectionSnapshots()
+    let observesBookSections = filter != .podcasts
+    let mergesNative = filter == .all || filter == .podcasts
+    let continueListeningSourceCount = mergesNative ? Self.continueListeningObservationSourceCount : 1
+    // The Downloads shelf merges the same two halves under the same gate, and the gate
+    // observation is opened once for both merges, so the shelf adds only its RSS source.
+    let downloadedSourceCount = mergesNative ? 2 : 1
+    let bookSourceCount = observesBookSections ? 3 : 0  // Reading, series and recently added.
+    let sourceCount =
+      continueListeningSourceCount + downloadedSourceCount + bookSourceCount + (savedShelf == nil ? 0 : 1)
+    let generation = filterObservations.begin(sourceCount: sourceCount)
+    let category = filter.category
+    var sourceID = 0
+
+    // Subscribed synchronously here, not inside the `Task`s below, on every call and not only at
+    // construction, so a re-subscribe after a filter change cannot miss its first emission.
+    let continueListeningStream = home.observeContinueListening(category: category, limit: limit)
+    let downloadedStream = home.observeDownloaded(category: category, limit: limit)
+
+    observeListening(
+      continueListeningStream, filter: filter, mergesNative: mergesNative, generation: generation,
+      sourceID: &sourceID)
+    if observesBookSections {
+      observeBookSections(filter: filter, generation: generation, sourceID: &sourceID)
+    }
+
+    filterObservations.observe(downloadedStream, sourceID: sourceID, in: generation) {
+      [weak self] items, ready in
+      guard let self else { return }
+      if mergesNative {
+        self.latestABSDownloaded = items
+        self.publishMergedDownloaded(filter: filter, ready: ready)
+      } else {
+        self.latestDownloaded = items
+        if ready { self.recomputeState(filter: filter) }
+      }
+    }
+    if mergesNative {
+      sourceID += 1
+      filterObservations.observe(
+        nativeContinueListening.observeDownloaded(limit: limit), sourceID: sourceID, in: generation
+      ) { [weak self] items, ready in
+        guard let self else { return }
+        self.latestRSSDownloaded = items
+        self.publishMergedDownloaded(filter: filter, ready: ready)
+      }
+    }
+    if let savedShelf {
+      sourceID += 1
+      let savedStream = savedShelf.observeSaved(filter: category, limit: limit)
+      filterObservations.observe(savedStream, sourceID: sourceID, in: generation) {
+        [weak self] items, ready in
+        guard let self else { return }
+        self.latestSavedForLater = items
+        if ready { self.recomputeState(filter: filter) }
+      }
+    }
+  }
+
+  private func resetSectionSnapshots() {
     latestContinueListening = nil
     latestABSContinueListening = nil
     latestRSSContinueListening = nil
@@ -143,37 +203,16 @@ public final class HomeModel {
       downloaded = []
       savedForLater = []
     }
+  }
 
-    let observesRecentItems = filter != .podcasts
-    let observesContinueReading = filter != .podcasts
-    let observesContinueSeries = filter != .podcasts
-    let observesSaved = savedShelf != nil
-    let observesMergedContinueListening = filter == .all || filter == .podcasts
-    let continueListeningSourceCount =
-      observesMergedContinueListening ? Self.continueListeningObservationSourceCount : 1
-    // The Downloads shelf merges the same two halves under the same gate, and the gate
-    // observation is opened once for both merges, so the shelf adds only its RSS source.
-    let observesMergedDownloaded = observesMergedContinueListening
-    let downloadedSourceCount = observesMergedDownloaded ? 2 : 1
-    let sourceCount =
-      continueListeningSourceCount + downloadedSourceCount
-      + (observesContinueReading ? 1 : 0)
-      + (observesRecentItems ? 1 : 0)
-      + (observesContinueSeries ? 1 : 0)
-      + (observesSaved ? 1 : 0)
-    let generation = filterObservations.begin(sourceCount: sourceCount)
-    let category = filter.category
-    var sourceID = 0
-
-    // Subscribed synchronously here, not inside the `Task`s below, on every call and not only at
-    // construction, so a re-subscribe after a filter change cannot miss its first emission.
-    let continueListeningStream = home.observeContinueListening(category: category, limit: limit)
-    let downloadedStream = home.observeDownloaded(category: category, limit: limit)
-
+  private func observeListening(
+    _ continueListeningStream: AsyncStream<[HomeItem]>, filter: MediaFilter, mergesNative: Bool,
+    generation: FilterObservationCoordinator.Generation, sourceID: inout Int
+  ) {
     filterObservations.observe(continueListeningStream, sourceID: sourceID, in: generation) {
       [weak self] items, ready in
       guard let self else { return }
-      if observesMergedContinueListening {
+      if mergesNative {
         self.latestABSContinueListening = items
         self.publishMergedContinueListening(filter: filter, ready: ready)
       } else {
@@ -183,7 +222,7 @@ public final class HomeModel {
     }
     sourceID += 1
 
-    if observesMergedContinueListening {
+    if mergesNative {
       filterObservations.observe(
         nativeContinueListening.observeContinueListening(limit: limit),
         sourceID: sourceID, in: generation
@@ -205,73 +244,40 @@ public final class HomeModel {
       }
       sourceID += 1
     }
+  }
 
-    if observesContinueReading {
-      let continueReadingStream = home.observeContinueReading(category: category, limit: limit)
-      filterObservations.observe(continueReadingStream, sourceID: sourceID, in: generation) {
-        [weak self] items, ready in
-        guard let self else { return }
-        self.latestContinueReading = items
-        if ready { self.recomputeState(filter: filter) }
-      }
-      sourceID += 1
-    }
-
-    if observesContinueSeries {
-      let seriesStream = home.observeContinueSeries(category: category, limit: limit)
-      filterObservations.observe(seriesStream, sourceID: sourceID, in: generation) {
-        [weak self] items, ready in
-        guard let self else { return }
-        self.latestContinueSeries = items
-        if ready { self.recomputeState(filter: filter) }
-      }
-      sourceID += 1
-    }
-
-    if observesRecentItems {
-      let now = now
-      let recentlyAddedStream = home.observeRecentlyAdded(
-        category: category, limit: limit, since: HomeRecency.cutoff(now: now()))
-      filterObservations.observe(recentlyAddedStream, sourceID: sourceID, in: generation) {
-        [weak self] snapshot, ready in
-        guard let self else { return }
-        self.latestRecentlyAddedSnapshot = snapshot
-        self.publishRecentlyAdded(filter: filter, ready: ready)
-      }
-      sourceID += 1
-    }
-
-    filterObservations.observe(downloadedStream, sourceID: sourceID, in: generation) {
+  private func observeBookSections(
+    filter: MediaFilter, generation: FilterObservationCoordinator.Generation, sourceID: inout Int
+  ) {
+    let category = filter.category
+    let continueReadingStream = home.observeContinueReading(category: category, limit: limit)
+    filterObservations.observe(continueReadingStream, sourceID: sourceID, in: generation) {
       [weak self] items, ready in
       guard let self else { return }
-      if observesMergedDownloaded {
-        self.latestABSDownloaded = items
-        self.publishMergedDownloaded(filter: filter, ready: ready)
-      } else {
-        self.latestDownloaded = items
-        if ready { self.recomputeState(filter: filter) }
-      }
+      self.latestContinueReading = items
+      if ready { self.recomputeState(filter: filter) }
     }
-    if observesMergedDownloaded {
-      sourceID += 1
-      filterObservations.observe(
-        nativeContinueListening.observeDownloaded(limit: limit), sourceID: sourceID, in: generation
-      ) { [weak self] items, ready in
-        guard let self else { return }
-        self.latestRSSDownloaded = items
-        self.publishMergedDownloaded(filter: filter, ready: ready)
-      }
+    sourceID += 1
+
+    let seriesStream = home.observeContinueSeries(category: category, limit: limit)
+    filterObservations.observe(seriesStream, sourceID: sourceID, in: generation) {
+      [weak self] items, ready in
+      guard let self else { return }
+      self.latestContinueSeries = items
+      if ready { self.recomputeState(filter: filter) }
     }
-    if let savedShelf {
-      sourceID += 1
-      let savedStream = savedShelf.observeSaved(filter: category, limit: limit)
-      filterObservations.observe(savedStream, sourceID: sourceID, in: generation) {
-        [weak self] items, ready in
-        guard let self else { return }
-        self.latestSavedForLater = items
-        if ready { self.recomputeState(filter: filter) }
-      }
+    sourceID += 1
+
+    let now = now
+    let recentlyAddedStream = home.observeRecentlyAdded(
+      category: category, limit: limit, since: HomeRecency.cutoff(now: now()))
+    filterObservations.observe(recentlyAddedStream, sourceID: sourceID, in: generation) {
+      [weak self] snapshot, ready in
+      guard let self else { return }
+      self.latestRecentlyAddedSnapshot = snapshot
+      self.publishRecentlyAdded(filter: filter, ready: ready)
     }
+    sourceID += 1
   }
 
   private func publishMergedContinueListening(filter: MediaFilter, ready: Bool) {

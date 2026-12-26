@@ -43,6 +43,8 @@ public struct ItemSummary: Sendable, Equatable, Identifiable {
   /// The item's server `updatedAt`: the revision of its ABS cover. A rescan that sees a replaced
   /// cover file moves it. Nil for RSS and for seeds built before the stored row is read.
   public let serverUpdatedAt: Date?
+  /// The server still lists this item but its last scan did not find the files.
+  public let isMissing: Bool
 
   public init(
     serverItemId: String,
@@ -63,7 +65,8 @@ public struct ItemSummary: Sendable, Equatable, Identifiable {
     podcastFeedFingerprint: String? = nil,
     artworkURL: URL? = nil,
     artworkFeedURL: URL? = nil,
-    serverUpdatedAt: Date? = nil
+    serverUpdatedAt: Date? = nil,
+    isMissing: Bool = false
   ) {
     self.serverItemId = serverItemId
     self.mediaKind = mediaKind
@@ -84,6 +87,7 @@ public struct ItemSummary: Sendable, Equatable, Identifiable {
     self.artworkURL = artworkURL
     self.artworkFeedURL = artworkFeedURL
     self.serverUpdatedAt = serverUpdatedAt
+    self.isMissing = isMissing
   }
 }
 

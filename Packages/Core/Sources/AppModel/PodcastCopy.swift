@@ -13,6 +13,8 @@ public enum PodcastCopy {
     "Playback couldn't be stopped. Stop playback, then try to unfollow again."
   public static let availableOnServer = "Available on server"
   public static let unavailableOnServer = "Unavailable on server"
+  /// The device-owned counterpart: no server is involved, only the latest feed refresh.
+  public static let noLongerInFeed = "No longer in the feed"
   public static let autoDownloadOn = "Server auto-download on"
   public static let autoDownloadOff = "Server auto-download off"
 
@@ -137,21 +139,23 @@ public enum PodcastCopy {
     return "\(spokenDuration(seconds: seconds)) played"
   }
 
-  /// The episode card's remaining-time line, e.g. "12m left", in `duration(seconds:)`'s shape.
+  /// The episode card's remaining-time line, e.g. "12m left", rounded as the player and show page
+  /// round it (`DurationText.remaining`) so one episode never shows two remainders.
   /// The input is media seconds; the helper converts it to listening seconds first, and names the
   /// rate whenever it is not 1×.
   public static func remaining(seconds: Double, playbackRate: Double = 1.0) -> String {
     let listening = listeningSeconds(seconds, playbackRate: playbackRate)
     // Nothing left is a real answer here, unlike an unknown length: ad subtraction can reach it.
-    let text = listening > 0 ? "\(duration(seconds: listening)) left" : "0m left"
-    return text + rateSuffix(playbackRate)
+    return DurationText.remaining(listening) + rateSuffix(playbackRate)
   }
 
   /// The spoken form of `remaining(seconds:playbackRate:)`: same figure, with the length and the
   /// rate read as words so VoiceOver never says "m" or "×".
   public static func spokenRemaining(seconds: Double, playbackRate: Double = 1.0) -> String {
     let listening = listeningSeconds(seconds, playbackRate: playbackRate)
-    let text = listening > 0 ? "\(spokenDuration(seconds: listening)) left" : "0 min left"
+    // `spokenDuration` truncates, so round to the minute the printed remainder shows first.
+    let rounded = listening >= 60 ? (listening / 60).rounded() * 60 : listening
+    let text = listening > 0 ? "\(spokenDuration(seconds: rounded)) left" : "0 min left"
     return text + spokenRateSuffix(playbackRate)
   }
 

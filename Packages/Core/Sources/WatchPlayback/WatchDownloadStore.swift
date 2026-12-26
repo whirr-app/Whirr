@@ -19,7 +19,8 @@ public actor WatchDownloadStore {
   private let storageBudget: WatchStorageBudget?
   private let now: @Sendable () -> Date
   var manifestsByID: [UUID: WatchDownloadManifest]
-  /// Last state known to be on disk. A failed write restores it so memory never runs ahead.
+  private var verifiedCompletedFiles = false
+  /// Last durable state for writes that can be rolled back.
   private var persistedManifests: [UUID: WatchDownloadManifest] = [:]
   private var persistedNetworkPolicy: WatchDownloadNetworkPolicy
   private var persistedProgress: [UUID: (bytes: Int64, at: Date)] = [:]
@@ -299,14 +300,17 @@ public actor WatchDownloadStore {
   public func commitDownloadedTemporaryFile(
     _ temporaryFileURL: URL,
     for id: UUID,
-    responseBytes: Int64? = nil
+    responseBytes: Int64? = nil,
+    statusCode: Int? = nil
   ) throws -> WatchDownloadManifest {
     var manifest = try existing(id)
     guard manifest.state == .downloading || manifest.state == .queued else {
       throw WatchDownloadStoreError.illegalTransition(manifest.state, .completed)
     }
+    // A 206 length describes the range. The manifest validates the assembled file.
+    let rangeWithKnownSize = statusCode == 206 && manifest.expectedBytes != nil
     let measured = try vault.measuredTemporaryFile(
-      temporaryFileURL, expectedBytes: manifest.expectedBytes, responseBytes: responseBytes)
+      temporaryFileURL, expectedBytes: manifest.expectedBytes, responseBytes: rangeWithKnownSize ? nil : responseBytes)
     try ensureQuotaReplacing(id: id, with: measured)
     do {
       try vault.install(temporaryFileURL, relativePath: manifest.destinationRelativePath, measured: measured)
@@ -325,6 +329,23 @@ public actor WatchDownloadStore {
     // The file is installed whatever the write says, so memory keeps the completed row.
     try persist(rollingBack: false)
     return manifest
+  }
+
+  /// Called once per store from the foreground. Background restoration can precede first unlock.
+  /// Validation failures are retryable. A storage decline would instead remove the phone request.
+  public func verifyCompletedFiles() throws {
+    guard !verifiedCompletedFiles else { return }
+    for var row in manifestsByID.values where row.state == .completed {
+      guard (try? completedFileURL(for: row.id)) == nil else { continue }
+      row.state = .failed
+      row.failureReason = .validation
+      row.receivedBytes = 0
+      row.updatedAt = now()
+      manifestsByID[row.id] = row
+    }
+    // Compared with disk, not with this pass: a downgrade whose write failed stays in memory.
+    if manifestsByID != persistedManifests { try persist(rollingBack: false) }
+    verifiedCompletedFiles = true
   }
 
   public func completedFileURL(for id: UUID) throws -> URL {

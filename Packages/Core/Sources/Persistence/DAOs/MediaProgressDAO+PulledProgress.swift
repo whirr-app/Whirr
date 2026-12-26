@@ -132,7 +132,15 @@ extension MediaProgressDAO {
   ) async throws {
     guard resolutions.isEmpty == false || conflicts.isEmpty == false else { return }
     try await database.writeAsync { db in
+      // Playback or reading may have advanced while the other items in this page
+      // were being resolved. Leave changed items for a fresh decision on the next pull.
+      func unchanged(_ identity: MediaProgressIdentity, _ expected: Int64?) throws -> Bool {
+        guard let expected else { return true }
+        let current = try Self.fetchProgress(db, accountId: accountId, identity: identity)
+        return (current?.localSequence ?? 0) == expected
+      }
       for resolution in resolutions {
+        guard try unchanged(resolution.identity, resolution.expectedLocalSequence) else { continue }
         _ = try Self.applyServerCompositeResolution(
           db,
           accountId: accountId,
@@ -148,6 +156,7 @@ extension MediaProgressDAO {
           resolution: resolution.resolution)
       }
       for conflict in conflicts {
+        guard try unchanged(conflict.identity, conflict.expectedLocalSequence) else { continue }
         try Self.upsertConflict(
           db,
           accountId: accountId,

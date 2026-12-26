@@ -180,10 +180,16 @@ import UIKit
         marginsStep: 4,
         readingMode: .paginated
       ),
-      systemTheme: .dark
+      appIsDark: true
     )
 
     #expect(mappedSystem.theme == .dark)
+    // Auto by day shows its daytime page, sepia included.
+    let sepiaDay = ReaderPreferences(theme: .system, autoDayTheme: .sepia)
+    #expect(ReadiumEPUBRenderer.epubPreferences(for: sepiaDay, appIsDark: false).theme == .sepia)
+    #expect(ReadiumEPUBRenderer.epubPreferences(for: sepiaDay, appIsDark: true).theme == .dark)
+    #expect(ReadiumEPUBRenderer.readAlongPalette(for: sepiaDay, appIsDark: false) == .sepia)
+    #expect(ReadiumEPUBRenderer.readAlongPalette(for: sepiaDay, appIsDark: true) == .dark)
     #expect(mappedSystem.fontFamily == nil)
     #expect(mappedSystem.fontSize == 2.0)
     #expect(mappedSystem.lineHeight == 1.4)
@@ -204,7 +210,7 @@ import UIKit
         marginsStep: 1,
         readingMode: .scroll
       ),
-      systemTheme: .light
+      appIsDark: false
     )
 
     #expect(mappedExplicit.theme == .sepia)
@@ -223,7 +229,7 @@ import UIKit
     for (readerTheme, readiumTheme) in themes {
       let preferences = ReadiumEPUBRenderer.epubPreferences(
         for: ReaderPreferences(theme: readerTheme),
-        systemTheme: .light
+        appIsDark: false
       )
       #expect(preferences.theme == readiumTheme)
     }
@@ -237,10 +243,41 @@ import UIKit
     for (readerFont, readiumFont) in fonts {
       let preferences = ReadiumEPUBRenderer.epubPreferences(
         for: ReaderPreferences(fontFamily: readerFont),
-        systemTheme: .light
+        appIsDark: false
       )
       #expect(preferences.fontFamily == readiumFont)
     }
+  }
+
+  @Test("once the reader supplies the app's appearance, Auto follows it, not the host's trait")
+  func appAppearanceDecidesAutoOverTheHostTrait() {
+    // The host's trait is the reader window's, which follows Auto itself.
+    let renderer = ReadiumEPUBRenderer()
+    renderer.setAppIsDark(true)
+    #expect(renderer.appIsDark)
+    renderer.setAppIsDark(false)
+    #expect(renderer.appIsDark == false)
+  }
+
+  @Test("a scheme change while the scene is not active waits for it to become active")
+  func appSchemeChangesWhileInactiveAreHeldUntilActive() {
+    // Backgrounding makes iOS flip the app light, dark and back to snapshot the app switcher.
+    // Readium may apply each submit's page script in either order, so two submits in quick
+    // succession can leave the page in the older scheme.
+    let renderer = ReadiumEPUBRenderer()
+    renderer.setAppIsDark(false)
+    renderer.setSceneActive(false)
+    renderer.setAppIsDark(true)
+    #expect(renderer.appIsDark == false)
+    renderer.setAppIsDark(false)
+    renderer.setSceneActive(true)
+    #expect(renderer.appIsDark == false)
+
+    renderer.setSceneActive(false)
+    renderer.setAppIsDark(true)
+    #expect(renderer.appIsDark == false)
+    renderer.setSceneActive(true)
+    #expect(renderer.appIsDark)
   }
 
   @Test("reflowable margins leave the header and footer rows clear of the page")
@@ -258,18 +295,16 @@ import UIKit
 
   @Test("the page takes its colours from the reader palette, not Readium's own theme")
   func pageColoursComeFromTheReaderPalette() {
-    let cases: [(ReaderCore.ReaderTheme, Theme, DesignSystem.ReaderTheme)] = [
-      (.light, .light, .light),
-      (.sepia, .sepia, .sepia),
-      (.dark, .dark, .dark),
-      (.system, .dark, .dark),
+    let cases: [(ReaderPreferences, Bool, DesignSystem.ReaderTheme)] = [
+      (ReaderPreferences(theme: .light), false, .light),
+      (ReaderPreferences(theme: .sepia), false, .sepia),
+      (ReaderPreferences(theme: .dark), false, .dark),
+      (ReaderPreferences(theme: .system), true, .dark),
+      (ReaderPreferences(theme: .system, autoDayTheme: .sepia), false, .sepia),
     ]
 
-    for (readerTheme, systemTheme, designTheme) in cases {
-      let mapped = ReadiumEPUBRenderer.epubPreferences(
-        for: ReaderPreferences(theme: readerTheme),
-        systemTheme: systemTheme
-      )
+    for (preferences, appIsDark, designTheme) in cases {
+      let mapped = ReadiumEPUBRenderer.epubPreferences(for: preferences, appIsDark: appIsDark)
       let palette = designTheme.palette
 
       #expect(mapped.backgroundColor == ReadiumEPUBRenderer.readiumColor(palette.background))
@@ -290,7 +325,7 @@ import UIKit
     for (readerAlignment, readiumAlignment) in alignments {
       let preferences = ReadiumEPUBRenderer.epubPreferences(
         for: ReaderPreferences(textAlignment: readerAlignment),
-        systemTheme: .light
+        appIsDark: false
       )
       #expect(preferences.textAlign == readiumAlignment)
     }
@@ -315,13 +350,13 @@ import UIKit
       ReaderPreferences(lineSpacingStep: 2, textAlignment: .justify),
     ]
     for preferences in variations {
-      let mapped = ReadiumEPUBRenderer.epubPreferences(for: preferences, systemTheme: .light)
+      let mapped = ReadiumEPUBRenderer.epubPreferences(for: preferences, appIsDark: false)
       #expect(mapped.publisherStyles == true)
     }
 
     for var preferences in variations {
       preferences.publisherStyles = false
-      let mapped = ReadiumEPUBRenderer.epubPreferences(for: preferences, systemTheme: .light)
+      let mapped = ReadiumEPUBRenderer.epubPreferences(for: preferences, appIsDark: false)
       #expect(mapped.publisherStyles == false)
     }
   }

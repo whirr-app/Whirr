@@ -24,6 +24,7 @@ struct HomeSettingsView: View {
 
   private var sections: [HomeMoreSection] { HomeSectionOrder.ordered(in: sectionOrder) }
 
+  @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     #if DEBUG
       let _ = renderProbe?.count("HomeSettingsView")
@@ -39,7 +40,7 @@ struct HomeSettingsView: View {
         }
         .onMove(perform: move)
       } header: {
-        Text(SettingsCopy.homeSectionsHeader)
+        Text(SettingsCopy.homeSectionsHeader).foregroundStyle(AppChrome.promptInk)
       }
 
       Section {
@@ -49,7 +50,7 @@ struct HomeSettingsView: View {
         )
         .tint(AppChrome.brandTint)
       } header: {
-        Text(SettingsCopy.continueListeningHeader)
+        Text(SettingsCopy.continueListeningHeader).foregroundStyle(AppChrome.promptInk)
       } footer: {
         Text(SettingsCopy.continueCardOpenOnTapFooter)
       }
@@ -67,7 +68,11 @@ struct HomeSettingsView: View {
       hiddenSections = HomeSectionVisibility.updating(
         hiddenSections, section: section, isVisible: isVisible == false)
     } label: {
-      HStack(spacing: WhirrSpacing.small) {
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: WhirrSpacing.xxSmall))
+        : AnyLayout(HStackLayout(spacing: WhirrSpacing.small))
+      layout {
         // No label: the row's `isSelected` trait says it, and VoiceOver would stop twice.
         //
         // Palette rendering: `checkmark.circle.fill` knocks the tick out of the disc, so one
@@ -83,11 +88,12 @@ struct HomeSettingsView: View {
             AppChrome.brandTint
           )
           .imageScale(.large)
+          .dynamicTypeSize(...DynamicTypeSize.xLarge)
           .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
           .accessibilityHidden(true)
         Text(HomeCopy.sectionTitle(section))
           .foregroundStyle(WhirrColorToken.textPrimary.color)
-        Spacer(minLength: 0)
+        if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
       }
       .contentShape(Rectangle())
     }

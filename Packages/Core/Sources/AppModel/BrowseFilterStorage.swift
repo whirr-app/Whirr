@@ -1,9 +1,9 @@
 import Foundation
 import Persistence
 
-/// Persistence for the Library's filter. A device preference, like `HomeSectionVisibility`: one
-/// string in `UserDefaults`, with the unfiltered default stored as no key. Nothing reaches the
-/// database.
+/// Persistence for the Library's and Search's filters. Kept on the device for the signed-in account,
+/// and cleared at logout: one string each in `UserDefaults`, with the unfiltered default stored as no
+/// key. Nothing reaches the database.
 ///
 /// Pure string transforms with a thin `UserDefaults` surface, so the encoding is testable without
 /// a defaults suite. Every decode path degrades to an unfiltered library: the filter outlives the
@@ -43,6 +43,13 @@ public enum BrowseFilterStorage {
       case .library: return "library.filters"
       case .search: return "search.filters"
       }
+    }
+  }
+
+  /// Removes every screen's stored filter, so the next account starts unfiltered.
+  public static func clearAll(from defaults: any BrowseFilterDefaults) {
+    for screen in Screen.allCases {
+      defaults.setFilterString(nil, forKey: screen.storageKey)
     }
   }
 

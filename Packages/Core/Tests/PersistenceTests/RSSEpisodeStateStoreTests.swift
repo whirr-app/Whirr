@@ -45,6 +45,45 @@ import Testing
     #expect(row?.finishedAt == heard)
   }
 
+  @Test func remoteFinishIsDatedByTheFinishingWriteAndListedAsFinished() async throws {
+    let (db, id) = try await seedEpisode(duration: nil)
+    let finished = Date(timeIntervalSince1970: 1_700_000_000)
+    let later = finished.addingTimeInterval(600)
+    func apply(finished isFinished: Bool, at date: Date) throws {
+      try db.write {
+        try RSSEpisodeStateStore.applyRemote(
+          episodeId: id, position: 100, finished: isFinished, hideFromContinueListening: false,
+          updatedAt: date, in: $0)
+      }
+    }
+    func finishedAt() async throws -> Date? {
+      try await RSSEpisodeStateStore(database: db).fetchState(episodeId: id)?.finishedAt
+    }
+    try apply(finished: true, at: finished)
+    #expect(try await finishedAt() == finished)
+    let shelf = try db.read {
+      try DefaultSavedShelfReading.finished(
+        $0, account: 1, filter: nil, includeRSS: true, limit: nil, now: later)
+    }
+    #expect(shelf.count == 1)
+    try apply(finished: true, at: later)
+    #expect(try await finishedAt() == finished)
+    try apply(finished: false, at: later)
+    #expect(try await finishedAt() == nil)
+  }
+
+  @Test func remoteFinishKeepsAnEarlierLocalFinishDate() async throws {
+    let (db, id) = try await seedEpisode(duration: nil)
+    let local = Date(timeIntervalSince1970: 1_700_000_000)
+    _ = try await RSSEpisodeStateStore(database: db).setFinished(episodeId: id, finished: true, now: local)
+    try db.write {
+      try RSSEpisodeStateStore.applyRemote(
+        episodeId: id, position: 0, finished: true, hideFromContinueListening: false,
+        updatedAt: local.addingTimeInterval(60), in: $0)
+    }
+    #expect(try await RSSEpisodeStateStore(database: db).fetchState(episodeId: id)?.finishedAt == local)
+  }
+
   @Test func manualFinishIsIndependentOfListeningAndVisibility() async throws {
     let (db, id) = try await seedEpisode(duration: nil)
     let store = RSSEpisodeStateStore(database: db)
@@ -91,6 +130,34 @@ import Testing
     #expect(second == .applied(localSequence: 2))
     #expect(try await store.fetchState(episodeId: episodeId)?.position == 20)
     #expect(try await store.fetchState(episodeId: episodeId)?.localSequence == 2)
+  }
+
+  /// Closing a paused episode reports the place it was paused at. It hears nothing, so the row
+  /// keeps its date and a Watch listen made since the pause still counts as the newer one.
+  @Test func aPausedTickAtTheStoredPlaceKeepsItsDate() async throws {
+    let (db, id) = try await seedEpisode(duration: 3_600)
+    let store = RSSEpisodeStateStore(database: db)
+    let paused = Date(timeIntervalSince1970: 1_700_000_000)
+    _ = try await store.recordTick(
+      episodeId: id, position: 300, finished: false, capturedSequence: 0, now: paused, isPaused: true)
+
+    let closed = paused.addingTimeInterval(1_200)
+    let outcome = try await store.recordTick(
+      episodeId: id, position: 300.4, finished: false, capturedSequence: 1, now: closed, isPaused: true)
+    #expect(outcome == .retainedPlace)
+    #expect(try await store.fetchState(episodeId: id)?.updatedAt == paused)
+    let listen = try await store.applyPeerListen(
+      episodeId: id, position: 900, finished: false, listenedAt: paused.addingTimeInterval(600),
+      duration: 3_600, now: closed)
+    #expect(listen == .applied(localSequence: 2))
+
+    // A skip while paused is a choice of place, and playing is a listen.
+    _ = try await store.recordTick(
+      episodeId: id, position: 400, finished: false, capturedSequence: 2, now: closed, isPaused: true)
+    #expect(try await store.fetchState(episodeId: id)?.position == 400)
+    let playing = try await store.recordTick(
+      episodeId: id, position: 400.2, finished: false, capturedSequence: 3, now: closed)
+    #expect(playing == .applied(localSequence: 4))
   }
 
   @Test func everyRSSStateMutationLeavesTheABSOutboxEmpty() async throws {

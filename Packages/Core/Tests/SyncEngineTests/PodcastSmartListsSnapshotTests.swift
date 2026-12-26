@@ -165,6 +165,30 @@ import Testing
     #expect(outcome.hiddenEpisodesRestored == 3 && outcome.hiddenEpisodesDropped == 0)
   }
 
+  /// A list saved without all its hidden episodes would never get the rest: the retry finds the
+  /// name taken and leaves the list alone. The failure is also the section's, not an invalid list.
+  @Test func aRestoreStoppedPartWayThroughAListLeavesNoneOfItForTheRetry() async throws {
+    let decoded = try PodcastStateSnapshotCodec.decodeWrapped(try await Self.file(try await Self.seededSource()))
+    let target = try await Self.database(followed: [Self.feedA, Self.feedB])
+    try await target.writeAsync { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER stopAtSecond BEFORE INSERT ON smartListHiddenEpisode
+          WHEN (SELECT COUNT(*) FROM smartListHiddenEpisode) = 1
+          BEGIN SELECT RAISE(ABORT, 'stopped'); END
+          """)
+    }
+    await #expect(throws: DatabaseError.self) { try await Codec.restore(decoded.smartLists, into: target) }
+    #expect(try await SmartListStore(database: target).lists().isEmpty)
+
+    try await target.writeAsync { db in try db.execute(sql: "DROP TRIGGER stopAtSecond") }
+    let retry = try await Codec.restore(decoded.smartLists, into: target)
+    #expect(retry.listsAdded == 2 && retry.listsSkippedExisting == 0 && retry.hiddenEpisodesRestored == 3)
+    let lists = try await SmartListStore(database: target).lists()
+    let hidden = try await SmartListHiddenEpisodeStore(database: target).hiddenEpisodes(listID: lists[0].id)
+    #expect(Set(hidden.map(\.episodeID)) == ["alpha", "zero", "server-episode"])
+  }
+
   @Test func hiddenEpisodesOfAFeedNotFollowedAreDroppedAndCounted() async throws {
     let source = try await Self.seededSource()
     let decoded = try PodcastStateSnapshotCodec.decodeWrapped(try await Self.file(source))

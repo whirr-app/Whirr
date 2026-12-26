@@ -48,9 +48,60 @@ extension MediaProgressDAO {
     return times.compactMap(\.self).max()
   }
 
+  /// When this device last listened to a book or episode, if that has yet to be sent. The server
+  /// refuses listening older than its row, so a place reached before it must not be stamped after it.
+  public func unsentListeningReachedAtAsync(
+    accountId: Int64, serverItemId: String, podcastEpisodeId: Int64? = nil, offlineOnly: Bool = false
+  ) async throws -> Date? {
+    try await database.readAsync { db in
+      try Date.fetchOne(
+        db,
+        sql: """
+          SELECT \(OutboxStore.unsentListeningSQL(accountId: "item.accountId", itemId: "item.id", episodeId: "?", offlineOnly: offlineOnly))
+          FROM item WHERE item.accountId = ? AND item.serverItemId = ?
+          """,
+        arguments: [podcastEpisodeId, accountId, serverItemId])
+    }
+  }
+
+  /// Whether sending `operation`'s place would undo a later one: the server has answered an upload of
+  /// later listening from a sitting still kept here, or, once that has closed and gone, the server's
+  /// row is at the place this device is at now. A refused upload counts, since the row was newer. A finish
+  /// this device still shows and the server does not was undone by nothing here, so it is still wanted.
+  /// `serverPlace` is nil when the server's row was not read, or there was none.
+  public func hasSentPlaceSinceAsync(
+    _ operation: OutboxOperationRecord, serverPlace: Double?, serverIsFinished: Bool
+  ) async throws -> Bool {
+    try await database.readAsync { db in
+      guard
+        let itemId = try ItemRecord
+          .filter(Column("accountId") == operation.accountId)
+          .filter(Column("serverItemId") == operation.entityKey)
+          .fetchOne(db)?.id
+      else { return false }
+      let episodeId = operation.podcastEpisodeId
+      let identity: MediaProgressIdentity =
+        episodeId.map { .episode(itemId: itemId, podcastEpisodeId: $0) } ?? .item(itemId: itemId)
+      let local = try Self.fetchProgress(db, accountId: operation.accountId, identity: identity)
+      if operation.payloadIsFinished == true, local?.isFinished == true, serverIsFinished == false { return false }
+      if let reachedAt = operation.reachedAt,
+        try PlaybackSessionRecord
+          .filter(Column("accountId") == operation.accountId)
+          .filter(Column("itemId") == itemId)
+          .filter(Column("podcastEpisodeId") == episodeId)
+          .filter(Column("acknowledgedActivityAt") > reachedAt)
+          .isEmpty(db) == false
+      {
+        return true
+      }
+      guard let local, let serverPlace else { return false }
+      return local.isFinished == serverIsFinished && abs(local.currentTime - serverPlace) < 0.001
+    }
+  }
+
   /// Sessions whose position the server has not acknowledged: an online session with an
-  /// unacknowledged outbox row, an open local session, and a closed local session whose upload
-  /// is still queued (held for skew, or retrying).
+  /// unacknowledged outbox row, an open local session with activity, and a closed session of either kind whose
+  /// upload is still queued (held for skew, or retrying).
   static func pendingSessionClaims(
     _ db: Database, accountId: Int64, identity: MediaProgressIdentity
   ) throws -> [PlaybackSessionRecord] {
@@ -66,9 +117,9 @@ extension MediaProgressDAO {
         SELECT playbackSession.* FROM playbackSession
         WHERE accountId = ? AND itemId = ? AND podcastEpisodeId IS ?
           AND (
-            (isOffline = 1 AND state = ?)
+            (isOffline = 1 AND state = ? AND \(PlaybackSessionStore.hadActivitySQL))
             OR (
-              ((isOffline = 0 AND state = ?) OR (isOffline = 1 AND state = ?))
+              state IN (?, ?)
               AND EXISTS (
                 SELECT 1 FROM outboxOperation
                 WHERE outboxOperation.playbackSessionId = playbackSession.id
@@ -78,6 +129,23 @@ extension MediaProgressDAO {
           )
         """,
       arguments: arguments)
+  }
+
+  /// Whether a sitting holds listening or a seek the server has not got: all that a reset made elsewhere
+  /// has to give way to (ADR 0011). One the server has all of, or with only an empty close to send, does not.
+  public func hasUnsentSessionActivityAsync(
+    accountId: Int64, identity: MediaProgressIdentity
+  ) async throws -> Bool {
+    try await database.readAsync { db in
+      try Self.hasUnsentSessionActivity(db, accountId: accountId, identity: identity)
+    }
+  }
+
+  static func hasUnsentSessionActivity(
+    _ db: Database, accountId: Int64, identity: MediaProgressIdentity
+  ) throws -> Bool {
+    try pendingSessionClaims(db, accountId: accountId, identity: identity)
+      .contains(where: PlaybackSessionStore.hasUnacknowledgedActivity)
   }
 
   /// A session's claim is its last activity. One that never had any (only opened) claims its start,
@@ -134,5 +202,38 @@ extension MediaProgressDAO {
       request = request.filter(Column("payloadIsFinished") == nil || Column("payloadIsFinished") == false)
     }
     _ = try request.deleteAll(db)
+  }
+}
+
+extension MediaProgressDAO {
+  private static func pendingStartWrite(
+    _ db: Database, accountId: Int64, identity: MediaProgressIdentity
+  ) throws -> Bool {
+    try hasUnacknowledgedLocalOperation(db, accountId: accountId, identity: identity, field: .sharedFinish)
+      || !pendingSessionClaims(db, accountId: accountId, identity: identity).isEmpty
+  }
+
+  public func hasPendingStartWrite(accountId: Int64, identity: MediaProgressIdentity) async throws -> Bool {
+    try await database.readAsync { db in
+      try Self.pendingStartWrite(db, accountId: accountId, identity: identity)
+    }
+  }
+
+  /// A pull or local action could have committed while the verification GET was in flight.
+  public func applyVerifiedStart(
+    accountId: Int64, identity: MediaProgressIdentity, expected: MediaProgressRecord,
+    position: Double, isFinished: Bool, reset: Bool, stamp: Date?
+  ) async throws -> Double {
+    try await database.writeAsync { db in
+      let current = try Self.fetchProgress(db, accountId: accountId, identity: identity)
+      guard current == expected,
+        try !Self.pendingStartWrite(db, accountId: accountId, identity: identity)
+      else { return current?.currentTime ?? expected.currentTime }
+      return try Self.upsertServerProgress(
+        db, accountId: accountId, identity: identity, currentTime: position,
+        isFinished: isFinished,
+        serverUpdatedAt: reset ? expected.serverUpdatedAt : stamp
+      ).currentTime
+    }
   }
 }

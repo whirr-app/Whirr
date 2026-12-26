@@ -13,18 +13,18 @@ extension PlaybackSkipRangeTests {
   @Test("only the unfinished restored episode can supply preview breaks")
   func restoredBreakPreview() {
     let (model, _, _) = Self.makeModel(source: FakeSource())
-    model.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "show", episodeID: "episode-a"))
+    model.presentation.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "show", episodeID: "episode-a"))
     model.refreshNowPlayingIdentity()
     #expect(model.adBreakPreviewIdentity?.episodeID == "episode-a")
 
     model.setActive(itemID: "show", episodeID: "episode-b")
     #expect(model.adBreakPreviewIdentity == nil)
     model.setActive(itemID: nil, episodeID: nil)
-    model.setDisplayedItem(
+    model.presentation.setDisplayedItem(
       PlaybackModelTests.bookmark(itemID: "show", episodeID: "episode-a", isFinished: true))
     model.refreshNowPlayingIdentity()
     #expect(model.adBreakPreviewIdentity == nil)
-    model.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "book"))
+    model.presentation.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "book"))
     model.refreshNowPlayingIdentity()
     #expect(model.adBreakPreviewIdentity == nil)
   }
@@ -53,14 +53,14 @@ extension PlaybackSkipRangeTests {
     sync.stubStartSession(.success(Self.prepared(source: .streaming)))
     await model.start(itemID: "show", episodeID: "episode-a")
     #expect(model.adBreaks == nil)
-    #expect(!model.isAwaitingAdBreaks)
+    #expect(!model.enhancements.isAwaitingAdBreaks)
 
     let other = URL(fileURLWithPath: "/downloads/show/episode-b.mp3")
     sync.stubStartSession(.success(Self.prepared(source: .local, episodeID: "episode-b", file: other)))
     await model.start(itemID: "show", episodeID: "episode-b")
     let episodeB = PlayerIntent.setSkipRanges(itemID: "show", episodeID: "episode-b", ranges: [])
     #expect(await waitUntil { player.intents.contains(episodeB) })
-    #expect(!model.isAwaitingAdBreaks)
+    #expect(!model.enhancements.isAwaitingAdBreaks)
     #expect(model.adBreaks == nil)
   }
 
@@ -98,7 +98,7 @@ extension PlaybackSkipRangeTests {
     await model.start(itemID: "show", episodeID: "episode-b")
     try #require(await source.gate.waitUntilParked(count: 2) == .observed)
 
-    model.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "show", episodeID: "episode-b"))
+    model.presentation.setDisplayedItem(PlaybackModelTests.bookmark(itemID: "show", episodeID: "episode-b"))
     #expect(model.adBreakPreviewIdentity?.episodeID == "episode-b")
     source.answerOldest([Self.ad])
     source.answerOldest([])

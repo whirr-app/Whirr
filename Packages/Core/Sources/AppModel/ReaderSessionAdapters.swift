@@ -51,13 +51,13 @@ enum BoundedWait {
     await withCheckedContinuation { continuation in
       let once = ResumeOnce(continuation)
       let timer = Task {
-        try? await Task.sleep(for: limit)
+        do { try await Task.sleep(for: limit) } catch { return }
         once.resume(nil)
       }
       Task {
         let value = await operation()
-        timer.cancel()
         once.resume(value)
+        timer.cancel()
       }
     }
   }

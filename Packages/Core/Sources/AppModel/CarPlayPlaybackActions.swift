@@ -193,7 +193,7 @@ public final class CarPlayPlaybackActions {
       playback.isLoaded(itemID: itemID, episodeID: episodeID)
     else { return .rejected(.noActivePlayback) }
     guard item.chapters.chapters.contains(chapter) else { return .rejected(.invalidChapter) }
-    player.send(.selectChapter(chapter))
+    if !playback.keepMoveWhileReopening(.selectChapter(chapter)) { player.send(.selectChapter(chapter)) }
     return .accepted
   }
 

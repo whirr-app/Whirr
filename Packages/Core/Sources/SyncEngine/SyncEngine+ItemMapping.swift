@@ -6,6 +6,17 @@ import Persistence
 extension SyncEngine {
   private static let itemMappingLogger = CoreLogging.logger(category: "sync")
 
+  /// A titled response can remove a credit. An empty metadata object gives us no such
+  /// evidence. Apply the same rule to minified pages and server search hits.
+  static func catalogueNames(
+    title: String?, author: String?, priorTitle: String?, priorAuthor: String?, id: String
+  ) -> (title: String, author: String?) {
+    if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return (title, author)
+    }
+    return (priorTitle.flatMap { $0.isEmpty ? nil : $0 } ?? id, author ?? priorAuthor)
+  }
+
   /// `existingAddedAt` is the previously stored row's `addedAt`, if any. A payload that omits
   /// `addedAt` must not null out a value an earlier pull recorded. `durationSeconds`,
   /// `numAudioFiles` and `ebookFormat` carry no such rule and mirror the latest payload, nil
@@ -17,7 +28,9 @@ extension SyncEngine {
     libraryId: Int64,
     existingMetadata: ItemDAO.PreservedMetadata? = nil
   ) -> ItemRecord? {
-    let title = summary.title ?? summary.id
+    let names = catalogueNames(
+      title: summary.title, author: summary.authorName, priorTitle: existingMetadata?.title,
+      priorAuthor: existingMetadata?.author, id: summary.id)
     let mediaKind = summary.mediaType ?? library.mediaType
     let mediaCategory = ItemMediaCategory.derive(
       mediaKind: mediaKind ?? "", numAudioFiles: summary.numAudioFiles,
@@ -54,8 +67,8 @@ extension SyncEngine {
       serverItemId: summary.id,
       mediaKind: mediaKind,
       mediaCategory: mediaCategory,
-      title: title,
-      author: summary.authorName,
+      title: names.title,
+      author: names.author,
       // Populating this enables ProgressMergePolicy's duration-relative zero-position guard.
       durationSeconds: summary.durationSeconds,
       // Expanded-only, so a minified page carries no information about it.
@@ -85,6 +98,7 @@ extension SyncEngine {
       podcastFeedFingerprint: podcastFeedFingerprint,
       podcastLanguage: podcastLanguage,
       hasServerArtwork: summary.hasServerArtwork ?? existingMetadata?.hasServerArtwork,
+      isMissing: summary.isMissing ?? existingMetadata?.isMissing ?? false,
       softDeleted: false
     )
   }
@@ -123,6 +137,7 @@ extension SyncEngine {
     podcastFeedFingerprint: String? = nil,
     podcastLanguage: String?,
     hasServerArtwork: Bool?,
+    isMissing: Bool,
     softDeleted: Bool
   ) -> ItemRecord? {
     guard PodcastSourceIdentity.hasReservedPrefix(serverItemId) == false else {
@@ -173,6 +188,7 @@ extension SyncEngine {
       podcastFeedFingerprint: canonicalPodcastFeedFingerprint,
       podcastLanguage: category == .podcast ? podcastLanguage : nil,
       hasServerArtwork: hasServerArtwork,
+      isMissing: isMissing,
       softDeleted: softDeleted)
   }
 }

@@ -99,9 +99,13 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
 
     if let active = activeIdentity {
+      let failuresBefore = playback.startFailureCount
       await playback.start(itemID: active.itemID, episodeID: active.episodeID)
       guard playbackIsAdmitted else { return .unavailable(.accountUnavailable) }
-      guard playback.isLoaded(itemID: active.itemID, episodeID: active.episodeID) else {
+      let thisStartFailed = playback.startFailure != nil && playback.startFailureCount != failuresBefore
+      guard !thisStartFailed,
+        playback.isLoaded(itemID: active.itemID, episodeID: active.episodeID)
+      else {
         return .unavailable(.startFailed)
       }
       return .performed
@@ -232,7 +236,8 @@ public final class VoicePlaybackActions: VoicePlaybackActionHandling {
     if forward, chapters.nextChapter(after: player.state.globalPosition) == nil {
       return .unavailable(.noNextChapter)
     }
-    player.send(forward ? .nextChapter : .previousChapter)
+    let move: PlayerIntent = forward ? .nextChapter : .previousChapter
+    if !playback.keepMoveWhileReopening(move) { player.send(move) }
     return .performed
   }
 

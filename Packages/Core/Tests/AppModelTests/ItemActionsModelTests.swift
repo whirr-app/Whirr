@@ -426,8 +426,12 @@ struct ItemActionsModelTests {
     #expect(model.queueFeedbackMessage == nil)
   }
 
-  @Test("native RSS episode actions use the typed episode router for every mutable surface")
-  func rssEpisodeActionsAreRouted() async {
+  /// One route for every source: the intents decide what a server or a followed-feed episode
+  /// needs, so a rule fixed there holds for every swipe and menu too.
+  @Test(
+    "every episode action reaches the episode intents and no store directly",
+    arguments: ["rss:7", "li_abc"])
+  func episodeActionsAreRouted(itemID: String) async {
     let episode = FakePodcastEpisodeIntents()
     let queue = FakeListeningQueue()
     let downloads = FakeDownloadIntents()
@@ -437,27 +441,27 @@ struct ItemActionsModelTests {
       progress: progress, downloadIntents: downloads, listeningQueue: queue,
       episodeIntents: episode, savedShelf: saved)
 
-    await model.playNext(itemID: "rss:7", episodeID: "ep-1")
-    await model.addToUpNext(itemID: "rss:7", episodeID: "ep-1")
-    await model.saveForLater(itemID: "rss:7", episodeID: "ep-1")
-    await model.removeFromSaved(itemID: "rss:7", episodeID: "ep-1")
-    await model.requestDownload(itemID: "rss:7", episodeID: "ep-1")
-    await model.removeDownload(itemID: "rss:7", episodeID: "ep-1")
-    await model.resetProgress(itemID: "rss:7", episodeID: "ep-1")
-    await model.markAsFinished(itemID: "rss:7", episodeID: "ep-1", duration: 42)
-    await model.removeFromContinueListening(itemID: "rss:7", episodeID: "ep-1")
+    await model.playNext(itemID: itemID, episodeID: "ep-1")
+    await model.addToUpNext(itemID: itemID, episodeID: "ep-1")
+    await model.saveForLater(itemID: itemID, episodeID: "ep-1")
+    await model.removeFromSaved(itemID: itemID, episodeID: "ep-1")
+    await model.requestDownload(itemID: itemID, episodeID: "ep-1")
+    await model.removeDownload(itemID: itemID, episodeID: "ep-1")
+    await model.resetProgress(itemID: itemID, episodeID: "ep-1")
+    await model.markAsFinished(itemID: itemID, episodeID: "ep-1", duration: 42)
+    await model.removeFromContinueListening(itemID: itemID, episodeID: "ep-1")
 
     #expect(
       episode.calls == [
-        .playNext("rss:7", "ep-1"),
-        .addToUpNext("rss:7", "ep-1"),
-        .saveForLater("rss:7", "ep-1"),
-        .removeFromSaved("rss:7", "ep-1"),
-        .download("rss:7", "ep-1"),
-        .removeDownload("rss:7", "ep-1"),
-        .resetProgress("rss:7", "ep-1"),
-        .markAsFinished("rss:7", "ep-1", 42),
-        .removeFromContinueListening("rss:7", "ep-1"),
+        .playNext(itemID, "ep-1"),
+        .addToUpNext(itemID, "ep-1"),
+        .saveForLater(itemID, "ep-1"),
+        .removeFromSaved(itemID, "ep-1"),
+        .download(itemID, "ep-1"),
+        .removeDownload(itemID, "ep-1", .contextMenu),
+        .resetProgress(itemID, "ep-1"),
+        .markAsFinished(itemID, "ep-1", 42),
+        .removeFromContinueListening(itemID, "ep-1"),
       ])
     #expect(await queue.calls.isEmpty)
     #expect(downloads.calls.isEmpty)
@@ -467,24 +471,67 @@ struct ItemActionsModelTests {
     #expect(model.continueListeningFeedbackMessage == ContinueListeningCopy.removed)
   }
 
-  @Test("ABS identifiers retain their services while malformed reserved identifiers fail")
-  func nonRSSIdsAreNotRouted() async throws {
+  @Test("whole server titles keep their services and never reach the episode intents")
+  func wholeTitlesAreNotRouted() async throws {
     let episode = FakePodcastEpisodeIntents()
     let queue = FakeListeningQueue()
     let downloads = FakeDownloadIntents()
     let model = makeModel(
       downloadIntents: downloads, listeningQueue: queue, episodeIntents: episode)
-    let absEpisode = try #require(
-      ListeningIdentity.podcastEpisode(itemID: "li_abc", episodeID: "ep-1"))
+    let title = try #require(ListeningIdentity.audiobook(itemID: "li_abc"))
 
-    await model.playNext(itemID: "li_abc", episodeID: "ep-1")
+    await model.playNext(itemID: "li_abc", episodeID: nil)
     await model.requestDownload(itemID: "li_abc")
-    await model.playNext(itemID: "rss:007", episodeID: "ep-1")
 
     #expect(episode.calls.isEmpty)
-    #expect(await queue.calls == [.insertNext(absEpisode)])
+    #expect(await queue.calls == [.insertNext(title)])
     #expect(downloads.calls == [.requestDownload(itemID: "li_abc")])
+    #expect(model.actionErrorMessage == nil)
+  }
+
+  /// A reserved prefix without a canonical feed id is neither a followed feed nor a server item,
+  /// so it fails visibly with the item route's own copy and reaches no store.
+  @Test("a malformed reserved id fails before any store, with or without an episode")
+  func malformedReservedIdsFail() async {
+    let queue = FakeListeningQueue()
+    let downloads = FakeDownloadIntents()
+    let progress = FakeItemProgressIntents()
+    let saved = FakeSavedShelfStoring()
+    let model = makeModel(
+      progress: progress, downloadIntents: downloads, listeningQueue: queue, savedShelf: saved)
+
+    await model.playNext(itemID: "rss:007", episodeID: "ep-1")
     #expect(model.actionErrorMessage == ListeningQueueCopy.editFailed)
+    model.dismissActionError()
+    await model.saveForLater(itemID: "rss:007", episodeID: "ep-1")
+    #expect(model.actionErrorMessage == SavedForLaterCopy.saveFailed)
+    model.dismissActionError()
+    await model.markAsFinished(itemID: "rss:007", episodeID: "ep-1", duration: 10)
+    #expect(model.actionErrorMessage == "Couldn't update progress. Try again.")
+    model.dismissActionError()
+    await model.addToUpNext(itemID: "rss:007", episodeID: nil)
+    #expect(model.actionErrorMessage == ListeningQueueCopy.editFailed)
+    #expect(await queue.calls.isEmpty)
+    #expect(downloads.calls.isEmpty)
+    #expect(await progress.actions.isEmpty)
+    #expect(saved.calls.isEmpty)
+  }
+
+  /// The item menus and the show screen share one outcome mapping, so a repeat add of an episode
+  /// says so wherever it came from.
+  @Test("an episode add reports what the queue did")
+  func episodeAddReportsTheQueueOutcome() async {
+    let episode = FakePodcastEpisodeIntents()
+    let model = makeModel(episodeIntents: episode)
+
+    await model.addToUpNext(itemID: "li_abc", episodeID: "ep-1")
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.addedToUpNext)
+    episode.stubAppendOutcome(.alreadyQueued)
+    await model.addToUpNext(itemID: "li_abc", episodeID: "ep-1")
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.alreadyInUpNext)
+    episode.stubAppendOutcome(.replaced)
+    await model.addToUpNext(itemID: "rss:7", episodeID: "ep-1")
+    #expect(model.queueFeedbackMessage == ListeningQueueCopy.upNextUpdated)
   }
 
   @Test("native RSS actions without an episode fail without falling back to ABS services")
@@ -719,14 +766,13 @@ struct ItemActionsModelTests {
   @Test("an ABS episode remove reaches the Saved for Later store as an episode identity")
   func absEpisodeRemoveUsesPodcastEpisodeIdentity() async {
     let shelf = FakeSavedShelfStoring()
-    let episode = FakePodcastEpisodeIntents()
-    let model = makeModel(episodeIntents: episode, savedShelf: shelf)
+    let model = makeModel(savedShelf: shelf)
 
     await model.removeFromSaved(itemID: "show-1", episodeID: "ep-1")
 
     #expect(
       shelf.calls == [.remove(.podcastEpisode(itemID: "show-1", episodeID: "ep-1"))])
-    #expect(episode.calls.isEmpty)
+    #expect(model.savedFeedbackMessage == SavedForLaterCopy.removed)
   }
 
   @Test("a native RSS episode save and remove route to the episode intents, not the ABS shelf")
@@ -855,12 +901,19 @@ struct ItemActionsModelTests {
     downloadStatus: DownloadStatusStore? = nil,
     downloadIntents: any DownloadIntents = NoOpDownloadIntents(),
     listeningQueue: any ListeningQueueStoring = NoOpListeningQueueStore(),
-    episodeIntents: any PodcastEpisodeIntents = NoOpPodcastEpisodeIntents(),
+    episodeIntents: (any PodcastEpisodeIntents)? = nil,
     savedShelf: any SavedShelfStoring = NoOpSavedShelfStore(),
     savedStatus: SavedStatusStore? = nil,
     continueListeningVisibility: ContinueListeningVisibilityStore? = nil
   ) -> ItemActionsModel {
-    ItemActionsModel(
+    // Without a fake, the production shape: episodes reach these same stores through the intents.
+    let episodeIntents =
+      episodeIntents
+      ?? PlaybackPodcastEpisodeIntents(
+        playback: PlaybackModelHarness().model, queue: listeningQueue,
+        downloadIntents: downloadIntents,
+        progress: ABSEpisodeProgressBackend(progressIntents: progress), savedShelf: savedShelf)
+    return ItemActionsModel(
       downloadStatus: downloadStatus ?? DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: downloadIntents,
       progressIntents: progress,

@@ -98,10 +98,15 @@ public actor AdSkipCoordinator {
   }
   /// The listener's Check Now for the loaded episode: analyse it alone while analysis is otherwise
   /// held for charging. Cleared when the priority changes, the episode is removed, or it is
-  /// analysed with no window or recompute of its own left (`retireGrantIfSpent`).
+  /// analysed with no window or recompute of its own left (`retireGrantIfSpent`). A unit it started
+  /// outlives it (`checkNowUnit`).
   var grantedPriority: AdSkipEpisodeIdentity? {
     didSet { noteActivityChange() }
   }
+  /// The episode whose unit Check Now started, from that unit's start through the recompute that
+  /// settles it, even once loading another episode has ended the grant. Cleared by what stops
+  /// everything; Low Power Mode or heat stop it through `priorityConditionsAllowed`.
+  var checkNowUnit: AdSkipEpisodeIdentity?
   /// The settle between the live state and what the glyph and the status read, reached only from
   /// this actor. See `AdSkipActivityPublisher`.
   let activity: AdSkipActivityPublisher
@@ -140,16 +145,8 @@ public actor AdSkipCoordinator {
   var lastEpisodeGroups: EpisodeGroups?
   let rangeChanges = SkipRangeChangeBroadcaster()
   let progressChanges = LatestValueBroadcaster<AdSkipProgress>()
-  var isRecomputePending = false {
-    // Any other reason a recompute is owed, set anywhere, makes it more than decodes.
-    didSet { isRecomputeOwedOnlyToDecodes = false }
-  }
-  /// True while the pending recompute is owed only to decodes stored since the last one. Ranges
-  /// for already-analysed rows cannot have changed then, so a transcription need not wait for it.
-  var isRecomputeOwedOnlyToDecodes = false
-  /// True while the pending recompute is one the listener asked for, an Undo or Forget Learned
-  /// Ads: it runs whatever the power state, where any other waits until analysis is allowed.
-  var isListenerRecomputeOwed = false
+  /// See `PendingRecompute`; raised only through `oweRecompute`.
+  var pendingRecompute = PendingRecompute.notOwed
   var analysesSinceRecompute = 0
   /// P(ad) by step index, keyed by transcript file name. Steps come from the covered view, which a
   /// file fixes: new words or coverage are always a new file, and a file name is never reused. The
@@ -251,9 +248,8 @@ public actor AdSkipCoordinator {
   /// Ends the coordinator for good: inputs are still recorded, but no pass runs again.
   public func stop() async {
     await queue.stop()
-    inFlight?.task.cancel()
     grantedPriority = nil
-    underAnalysis = nil
+    reevaluateInFlight(.stopped)
     await resumeInputWaitersIfReady()
   }
 
@@ -262,9 +258,8 @@ public actor AdSkipCoordinator {
     isEnabled = enabled
     await resumeInputWaitersIfReady()
     if enabled == false {
-      inFlight?.task.cancel()
       grantedPriority = nil
-      underAnalysis = nil
+      reevaluateInFlight(.disabled)
       pendingMarks = []
     }
     // The player asks again: none while off, the kept ranges once back on.
@@ -285,11 +280,7 @@ public actor AdSkipCoordinator {
       return
     }
     isAllowed = allowed
-    // A move to battery leaves a Check Now running: that is what the listener asked for.
-    if allowed == false, let inFlight, isGrantedUnit(inFlight.identity) == false {
-      inFlight.task.cancel()
-      underAnalysis = nil
-    }
+    if allowed == false { reevaluateInFlight(.analysisHeld) }
     await wake()
   }
 
@@ -298,10 +289,7 @@ public actor AdSkipCoordinator {
   public func setPriorityConditionsAllowed(_ allowed: Bool) async {
     guard allowed != priorityConditionsAllowed else { return }
     priorityConditionsAllowed = allowed
-    if allowed == false, isAllowed == false, let inFlight {
-      inFlight.task.cancel()
-      underAnalysis = nil
-    }
+    if allowed == false { reevaluateInFlight(.checkNowConditionsLost) }
     await wake()
   }
 
@@ -310,10 +298,11 @@ public actor AdSkipCoordinator {
   public func suspendForExpiry() async {
     grantedPriority = nil
     // A recompute the listener asked for stops as well, and waits as any other does.
-    isListenerRecomputeOwed = false
+    dropListenerRecomputeClaim()
+    // Analysis may already be held, which `setAllowed` then leaves alone, so the unit is
+    // stopped here too.
     await setAllowed(false)
-    inFlight?.task.cancel()
-    underAnalysis = nil
+    reevaluateInFlight(.expired)
   }
 
   /// Whether Check Now lets the priority episode run while analysis is otherwise held.
@@ -321,8 +310,52 @@ public actor AdSkipCoordinator {
     priorityConditionsAllowed && grantedPriority != nil && grantedPriority == priority
   }
 
+  /// Check Now's unit, granted or outliving its grant, while its conditions hold.
   private func isGrantedUnit(_ identity: AdSkipEpisodeIdentity) -> Bool {
-    isGrantActive && identity == grantedPriority
+    (isGrantActive && identity == grantedPriority)
+      || (priorityConditionsAllowed && identity == checkNowUnit)
+  }
+
+  /// What changed that may stop the running unit.
+  enum InFlightChange {
+    case stopped, disabled, expired
+    /// Analysis became held (`setAllowed(false)`).
+    case analysisHeld
+    /// Check Now's conditions turned false (`setPriorityConditionsAllowed(false)`).
+    case checkNowConditionsLost
+    /// The set as it was assigned, not as it may be after a later call reentered meanwhile.
+    case localEpisodesChanged([AdSkipEpisodeIdentity: AdSkipLocalEpisode])
+  }
+
+  /// The one place a running unit is cancelled, and with it the episode shown as under analysis.
+  /// - Stopping, the setting going off and the overnight expiry stop everything, Check Now
+  ///   included, and clear the episode shown even between units. The caller ends the grant first.
+  /// - A hold, or Check Now's conditions turning false, stops a unit analysis does not allow,
+  ///   unless it is Check Now's granted unit: a move to battery leaves Check Now running, as the
+  ///   listener asked, but Low Power Mode or heat end the grant and so stop it. A unit Check Now
+  ///   started counts as granted until it settles, even after another episode is loaded.
+  /// - A changed local set stops a unit whose episode is gone or no longer analysable, and stops
+  ///   showing such an episode even after its unit ended.
+  /// Nothing else cancels: loading another episode ends the grant but lets its unit finish and the
+  /// recompute that settles it run (`checkNowUnit`).
+  func reevaluateInFlight(_ change: InFlightChange) {
+    switch change {
+    case .stopped, .disabled, .expired:
+      checkNowUnit = nil
+      inFlight?.task.cancel()
+      underAnalysis = nil
+    case .analysisHeld, .checkNowConditionsLost:
+      guard let inFlight, isAllowed == false, isGrantedUnit(inFlight.identity) == false else { return }
+      inFlight.task.cancel()
+      underAnalysis = nil
+    case .localEpisodesChanged(let local):
+      if let inFlight, Self.isAnalysable(local[inFlight.identity]) == false {
+        inFlight.task.cancel()
+      }
+      if let underAnalysis, Self.isAnalysable(local[underAnalysis]) == false {
+        self.underAnalysis = nil
+      }
+    }
   }
 
   public func setLocalEpisodes(_ episodes: [AdSkipLocalEpisode]) async {
@@ -331,12 +364,7 @@ public actor AdSkipCoordinator {
     localEpisodes = byIdentity
     await resumeInputWaitersIfReady()
     unreadableFiles = []
-    if let inFlight, Self.isAnalysable(byIdentity[inFlight.identity]) == false {
-      inFlight.task.cancel()
-    }
-    if let underAnalysis, Self.isAnalysable(byIdentity[underAnalysis]) == false {
-      self.underAnalysis = nil
-    }
+    reevaluateInFlight(.localEpisodesChanged(byIdentity))
     // A changed link set changes which tiles the activity names.
     noteActivityChange()
     // The player asks again: an ask before the episodes arrived, as at launch, when the setting
@@ -409,7 +437,7 @@ public actor AdSkipCoordinator {
   /// Runs one more recompute with nothing new, to find the fixed point a drained library settles
   /// on. For tests.
   func forceRecompute() async {
-    isRecomputePending = true
+    oweRecompute()
     await wake()
   }
 }

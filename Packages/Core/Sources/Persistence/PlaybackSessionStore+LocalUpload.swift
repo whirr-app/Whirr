@@ -58,8 +58,8 @@ extension PlaybackSessionStore {
   /// accepted the whole-session upload, neither row is needed again.
   ///
   /// `progressNotSynced`: the server kept the listening but already held newer progress.
-  /// This device's unsent automatic claims for the identity are then deleted in the same
-  /// transaction, so the next pull adopts the server's value.
+  /// This device's unsent automatic claims for the identity, up to the session's last activity, are
+  /// then deleted in the same transaction, so the next pull adopts the server's value.
   public func acknowledgeLocalUpload(
     operationId: Int64, sessionId: Int64, progressNotSynced: Bool = false
   ) throws {
@@ -67,8 +67,7 @@ extension PlaybackSessionStore {
       if let session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) {
         if progressNotSynced {
           try OutboxStore.deleteSupersededLocalPlayback(
-            db, accountId: session.accountId, itemId: session.itemId,
-            podcastEpisodeId: session.podcastEpisodeId)
+            db, session: session, reachedBy: session.lastActivityAt ?? session.updatedAt)
         }
         _ = try session.delete(db)
       }
@@ -76,19 +75,52 @@ extension PlaybackSessionStore {
   }
 
   /// Acknowledges an open local session's in-progress upload: deletes the row and leaves
-  /// the session open. It never touches the session's listening total, which the close upload
-  /// sends again in full. Handles stale progress as `acknowledgeLocalUpload` does.
+  /// the session open. It never touches the session's listening total, which any later upload
+  /// sends again in full. Handles newer progress as `acknowledgeLocalUpload` does. If the session closed while
+  /// this was on the wire, and with nothing more to say, its close upload and the session go too.
+  ///
+  /// Returns whether this was the session's first acknowledged upload, which releases any earlier
+  /// sitting's upload held behind it.
+  @discardableResult
   public func acknowledgeLocalSessionProgress(
     operationId: Int64, sessionId: Int64, progressNotSynced: Bool
-  ) async throws {
+  ) async throws -> Bool {
     try await database.writeAsync { db in
-      guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else { return }
-      if progressNotSynced, let session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) {
+      guard let operation = try OutboxOperationRecord.fetchOne(db, key: operationId) else { return false }
+      guard var session = try PlaybackSessionRecord.fetchOne(db, key: sessionId) else {
+        _ = try operation.delete(db)
+        return false
+      }
+      let isFirst = session.acknowledgedActivityAt == nil
+      session.acknowledgedActivityAt = OutboxStore.later(
+        session.acknowledgedActivityAt, operation.reachedAt ?? session.updatedAt)
+      try session.update(db)
+      if progressNotSynced {
         try OutboxStore.deleteSupersededLocalPlayback(
-          db, accountId: session.accountId, itemId: session.itemId,
-          podcastEpisodeId: session.podcastEpisodeId)
+          db, session: session,
+          reachedBy: operation.reachedAt ?? session.lastActivityAt ?? session.updatedAt)
       }
       _ = try operation.delete(db)
+      if try OutboxStore.deleteLocalUpload(db, repeating: operation) { _ = try session.delete(db) }
+      return isFirst
+    }
+  }
+
+  /// Deletes an in-progress upload that outlived its session's close, when that close is still to be
+  /// sent. `closeLocalSession` cannot delete one that is on the wire, and it waits again if it fails.
+  /// The close carries the whole session, and could be refused if the older place went first: the
+  /// first upload of a title creates its progress row, stamped on arrival. A close held for the user
+  /// or dead-lettered may never go, so it supersedes nothing.
+  public func deleteInProgressUploadSupersededByClose(operationId: Int64, sessionId: Int64) async throws -> Bool {
+    try await database.writeAsync { db in
+      let live = (OutboxStore.mergeableStates + [.sending]).map(\.rawValue)
+      let isSuperseded =
+        try OutboxOperationRecord
+        .filter(Column("playbackSessionId") == sessionId)
+        .filter(Column("operationKind") == OutboxOperationKind.localSessionUpload.rawValue)
+        .filter(live.contains(Column("state")))
+        .fetchCount(db) > 0
+      return try isSuperseded && OutboxOperationRecord.deleteOne(db, key: operationId)
     }
   }
 

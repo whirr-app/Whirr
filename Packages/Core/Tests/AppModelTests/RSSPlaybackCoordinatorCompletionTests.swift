@@ -257,9 +257,10 @@ extension RSSPlaybackCoordinatorTests {
     await held.coordinator.notifyPlaybackPhase(.paused)
     #expect(try await held.position() == 12)
 
+    // Under a second is the same place, which a paused session does not save again.
     held.clock.advance(by: 0.5)
-    await held.tick(12.2)
-    #expect(try await held.position() == 12.2)
+    await held.tick(13.5)
+    #expect(try await held.position() == 13.5)
   }
 
   enum Teardown: CaseIterable, Sendable {
@@ -300,6 +301,44 @@ extension RSSPlaybackCoordinatorTests {
 
     #expect(try await held.position() == 12.4)
     #expect(settled.positions == [12.4])
+  }
+
+  /// The Watch is offered the place of the episode named here.
+  @Test func aSettledListenNamesItsEpisode() async throws {
+    let settled = RSSPlaybackFixtures.RSSSettleRecorder()
+    let held = try await Self.makeHeldTick(settleObserver: settled)
+
+    await held.coordinator.notifyImmediateSyncTrigger(.paused)
+    await held.coordinator.notifyImmediateSyncTrigger(.closing)
+
+    #expect(settled.episodes == [held.episodeRowID, held.episodeRowID])
+  }
+
+  /// Starting another title gives the one playing no pause and no close of its own.
+  @Test func switchingEpisodesSettlesTheOneLeft() async throws {
+    let settled = RSSPlaybackFixtures.RSSSettleRecorder()
+    let held = try await Self.makeHeldTick(
+      episodes: [Self.episode(identityKey: "episode"), Self.episode(identityKey: "other")],
+      settleObserver: settled)
+
+    _ = try await held.coordinator.startSession(itemID: held.fixture.itemID, episodeID: "other")
+
+    #expect(try await held.position() == 12)
+    #expect(settled.episodes == [held.episodeRowID])
+  }
+
+  /// A switch to a server title reaches this coordinator only as a stop, and a close settles first.
+  @Test func aStopSettlesOnlyAPlaceNothingElseSettled() async throws {
+    let settled = RSSPlaybackFixtures.RSSSettleRecorder()
+    let held = try await Self.makeHeldTick(settleObserver: settled)
+    try await held.coordinator.stopSession()
+    #expect(settled.episodes == [held.episodeRowID])
+
+    let closed = RSSPlaybackFixtures.RSSSettleRecorder()
+    let other = try await Self.makeHeldTick(settleObserver: closed)
+    await other.coordinator.notifyImmediateSyncTrigger(.closing)
+    try await other.coordinator.stopSession()
+    #expect(closed.count == 1)
   }
 
   @Test func finishingWhilePlayingSavesAtOnceAndDeletesOnce() async throws {

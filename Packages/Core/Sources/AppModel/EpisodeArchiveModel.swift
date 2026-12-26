@@ -17,6 +17,7 @@ import Persistence
   public private(set) var loaded = false
   private var membership = Set<ListeningIdentity>()
   private let store: EpisodeArchiveStore
+  private let removeDownload: @MainActor (ListeningIdentity) async throws -> Void
   private var pending: EpisodeArchiveChange?
   /// How long Undo stays offered. The app lengthens it for assistive technology.
   @ObservationIgnored public var holdDuration: Duration = .seconds(8)
@@ -25,10 +26,12 @@ import Persistence
 
   public init(
     store: EpisodeArchiveStore,
+    removeDownload: @escaping @MainActor (ListeningIdentity) async throws -> Void = { _ in },
     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.store = store
     self.sleep = sleep
+    self.removeDownload = removeDownload
   }
 
   /// Every notice change goes through here, so each notice gets exactly one timer.
@@ -77,7 +80,14 @@ import Persistence
       let noun = change.count == 1 ? "episode" : "episodes"
       // Restore never promises a return to Latest: the episode may no longer qualify.
       let verb = archived ? "archived" : change.count == 1 ? "restored to its show" : "restored to their shows"
-      let suffix = change.skipped > 0 ? " · \(change.skipped) skipped" : ""
+      var suffix = change.skipped > 0 ? " · \(change.skipped) skipped" : ""
+      var failed = 0
+      for id in change.downloadsToRemove {
+        do { try await removeDownload(id) } catch { failed += 1 }
+      }
+      if failed > 0 {
+        suffix += failed == 1 ? " · 1 download remains" : " · \(failed) downloads remain"
+      }
       show(Notice(message: "\(change.count) \(noun) \(verb)\(suffix)", canUndo: change.count > 0))
       pending = change.count > 0 ? change : nil
       return true

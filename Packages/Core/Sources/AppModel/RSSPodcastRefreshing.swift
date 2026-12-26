@@ -150,34 +150,20 @@ public actor RSSPodcastRefreshing: PodcastRefreshing {
 
     case .fetched(let response):
       let parsed = try FeedParser.parse(response.body)
-      await fetchClient.acceptValidators(from: response)
       let identities = EpisodeIdentityPolicy.identities(for: parsed.items)
-      let episodes = parsed.items.indices.compactMap { index -> RSSEpisodeUpsert? in
-        let item = parsed.items[index]
-        guard let identity = identities[index], let enclosure = item.enclosure else { return nil }
-        return RSSEpisodeUpsert(
-          identityKey: identity.key,
-          alternateIdentityKey: identity.alternateKey,
-          guid: item.guid,
-          title: item.title,
-          // The card renders the fullest notes; the row line keeps the short `description`,
-          // since `content:encoded` often opens with an image or heading.
-          synopsis: item.content ?? item.synopsis,
-          synopsisLine: FeedHTML.line(item.synopsis ?? item.content),
-          enclosureURL: enclosure.url,
-          enclosureType: enclosure.type,
-          declaredBytes: enclosure.lengthBytes,
-          publishedAt: item.pubDate.flatMap(FeedValueParsing.pubDate),
-          durationSeconds: item.durationText.flatMap(FeedValueParsing.duration),
-          seasonNumber: item.seasonNumber,
-          episodeNumber: item.episodeNumber,
-          artworkURL: FeedValueParsing.episodeArtworkURL(
-            item.artworkURL, channel: parsed.artworkURL, feedID: feedID),
-          episodeType: item.episodeType, linkURL: item.linkURL)
+      let episodes = parsed.items.indices.compactMap { index in
+        Self.upsert(
+          parsed.items[index], identity: identities[index], showArtworkURL: parsed.artworkURL,
+          feedID: feedID)
       }
+      // The feed still lists these, so they are not withdrawals, but they carry no audio to store.
+      let unplayableKeys = Set(
+        parsed.items.indices.compactMap { index in
+          parsed.items[index].enclosure == nil ? identities[index]?.key : nil
+        })
 
       _ = try await episodeStore.applyRefresh(
-        feedId: feedID, episodes: episodes,
+        feedId: feedID, episodes: episodes, stillListedKeys: unplayableKeys,
         notificationContext: currentNotificationContext(feedID: feedID)
           ?? .foreground(discoveredAt: now()))
       _ = try await episodeStore.sweepDroppedEpisodes(feedId: feedID)
@@ -185,11 +171,40 @@ public actor RSSPodcastRefreshing: PodcastRefreshing {
         feedId: feedID, title: parsed.title, author: parsed.author, synopsis: parsed.synopsis,
         language: parsed.language, artworkURL: parsed.artworkURL, showType: parsed.showType,
         websiteURL: parsed.websiteURL, refreshedAt: now())
+      // Only once everything the response carried is stored: with its validators accepted, the
+      // origin answers 304 and anything a failed write lost is never sent again.
+      await fetchClient.acceptValidators(from: response)
       // Held cloud state can only match episodes that exist, so it resolves after they commit.
       await cloudRefreshObserver?.feedRefreshCommitted(feedId: feedID)
 
       return episodes.count == parsed.items.count ? .complete : .partial
     }
+  }
+
+  /// Nil for an item with no identity or no enclosure.
+  private static func upsert(
+    _ item: ParsedFeedItem, identity: EpisodeIdentity?, showArtworkURL: URL?, feedID: Int64
+  ) -> RSSEpisodeUpsert? {
+    guard let identity, let enclosure = item.enclosure else { return nil }
+    return RSSEpisodeUpsert(
+      identityKey: identity.key,
+      alternateIdentityKey: identity.alternateKey,
+      guid: item.guid,
+      title: item.title,
+      // The card renders the fullest notes; the row line keeps the short `description`,
+      // since `content:encoded` often opens with an image or heading.
+      synopsis: item.content ?? item.synopsis,
+      synopsisLine: FeedHTML.line(item.synopsis ?? item.content),
+      enclosureURL: enclosure.url,
+      enclosureType: enclosure.type,
+      declaredBytes: enclosure.lengthBytes,
+      publishedAt: item.pubDate.flatMap(FeedValueParsing.pubDate),
+      durationSeconds: item.durationText.flatMap(FeedValueParsing.duration),
+      seasonNumber: item.seasonNumber,
+      episodeNumber: item.episodeNumber,
+      artworkURL: FeedValueParsing.episodeArtworkURL(
+        item.artworkURL, channel: showArtworkURL, feedID: feedID),
+      episodeType: item.episodeType, linkURL: item.linkURL)
   }
 
   private func finish(feedID: Int64, waiterID: UUID, cancelling: Bool) {

@@ -222,20 +222,22 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
                 .id(title)
                 .transition(.opacity)
             }
-            HStack(spacing: WhirrSpacing.xxSmall) {
-              if let subtitleSystemImage {
-                Image(systemName: subtitleSystemImage)
-                  .contentTransition(PlayerMotion.symbolSwapTransition(reduceMotion: reduceMotion))
-                  .transition(.opacity)
-                  .accessibilityHidden(true)
+            if dynamicTypeSize < .xxLarge {
+              HStack(spacing: WhirrSpacing.xxSmall) {
+                if let subtitleSystemImage {
+                  Image(systemName: subtitleSystemImage)
+                    .contentTransition(PlayerMotion.symbolSwapTransition(reduceMotion: reduceMotion))
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                }
+                Text(subtitle)
+                  .lineLimit(1)
+                  .contentTransition(.opacity)
               }
-              Text(subtitle)
-                .lineLimit(1)
-                .contentTransition(.opacity)
+              // On the row rather than the label so a status glyph matches the words beside it.
+              .font(WhirrTypeToken.caption.font)
+              .foregroundStyle(subtitleForegroundStyle.color)
             }
-            // On the row rather than the label so a status glyph matches the words beside it.
-            .font(WhirrTypeToken.caption.font)
-            .foregroundStyle(subtitleForegroundStyle.color)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           // Scoped to the text column: the transport and its play/pause symbol keep their own
@@ -312,9 +314,12 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
           .disabled(!isTransportEnabled)
         }
       }
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
     .padding(.horizontal, WhirrSpacing.small)
     .padding(.vertical, WhirrSpacing.xxSmall)
+    // The system tab accessory fixes its height. Keep the full metadata on the
+    // expand button and reserve one larger line for the title at accessibility sizes.
     .frame(maxWidth: contentMaxWidth ?? .infinity)
     .foregroundStyle(contentForegroundStyle.color)
     // A direct environment override stops at this content hierarchy. `preferredColorScheme` would
@@ -325,7 +330,7 @@ public struct MiniPlayerView<Cover: View, Accessory: View>: View {
 
 extension MiniPlayerView {
   private var titleFont: Font {
-    .system(size: titlePointSize, weight: .semibold)
+    .system(size: min(28, titlePointSize), weight: .semibold)
   }
 
   @ViewBuilder private var titleLabel: some View {

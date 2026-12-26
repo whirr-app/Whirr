@@ -249,12 +249,11 @@ struct SearchResultsList: View {
       actions: actions,
       onRead: menu.map { menu in { onPresentReader(menu.itemID, row.title, menu.category) } }
     )
-    .plainRowSeparator(isShown: showsSeparator, leadingInset: Self.itemSeparatorLeadingInset)
-    .plainArtworkListRow(horizontalInset: pageInset)
     // VoiceOver reads the title and match reason/author as one utterance, not two separate rows.
-    .accessibilityElement(children: .combine)
     .accessibilityLabel(Text(spokenText))
     .unavailableOfflineAccessibility(isUnplayableOffline)
+    .plainRowSeparator(isShown: showsSeparator, leadingInset: Self.itemSeparatorLeadingInset)
+    .plainArtworkListRow(horizontalInset: pageInset)
     .onAppear {
       guard coverID != nil, let index = coverIndexByRowID[row.id] else { return }
       artworkPrefetcher.observe(
@@ -293,11 +292,11 @@ struct SearchResultsList: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(
+      Text(SearchViewPresentation.displayAccessibilityLabel(for: row, showTitles: showTitles))
+    )
     .plainRowSeparator(isShown: showsSeparator)
     .plainArtworkListRow(horizontalInset: pageInset)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(
-      Text(SearchViewPresentation.displayAccessibilityLabel(for: row, showTitles: showTitles)))
   }
 
   private func selectItem(_ row: SearchResultRow) {

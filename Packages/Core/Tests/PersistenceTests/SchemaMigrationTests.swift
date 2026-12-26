@@ -58,11 +58,127 @@ import Testing
         "v89", "v90", "v91", "v92", "v93", "v94", "v95", "v96", "v97", "v98",
         "v99", "v100", "v101", "v102", "v103", "v104", "v105", "v106", "v107", "v108",
         "v109", "v110", "v111", "v112", "v113", "v114",
-        "v115", "v116", "v117", "v118", "v119", "v120", "v121", "v122", "v123",
+        "v115", "v116", "v117", "v118", "v119", "v120", "v121", "v122", "v123", "v124", "v125", "v126", "v127", "v128",
+        "v129", "v130", "v131",
       ])
   }
 
   /// No existing account signed in through OpenID, so every row upgrades to false.
+  @Test func v126DistinguishesFrozenAndPossiblyCoalescedAttempts() throws {
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in SchemaV1.registerSearchFunctions(db) }
+    let queue = try DatabaseQueue(configuration: configuration)
+    try SchemaV1.migrator().migrate(queue, upTo: "v125")
+    try queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO account (id, clientUUID, credentialNamespace, serverBaseURL, serverUserId, serverVersion)
+          VALUES (1, 'client', 'account:client', 'https://example.com', 'user', '2.37.2');
+          INSERT INTO outboxOperation (accountId, clientOperationId, entityKey, operationKind, coalescingKey,
+              payloadVersion, localSequence, attempts, state, payloadAccumulatedDeltaSeconds)
+          VALUES (1, 'a', 'a', 'sessionSync', 'a', 1, 3, 1, 'sending', 15),
+                 (1, 'b', 'b', 'sessionSync', 'b', 1, 4, 1, 'pending', 19),
+                 (1, 'c', 'c', 'sessionSync', 'c', 1, 5, 0, 'pending', 10);
+          """)
+    }
+    try SchemaV1.migrator().migrate(queue)
+    try queue.read { db in
+      let rows = try Row.fetchAll(db, sql: "SELECT * FROM outboxOperation ORDER BY id")
+      let deltas: [Double?] = rows.map { $0["unverifiedSyncDelta"] }
+      let sequences: [Int64?] = rows.map { $0["unverifiedSyncSequence"] }
+      #expect(deltas == [15, 19, nil])
+      #expect(sequences == [3, nil, nil])
+    }
+  }
+
+  @Test func v130MarksExistingItemsAsPresent() throws {
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in SchemaV1.registerSearchFunctions(db) }
+    let queue = try DatabaseQueue(configuration: configuration)
+    try SchemaV1.migrator().migrate(queue, upTo: "v129")
+    try queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO account (id, clientUUID, credentialNamespace, serverBaseURL, serverUserId, serverVersion)
+          VALUES (1, 'client', 'account:client', 'https://example.com', 'user', '2.38.0');
+          INSERT INTO library (id, accountId, serverLibraryId, name, mediaType)
+          VALUES (1, 1, 'library', 'Books', 'book');
+          INSERT INTO item (id, accountId, libraryId, serverItemId, mediaKind, title, sortTitle)
+          VALUES (1, 1, 1, 'item', 'book', 'Kept', 'kept');
+          """)
+    }
+
+    try SchemaV1.migrator().migrate(queue)
+
+    let item = try #require(try queue.read { db in try ItemRecord.fetchOne(db, key: 1) })
+    #expect(item.title == "Kept")
+    #expect(item.isMissing == false)
+  }
+
+  /// Only a fetched record this account could not merge asks for another full fetch. A held send, a
+  /// different category and another session's hold all resume as they were.
+  @Test(
+    arguments: [
+      ("current", "unmergeable", nil, false), ("current", "unmergeable", 4, true),
+      ("current", "malformed", nil, true), ("ended", "unmergeable", nil, true),
+    ] as [(String, String, Int64?, Bool)])
+  func v131FetchesAgainOnlyForAnUnmergeableFetchedRecord(
+    namespace: String, category: String, generation: Int64?, resumes: Bool
+  ) throws {
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in SchemaV1.registerSearchFunctions(db) }
+    let queue = try DatabaseQueue(configuration: configuration)
+    try SchemaV1.migrator().migrate(queue, upTo: "v130")
+    try queue.write { db in
+      try db.execute(
+        sql: """
+          UPDATE podcastCloudTransport
+          SET namespace = ?, bootstrapComplete = 1, engineState = ?, zoneEstablished = 1
+          """, arguments: [Data("current".utf8), Data([1])])
+      try db.execute(
+        sql: """
+          INSERT INTO podcastCloudHeldRecord (namespace, recordName, generation, category, observedAt)
+          VALUES (?, 'v1.settings.a.b', ?, ?, '2026-12-25 20:07:32.000')
+          """, arguments: [Data(namespace.utf8), generation, category])
+    }
+
+    try SchemaV1.migrator().migrate(queue)
+
+    try queue.read { db in
+      let row = try #require(try Row.fetchOne(db, sql: "SELECT * FROM podcastCloudTransport"))
+      #expect(row["bootstrapComplete"] == resumes)
+      #expect(row["engineState"] == (resumes ? Data([1]) : nil))
+      #expect(row["zoneEstablished"] == true)
+      #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM podcastCloudHeldRecord") == 1)
+    }
+  }
+
+  @Test func v125QueuesOnlyExistingArchivesAndKeepsTheirDates() throws {
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in SchemaV1.registerSearchFunctions(db) }
+    let queue = try DatabaseQueue(configuration: configuration)
+    try SchemaV1.migrator().migrate(queue, upTo: "v124")
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    try queue.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO rssFeed (id, feedURL, subscribedAt) VALUES (1, 'https://example.org/feed', ?);
+          INSERT INTO rssEpisode (id, feedId, identityKey, title, enclosureURL, lastSeenGeneration)
+          VALUES (1, 1, 'one', 'One', 'https://example.org/1', 0),
+                 (2, 1, 'two', 'Two', 'https://example.org/2', 0);
+          INSERT INTO rssEpisodeArchive VALUES (1, ?, 'a'), (2, NULL, 'b');
+          DELETE FROM podcastCloudDirty;
+          """, arguments: [date, date])
+    }
+    try SchemaV1.migrator().migrate(queue)
+    try queue.read { db in
+      let entries = try PodcastCloudDirtyLog.entries(in: db)
+      #expect(entries == [.init(kind: .archive, key: "1")])
+      let stored = try Date.fetchOne(db, sql: "SELECT archivedAt FROM rssEpisodeArchive WHERE episodeId = 1")
+      #expect(stored == date)
+    }
+  }
+
   @Test func v89RecordsExistingAccountsAsNotSigningInWithOpenID() throws {
     var configuration = Configuration()
     configuration.prepareDatabase { db in

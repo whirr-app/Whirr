@@ -103,6 +103,136 @@ extension OutboxStore {
     )
     """
 
+  /// Withholds a session's rows while an audio reset of the same book or episode is unsent: that
+  /// reset deletes whatever row the server holds when it is sent, so listening resumed since must
+  /// arrive after it. Session rows have their own entity key, so queue order alone cannot say so.
+  ///
+  /// The stored position is 0 until listening resumes. Rows from before the reset are not withheld:
+  /// their zeroed position would recreate the row if it arrived after the DELETE. A reset held for
+  /// the user or dead-lettered may never be sent, so it withholds nothing.
+  private static let unsentResetEligibilitySQL = """
+    NOT EXISTS (
+      SELECT 1
+      FROM playbackSession AS resumedSession
+      JOIN item AS resumedItem ON resumedItem.id = resumedSession.itemId
+      JOIN mediaProgress AS resumedProgress
+        ON resumedProgress.accountId = resumedSession.accountId
+        AND resumedProgress.itemId = resumedSession.itemId
+        AND resumedProgress.podcastEpisodeId IS resumedSession.podcastEpisodeId
+      JOIN outboxOperation AS unsentReset
+        ON unsentReset.accountId = resumedSession.accountId
+        AND unsentReset.entityKey = resumedItem.serverItemId
+        AND unsentReset.podcastEpisodeId IS resumedSession.podcastEpisodeId
+      WHERE resumedSession.id = outboxOperation.playbackSessionId
+        AND resumedProgress.currentTime > 0
+        AND unsentReset.operationKind = '\(OutboxOperationKind.progressReset.rawValue)'
+        AND unsentReset.payloadResetMedium = '\(ProgressResetMedium.audio.rawValue)'
+        AND unsentReset.state IN (
+          '\(OutboxOperationState.pending.rawValue)',
+          '\(OutboxOperationState.sending.rawValue)',
+          '\(OutboxOperationState.retryWaiting.rawValue)'
+        )
+    )
+    """
+
+  /// When this device last listened to a book or episode, among sessions with a row still to send.
+  /// One held for the user or dead-lettered may never be sent, so it does not count. `offlineOnly` leaves
+  /// out streams, whose `/sync` the server takes whatever its time.
+  static func unsentListeningSQL(
+    accountId: String, itemId: String, episodeId: String = "NULL", offlineOnly: Bool = false
+  ) -> String {
+    """
+    (
+      SELECT MAX(COALESCE(heard.lastActivityAt, heard.updatedAt))
+      FROM playbackSession AS heard
+      JOIN outboxOperation AS heardRow ON heardRow.playbackSessionId = heard.id
+      WHERE heard.accountId = \(accountId)
+        AND heard.itemId = \(itemId)
+        AND heard.podcastEpisodeId IS \(episodeId)
+        \(offlineOnly ? "AND heard.isOffline = 1" : "")
+        AND (
+          heard.lastActivityAt IS NOT NULL OR heard.listenedDeltaSeconds > 0
+          OR heard.acknowledgedListenedSeconds > 0
+        )
+        AND heardRow.state IN (
+          '\(OutboxOperationState.pending.rawValue)',
+          '\(OutboxOperationState.sending.rawValue)',
+          '\(OutboxOperationState.retryWaiting.rawValue)'
+        )
+    )
+    """
+  }
+
+  /// Withholds a book's session rows while an older reading position, or an older reset of one, is
+  /// unsent. The server has one `lastUpdate` for both places, so whichever was reached first must
+  /// arrive first. A reset also puts the listening place back, so nothing may arrive during it. Only the
+  /// latest unsent listening is compared, so either every session row waits or the reading does
+  /// (`OutboxDrainer.isBehindListening`), never both.
+  private static let unsentReadingEligibilitySQL = """
+    NOT EXISTS (
+      SELECT 1
+      FROM playbackSession AS listenedSession
+      JOIN item AS listenedItem ON listenedItem.id = listenedSession.itemId
+      JOIN outboxOperation AS unsentReading
+        ON unsentReading.accountId = listenedSession.accountId
+        AND unsentReading.entityKey = listenedItem.serverItemId
+      WHERE listenedSession.id = outboxOperation.playbackSessionId
+        AND listenedSession.podcastEpisodeId IS NULL
+        AND (
+          unsentReading.operationKind = '\(OutboxOperationKind.ebookPosition.rawValue)'
+          OR (unsentReading.operationKind = '\(OutboxOperationKind.progressReset.rawValue)'
+            AND unsentReading.payloadResetMedium = '\(ProgressResetMedium.ebook.rawValue)')
+        )
+        AND unsentReading.state IN (
+          '\(OutboxOperationState.pending.rawValue)',
+          '\(OutboxOperationState.sending.rawValue)',
+          '\(OutboxOperationState.retryWaiting.rawValue)'
+        )
+        AND COALESCE(unsentReading.reachedAt, '')
+          <= \(unsentListeningSQL(accountId: "listenedSession.accountId", itemId: "listenedSession.itemId"))
+    )
+    """
+
+  private static let sessionEligibilitySQL = """
+    \(unsentResetEligibilitySQL)
+    AND \(unsentReadingEligibilitySQL)
+    """
+
+  /// Whether a later sitting of the same book or episode has an upload waiting that this one must
+  /// not overtake. With no row for the title the server creates one from the first upload it takes,
+  /// stamped on arrival, and refuses the later sitting's place from then on. A later sitting the
+  /// server has already answered for holds nothing back, so steady playback cannot starve an older
+  /// one. Nor does one parked for the user or dead-lettered, which may never be sent.
+  ///
+  /// Takes one argument, the time by which a closed later sitting's retry would be due. If it is
+  /// due, it goes in the same request, ahead of this one.
+  private static let laterSittingUnsentSQL = """
+    EXISTS (
+      SELECT 1
+      FROM playbackSession AS sitting
+      JOIN playbackSession AS later
+        ON later.accountId = sitting.accountId
+        AND later.itemId = sitting.itemId
+        AND later.podcastEpisodeId IS sitting.podcastEpisodeId
+        AND COALESCE(later.lastActivityAt, later.updatedAt)
+          > COALESCE(sitting.lastActivityAt, sitting.updatedAt)
+      JOIN outboxOperation AS laterUpload ON laterUpload.playbackSessionId = later.id
+      WHERE sitting.id = outboxOperation.playbackSessionId
+        AND later.acknowledgedActivityAt IS NULL
+        AND (
+          (laterUpload.operationKind = '\(OutboxOperationKind.localSessionProgress.rawValue)'
+            AND laterUpload.state IN (
+              '\(OutboxOperationState.pending.rawValue)',
+              '\(OutboxOperationState.sending.rawValue)',
+              '\(OutboxOperationState.retryWaiting.rawValue)'
+            ))
+          OR (laterUpload.operationKind = '\(OutboxOperationKind.localSessionUpload.rawValue)'
+            AND laterUpload.state = '\(OutboxOperationState.retryWaiting.rawValue)'
+            AND laterUpload.nextAttemptAt > ?)
+        )
+    )
+    """
+
   /// The allowed-transition matrix; any other pair makes `transition(operationId:to:)` throw.
   ///
   /// - `pending -> sending`: a drain attempt begins.
@@ -187,6 +317,22 @@ extension OutboxStore {
 
     if newState == .sending {
       record.attempts += 1
+      if record.resetPosition == true,
+        record.operationKind == OutboxOperationKind.sessionSync.rawValue
+          || record.operationKind == OutboxOperationKind.sessionClose.rawValue,
+        let id = record.playbackSessionId, let session = try PlaybackSessionRecord.fetchOne(db, key: id),
+        let progress =
+          try MediaProgressRecord
+          .filter(Column("accountId") == session.accountId)
+          .filter(Column("itemId") == session.itemId)
+          .filter(Column("podcastEpisodeId") == session.podcastEpisodeId)
+          .fetchOne(db), progress.localSequence > record.localSequence
+      {
+        record.payloadCurrentTime = progress.currentTime
+      }
+      if record.operationKind == OutboxOperationKind.sessionTailUpload.rawValue {
+        try PlaybackSessionStore.catchUpWaitingTail(db, tail: &record)
+      }
     }
     record.state = newState
     record.nextAttemptAt = nextAttemptAt
@@ -308,6 +454,7 @@ extension OutboxStore {
               AND outboxOperation.state IN (?, ?)
               AND outboxOperation.operationKind != ?
               AND \(Self.outboundWorkItemEligibilitySQL)
+              AND \(Self.sessionEligibilitySQL)
             ORDER BY outboxOperation.localSequence, outboxOperation.id
             """,
           // `localSessionUpload` belongs to the `local-all` batch drain alone. It shares its
@@ -334,6 +481,7 @@ extension OutboxStore {
             AND outboxOperation.state IN (?, ?)
             AND outboxOperation.operationKind != ?
             AND \(Self.outboundWorkItemEligibilitySQL)
+            AND \(Self.sessionEligibilitySQL)
           """,
         arguments: [
           accountId, Self.queuedStateValues[0], Self.queuedStateValues[1],
@@ -343,11 +491,14 @@ extension OutboxStore {
   }
 
   /// Every queued (`pending`/`retryWaiting`) `localSessionUpload` operation for this account,
-  /// oldest `localSequence` first, capped at `limit`: the bounded-batch input for
-  /// `OutboxDrainer`'s `local-all` requests (API-CONVENTIONS.md rule 10).
+  /// last heard first, capped at `limit`: the bounded-batch input for `OutboxDrainer`'s
+  /// `local-all` requests (API-CONVENTIONS.md rule 10). The order is by the time each upload
+  /// carries, which is what the server compares, not by `localSequence`, which restarts when a
+  /// progress row is deleted.
   ///
-  /// With `dueBy`, only rows whose `nextAttemptAt` is absent or not after it. The filter must run
-  /// before `LIMIT`, or a full window of backed-off rows hides every newer due row.
+  /// With `dueBy`, only rows that may be sent then: `nextAttemptAt` is absent or not after it, and
+  /// no later sitting must go first (`laterSittingUnsentSQL`). The filter must run before `LIMIT`,
+  /// or a full window of backed-off rows hides every other due row.
   public func fetchQueuedLocalSessionUploads(
     accountId: Int64, limit: Int, dueBy: Date? = nil
   ) throws -> [OutboxOperationRecord] {
@@ -359,8 +510,11 @@ extension OutboxStore {
       ]
       var dueSQL = ""
       if let dueBy {
-        dueSQL = "AND (outboxOperation.nextAttemptAt IS NULL OR outboxOperation.nextAttemptAt <= ?)"
-        arguments += [dueBy]
+        dueSQL = """
+          AND (outboxOperation.nextAttemptAt IS NULL OR outboxOperation.nextAttemptAt <= ?)
+          AND NOT \(Self.laterSittingUnsentSQL)
+          """
+        arguments += [dueBy, dueBy]
       }
       arguments += [limit]
       return
@@ -382,8 +536,13 @@ extension OutboxStore {
                   AND inProgress.state = ?
               )
               AND \(Self.outboundWorkItemEligibilitySQL)
+              AND \(Self.sessionEligibilitySQL)
               \(dueSQL)
-            ORDER BY outboxOperation.localSequence, outboxOperation.id
+            ORDER BY (
+                SELECT COALESCE(session.lastActivityAt, session.updatedAt)
+                FROM playbackSession AS session
+                WHERE session.id = outboxOperation.playbackSessionId
+              ) DESC, outboxOperation.localSequence DESC, outboxOperation.id DESC
             LIMIT ?
             """,
           arguments: arguments)

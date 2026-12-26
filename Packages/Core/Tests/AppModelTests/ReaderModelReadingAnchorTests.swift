@@ -6,6 +6,25 @@ import Testing
 @testable import AppModel
 
 extension ReaderModelTests {
+  @Test func immediateAnchorBeatsLongTimeout() async {
+    let dropped = await withTaskGroup(of: Int.self) { group in
+      for _ in 0..<16 {
+        group.addTask {
+          var lost = 0
+          for _ in 0..<1000 {
+            let result = await BoundedWait.value(within: .seconds(60)) { 42 }
+            if result != 42 { lost += 1 }
+          }
+          return lost
+        }
+      }
+      var total = 0
+      for await lost in group { total += lost }
+      return total
+    }
+    #expect(dropped == 0)
+  }
+
   // MARK: - Reading anchor
 
   @Test("each persisted position writes its own anchor after it")

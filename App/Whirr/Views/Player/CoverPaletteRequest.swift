@@ -195,7 +195,7 @@ extension CoverPaletteService {
         await CoverPaletteWriter.cachedSourceBytes(displayed: displayed) { await reader.data(for: $0) }
       }
       guard CoverPaletteWriter.mayJoinDisplayFetch(displayed, requestClass: .visible) else {
-        return CoverBytes(cached: cached, awaitArrival: {})
+        return CoverBytes(cached: cached, awaitArrival: nil)
       }
       return CoverBytes(cached: cached, awaitArrival: { await joiner.awaitArrival(for: displayed) })
     }
@@ -209,43 +209,16 @@ extension CoverPaletteService {
     /// The cached compressed cover bytes, or `nil` while they are still in flight.
     var cached: @Sendable () async -> Data?
     /// Resolves once the artwork operation for this key has finished, whatever its outcome.
-    var awaitArrival: @Sendable () async -> Void
+    var awaitArrival: (@Sendable () async -> Void)?
 
-    /// Production wiring. `ArtworkImagePipeline` coalesces by `ArtworkKey`, so when the on-screen
-    /// cover is already fetching this key this joins that operation and adds no transfer of its
-    /// own. `CoverImageClient` caches the response on the way past, so the second read hits.
-    static func artwork(
-      key: ArtworkKey,
-      coverClient: any ArtworkServing,
-      pipeline: ArtworkImagePipeline = .shared
-    ) -> Self {
-      Self(
-        cached: { await coverClient.data(for: key) },
-        awaitArrival: { _ = await pipeline.image(for: key, priority: .visible, client: coverClient) })
-    }
-
-    /// Bytes for a surface displaying `displayed`, by `CoverPaletteWriter`'s rules for a visible
-    /// request: the cached palette source, and a wait on the displayed cover's own fetch only when
-    /// that cover can stand in for the card. Main-actor for the same reason as `Artwork.bytes`.
+    /// Players, detail pages and cards share the same source and arrival policy.
     @MainActor
     static func paletteSource(
       displayed: ArtworkKey,
       coverClient: any ArtworkServing,
       pipeline: ArtworkImagePipeline = .shared
     ) -> Self {
-      let cached: @Sendable () async -> Data? = {
-        await CoverPaletteWriter.cachedSourceBytes(displayed: displayed) {
-          await coverClient.data(for: $0)
-        }
-      }
-      guard CoverPaletteWriter.mayJoinDisplayFetch(displayed, requestClass: .visible) else {
-        return Self(cached: cached, awaitArrival: {})
-      }
-      return Self(
-        cached: cached,
-        awaitArrival: {
-          _ = await pipeline.image(for: displayed, priority: .visible, client: coverClient)
-        })
+      Artwork(coverClient: coverClient, pipeline: pipeline).bytes(displayed: displayed)
     }
   }
 }

@@ -30,6 +30,8 @@ struct ContentView: View {
     .task(id: scenePhase) {
       guard scenePhase == .active else { return }
       await model.initialize()
+      // Checks completed files once, before the inventory below reports them to the phone.
+      await model.downloadsController.reloadDownloads(foreground: true)
       // A wrist raise is the one moment the Watch can tell the phone where its link stands.
       model.publishStatusReport()
       // Anything a background wake could not finish is caught up when the owner opens the app.

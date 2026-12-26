@@ -438,8 +438,11 @@ struct PlaybackLookBackTests {
 
   /// After a sleep timer closes the session, the next play reopens one, which loads at the saved
   /// position: Listen from here and Read Along must still play from the offset they found.
-  @Test func playFromAnOffsetAfterASleepTimerReopensAtTheOffset() async {
+  /// So must a book the Watch holds a different place for: the listener chose this one.
+  @Test(arguments: [nil, 40.0])
+  func playFromAnOffsetAfterASleepTimerReopensAtTheOffset(handedOver: Double?) async {
     let harness = makeHarness()
+    harness.model.authorizePlaybackStart = { _, _ in .allowed(position: handedOver) }
     await start(harness, prepared(itemID: "book", source: .local))
     harness.player.isPlaybackIntended = false
     harness.player.pushProgress(
@@ -462,5 +465,28 @@ struct PlaybackLookBackTests {
     }
     #expect(loads == [900])
     #expect(harness.player.intents.last == .play)
+  }
+
+  /// Resume Listening plays from where this device was, which is no choice of place: a Watch that
+  /// has since listened on keeps its own.
+  @Test func playFromWhereThisDeviceWasYieldsToTheWatch() async {
+    let harness = makeHarness()
+    await start(harness, prepared(itemID: "book", source: .local))
+    harness.player.isPlaybackIntended = false
+    harness.model.freshLocalSessionOnNextPlay = (itemID: "book", episodeID: nil)
+    harness.model.authorizePlaybackStart = { _, _ in .allowed(position: 40) }
+    let before = harness.player.intents.count
+
+    harness.model.play(fromGlobalOffset: harness.model.currentTime)
+
+    await waitUntil {
+      harness.player.intents.dropFirst(before).contains { intent in
+        if case .load = intent { true } else { false }
+      }
+    }
+    let loads = harness.player.intents.dropFirst(before).compactMap { intent -> Double? in
+      if case .load(_, let position, _, _) = intent { position } else { nil }
+    }
+    #expect(loads == [40])
   }
 }

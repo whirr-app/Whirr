@@ -6,6 +6,13 @@ import Testing
 
 @Suite("Home more view presentation")
 struct HomeMoreViewPresentationTests {
+  @Test func readingColumnIsLimitedToWideLatestEpisodes() {
+    #expect(HomeMoreViewPresentation.readingWidth(.newEpisodes, available: 1200) == 800)
+    #expect(HomeMoreViewPresentation.readingWidth(.newEpisodes, available: 740) == 740)
+    #expect(HomeMoreViewPresentation.readingWidth(.newEpisodes, available: 420) == nil)
+    #expect(HomeMoreViewPresentation.readingWidth(.downloaded, available: 1200) == nil)
+  }
+
   private func makeItem(author: String? = "Octavia Butler") -> HomeItem {
     HomeItem(
       serverItemId: "item-1", title: "Kindred", author: author, category: .audiobook,

@@ -18,13 +18,14 @@ extension WatchPlaybackController {
     lastClosedNativeFinished = false
     await Self.settled(reconciliationTask)
     try Task.checkCancellation()
-    if handoffPosition == nil { await refreshSharedProgress() }
-    try Task.checkCancellation()
+    // Before the refresh: a row sent and acknowledged during it must not look like a reset.
     let retainedRows = await progressStore?.allSessions() ?? []
+    let hasServerAnswer = handoffPosition == nil ? await refreshSharedProgress() : false
+    try Task.checkCancellation()
     let shared = WatchResumeCandidates.row(for: selection, in: serverProgress)
     let start = WatchResumeCandidates.start(
       for: selection, handoff: handoffPosition, rows: retainedRows, bookmark: bookmark,
-      serverRows: serverProgress, now: .now)
+      serverRows: serverProgress, hasServerAnswer: hasServerAnswer, now: .now)
     let local = downloads.filter { $0.selection == selection && $0.isPlayable }.sorted { $0.fileIndex < $1.fileIndex }
     let all = downloads.filter { $0.selection == selection }
     let duration: Double
@@ -93,16 +94,17 @@ extension WatchPlaybackController {
   /// A paused title may have been played further on another device since the Watch last played
   /// it. The server is the source of truth, so newer listening there moves the Watch to it.
   /// The move is not a Watch listen: it adopts listening done elsewhere.
-  func catchUpToSharedProgress(_ selection: WatchSelection, _ id: Attempt) async throws {
+  func sharedResumePosition(_ selection: WatchSelection, _ id: Attempt) async throws -> Double? {
+    if let native = WatchNativeSelection(selection) { return try await phoneResumePosition(native, id) }
     let local = WatchResumePosition.Candidate(position: audio.position, listenedAt: listening.lastListened(selection))
     await refreshSharedProgress()
     try Task.checkCancellation()
     guard machine.isCurrent(id),
       let shared = WatchResumeCandidates.shared(for: selection, in: serverProgress, now: .now),
       WatchResumePosition.sharedSupersedes(local: local, shared: shared)
-    else { return }
+    else { return nil }
     // A title finished elsewhere replays from the beginning, as a fresh start of it would.
-    try await coordinator.seek(to: shared.finished ? 0 : shared.position)
+    return shared.finished ? 0 : shared.position
   }
   /// A paused title holds no row; playing again opens one at the current position.
   func reopenRow() async {
@@ -115,10 +117,10 @@ extension WatchPlaybackController {
       WatchDiagnostics.record(.progressPersistenceFailed)
     }
   }
-  /// The retained bookmark, dated by the last listen to its title in this process.
+  /// The retained bookmark, dated by the last listen to its title.
   var bookmark: WatchResumeCandidates.Bookmark? {
     retainedSelection.map {
-      .init(selection: $0, position: retainedPosition, listenedAt: listening.lastListened($0))
+      .init(selection: $0, position: retainedPosition, listenedAt: listening.lastListened($0) ?? retainedListenedAt)
     }
   }
 }

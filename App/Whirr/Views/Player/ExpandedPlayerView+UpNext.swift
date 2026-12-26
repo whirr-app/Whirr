@@ -11,7 +11,7 @@ extension ExpandedPlayerView {
     InlineUpNextPresentation.placement(
       widthClass: horizontalSizeClass == .regular ? .regular : .compact,
       isCompactHeight: verticalSizeClass == .compact,
-      isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+      isAccessibilitySize: dynamicTypeSize.isAccessibilitySize, pageHeight: queuePageHeight)
   }
 
   private var upNextSheetBinding: Binding<Bool> {
@@ -20,10 +20,13 @@ extension ExpandedPlayerView {
         InlineUpNextPresentation.isSheetPresented(
           isShowingUpNext: isShowingUpNext, placement: upNextPlacement)
       },
-      set: { isShowingUpNext = $0 })
+      // A resize can dismiss the sheet while the same queue is still visible inline.
+      set: { presented in
+        if upNextPlacement == .sheet { isShowingUpNext = presented }
+      })
   }
 
-  func upNextQueue(style: ListeningQueueSheet.Style) -> some View {
+  func upNextQueue(style: ListeningQueueSheet.Style, isShown: Bool = true) -> some View {
     PlayerUpNextSheet(
       model: deferredQueue.resolve(makeListeningQueueModel),
       coverClient: coverClient,
@@ -32,8 +35,10 @@ extension ExpandedPlayerView {
       onPlayNowCommitted: onPlayNowCommitted,
       onOpenEpisode: openEpisodeFromQueueAction,
       style: style,
+      inlineCanvas: style == .inline ? ambientCanvas : nil,
       paletteService: paletteService,
       followedShowArtworkSources: followedShowArtworkSources,
+      isShown: isShown,
       isPresented: $isShowingUpNext
     )
   }
@@ -64,14 +69,27 @@ extension ExpandedPlayerView {
   /// sheet treatment as the sheets above, so nothing competes with the page's ScrollView.
   func upNextSheetPresentation<Content: View>(_ content: Content) -> some View {
     content
+      .onChange(of: upNextPlacement) { _, placement in
+        if isShowingUpNext && placement == .sheet { onQueuePresented() }
+        updateInlineQueueMount()
+      }
       .sheet(isPresented: upNextSheetBinding, onDismiss: upNextSheetDismissed) {
         upNextQueue(style: .sheet)
           .queueDetents(selection: $upNextDetent)
       }
   }
 
+  func updateInlineQueueMount() {
+    isInlineQueueMounted = InlineUpNextPresentation.keepsInlineQueueMounted(
+      isInlineQueueMounted,
+      InlineUpNextPresentation.isInlineShown(
+        isShowingUpNext: isShowingUpNext, placement: upNextPlacement),
+      upNextPlacement)
+  }
+
   /// The sheet reports its own dismissal; the inline queue has only this flag.
   func upNextVisibilityChanged(_ isPresented: Bool) {
+    updateInlineQueueMount()
     if isPresented {
       if InlineUpNextPresentation.freezesCommittedIdentity(upNextPlacement) {
         onQueuePresented()

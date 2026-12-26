@@ -2,6 +2,9 @@
   ▿ _renderProbe: Environment<Optional<RenderProbe>>
     ▿ content: Content
       - keyPath: WritableKeyPath<EnvironmentValues, Optional<RenderProbe>>
+  ▿ _typeSize: Environment<DynamicTypeSize>
+    ▿ content: Content
+      - keyPath: WritableKeyPath<EnvironmentValues, DynamicTypeSize>
   - accessibilityIdentifier: Optional<String>.none
   - accessibilityLabel: "Chapter 3: The Signal"
   - accessibilityValue: "Starts at 42 minutes, 18 minutes long"

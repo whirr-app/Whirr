@@ -58,7 +58,7 @@ struct MiniPlayerMenuTests {
     let actions = ItemActionsModel(
       downloadStatus: DownloadStatusStore(downloadReading: NoOpDownloadReading()),
       downloadIntents: NoOpDownloadIntents(), progressIntents: progress,
-      extrasAccess: NoOpItemDetailExtrasAccess())
+      extrasAccess: NoOpItemDetailExtrasAccess(), episodeIntents: NoOpPodcastEpisodeIntents())
 
     Self.menu(playback, actions: actions).markAsFinished()
 

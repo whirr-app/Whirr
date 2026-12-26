@@ -188,9 +188,7 @@ public struct WatchDownloadManifest: Codable, Sendable, Equatable, Identifiable 
 
   /// Whether `indices`, one per manifest in a group, account for every track of a plan that
   /// expected `expectedCount` files. The server numbers audio files from 1, so the base is not
-  /// assumed: the rule is one distinct index per expected track, the same rule
-  /// `WatchDownloadStore.isGroupComplete` applies before playback, so the row and the play path
-  /// cannot disagree.
+  /// assumed. Playback also checks the files themselves before using the plan.
   public static func indicesCoverPlan(_ indices: [Int], expectedCount: Int) -> Bool {
     expectedCount > 0 && expectedCount <= maxPlanTracks && indices.count == expectedCount
       && Set(indices).count == expectedCount

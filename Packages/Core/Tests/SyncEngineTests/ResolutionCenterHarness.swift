@@ -147,3 +147,27 @@ final class ResolutionCenterHarness: @unchecked Sendable {
       body: try! JSONSerialization.data(withJSONObject: ["mediaProgresses": [[String: Any]]()]))
   }
 }
+
+extension ResolutionCenterHarness {
+  /// Seeds an audio reset of the fixture item already held for review, with the ebook place it
+  /// saved before its first DELETE.
+  @discardableResult
+  func seedHeldReset(capture: ProgressResetCapture) async throws -> Int64 {
+    _ = try await mediaProgressDAO.writeLocalAsync(
+      accountId: accountId, identity: .item(itemId: itemRowId),
+      field: .audio(currentTime: 300, isFinished: false), originKey: "device")
+    try await ItemProgressIntentStore(database: database).resetProgressAsync(
+      itemID: DownloadCoordinatorHarness.itemID, originKey: "device")
+    let operation = try #require(
+      try await database.readAsync { db in
+        try OutboxOperationRecord
+          .filter(Column("operationKind") == OutboxOperationKind.progressReset.rawValue)
+          .fetchOne(db)
+      })
+    let operationId = try #require(operation.id)
+    try await outbox.recordProgressResetCaptureAsync(
+      operationId: operationId, capture: capture, baselineId: "row-x", baselineLastUpdate: nil)
+    _ = try outbox.transition(operationId: operationId, to: .needsResolution)
+    return operationId
+  }
+}

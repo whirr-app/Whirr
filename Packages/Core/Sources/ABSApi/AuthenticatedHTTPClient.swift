@@ -91,10 +91,34 @@ actor AuthenticatedHTTPClient: HTTPClienting {
       tokens = try await refreshTokens(proactive: true)
     }
 
+    let sentEpoch = credentialEpoch
     let response = try await transport.send(authorized(request, accessToken: tokens.accessToken))
     await reportServerDate(from: response)
     guard response.statusCode == 401 else { return response }
 
+    // Reactive path (API-CONVENTIONS.md rule 3/4): exactly one refresh, one retry, never a loop.
+    let refreshedTokens = try await tokensAfterRefusal(epoch: sentEpoch)
+    // Retryable: the drainer re-reads the server before sending again with the new token.
+    guard request.replaysAfterRefresh else { throw APIError.transport }
+    let retryEpoch = credentialEpoch
+    let retryResponse = try await transport.send(authorized(request, accessToken: refreshedTokens.accessToken))
+    await reportServerDate(from: retryResponse)
+    guard retryResponse.statusCode != 401 else {
+      if credentialEpoch != retryEpoch {
+        _ = try replacementTokens()
+        throw APIError.transport
+      }
+      // A retried resource request that is still 401 is itself a definitive rejection (rule 4a).
+      reauthenticationRequired = true
+      await authEventObserving.authEvent(.reauthenticationRequired(account))
+      throw APIError.unauthorized
+    }
+    return retryResponse
+  }
+
+  /// The pair to retry with after a 401 to a request sent under `epoch`.
+  private func tokensAfterRefusal(epoch: UInt64) async throws -> TokenPair {
+    guard credentialEpoch == epoch else { return try replacementTokens() }
     guard currentTokens.refreshToken != nil else {
       // API-CONVENTIONS.md rule 4a: a no-refresh account has no alternate credential to try after
       // a resource rejection, so it latches locally without making an /auth/refresh request.
@@ -102,18 +126,14 @@ actor AuthenticatedHTTPClient: HTTPClienting {
       await authEventObserving.authEvent(.reauthenticationRequired(account))
       throw APIError.unauthorized
     }
+    return try await refreshTokens()
+  }
 
-    // Reactive path (API-CONVENTIONS.md rule 3/4): exactly one refresh, one retry, never a loop.
-    let refreshedTokens = try await refreshTokens()
-    let retryResponse = try await transport.send(authorized(request, accessToken: refreshedTokens.accessToken))
-    await reportServerDate(from: retryResponse)
-    guard retryResponse.statusCode != 401 else {
-      // A retried resource request that is still 401 is itself a definitive rejection (rule 4a).
-      reauthenticationRequired = true
-      await authEventObserving.authEvent(.reauthenticationRequired(account))
-      throw APIError.unauthorized
-    }
-    return retryResponse
+  /// For a caller whose own pair was replaced while it waited: the answer it got was about that pair,
+  /// so it says nothing about this one (rule 4a).
+  private func replacementTokens() throws -> TokenPair {
+    guard isInvalidatedForLogout == false else { throw APIError.cancelled }
+    return currentTokens
   }
 
   /// Called after a successful same-account reauthentication has saved the rotated pair to the
@@ -123,6 +143,8 @@ actor AuthenticatedHTTPClient: HTTPClienting {
   /// reauthentication operation, in a sibling file, is the only other caller.
   func replaceTokens(_ tokens: TokenPair) {
     credentialEpoch &+= 1
+    refreshTask?.cancel()
+    refreshTask = nil
     currentTokens = tokens
     reauthenticationRequired = false
     resetRefreshBackoff()
@@ -167,7 +189,7 @@ actor AuthenticatedHTTPClient: HTTPClienting {
       headers.removeValue(forKey: name)
     }
     headers["Authorization"] = "Bearer \(accessToken)"
-    return HTTPRequest(
+    var authorized = HTTPRequest(
       method: request.method,
       url: request.url,
       headers: headers,
@@ -179,10 +201,12 @@ actor AuthenticatedHTTPClient: HTTPClienting {
       isAuthenticationRoute: request.isAuthenticationRoute,
       httpShouldHandleCookies: request.httpShouldHandleCookies
     )
+    authorized.replaysAfterRefresh = request.replaysAfterRefresh
+    return authorized
   }
 
   /// Forces one run of the same single-flight refresh `send(_:)` uses reactively, without probing
-  /// an authenticated endpoint first. The download adapter's one-renewed-retry path
+  /// an authenticated endpoint first. The download adapter's renewal path
   /// (`ABSClient.renewAuthorizedDownloadRequest`, ARCHITECTURE.md §2) needs the same coalescing.
   /// Not `private`: `ABSClient`'s download-minting extension, in a sibling file, is the only
   /// other caller.
@@ -212,7 +236,7 @@ actor AuthenticatedHTTPClient: HTTPClienting {
     guard let refreshToken = currentTokens.refreshToken else { throw APIError.unauthorized }
 
     if let existing = refreshTask {
-      return try await Self.value(of: existing, unwrappingUnsavedRotation: isRecoveryAttempt == false)
+      return try await tokens(from: existing, unwrappingUnsavedRotation: isRecoveryAttempt == false)
     }
 
     if isRecoveryAttempt == false, let backoffCategory = refreshBackoffCategoryIfClosed() {
@@ -267,12 +291,14 @@ actor AuthenticatedHTTPClient: HTTPClienting {
 
       // The actor owns the epoch check and persistence ordering. The shared task does not expose
       // its pair to any waiter until this actor operation has saved it and applied it in memory.
-      return try self.persistAndApply(rotated, epoch: launchEpoch)
+      return try self.persistAndApply(rotated, replacing: refreshToken, epoch: launchEpoch)
     }
 
     refreshTask = task
+    let outcome = await task.result
+    guard credentialEpoch == launchEpoch else { return try replacementTokens() }
     do {
-      let tokens = try await task.value
+      let tokens = try outcome.get()
       currentTokens = tokens
       resetRefreshBackoff()
       refreshTask = nil
@@ -314,6 +340,21 @@ actor AuthenticatedHTTPClient: HTTPClienting {
     }
   }
 
+  /// A waiter's view of the shared refresh. Only the recovery loop keeps the `UnsavedRotation`
+  /// wrapper, which is how it knows to continue its schedule.
+  private func tokens(
+    from refresh: Task<TokenPair, Error>, unwrappingUnsavedRotation: Bool
+  ) async throws -> TokenPair {
+    let epoch = credentialEpoch
+    let outcome = await refresh.result
+    guard credentialEpoch == epoch else { return try replacementTokens() }
+    do {
+      return try outcome.get()
+    } catch let unsaved as UnsavedRotation where unwrappingUnsavedRotation {
+      throw unsaved.underlying
+    }
+  }
+
   /// API-CONVENTIONS.md rule 3c: a transport failure may hide a rotation the server completed, so
   /// the same refresh token is retried on a fixed schedule without waiting for another request.
   /// Retries bypass the admission gate and never start a second schedule; any refresh success, a
@@ -351,13 +392,19 @@ actor AuthenticatedHTTPClient: HTTPClienting {
   ///
   /// A refresh only rotates a pair that is still stored (login and re-authentication save through
   /// their own paths). A missing pair means it was cleared mid-refresh, possibly by account removal
-  /// through another client, and saving would recreate it. The read and save are not atomic with
-  /// the store, so removal's post-read verification remains the final check.
-  private func persistAndApply(_ tokens: TokenPair, epoch: UInt64) throws -> TokenPair {
+  /// through another client, and saving would recreate it. A pair other than the one sent was saved by
+  /// a sign-in whose `replaceTokens` has yet to arrive, so it is used and the rotation is dropped. The
+  /// read and save are not atomic with the store, so removal's post-read verification remains the
+  /// final check.
+  private func persistAndApply(
+    _ rotated: TokenPair, replacing sentRefreshToken: String, epoch: UInt64
+  ) throws -> TokenPair {
     guard credentialEpoch == epoch else { throw APIError.cancelled }
+    let tokens: TokenPair
     do {
-      guard try tokenStore.load(for: account) != nil else { throw APIError.cancelled }
-      try tokenStore.save(tokens, for: account)
+      guard let stored = try tokenStore.load(for: account) else { throw APIError.cancelled }
+      tokens = stored.refreshToken == sentRefreshToken ? rotated : stored
+      if tokens == rotated { try tokenStore.save(rotated, for: account) }
     } catch let error as APIError {
       throw error
     } catch {
@@ -387,18 +434,6 @@ actor AuthenticatedHTTPClient: HTTPClienting {
   private func resetRefreshBackoff() {
     refreshBackoffPolicy.reset()
     refreshBackoff = nil
-  }
-
-  /// A waiter's view of the shared refresh. Only the recovery loop keeps the `UnsavedRotation`
-  /// wrapper, which is how it knows to continue its schedule.
-  private static func value(
-    of task: Task<TokenPair, Error>, unwrappingUnsavedRotation: Bool
-  ) async throws -> TokenPair {
-    do {
-      return try await task.value
-    } catch let unsaved as UnsavedRotation where unwrappingUnsavedRotation {
-      throw unsaved.underlying
-    }
   }
 
   /// Follows the same thrown-error classification convention used elsewhere in this package

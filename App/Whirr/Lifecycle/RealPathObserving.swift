@@ -57,7 +57,7 @@ nonisolated final class RealPathObserving: PathObserving, @unchecked Sendable {
     PathSnapshot(
       isSatisfied: path.status == .satisfied,
       isCellular: path.usesInterfaceType(.cellular),
-      isConstrained: path.isConstrained
+      isConstrained: path.isConstrained, isExpensive: path.isExpensive
     )
   }
 }

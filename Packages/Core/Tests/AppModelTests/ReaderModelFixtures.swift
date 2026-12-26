@@ -45,8 +45,12 @@ extension ReaderModelTests {
     renderer: FakeEPUBRendering = FakeEPUBRendering(),
     lifecycle: any AppLifecycle = FakeAppLifecycle(),
     playbackInterlock: any ReaderPlaybackInterlock = NoOpReaderPlaybackInterlock(),
+    clock: any ReadingSessionClock = SystemReadingSessionClock(),
     restoreBudget: Duration = .seconds(5),
-    openingIndicatorThreshold: Duration = .seconds(5)
+    openingIndicatorThreshold: Duration = .seconds(5),
+    // The fake renderer answers anchors on the main actor, which a loaded parallel run can starve
+    // past the production bound; a position would then be written without its anchor.
+    anchorWait: Duration = .seconds(60)
   ) -> ReaderModel {
     ReaderModel(
       itemID: itemID,
@@ -59,8 +63,10 @@ extension ReaderModelTests {
       renderer: renderer,
       appLifecycle: lifecycle,
       playbackInterlock: playbackInterlock,
+      clock: clock,
       restoreBudget: restoreBudget,
-      openingIndicatorThreshold: openingIndicatorThreshold)
+      openingIndicatorThreshold: openingIndicatorThreshold,
+      anchorWait: anchorWait)
   }
 
   static func makePlaybackHarness() -> PlaybackHarness {
@@ -192,6 +198,8 @@ actor TestReaderProgressAccess: ReaderProgressAccessing {
   var writtenEbookLocations: [String?] = []
   var writeAttemptCount = 0
   private var writeFailuresRemaining: Int
+  private var failNextFinish = false
+  func failFinishOnce() { failNextFinish = true }
   var finishedItemIDs: [String] = []
   var events: [String] = []
   var syncRequestCount = 0
@@ -259,6 +267,10 @@ actor TestReaderProgressAccess: ReaderProgressAccessing {
   }
 
   func markEbookAsFinished(itemID: String) async throws {
+    if failNextFinish {
+      failNextFinish = false
+      throw TestReaderError.write
+    }
     finishedItemIDs.append(itemID)
   }
 
@@ -320,5 +332,16 @@ actor TestReaderPreferencesStore: ReaderPreferencesStoring {
     {
       writes.append(preferences)
     }
+  }
+}
+
+/// Stands still until told. Nothing falls due on it.
+final class SettableReadingClock: ReadingSessionClock {
+  let time = Mutex<TimeInterval>(0)
+
+  func now() -> TimeInterval { time.withLock { $0 } }
+  func sleep(until deadline: TimeInterval) async {
+    let system = SystemReadingSessionClock()
+    await system.sleep(until: system.now() + 3_600)
   }
 }

@@ -42,7 +42,7 @@ struct PlaybackModelOfflineStartGateTests {
 
     await model.start(itemID: "item-2")
 
-    #expect(model.hasReconciledRetainedIdentity == false)
+    #expect(model.queue.hasReconciledRetainedIdentity == false)
   }
 
   @Test("an in-place resume of the active title is never refused")
@@ -207,6 +207,26 @@ struct PlaybackModelOfflineStartGateTests {
     #expect(world.model.startFailureMessage == PlaybackCopy.unplayableOffline)
     #expect(world.model.failedStartIdentity?.episodeID == "b")
     #expect(await world.continuation.hasRun)
+  }
+
+  @Test("Retry of a refused advance does not begin an earlier failed start's run")
+  func refusedAdvanceForgetsAnEarlierRun() async throws {
+    let world = Runs.makeWorld()
+    let book2 = try #require(ListeningIdentity.audiobook(itemID: "book-2"))
+    world.sync.stubStartSession(.failure(ListeningQueueFixtureFailure.failed))
+    await world.model.start(itemID: "show", episodeID: "a", run: .begin(listID: 7))
+    #expect(world.model.failedStartRun == .begin(listID: 7))
+    world.model.isUnplayableOffline = { _, _ in true }
+
+    await world.model.start(queueItem: Runs.row(1, book2), origin: .queueAdvance)
+    #expect(world.model.failedStartRun == nil)
+
+    world.model.isUnplayableOffline = { _, _ in false }
+    world.sync.stubStartSession(.success(Runs.prepared("book-2")))
+    #expect(world.model.retry())
+    await waitUntil { world.model.loadedItemID == "book-2" }
+
+    #expect(await world.continuation.recordedStarts.contains { $0.listID == 7 } == false)
   }
 
   @Test("a refused requested start ends no smart-list run")

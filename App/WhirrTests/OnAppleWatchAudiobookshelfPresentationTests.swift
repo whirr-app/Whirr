@@ -22,7 +22,11 @@ struct OnAppleWatchAudiobookshelfPresentationTests {
     #expect(status(.declined(.invalid)) == .couldNotDownload)
     #expect(status(.failed(.notOnServer)) == .notOnServer)
     #expect(status(.failed(.noAudio)) == .noAudioToDownload)
-    #expect(status(.failed(.network)) == .waitingForWiFiOnWatch, "the Watch retries by itself")
+    #expect(status(.failed(.network)) == .waitingForWiFiOnWatch, "no group report yet")
+    #expect(status(.failed(.network), group: Self.group(.failed, tracks: 0)) == .waitingForWiFiOnWatch)
+    let stopped = status(.failed(.network), group: Self.group(.failed, tracks: 2))
+    #expect(stopped == .couldNotDownload)
+    #expect(stopped.action == .tryAgain)
     for reason: WatchCopyState.FailureReason? in [.server, .tooLarge, .couldNotDownload, nil] {
       #expect(status(.failed(reason)) == .couldNotDownload, "\(String(describing: reason))")
     }

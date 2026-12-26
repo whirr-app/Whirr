@@ -166,6 +166,14 @@ struct ChapterSelectorPresentationTests {
     #expect(ChapterSelectorPresentation.currentIndex(in: chapters, at: nil) == nil)
   }
 
+  @Test("a title never started has no current chapter until the player holds it")
+  func unstartedTitleHasNoCurrentChapter() {
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, displayed: nil, persisted: 0) == nil)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, displayed: 0, persisted: 0) == 0)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, displayed: nil, persisted: 70) == 1)
+    #expect(ChapterSelectorPresentation.currentIndex(in: chapters, displayed: 3_800, persisted: 70) == 2)
+  }
+
   @Test("rows built from the index match rows built from the time", arguments: [0.0, 65, 1_895, 3_800])
   func indexRowsMatchTimeRows(time: Double) {
     let index = ChapterSelectorPresentation.currentIndex(in: chapters, at: time)

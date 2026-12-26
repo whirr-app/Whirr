@@ -288,9 +288,14 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
         artworkRole: artworkRole ?? self.artworkRole,
         artworkRevision: revisionsByID[itemID] ?? .unversioned,
         artworkSource: sourcesByID[itemID])
-      var known = request
-      if knownRequests[itemID]?.intent == .visible { known.intent = .visible }
-      knownRequests[itemID] = known
+      // A bulk thumbnail must not replace the visible card's source size, including on replay
+      // after a cache clear. Only the card can join the display fetch on a cold start.
+      let known = knownRequests[itemID]
+      if intent == .visible || known?.intent != .visible
+        || known?.artworkRevision != request.artworkRevision || known?.artworkSource != request.artworkSource
+      {
+        knownRequests[itemID] = request
+      }
       if washRevisions[itemID] == request.artworkRevision,
         washSources[itemID] == request.artworkSource
       {
@@ -310,14 +315,9 @@ final class HomeWashProvider: CoverPaletteServiceObserver {
         }
         continue
       }
-      if let pendingRequest = pending[itemID] {
-        if pendingRequest.artworkRevision != request.artworkRevision {
-          pending[itemID] = request
-        } else if pendingRequest.intent == .visible || intent == .visible {
-          pending[itemID] = request
-          pending[itemID]?.intent = .visible
-        }
-      } else {
+      if intent == .visible || pending[itemID]?.artworkRevision != request.artworkRevision
+        || pending[itemID]?.artworkSource != request.artworkSource
+      {
         pending[itemID] = request
       }
     }

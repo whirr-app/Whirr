@@ -33,312 +33,16 @@ extension LibraryShellView {
           rootToolbar(for: section)
         }
         .navigationDestination(for: NavigationModel.Route.self) { route in
-          // Every pushed screen gets its route's title mode here, so none inherits the bar of
-          // the screen it was pushed from: a bar that changes mode mid-push re-lays-out under the
-          // incoming title.
-          Group {
-            switch route {
-            case .itemDetail(let itemID, let seed):
-              let path = navigation[pathFor: section]
-              itemDetailDestination(
-                itemID: itemID,
-                seed: seed,
-                transitionSource: path.last == route
-                  ? bookZoomRegistry.sourceForDestination(
-                    section: section, path: path, route: route)?.source
-                  : nil)
-            case .podcastShow(let itemID, let filter, let seed):
-              PodcastShowView(
-                itemID: itemID,
-                seed: seed,
-                library: dependencies.library,
-                nativePodcastShowsReading: dependencies.nativePodcastShowsReading,
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                followedShowArtworkSources: followedShowArtworkSources,
-                playback: playback,
-                makeModel: { makePodcastShowModel(itemID, filter) },
-                onSearch: showSearch,
-                onPresentEpisode: { navigation.presentEpisode($0) },
-                onOpenShowSettings: { title in
-                  navigation.navigate(
-                    to: PodcastShowViewPresentation.showSettingsDestination(
-                      itemID: itemID, titleSeed: title))
-                }
-              )
-              .onDisappear { artworkPreflight.destinationDisappeared(itemID: itemID) }
-            case .homeMore(let section, let filter):
-              if section == .recentlyFinished, let reader = homeModel.finishedReader {
-                // The podcasts-only mode has no setting to turn its followed shows off.
-                RecentlyFinishedView(
-                  reader: reader, filter: filter,
-                  includeRSS: root.nativeSubscriptionsEnabled || navigation.tabSet == .podcastsOnly,
-                  coverClient: dependencies.coverClient, paletteService: dependencies.paletteService,
-                  downloadStatus: downloadStatus, actions: actions, playback: playback,
-                  onSelectItem: {
-                    select($0, artworkRole: .libraryThumbnail, displaySize: WhirrMetric.thumbnailCoverSize)
-                  },
-                  onPresentReader: presentReader, onSelectEpisode: selectEpisode, onSearch: showSearch)
-              } else if section == .savedForLater {
-                savedForLaterDestination(filter: filter)
-              } else if section == .listeningStats {
-                ListeningStatsView(
-                  model: listeningStatsModel,
-                  nativePodcastsEnabled: root.nativeSubscriptionsEnabled,
-                  coverClient: dependencies.coverClient,
-                  catalogued: { dependencies.library.currentItemDetail(itemId: $0) },
-                  nativeShows: dependencies.nativePodcastShowsReading,
-                  onSelectItem: { item in
-                    select(
-                      item, artworkRole: .libraryThumbnail,
-                      displaySize: WhirrMetric.thumbnailCoverSize)
-                  })
-              } else if section == .smartLists {
-                // Home opens `.smartLists` itself; this is a restored path that names the section.
-                if let smartLists {
-                  EditSmartListsView(
-                    access: smartLists, coverClient: dependencies.coverClient,
-                    onOpenList: { navigation.navigate(to: .smartList(id: $0)) })
-                }
-              } else if section == .downloaded {
-                downloadsDestination(filter: filter)
-              } else {
-                HomeMoreView(
-                  section: section,
-                  filter: filter,
-                  makeModel: {
-                    section == .newEpisodes
-                      ? podcastLatestModel
-                      : makeHomeMoreModel(section, filter)
-                  },
-                  coverClient: dependencies.coverClient,
-                  paletteService: dependencies.paletteService,
-                  downloadStatus: downloadStatus,
-                  actions: actions,
-                  playback: playback,
-                  onSelectItem: { item in
-                    select(
-                      item, artworkRole: .libraryThumbnail,
-                      displaySize: WhirrMetric.thumbnailCoverSize)
-                  },
-                  onPresentReader: presentReader,
-                  onResumeListening: resumeListening,
-                  onSelectDownloadedPodcast: { item in
-                    navigation.navigate(
-                      to: PodcastNavigationPresentation.route(
-                        item: item, podcastFilter: .downloaded))
-                  },
-                  onSelectEpisode: selectEpisode,
-                  onSearch: showSearch)
-              }
-            case .podcastShows, .nativePodcastShows:
-              PodcastShowsHostView(
-                model: podcastShowsOrderedModel,
-                nativeModel: nativePodcastShowsModel,
-                originatingRoute: route,
-                nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                playback: playback,
-                actions: actions,
-                onSelectShow: {
-                  navigation.navigate(to: PodcastNavigationPresentation.route(item: $0))
-                },
-                onSearch: showSearch,
-                layout: connectedShowsLayout,
-                episodeBadgeReader: dependencies.podcastShowActivityReading,
-                libraryActivityReader: dependencies.nativePodcastShowsReading,
-                episodeBadgePreference: episodeBadgePreference,
-                onNativeOriginDisabled: truncateNativeShowsDestination)
-            case .storage:
-              downloadsDestination(filter: .all)
-            case .resolutionCenter:
-              ResolutionCenterView(access: dependencies.resolutionCenterAccess)
-            // Entity links open the complete shelf, independently of the active tab's filter.
-            // Keep the root filters intact so returning to browsing restores the same list.
-            case .author(let id, let libraryID, let seed):
-              AuthorSeriesView(
-                makeModel: {
-                  AuthorSeriesModel(
-                    target: .author(id: id, libraryID: libraryID), reading: dependencies.authorSeriesReading,
-                    library: dependencies.library, filters: .unfiltered, seed: seed)
-                },
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                finishedStatus: finishedStatus,
-                playback: playback,
-                actions: actions,
-                onSelectItem: { item, artworkRole, displaySize in
-                  select(item, artworkRole: artworkRole, displaySize: displaySize)
-                },
-                onPresentReader: presentReader,
-                onSearch: showSearch,
-                onOpenSeries: { navigation.navigate(to: $0) })
-            case .series(let id, let libraryID, let seed):
-              AuthorSeriesView(
-                makeModel: {
-                  AuthorSeriesModel(
-                    target: .series(id: id, libraryID: libraryID), reading: dependencies.authorSeriesReading,
-                    library: dependencies.library, filters: .unfiltered, seed: seed)
-                },
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                finishedStatus: finishedStatus,
-                playback: playback,
-                actions: actions,
-                onSelectItem: { item, artworkRole, displaySize in
-                  select(item, artworkRole: artworkRole, displaySize: displaySize)
-                },
-                onPresentReader: presentReader,
-                onSearch: showSearch,
-                onOpenSeries: { navigation.navigate(to: $0) })
-            case .authorName(let name):
-              AuthorSeriesView(
-                makeModel: {
-                  AuthorSeriesModel(
-                    target: .authorName(name: name), reading: dependencies.authorSeriesReading,
-                    library: dependencies.library, filters: .unfiltered)
-                },
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                finishedStatus: finishedStatus,
-                playback: playback,
-                actions: actions,
-                onSelectItem: { item, artworkRole, displaySize in
-                  select(item, artworkRole: artworkRole, displaySize: displaySize)
-                },
-                onPresentReader: presentReader,
-                onSearch: showSearch,
-                onOpenSeries: { navigation.navigate(to: $0) })
-            case .seriesName(let name):
-              AuthorSeriesView(
-                makeModel: {
-                  AuthorSeriesModel(
-                    target: .seriesName(name: name), reading: dependencies.authorSeriesReading,
-                    library: dependencies.library, filters: .unfiltered)
-                },
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                finishedStatus: finishedStatus,
-                playback: playback,
-                actions: actions,
-                onSelectItem: { item, artworkRole, displaySize in
-                  select(item, artworkRole: artworkRole, displaySize: displaySize)
-                },
-                onPresentReader: presentReader,
-                onSearch: showSearch,
-                onOpenSeries: { navigation.navigate(to: $0) })
-            case .narrator(let name):
-              AuthorSeriesView(
-                makeModel: {
-                  AuthorSeriesModel(
-                    target: .narrator(name: name), reading: dependencies.authorSeriesReading,
-                    library: dependencies.library, filters: .unfiltered)
-                },
-                coverClient: dependencies.coverClient,
-                paletteService: dependencies.paletteService,
-                finishedStatus: finishedStatus,
-                playback: playback,
-                actions: actions,
-                onSelectItem: { item, artworkRole, displaySize in
-                  select(item, artworkRole: artworkRole, displaySize: displaySize)
-                },
-                onPresentReader: presentReader,
-                onSearch: showSearch,
-                onOpenSeries: { navigation.navigate(to: $0) })
-            case .smartLists:
-              if let smartLists {
-                EditSmartListsView(
-                  access: smartLists, coverClient: dependencies.coverClient,
-                  onOpenList: { navigation.navigate(to: .smartList(id: $0)) })
-              }
-            case .smartList(let listID):
-              if let smartLists {
-                SmartListView(
-                  listID: listID,
-                  access: smartLists,
-                  coverClient: dependencies.coverClient,
-                  paletteService: dependencies.paletteService,
-                  downloadStatus: downloadStatus,
-                  playback: playback,
-                  actions: actions,
-                  onSelectEpisode: { itemID, episodeID, context in
-                    navigation.presentEpisode(
-                      .init(itemID: itemID, episodeID: episodeID, listContext: context))
-                  },
-                  onOpenShow: { navigation.navigate(to: PodcastNavigationPresentation.route(item: $0)) },
-                  onSearch: showSearch)
-              }
-            case .podcastSettings:
-              PodcastSettingsView(
-                reading: dependencies.podcastSettingsReading, writing: dependencies.podcastSettingsWriting,
-                podcastReading: dependencies.podcastReading, podcastRefreshing: dependencies.podcastRefreshing,
-                playbackRate: playbackRate, playback: playback,
-                nativeSubscriptionsReading: dependencies.nativePodcastSubscriptionsReading,
-                nativeSubscriptionsWriting: dependencies.nativePodcastSubscriptionsWriting,
-                notificationModel: podcastNotificationSettingsModel,
-                nativeFeedManaging: dependencies.nativeFeedManaging,
-                nativeShowsReading: dependencies.nativePodcastShowsReading,
-                subscriptionOPMLModel: subscriptionOPMLModel,
-                listeningStatsModel: listeningStatsModel,
-                serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
-                automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting,
-                mode: SettingsMode(presentation: root.navigation.presentation))
-            case .playbackSettings:
-              PlaybackSettingsView(
-                playbackRate: playbackRate,
-                mode: SettingsMode(presentation: root.navigation.presentation))
-            case .podcastShowSettings(let itemID, let titleSeed):
-              PodcastShowSettingsView(
-                itemID: itemID, titleSeed: titleSeed, reading: dependencies.podcastSettingsReading,
-                writing: dependencies.podcastSettingsWriting, podcastReading: dependencies.podcastReading,
-                podcastRefreshing: dependencies.podcastRefreshing, playbackRate: playbackRate,
-                nativeFeedManaging: dependencies.nativeFeedManaging,
-                nativeShowsReading: dependencies.nativePodcastShowsReading,
-                notificationModel: podcastNotificationSettingsModel,
-                serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
-                automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting)
-            case .libraryCollection(let kind, let serverID, let libraryID):
-              LibraryCollectionView(
-                kind: kind,
-                makeModel: {
-                  LibraryCollectionModel(
-                    key: LibraryCollectionKey(
-                      serverLibraryID: libraryID, kind: kind, serverID: serverID),
-                    reading: dependencies.libraryCollections.reading,
-                    queue: dependencies.libraryCollections.queue,
-                    startPlayback: { [playback, listenOfferStarts] itemID, episodeID, fromStart in
-                      // Play Again from the start never asks; a resume goes through the offer.
-                      await ListenOfferStarting.startReporting(
-                        fromStart ? nil : listenOfferStarts, itemID: itemID, episodeID: episodeID,
-                        playback: playback
-                      ) {
-                        await playback.startReportingSuccess(
-                          itemID: itemID, episodeID: episodeID, fromStart: fromStart)
-                      }
-                    })
-                },
-                makePinModel: {
-                  PinnedListDownloadModel(
-                    key: LibraryCollectionKey(
-                      serverLibraryID: libraryID, kind: kind, serverID: serverID),
-                    pins: dependencies.libraryCollections.pins)
-                },
-                coverClient: dependencies.coverClient,
-                actions: actions,
-                playback: playback,
-                onSelectItem: { item in
-                  select(
-                    item, artworkRole: .libraryThumbnail,
-                    displaySize: WhirrMetric.thumbnailCoverSize)
-                },
-                onSelectEpisode: selectEpisode)
-            }
+          PushedRouteScreen(route: route) {
+            destination(for: route, in: section)
           }
-          .toolbarTitleDisplayMode(
-            LibraryShellPresentation.titleDisplayMode(for: route).toolbarTitleDisplayMode)
         }
     }
+    // Keep Undo available after a card closes, including over search and smart lists.
+    .safeAreaInset(edge: .bottom, spacing: 0) { EpisodeArchiveNotice() }
+    // Keep the sidebar selection colour out of the screens and their toolbars.
+    .tint(AppChrome.tint)
+    .modifier(TabPlacementReader(selection: $tabPlacement))
     .id(LibraryShellPresentation.navigationStackIdentity(for: section))
     .onChange(of: navigation[pathFor: section], initial: true) { _, path in
       // A path change is the authoritative signal that a route was removed or replaced. A
@@ -348,141 +52,285 @@ extension LibraryShellView {
     }
   }
 
-  /// One declaration supplies every root navigation bar, so SwiftUI resizes one Liquid Glass group
-  /// across tab transitions. Built from `rootToolbarTrailingOrder`: declarations below follow
-  /// `RootToolbarTrailingItem.allCases`, of which each section's order is a subsequence
-  /// (`toolbarOrdersAreExpressibleByTheShell` pins it). A `ForEach` doesn't satisfy
-  /// `ToolbarContentBuilder` here.
-  ///
-  /// `nil` when reachability is unknown or fine; the indicator is absent, not dimmed.
-  var connectivityStatus: ConnectivityStatusDescription? {
-    guard let connectivityModel = dependencies.connectivityModel else { return nil }
-    return ConnectivityStatusPolicy.indicator(for: connectivityModel.reachability)
+  @ViewBuilder
+  private func destination(for route: NavigationModel.Route, in section: NavigationModel.Section) -> some View {
+    switch route {
+    case .itemDetail(let itemID, let seed):
+      let path = navigation[pathFor: section]
+      itemDetailDestination(
+        itemID: itemID,
+        seed: seed,
+        transitionSource: path.last == route
+          ? bookZoomRegistry.sourceForDestination(
+            section: section, path: path, route: route)?.source
+          : nil)
+    case .podcastShow(let itemID, let filter, let seed):
+      podcastShowDestination(itemID: itemID, filter: filter, seed: seed)
+    case .homeMore(let section, let filter):
+      homeMoreDestination(section: section, filter: filter)
+    case .podcastGenre(let genre):
+      PodcastGenreView(
+        genre: genre, model: searchDiscovery, artworkClient: dependencies.coverClient,
+        paletteService: dependencies.paletteService,
+        openShow: { navigation.navigate(to: .podcastShow(itemID: $0)) })
+    case .podcastShows, .nativePodcastShows:
+      showsDestination(route: route)
+    case .storage:
+      downloadsDestination(filter: .all)
+    case .resolutionCenter:
+      ResolutionCenterView(access: dependencies.resolutionCenterAccess, coverClient: dependencies.coverClient)
+    // Entity links open the complete shelf, independently of the active tab's filter.
+    // Keep the root filters intact so returning to browsing restores the same list.
+    case .author(let id, let libraryID, let seed):
+      creatorDestination(.author(id: id, libraryID: libraryID), seed: seed)
+    case .series(let id, let libraryID, let seed):
+      creatorDestination(.series(id: id, libraryID: libraryID), seed: seed)
+    case .authorName(let name):
+      creatorDestination(.authorName(name: name))
+    case .seriesName(let name, let authorSeed):
+      creatorDestination(.seriesName(name: name), authorSeed: authorSeed)
+    case .narrator(let name):
+      creatorDestination(.narrator(name: name))
+    case .smartLists:
+      smartListsDestination
+    case .smartList(let listID):
+      smartListDestination(listID: listID)
+    case .podcastSettings:
+      podcastSettingsDestination
+    case .playbackSettings:
+      PlaybackSettingsView(
+        playbackRate: playbackRate,
+        mode: SettingsMode(presentation: root.navigation.presentation))
+    case .podcastShowSettings(let itemID, let titleSeed):
+      showSettingsDestination(itemID: itemID, titleSeed: titleSeed)
+    case .libraryCollection(let kind, let serverID, let libraryID):
+      collectionDestination(kind: kind, serverID: serverID, libraryID: libraryID)
+    }
   }
 
-  @ToolbarContentBuilder
-  func rootToolbar(
-    for section: NavigationModel.Section
-  ) -> some ToolbarContent {
-    let order = LibraryShellPresentation.rootToolbarTrailingOrder(
-      in: section,
-      tabSet: navigation.tabSet,
+  private func podcastShowDestination(itemID: String, filter: PodcastEpisodeFilter, seed: ItemSummary?) -> some View {
+    PodcastShowView(
+      itemID: itemID,
+      seed: seed,
+      library: dependencies.library,
+      nativePodcastShowsReading: dependencies.nativePodcastShowsReading,
+      coverClient: dependencies.coverClient,
+      paletteService: dependencies.paletteService,
+      followedShowArtworkSources: followedShowArtworkSources,
+      playback: playback,
+      makeModel: { makePodcastShowModel(itemID, filter) },
+      onSearch: showSearch,
+      onPresentEpisode: { navigation.presentEpisode($0) },
+      onOpenShowSettings: { title in
+        navigation.navigate(
+          to: PodcastShowViewPresentation.showSettingsDestination(
+            itemID: itemID, titleSeed: title))
+      }
+    )
+    .onDisappear { artworkPreflight.destinationDisappeared(itemID: itemID) }
+  }
+
+  @ViewBuilder
+  private func homeMoreDestination(section: HomeMoreSection, filter: MediaFilter) -> some View {
+    if section == .recentlyFinished, let reader = homeModel.finishedReader {
+      // The podcasts-only mode has no setting to turn its followed shows off.
+      RecentlyFinishedView(
+        reader: reader, filter: filter,
+        includeRSS: root.nativeSubscriptionsEnabled || navigation.tabSet == .podcastsOnly,
+        coverClient: dependencies.coverClient, paletteService: dependencies.paletteService,
+        downloadStatus: downloadStatus, actions: actions, playback: playback,
+        onSelectItem: {
+          select($0, artworkRole: .libraryThumbnail, displaySize: WhirrMetric.thumbnailCoverSize)
+        },
+        onPresentReader: presentReader, onSelectEpisode: selectEpisode, onSearch: showSearch)
+    } else if section == .savedForLater {
+      savedForLaterDestination(filter: filter)
+    } else if section == .listeningStats {
+      ListeningStatsView(
+        model: listeningStatsModel,
+        nativePodcastsEnabled: root.nativeSubscriptionsEnabled,
+        coverClient: dependencies.coverClient,
+        catalogued: { dependencies.library.currentItemDetail(itemId: $0) },
+        nativeShows: dependencies.nativePodcastShowsReading,
+        onSelectItem: { item in
+          select(
+            item, artworkRole: .libraryThumbnail,
+            displaySize: WhirrMetric.thumbnailCoverSize)
+        })
+    } else if section == .smartLists {
+      // Home opens `.smartLists` itself; this is a restored path that names the section.
+      smartListsDestination
+    } else if section == .downloaded {
+      downloadsDestination(filter: filter)
+    } else {
+      HomeMoreView(
+        section: section,
+        filter: filter,
+        makeModel: {
+          section == .newEpisodes
+            ? podcastLatestModel
+            : makeHomeMoreModel(section, filter)
+        },
+        coverClient: dependencies.coverClient,
+        paletteService: dependencies.paletteService,
+        downloadStatus: downloadStatus,
+        actions: actions,
+        playback: playback,
+        onSelectItem: { item in
+          select(
+            item, artworkRole: .libraryThumbnail,
+            displaySize: WhirrMetric.thumbnailCoverSize)
+        },
+        onPresentReader: presentReader,
+        onResumeListening: resumeListening,
+        onSelectDownloadedPodcast: { item in
+          navigation.navigate(
+            to: PodcastNavigationPresentation.route(
+              item: item, podcastFilter: .downloaded))
+        },
+        onSelectEpisode: selectEpisode,
+        onSearch: showSearch)
+    }
+  }
+
+  private func showsDestination(route: NavigationModel.Route) -> some View {
+    PodcastShowsHostView(
+      model: podcastShowsOrderedModel,
+      nativeModel: nativePodcastShowsModel,
+      originatingRoute: route,
       nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
-      isSelecting: selectionChrome.isSelecting)
+      coverClient: dependencies.coverClient,
+      paletteService: dependencies.paletteService,
+      playback: playback,
+      actions: actions,
+      onSelectShow: {
+        navigation.navigate(to: PodcastNavigationPresentation.route(item: $0))
+      },
+      onSearch: showSearch,
+      layout: connectedShowsLayout,
+      episodeBadgeReader: dependencies.podcastShowActivityReading,
+      libraryActivityReader: dependencies.nativePodcastShowsReading,
+      episodeBadgePreference: episodeBadgePreference,
+      onNativeOriginDisabled: truncateNativeShowsDestination)
+  }
 
-    // Leading, and unconditional across sections: reachability is one shell-wide fact, so a
-    // per-section answer would let three tabs imply by silence that the server is fine. Not part
-    // of `rootToolbarTrailingOrder`, which only arbitrates per-section trailing controls.
-    let showsShellStatus = LibraryShellPresentation.showsShellStatus(in: section)
-    if showsShellStatus, let status = connectivityStatus {
-      ToolbarItem(placement: .topBarLeading) {
-        // Grey, not the sign-in indicator's orange: being offline is a state the user chose or
-        // can see, and the dimmed cards already say what it costs.
-        ShellStatusIndicatorView(
-          title: status.title,
-          message: status.message,
-          systemImage: status.systemImage,
-          tint: WhirrColorToken.textSecondary.color,
-          actionTitle: status.retryTitle,
-          onAction: dependencies.requestReachabilityProbe)
-      }
-    }
+  private func creatorDestination(
+    _ target: AuthorSeriesModel.Target, seed: AuthorSeriesDestinationSeed? = nil, authorSeed: String? = nil
+  ) -> some View {
+    AuthorSeriesView(
+      makeModel: {
+        AuthorSeriesModel(
+          target: target, reading: dependencies.authorSeriesReading,
+          library: dependencies.library, filters: .unfiltered, seed: seed)
+      },
+      authorSeed: authorSeed,
+      coverClient: dependencies.coverClient,
+      paletteService: dependencies.paletteService,
+      finishedStatus: finishedStatus,
+      playback: playback,
+      actions: actions,
+      onSelectItem: { item, artworkRole, displaySize in
+        select(item, artworkRole: artworkRole, displaySize: displaySize)
+      },
+      onPresentReader: presentReader,
+      onSearch: showSearch,
+      onOpenCreator: { navigation.navigate(to: $0) })
+  }
 
-    // Leading and unconditional: whether this device's stored sign-in still works is one
-    // shell-wide fact. It follows connectivity because while the server is unreachable,
-    // reconnecting cannot succeed. Never a banner: it must not cover the Settings button beside
-    // it, the only route to signing out of an account the server no longer recognises.
-    if showsShellStatus, let authRecoveryPresentation,
-      authRecoveryPresentation.isIndicatorVisible
-    {
-      ToolbarItem(placement: .topBarLeading) {
-        ShellStatusIndicatorView(
-          title: AuthRecoveryCopy.indicatorTitle,
-          message: AuthRecoveryCopy.indicatorMessage,
-          systemImage: AuthRecoveryCopy.indicatorSystemImage,
-          actionTitle: AuthRecoveryCopy.reconnectActionLabel,
-          actionAccessibilityHint: AuthRecoveryCopy.reconnectActionAccessibilityHint,
-          onAction: { authRecoveryPresentation.presentSheet() }
-        )
-        .accessibilityIdentifier(AuthRecoveryAccessibilityID.indicator)
-      }
+  @ViewBuilder
+  private var smartListsDestination: some View {
+    if let smartLists {
+      EditSmartListsView(
+        access: smartLists, coverClient: dependencies.coverClient,
+        onOpenList: { navigation.navigate(to: .smartList(id: $0)) })
     }
+  }
 
-    // Leading with the other shell-wide facts, and only while a book or episode is queued or downloading.
-    // Reads the presence alone, so progress ticks redraw the indicator, never this toolbar.
-    if showsShellStatus, showsDownloadActivity {
-      ToolbarItem(placement: .topBarLeading) {
-        DownloadActivityIndicator(model: downloadActivity) {
-          navigation.navigate(to: .storage)
-        }
-      }
+  @ViewBuilder
+  private func smartListDestination(listID: Int64) -> some View {
+    if let smartLists {
+      SmartListView(
+        listID: listID,
+        access: smartLists,
+        coverClient: dependencies.coverClient,
+        paletteService: dependencies.paletteService,
+        downloadStatus: downloadStatus,
+        playback: playback,
+        actions: actions,
+        onSelectEpisode: { itemID, episodeID, context in
+          navigation.presentEpisode(
+            .init(itemID: itemID, episodeID: episodeID, listContext: context))
+        },
+        onOpenShow: { navigation.navigate(to: PodcastNavigationPresentation.route(item: $0)) },
+        onSearch: showSearch)
     }
+  }
 
-    // `showsSelectionEntry` decides presence, not enablement: Authors and Series have no selection
-    // at all, so the control is absent there rather than permanently dim. An empty Titles list
-    // keeps it and dims it, as the other three screens do. Presence comes from the browse mode
-    // this shell owns, not from a flag the browse root writes on appearance.
-    if order.contains(.select),
-      LibraryShellPresentation.showsSelectionEntry(in: libraryBrowseMode)
-    {
-      ToolbarItem(placement: .topBarTrailing) {
-        SelectionEntryButton(
-          screen: .libraryTitles, isEnabled: librarySelectionEntry.hasSelectableRows
-        ) {
-          librarySelectionEntry.editMode = .active
-        }
-      }
-    }
+  private var podcastSettingsDestination: some View {
+    PodcastSettingsView(
+      reading: dependencies.podcastSettingsReading, writing: dependencies.podcastSettingsWriting,
+      podcastReading: dependencies.podcastReading, podcastRefreshing: dependencies.podcastRefreshing,
+      playbackRate: playbackRate, playback: playback,
+      nativeSubscriptionsReading: dependencies.nativePodcastSubscriptionsReading,
+      nativeSubscriptionsWriting: dependencies.nativePodcastSubscriptionsWriting,
+      notificationModel: podcastNotificationSettingsModel,
+      nativeFeedManaging: dependencies.nativeFeedManaging,
+      nativeShowsReading: dependencies.nativePodcastShowsReading,
+      subscriptionOPMLModel: subscriptionOPMLModel,
+      listeningStatsModel: listeningStatsModel,
+      serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
+      automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting,
+      mode: SettingsMode(presentation: root.navigation.presentation))
+  }
 
-    if order.contains(.filter) {
-      ToolbarItem(placement: .topBarTrailing) {
-        // Both tabs mount the same funnel over their own model.
-        if section == .search, let searchModel = content.searchModel {
-          BrowseFilterMenu(model: searchModel)
-        } else if let browseModel = content.browseModel {
-          BrowseFilterMenu(
-            model: browseModel, appliesCategoriesOnly: libraryBrowseMode == .collections)
-        }
-      }
-    }
+  private func showSettingsDestination(itemID: String, titleSeed: String?) -> some View {
+    PodcastShowSettingsView(
+      itemID: itemID, titleSeed: titleSeed, reading: dependencies.podcastSettingsReading,
+      writing: dependencies.podcastSettingsWriting, podcastReading: dependencies.podcastReading,
+      podcastRefreshing: dependencies.podcastRefreshing, playbackRate: playbackRate,
+      nativeFeedManaging: dependencies.nativeFeedManaging,
+      nativeShowsReading: dependencies.nativePodcastShowsReading,
+      notificationModel: podcastNotificationSettingsModel,
+      serverMutationCapability: dependencies.serverPodcastMutationCapabilityReading,
+      automationSettingsWriting: dependencies.serverPodcastAutomationSettingsWriting)
+  }
 
-    if order.contains(.addFeed) {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button(PodcastsViewPresentation.addPodcastActionLabel, systemImage: "plus") {
-          presentAddFeedSheet()
-        }
-      }
-    }
-
-    if order.contains(.arrange) {
-      NativePodcastShowsToolbar.items(
-        model: nativePodcastShowsModel,
-        session: $nativePodcastShowsEditingSession,
-        isEditingAllowed: NativePodcastShowsViewPresentation.isEditingAllowed(
-          for: nativePodcastShowsModel.state),
-        reduceMotion: reduceMotion,
-        layout: showGridDensityStore,
-        episodeBadges: episodeBadgePreference)
-    }
-
-    if order.contains(.layout) {
-      ToolbarItem(placement: .topBarTrailing) {
-        PodcastShowsLayoutMenu(layout: connectedShowGridDensityStore, episodeBadges: episodeBadgePreference)
-      }
-    }
-
-    if order.contains(.settings) {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          navigation.presentSettings()
-        } label: {
-          Label(
-            "Settings",
-            systemImage: LibraryShellPresentation.settingsSystemImage
-          )
-        }
-      }
-    }
+  private func collectionDestination(kind: LibraryCollectionListKind, serverID: String, libraryID: String) -> some View
+  {
+    LibraryCollectionView(
+      kind: kind,
+      makeModel: {
+        LibraryCollectionModel(
+          key: LibraryCollectionKey(
+            serverLibraryID: libraryID, kind: kind, serverID: serverID),
+          reading: dependencies.libraryCollections.reading,
+          queue: dependencies.libraryCollections.queue,
+          startPlayback: { [playback, listenOfferStarts] itemID, episodeID, fromStart in
+            // Play Again from the start never asks; a resume goes through the offer.
+            await ListenOfferStarting.startReporting(
+              fromStart ? nil : listenOfferStarts, itemID: itemID, episodeID: episodeID,
+              playback: playback
+            ) {
+              await playback.startReportingSuccess(
+                itemID: itemID, episodeID: episodeID, fromStart: fromStart)
+            }
+          })
+      },
+      makePinModel: {
+        PinnedListDownloadModel(
+          key: LibraryCollectionKey(
+            serverLibraryID: libraryID, kind: kind, serverID: serverID),
+          pins: dependencies.libraryCollections.pins)
+      },
+      coverClient: dependencies.coverClient,
+      actions: actions,
+      playback: playback,
+      onSelectItem: { item in
+        select(
+          item, artworkRole: .libraryThumbnail,
+          displaySize: WhirrMetric.thumbnailCoverSize)
+      },
+      onSelectEpisode: selectEpisode)
   }
 
   /// Home's Downloads shelf and Settings' Downloads row resolve this same destination.
@@ -494,6 +342,7 @@ extension LibraryShellView {
       storageReading: dependencies.storageReading,
       rssDownloadsReading: dependencies.rssDownloadsReading,
       nativeSubscriptionsEnabled: root.nativeSubscriptionsEnabled,
+      podcastsOnly: navigation.tabSet == .podcastsOnly,
       storageCeilingSummaryReading: dependencies.storageCeilingSummaryReading,
       downloadIntents: dependencies.downloadIntents,
       downloadStatus: downloadStatus,
@@ -532,4 +381,35 @@ extension LibraryShellView {
       showsMediaFilter: content.browseModel != nil)
   }
 
+}
+
+/// Only the content inside the adaptive TabView receives its resolved placement.
+private struct TabPlacementReader: ViewModifier {
+  @Environment(\.tabBarPlacement) private var placement
+  @Binding var selection: TabBarPlacement?
+
+  func body(content: Content) -> some View {
+    content.onChange(of: placement, initial: true) { _, value in
+      if let value, selection != value { selection = value }
+    }
+  }
+}
+
+/// What every pushed screen takes from its route, whatever it draws.
+struct PushedRouteScreen<Content: View>: View {
+  let route: NavigationModel.Route
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    // The title mode comes from the route, so no screen inherits the bar of the one it was pushed
+    // from: a bar that changes mode mid-push re-lays-out under the incoming title.
+    Group { content }
+      .toolbarTitleDisplayMode(
+        LibraryShellPresentation.titleDisplayMode(for: route).toolbarTitleDisplayMode
+      )
+      // Opening from Spotlight, Siri or a deep link replaces the whole path. `NavigationStack` then
+      // keeps the `@State` of a screen of the same kind at the same depth, and `DeferredModel`
+      // goes on returning the previous author's or book's model. Route equality ignores seeds.
+      .id(route)
+  }
 }

@@ -167,6 +167,7 @@ struct PodcastJourneyTests {
     let playbackHTTP = FakeHTTPClient()
     playbackHTTP.enqueue(HTTPResponse(statusCode: 404, headers: [:], body: Data()))
     playbackHTTP.enqueue(environment.playResponse(episodeID: "episode-a"))
+    playbackHTTP.enqueue(HTTPResponse(statusCode: 503, headers: [:], body: Data()))
     let playbackClient = ABSClient(
       server: environment.server, httpClient: playbackHTTP,
       tokenStore: environment.tokenStore)
@@ -189,6 +190,7 @@ struct PodcastJourneyTests {
     #expect(
       playbackHTTP.requests.map(\.url.path) == [
         "/api/sessions/open", "/api/items/show-journey/play/episode-a",
+        "/api/me/progress/show-journey/episode-a",
       ])
   }
 

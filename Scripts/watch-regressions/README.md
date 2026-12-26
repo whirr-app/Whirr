@@ -31,7 +31,12 @@ unlisted objects. The runner does not rebuild Core, so rebuild after changing Co
 Each compile and each program execution has a 120-second timeout. A failed compile, assertion,
 launch or timeout exits non-zero and names the program; successful programs print `PASS`.
 Generated modules, combined sources and executables live in an automatically removed temporary
-directory. CI runs this beside the standalone Watch build in `.github/workflows/tests.yml` and
+directory by default. For repeated local runs, set `WHIRR_WATCH_CACHE=1` to retain one set
+of products in `Packages/Core/.build/watch-host`. Cached builds expose only the Swift modules
+listed in `MANIFEST["core_targets"]`. Keep that list aligned with the linked dependency closure.
+Each compile verifies input and product hashes
+under an exclusive lock. Every invocation still executes all programs. Unset the variable or
+set it to `0` to force a clean temporary build. CI runs this beside the standalone Watch build in `.github/workflows/tests.yml` and
 retains both Core-build and regression logs in the App artifacts.
 
 An enclosing execution sandbox can deny Swift's Observation macro process

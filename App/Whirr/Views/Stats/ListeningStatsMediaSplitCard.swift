@@ -12,6 +12,9 @@ struct ListeningStatsMediaSplitCard: View {
   let color: (ListeningStatsChartsPresentation.MediaKind) -> Color
   var compact: Bool = false
   var showsHeader: Bool = true
+  var onShowTitles: (() -> Void)?
+
+  private var dashboard: Bool { onShowTitles != nil }
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .title2) private var fullDonutSize: CGFloat = 112
@@ -20,7 +23,7 @@ struct ListeningStatsMediaSplitCard: View {
   @ScaledMetric(relativeTo: .caption) private var shareBarHeight: CGFloat = 5
 
   private var donutSize: CGFloat {
-    compact ? compactDonutSize : fullDonutSize
+    dashboard ? 154 : compact ? compactDonutSize : fullDonutSize
   }
 
   private var totalText: String {
@@ -29,16 +32,48 @@ struct ListeningStatsMediaSplitCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: WhirrSpacing.small) {
-      if showsHeader {
+      if dashboard {
+        Text(ListeningStatsCopy.mediaSplitTitle)
+          .font(WhirrTypeToken.headline.font)
+          .accessibilityAddTraits(.isHeader)
+      } else if showsHeader {
         header
       }
+      if dashboard { Spacer(minLength: 0) }
       layout {
-        donut
-        if compact {
+        if dashboard {
+          donut.overlay {
+            VStack {
+              Text(totalText)
+                .font(.headline)
+                .minimumScaleFactor(0.7)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            }
+            .frame(width: 88)
+          }
+          compactLegend
+        } else if compact {
+          donut
           compactLegend
         } else {
+          donut
           tiles
         }
+      }
+      if let onShowTitles {
+        Spacer(minLength: 0)
+        Button(action: onShowTitles) {
+          HStack {
+            Text(ListeningStatsCopy.mediaSplitPeriod)
+            Image(systemName: "chevron.right").imageScale(.small)
+          }
+          .font(.subheadline)
+          .foregroundStyle(AppChrome.actionInk)
+          .frame(maxWidth: .infinity, minHeight: WhirrMetric.minimumTouchTarget, alignment: .trailing)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
       }
     }
     .padding(WhirrSpacing.xxSmall)
@@ -80,7 +115,7 @@ struct ListeningStatsMediaSplitCard: View {
     Chart(shares) { share in
       SectorMark(
         angle: .value(ListeningStatsCopy.mediaSplitTitle, share.seconds),
-        innerRadius: .ratio(0.6),
+        innerRadius: .ratio(dashboard ? 0.74 : 0.6),
         angularInset: 1.5
       )
       .cornerRadius(2)
@@ -93,9 +128,9 @@ struct ListeningStatsMediaSplitCard: View {
 
   // MARK: - Home
 
-  /// Label and share only; the times are in each row's accessibility label and on the Stats screen.
+  /// Home omits visible durations. The dashboard includes them below the percentages.
   private var compactLegend: some View {
-    VStack(alignment: .leading, spacing: WhirrSpacing.xSmall) {
+    VStack(alignment: .leading, spacing: dashboard ? WhirrSpacing.medium : WhirrSpacing.xSmall) {
       ForEach(shares) { share in
         let label = ListeningStatsChartsPresentation.label(for: share.kind)
         HStack(spacing: WhirrSpacing.xSmall) {
@@ -107,9 +142,16 @@ struct ListeningStatsMediaSplitCard: View {
             .foregroundStyle(WashInk.secondary)
             .lineLimit(1)
           Spacer(minLength: WhirrSpacing.small)
-          Text(percentText(share))
-            .foregroundStyle(.primary)
-            .monospacedDigit()
+          VStack(alignment: .trailing) {
+            Text(percentText(share))
+              .foregroundStyle(.primary)
+              .monospacedDigit()
+            if dashboard {
+              Text(ListeningStatsSummary.durationText(seconds: share.seconds))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+          }
         }
         .font(WhirrTypeToken.subheadline.font)
         .accessibilityElement(children: .ignore)
