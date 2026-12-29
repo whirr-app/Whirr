@@ -3,174 +3,296 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Whirr - an iPhone app for Audiobookshelf</title>
-<meta name="description" content="Whirr is an iPhone and iPad app for Audiobookshelf. Audiobooks, podcasts and ebooks from a server you run yourself.">
+<title>Whirr — Podcasts and Audiobookshelf for iPhone, iPad and Apple Watch</title>
+<meta name="description" content="A free, open-source podcast player and Audiobookshelf client. Skip recurring podcast adverts on your device, listen offline and read ebooks.">
 <meta name="color-scheme" content="light dark">
+<link rel="icon" href="img/whirr.png">
+<link rel="canonical" href="https://whirrapp.uk/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://whirrapp.uk/">
+<meta property="og:title" content="Whirr for iPhone, iPad and Apple Watch">
+<meta property="og:description" content="Follow podcasts without an account and listen to your Audiobookshelf library. Free and open source.">
+<meta property="og:image" content="https://whirrapp.uk/img/whirr-social.png">
+<meta property="og:image:alt" content="Whirr’s cassette icon, Audiobookshelf library and audiobook player">
+<meta name="twitter:card" content="summary_large_image">
 <style>
-:root{--bg:#fdfdfc;--fg:#1a1a19;--muted:#5f5f5b;--rule:#e3e3df;--accent:#3a6b5f;--panel:#f3f2ee;--on-accent:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#16181a;--fg:#e8e8e4;--muted:#a0a099;--rule:#2c2f32;--accent:#7fbfae;--panel:#1f2224;--on-accent:#10201b}}
-*{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);
-font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
-a{color:var(--accent)}
-.wrap{max-width:60rem;margin:0 auto;padding:0 1.25rem}
-h1{font-size:clamp(2.4rem,6vw,3.4rem);line-height:1.1;margin:0 0 .8rem;letter-spacing:-.02em}
-h2{font-size:1.6rem;line-height:1.25;margin:0 0 .7rem;letter-spacing:-.01em}
-p{margin:0 0 1rem}
-.lede{font-size:1.2rem}
-.muted{color:var(--muted);font-size:.95rem}
-.hero{display:grid;grid-template-columns:1fr auto;gap:3rem;align-items:center;padding:4rem 0 3rem}
-.store{display:inline-block;margin:.6rem 0 1rem;padding:.7rem 1.2rem;border-radius:999px;
-background:var(--accent);color:var(--on-accent);font-weight:600;text-decoration:none}
-.feature{display:grid;grid-template-columns:auto 1fr;gap:3.5rem;align-items:center;
-padding:3rem 0;border-top:1px solid var(--rule)}
-.feature.flip{grid-template-columns:1fr auto}
-.feature.flip .shot{order:2}
-.shot img{display:block;width:240px;height:auto;filter:drop-shadow(0 12px 24px rgba(0,0,0,.14))}
-.hero .shot img{width:280px}
-.watch{display:flex;gap:1.25rem;align-items:center;margin-top:1.5rem}
-.watch img{width:150px;height:auto;border-radius:34px;flex:none}
-.watch p{margin:0}
-.panel{background:var(--panel);border-radius:18px;padding:2rem;margin:1rem 0 3rem}
-.panel p:last-child{margin-bottom:0}
-.extras{padding:3rem 0;border-top:1px solid var(--rule)}
-.extras .lead{max-width:40rem}
-.extras .intro{display:grid;grid-template-columns:1fr auto;gap:3.5rem;align-items:center}
-.pair{display:flex;gap:1.25rem}
-.pair img{display:block;width:200px;height:auto;filter:drop-shadow(0 12px 24px rgba(0,0,0,.14))}
-.cards{display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-top:2rem}
-.card{background:var(--panel);border-radius:18px;padding:1.5rem}
-.card h3{font-size:1.15rem;margin:0 0 .5rem}
-.card p{margin:0}
-footer{border-top:1px solid var(--rule);padding:1.5rem 0 3rem}
-footer nav a{margin-right:1.5rem}
-footer p{margin-top:1rem}
-@media (max-width:720px){
-.hero,.feature,.feature.flip{grid-template-columns:1fr;gap:2rem}
-.hero{padding-top:2.5rem}
-.feature.flip .shot{order:0}
-.shot{justify-self:center}
-.shot img,.hero .shot img{width:220px}
-.watch{flex-direction:column;align-items:flex-start}
-.cards{grid-template-columns:1fr}
-.extras .intro{grid-template-columns:1fr;gap:2rem}
-.pair{justify-content:center}
-.pair img{width:150px}
+:root {
+  --paper:#f8f5ed;
+  --ink:#0a1b31;
+  --text:#394756;
+  --green:#286253;
+  --line:#d8d8cd;
+  --aside:#e9eee5;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --paper:#111a24;
+    --ink:#faf7ed;
+    --text:#c5ced7;
+    --green:#91d5be;
+    --line:#36434c;
+    --aside:#1b302e;
+  }
+}
+* {box-sizing:border-box}
+body {
+  margin:auto;
+  padding:0 clamp(1.25rem,5vw,4rem);
+  max-width:78rem;
+  background:var(--paper);
+  color:var(--text);
+  font:1.125rem/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+}
+a {color:var(--green);text-underline-offset:.2em}
+a:hover {text-decoration-thickness:2px}
+:focus-visible {outline:3px solid var(--green);outline-offset:5px}
+h1,h2,strong,.intro {color:var(--ink)}
+h1,h2,.intro {line-height:1.1;letter-spacing:-.04em;text-wrap:balance;margin:0}
+h1 {font-size:clamp(3.5rem,7vw,6rem);display:flex;align-items:center;gap:.2em}
+h1 img {width:1.05em;border-radius:23%}
+h2,.intro {font-size:clamp(1.8rem,3.2vw,2.65rem);font-weight:650}
+.intro {margin:.75em 0}
+p {margin:1em 0 0;text-wrap:pretty}
+img {display:block;width:100%;height:auto}
+header,section {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:center;
+  gap:clamp(2rem,6vw,5rem);
+  padding:clamp(3rem,6vw,5rem) 0;
+}
+section,footer {border-top:1px solid var(--line)}
+.actions,nav {display:flex;align-items:center;flex-wrap:wrap;gap:1rem 1.5rem;font-size:1rem}
+.actions {margin-top:1.75rem;font-weight:600}
+.store {display:inline-block;background:var(--ink);color:var(--paper);padding:.85rem 1.25rem;border-radius:.8rem;text-decoration:none}
+.store:hover {background:var(--green)}
+.note {font-size:.94rem}
+.hero-screens {
+  display:grid;
+  grid-template-columns:1fr 1.2fr 1fr;
+  align-items:center;
+  gap:2%;
+  width:100%;
+  max-width:34rem;
+  margin:auto;
+}
+.hero-screens img {filter:drop-shadow(0 10px 12px #0a1b3126)}
+.screens {display:flex;align-items:flex-start;justify-content:space-between;max-width:30rem;width:100%;margin:auto}
+.screens img {width:48%;filter:drop-shadow(0 12px 14px #0a1b311c)}
+.screens img + img {margin-top:10%}
+.reverse .screens {order:-1}
+.watch {gap:clamp(2rem,4vw,3.5rem);padding-inline:5%;background:var(--aside);border:0;border-radius:1.75rem}
+.watch p {max-width:36rem}
+.watch-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5%;max-width:30rem;margin:auto}
+.watch-pair figure {margin:0}
+.watch-pair img {filter:drop-shadow(0 8px 8px #0a1b3126)}
+.watch-pair figcaption {margin-top:1em;text-align:center;font-size:.94rem;font-weight:600;color:var(--ink)}
+#iphone {display:block;padding:clamp(2rem,4vw,3.5rem) 5%;background:var(--aside);border:0;border-radius:1.75rem}
+#iphone h2,#iphone .note {text-align:center}
+.integrations {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(1.5rem,4vw,3rem);margin:2.25rem 0}
+.integrations h3 {display:flex;align-items:center;gap:.5rem;margin:0;letter-spacing:-.025em;color:var(--ink)}
+.integrations svg {width:1.2em;height:1.2em;stroke:var(--green);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.integrations p {margin-top:.5rem;font-size:1rem;line-height:1.5}
+#privacy {display:block;text-align:center;border:0}
+#privacy p {max-width:40rem;margin-inline:auto;text-wrap:balance}
+#privacy .actions {justify-content:center}
+footer {padding:2rem 0 3rem}
+@media (max-width:800px) {
+  header,section,.watch {grid-template-columns:minmax(0,1fr)}
+  .reverse .screens {order:0}
+  .screens {max-width:24rem}
+  .watch {padding-inline:4%}
+  header {padding-top:1.5rem;gap:0}
+  .hero-copy {display:contents}
+  .hero-screens {grid-row:3;margin-block:.5rem}
+  header .intro {margin:.55em 0}
+  header p,:is(#ad-skipping,#podcasts,#audiobookshelf,#audiobooks,#reading,#privacy) p {margin-top:.75em;font-size:1rem;line-height:1.45}
+  header .actions {margin-top:1.25rem;gap:.75rem}
+  :is(#ad-skipping,#audiobookshelf,#audiobooks,#reading) .note {font-size:.94rem}
+  header .note,header .privacy {text-wrap:balance}
+  .actions {gap:1rem}
+  #iphone h2,#iphone .note {text-align:left}
+  .integrations {grid-template-columns:1fr;margin:1.5rem 0}
+  #privacy .actions {margin-top:1.25rem}
+  #privacy .store {flex-basis:100%;max-width:20rem}
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes hero-in {from {opacity:.25} to {opacity:1}}
+  .hero-screens {animation:hero-in 420ms ease-out}
+  .store {transition:background-color 160ms ease-out,transform 130ms ease-out}
+  .store:active {transform:scale(.98)}
 }
 </style>
 </head>
 <body>
-<div class="wrap">
-
-<header class="hero">
-<div>
-<h1>Whirr</h1>
-<p class="lede">A proper iPhone and iPad app for <a href="https://www.audiobookshelf.org">Audiobookshelf</a>.
-Your audiobooks, podcasts and ebooks, from a server you run yourself.</p>
-<a class="store" href="https://apps.apple.com/app/whirr/id6804774216">Download on the App Store</a>
-<p class="muted">Needs iOS 26 or later.</p>
-</div>
-<picture class="shot">
-<img src="img/home-light.webp" width="560" height="1177" alt="Whirr's home screen, with audiobooks to carry on listening to and ebooks to carry on reading">
-</picture>
+<header>
+  <div class="hero-copy">
+    <h1><img src="img/whirr.png" width="192" height="192" alt="">Whirr</h1>
+    <p class="intro">Podcasts and Audiobookshelf for iPhone, iPad and Apple Watch.</p>
+    <p>Whirr learns to recognise recurring podcast adverts and skips them as you listen.
+    All the processing happens on your device.</p>
+    <p>Listen without an account, or connect your own <a href="https://www.audiobookshelf.org/">Audiobookshelf</a>
+    server for audiobooks, podcasts and ebooks.</p>
+    <p class="privacy"><strong>Free and open source. No&nbsp;tracking. No&nbsp;Whirr&nbsp;servers.</strong></p>
+    <div class="actions">
+      <a class="store" href="https://apps.apple.com/app/whirr/id6804774216">Download on the App Store</a>
+      <a href="https://github.com/whirr-app/Whirr">Source on GitHub</a>
+    </div>
+    <p class="note">Requires iOS or iPadOS 26 or later.</p>
+  </div>
+  <div class="hero-screens">
+    <img src="img/podcasts-framed.webp" width="700" height="1474" alt="Episodes of the Orbital Lunch podcast">
+    <img src="img/home-framed.webp" width="700" height="1474" alt="Audiobooks in progress and recently added books on Home">
+    <img src="img/player-framed.webp" width="700" height="1474" alt="Dr Jekyll and Mr Hyde playing with chapter controls and a sleep timer">
+  </div>
 </header>
 
-<section class="feature">
-<picture class="shot">
-<img src="img/search-light.webp" width="560" height="1177" loading="lazy" alt="Adding a podcast by genre or by pasting its feed link">
-</picture>
-<div>
-<h2>Follow any podcast</h2>
-<p>Search for a show or paste its RSS feed link and Whirr will follow it on your phone. No need to
-add it to your server first, and new episodes turn up in the background.</p>
-<p>If you're an admin on your server you can save an episode to Audiobookshelf, or move the whole
-show across once you know it's a keeper.</p>
-</div>
+<main>
+<section class="reverse" id="ad-skipping">
+  <div>
+    <h2>Heard that advert before?</h2>
+    <p>If you listen to the same podcast every week, you probably know some of the adverts by heart.</p>
+    <p>With <strong>Reduce Ads</strong> turned on, Whirr compares downloaded episodes of the same show.
+    It learns to recognise and skip recurring adverts, all <strong>on your device</strong>.</p>
+    <p><strong>You can teach it, too.</strong> If an advert slips through, choose <strong>Mark&nbsp;an&nbsp;ad</strong>
+    in the transcript to help Whirr recognise it next time.</p>
+    <p>Skipped something you wanted to hear? Tap <strong>Undo</strong>.</p>
+    <p>You can also search the transcript and tap a sentence to hear it again.</p>
+    <p class="note">Ad skipping and transcripts are available for downloaded episodes in English.</p>
+  </div>
+  <div class="screens">
+    <img src="img/mark-ad-framed.webp" width="700" height="1474" loading="lazy" alt="A sponsor read selected in the Fireside Stories transcript, ready to mark as an ad">
+    <img src="img/skip-ad-framed.webp" width="700" height="1474" loading="lazy" alt="Whirr skips the advert during playback and offers Undo">
+  </div>
 </section>
 
-<section class="extras">
-<div class="intro">
-<div class="lead">
-<h2>Skips the ads</h2>
-<p>Whirr can skip the adverts in podcasts you've downloaded. It works through each episode on your
-phone, learns the ads that keep coming round, and jumps over them as you listen. If it gets one
-wrong, one tap puts it back. If it misses one, mark it in the transcript and it'll learn it.</p>
-<p class="muted">Turn it on in Settings.</p>
-</div>
-<div class="pair">
-<img src="img/transcript.webp" width="560" height="1160" loading="lazy" alt="An episode transcript with the sponsor read marked as an ad and skipped">
-<img src="img/adskip.webp" width="560" height="1160" loading="lazy" alt="The player after jumping over an ad, with an Undo button">
-</div>
-</div>
-<div class="cards">
-<div class="card">
-<h3>Transcripts</h3>
-<p>Open a transcript of any downloaded episode. It follows along as you listen, you can search it,
-and tapping a sentence takes you straight there (English only for now).</p>
-</div>
-<div class="card">
-<h3>Look Back</h3>
-<p>Dozed off mid-chapter? Look Back writes out the last few minutes of the book so you can find the
-bit you remember and carry on from there.</p>
-</div>
-</div>
+<section id="podcasts">
+  <div>
+    <h2>Bring your podcasts with you</h2>
+    <p>Choose <strong>Podcasts</strong> when you first open Whirr. You don’t need an account or a server.</p>
+    <p>Search for a show by name or paste in a feed link. If your old app lets you export
+    your subscriptions, you can import them into Whirr.</p>
+  </div>
+  <div class="screens">
+    <img src="img/podcast-library-framed.webp" width="700" height="1474" loading="lazy" alt="Followed podcasts in Whirr’s library">
+    <img src="img/podcast-show-framed.webp" width="700" height="1474" loading="lazy" alt="Episodes of Night Train in Whirr">
+  </div>
 </section>
 
-<section class="feature flip">
-<picture class="shot">
-<img src="img/player-light.webp" width="560" height="1177" loading="lazy" alt="The player, with chapter, sleep timer and speed controls">
-</picture>
-<div>
-<h2>Made for long listens</h2>
-<p>Chapters, a sleep timer, playback speed and AirPlay. Your place syncs back to Audiobookshelf, so
-you can pick up on another device where you left off.</p>
-</div>
+<section class="watch" id="apple-watch">
+  <div>
+    <h2>Leave your phone at home</h2>
+    <p>Whirr plays books and podcasts independently on your Apple Watch. Downloads work even
+    with no signal and your iPhone switched off.</p>
+    <p>Listening on your iPhone instead? Use your Watch as a remote to pause, skip ahead or rewind.</p>
+  </div>
+  <div class="watch-pair">
+    <figure>
+      <img src="img/watch-playback.webp" width="520" height="560" loading="lazy" alt="Treasure Island playing on Apple Watch">
+      <figcaption>Playing on Watch</figcaption>
+    </figure>
+    <figure>
+      <img src="img/watch-remote.webp" width="520" height="560" loading="lazy" alt="Apple Watch controlling Fireside Stories on iPhone">
+      <figcaption>Playing on iPhone</figcaption>
+    </figure>
+  </div>
 </section>
 
-<section class="feature">
-<picture class="shot">
-<source srcset="img/reader-dark.webp" media="(prefers-color-scheme: dark)">
-<img src="img/reader-light.webp" width="560" height="1160" loading="lazy" alt="Reading an EPUB in Whirr">
-</picture>
-<div>
-<h2>Ebooks too</h2>
-<p>Whirr reads the EPUBs in your library (DRM-free ones) and keeps your reading position on the
-server with everything else.</p>
-</div>
+<section class="reverse" id="audiobookshelf">
+  <div>
+    <h2>Your Audiobookshelf library</h2>
+    <p>Sign in and your audiobooks appear alongside the podcasts you already follow.
+    You keep your downloads and your place in each episode. You can also read ebooks from your library.</p>
+    <p>Listen offline, over AirPlay or in the car with CarPlay. Whirr syncs your listening
+    and reading progress with Audiobookshelf when you reconnect.</p>
+    <p>If you’re a server admin, <strong>Save to Server</strong> lets you keep a favourite
+    episode without subscribing to the whole show. If you do move a subscription, you choose
+    which older episodes to keep. Audiobookshelf downloads new ones as they come out.</p>
+    <p class="note">Requires Audiobookshelf 2.35.1 or later.</p>
+  </div>
+  <div class="screens">
+    <img src="img/abs-library-framed.webp" width="700" height="1474" loading="lazy" alt="Audiobooks and recent podcast episodes together on Home">
+    <img src="img/abs-save-framed.webp" width="700" height="1474" loading="lazy" alt="Save to Server confirmation for a Field Notes episode">
+  </div>
 </section>
 
-<section class="feature flip">
-<picture class="shot">
-<img src="img/podcasts-light.webp" width="560" height="1177" loading="lazy" alt="The podcasts tab, with the shows you follow">
-</picture>
-<div>
-<h2>Offline, and on your wrist</h2>
-<p>Download anything before the flight or the Tube and it plays without a signal.</p>
-<div class="watch">
-<img src="img/watch.webp" width="300" height="365" loading="lazy" alt="Whirr playing an audiobook on Apple Watch">
-<p>The Apple Watch app plays downloaded audiobooks, and works as a remote for your phone.</p>
-</div>
-</div>
+<section id="audiobooks">
+  <div>
+    <h2>Fell asleep halfway through a chapter?</h2>
+    <p>You nodded off at 11:42&nbsp;pm. Your book kept going. In the morning,
+    <strong>Sleep Rewind</strong> offers to take you back to 11:40&nbsp;pm.</p>
+    <p>Whirr uses sleep data from Apple Health. It stays on your device.</p>
+    <p>Got distracted? <strong>Look Back</strong> shows the last few minutes as text. Tap the last
+    sentence you remember to play from there.</p>
+    <p class="note">Look Back currently supports English.</p>
+  </div>
+  <div class="screens">
+    <img src="img/sleep-rewind-framed.webp" width="700" height="1474" loading="lazy" alt="Whirr offers to rewind Treasure Island by 27 minutes">
+    <img src="img/look-back-framed.webp" width="700" height="1474" loading="lazy" alt="Look Back highlights the passage playing from 40 seconds earlier in Treasure Island">
+  </div>
 </section>
 
-<section class="panel">
-<h2>No account, no tracking</h2>
-<p>Whirr has no account of its own and collects no data about you. No analytics and no ads. If you
-turn on iCloud sync, your podcast state goes to your own private iCloud database, which only you can
-read.</p>
-<p>It's open source under the GPL, so you can check all of that for yourself.</p>
+<section class="reverse" id="reading">
+  <div>
+    <h2>Listen on the train.<br>Read in bed.</h2>
+    <p>Tap <strong>Read from Here</strong> to open the ebook at the sentence you’re hearing.
+    <strong>Listen from Here</strong> starts the audio from the page you’re on.</p>
+    <p><strong>Read Along</strong> highlights each sentence as you listen and turns the pages for you.</p>
+    <p class="note">You’ll need the English audiobook and matching ebook in your Audiobookshelf library.</p>
+  </div>
+  <div class="screens">
+    <img src="img/read-from-here-framed.webp" width="700" height="1474" loading="lazy" alt="Read from Here and Read Along in the Alice in Wonderland player">
+    <img src="img/read-along-framed.webp" width="700" height="1474" loading="lazy" alt="Read Along highlights the sentence being read in Alice in Wonderland">
+  </div>
 </section>
+
+<section id="iphone">
+  <h2>Works with your iPhone</h2>
+  <div class="integrations">
+    <div>
+      <h3>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>
+        Focus
+      </h3>
+      <p>Automatically change playback speed, trim silences or start a sleep timer when a Focus is active.</p>
+    </div>
+    <div>
+      <h3>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-6v10m4-14v18m4-12v6m4-10v14m4-9v4"/></svg>
+        Siri
+      </h3>
+      <p>Ask Siri to play a book, podcast or episode by name, or add it to Up Next.</p>
+    </div>
+    <div>
+      <h3>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        Spotlight
+      </h3>
+      <p>Search your books, authors, series and podcasts directly from your iPhone’s Home Screen.</p>
+    </div>
+  </div>
+  <p class="note">Spotlight search and Siri requests by title require iOS 27 or later.</p>
+</section>
+
+<section id="privacy">
+  <h2>Free and open source</h2>
+  <p>Every feature is free. No Whirr account, no tracking or analytics, and no Whirr servers.</p>
+  <p>Podcast listings come from Apple’s directory. You can sync your subscriptions
+  and listening progress across devices through your own iCloud account.</p>
+  <div class="actions">
+    <a class="store" href="https://apps.apple.com/app/whirr/id6804774216">Download on the App Store</a>
+    <a href="https://github.com/whirr-app/Whirr">Source on GitHub</a>
+    <a href="privacy.html">Privacy policy</a>
+  </div>
+</section>
+</main>
 
 <footer>
-<nav>
-<a href="support.html">Support</a>
-<a href="privacy.html">Privacy</a>
-<a href="https://github.com/whirr-app/Whirr">Source</a>
-</nav>
-<p class="muted">Whirr is an independent app and isn't affiliated with the Audiobookshelf project.</p>
+  <nav>
+    <a href="support.html">Getting started and support</a>
+    <a href="https://github.com/whirr-app/Whirr/issues">Report a problem</a>
+  </nav>
+  <p class="note">Whirr is an independent app and isn’t affiliated with the Audiobookshelf project.</p>
 </footer>
-
-</div>
 </body>
 </html>
