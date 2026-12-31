@@ -25,9 +25,10 @@ body:
     id: server-version
     attributes:
       label: Audiobookshelf server version
-      placeholder: "2.19.0"
+      description: Leave blank if you use Whirr for podcasts without a server.
+      placeholder: "2.35.1"
     validations:
-      required: true
+      required: false
   - type: textarea
     id: what-happened
     attributes:
@@ -61,5 +62,6 @@ body:
       options:
         - Online, same network as the server
         - Online, remote from the server
+        - Online, no server involved
         - Offline
         - Not sure
