@@ -23,7 +23,7 @@ kept for its reasoning and must not be followed.
 | [0006](0006-save-native-podcast-episodes-to-audiobookshelf.md) | Save native podcast episodes to Audiobookshelf | Accepted; OD1–OD10 taken at recommended defaults |
 | [0007](0007-page-resolved-metadata-ladder.md) | The metadata ladder is resolved against the page, not fixed | Accepted (2026-08-28) |
 | [0008](0008-item-detail-is-a-card-at-regular-width.md) | Item detail is a centred card at regular width | Accepted (2026-09-04) |
-| [0009](0009-standalone-podcasts-and-private-cloud-state.md) | Standalone podcasts and private CloudKit state | Accepted; standalone dropped 2026-09-25 and reopened 2026-12-08 as an opt-in podcasts-only mode, not yet built; Release builds use the Production environment since 2026-11-08 |
+| [0009](0009-standalone-podcasts-and-private-cloud-state.md) | Standalone podcasts and private CloudKit state | Accepted; standalone dropped 2026-09-25 and reopened 2026-12-08 as an opt-in podcasts-only mode, since built; Release builds use the Production environment since 2026-11-08 |
 | [0010](0010-tab-root-titles-stay-on-the-system-default.md) | Tab root titles stay on the system default | Accepted (2026-09-15) |
 | [0011](0011-reset-is-a-server-row-deletion.md) | A reset is a server-row deletion, and row identity is the evidence | Accepted (2026-09-27) |
 | [0012](0012-episode-card-half-sheet-is-opaque.md) | The episode card's half sheet is opaque | **Superseded** 2026-10-02 by 0013 |

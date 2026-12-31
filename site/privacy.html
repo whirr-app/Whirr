@@ -27,16 +27,16 @@ footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--rule);color
 <body>
 <main>
 <h1>Whirr — Privacy Policy</h1>
-<p class="updated">Last updated: 8 December 2026</p>
+<p class="updated">Last updated: 27 December 2026</p>
 
-<p class="lede">Whirr is an iOS client for <a href="https://www.audiobookshelf.org">Audiobookshelf</a>,
-a self-hosted media server. This policy describes what Whirr does with your information.</p>
+<p class="lede">Whirr is an iPhone and iPad app that plays podcasts on its own and connects to
+<a href="https://www.audiobookshelf.org">Audiobookshelf</a>, a self-hosted media server. This policy describes what Whirr does with your information.</p>
 
 <h2>The short version</h2>
 <p><strong>Whirr collects no data about you.</strong> There is no Whirr server, no account with the
 developer, no analytics, no telemetry, and no third-party crash reporting or advertising code in the
-app. Nothing you do in Whirr is transmitted to the developer. Optional RSS subscriptions, where
-enabled, contact the feed and media/artwork hosts selected by that subscription; those services
+app. Nothing you do in Whirr is transmitted to the developer. Following a podcast in
+Whirr contacts the hosts of its feed, episodes and artwork; those services
 receive ordinary network metadata and are governed by their own policies. Optional tips are
 processed by Apple through the App Store; Whirr receives no payment or personal information.</p>
 <p>If you turn on iCloud Sync for podcasts, Whirr keeps your podcast subscriptions and listening state in your own private iCloud database, which Apple runs. The developer cannot read it. See iCloud Sync for podcasts below.</p>
@@ -47,12 +47,11 @@ analytics, telemetry, and tracking code can be checked directly.</p>
 <h2>There is no developer-operated service</h2>
 <p>Whirr does not have a backend. You can use it with <strong>your own</strong> Audiobookshelf
 server, whose address you enter during setup, or for podcasts alone with no server at all:
-<strong>Use for Podcasts Only</strong> on the setup screen enters a podcasts-only mode, and you can
-connect an Audiobookshelf server later from Settings. When you use a server, signing in, browsing
+choose <strong>Podcasts</strong> on the Welcome to Whirr screen. You can connect an Audiobookshelf
+server later from Settings. When you use a server, signing in, browsing
 your server library, streaming, server-hosted downloads, artwork, and listening-progress sync go to
-that server. In a build where you enable native RSS subscriptions, Whirr also contacts the subscribed
-feed and the allowed enclosure/artwork hosts needed to provide that subscription. It never sends your
-Audiobookshelf credentials to those RSS origins.</p>
+that server. When you follow a podcast directly in Whirr, with or without a server, Whirr contacts the hosts of
+that podcast's feed, episodes and artwork. It never sends your Audiobookshelf credentials to them.</p>
 <p>The developer has no access to that server, its contents, or any traffic between it and your
 device. Your relationship with that server is governed by whoever runs it, which in the ordinary
 case is you.</p>
@@ -83,9 +82,9 @@ directory request. Previewing a feed contacts the feed provider directly.</p>
 <h2>Episodes sent to Apple Watch</h2>
 <p>When you send an RSS episode to Apple Watch, your iPhone passes the Watch the episode's title, show title, chapters, length, listening position and download address, using Apple's WatchConnectivity between your own paired devices. The Watch then downloads the episode itself from the podcast's media host, which receives ordinary network metadata as it would from your iPhone. Episodes from private feeds, which need a password or key, are never sent to the Watch. Your feed passwords, Audiobookshelf server, account and tokens are never sent for this.</p>
 <p>When you send an audiobook or an Audiobookshelf podcast episode to Apple Watch, your iPhone passes the Watch only which title it is, its name and author or show, and its size. The Watch then downloads it from your Audiobookshelf server using its own sign-in, as it does for a download you start on the Watch. Your iPhone sends no password, token or download address for this, and the Watch acts only on a request from the same Audiobookshelf account it is signed in to.</p>
-<p>The Watch tells your iPhone which episodes and books it holds, including ones you downloaded on the Watch itself, how their downloads are going, how much of its storage they use and where you are in each, so both devices show the same state. Removing a title, or signing out of Whirr on the Watch, deletes its copy from the Watch. Nothing about this reaches the developer.</p>
+<p>The Watch tells your iPhone which episodes and books it holds, including ones you downloaded on the Watch itself, how their downloads are going, how much of its storage they use and where you are in each, so both devices show the same state. Removing a title deletes its copy from the Watch. Signing out of Whirr on the Watch deletes the audiobooks and Audiobookshelf episodes on it, but keeps episodes of podcasts you follow in Whirr, which do not belong to a server account. Nothing about this reaches the developer.</p>
 <h2>Podcast backup files</h2>
-<p>Create Backup writes a file only when you ask for one, and you choose where it goes. The file is plain, unencrypted JSON containing the feed addresses of the podcasts you follow, your podcast settings and your listening state. It never contains passwords, feed passwords, tokens, Audiobookshelf data or audio. Some private feed addresses include an access key, so treat backup files as private. Whirr never uploads a backup anywhere on its own.</p>
+<p>Whirr writes a backup file when you use Create Backup, or, if you turn on Back Up Automatically, when you open the app, at most once a day. Both are optional, and you choose where the files go. If you choose a folder in a cloud service, that service stores them. The file is plain, unencrypted JSON containing the feed addresses of the podcasts you follow, your podcast settings, your listening state and history, and the ads Whirr has learned to skip, stored as numerical fingerprints that cannot be turned back into words or sound. It never contains passwords, feed passwords, tokens, Audiobookshelf data, transcripts or audio. Some private feed addresses include an access key, so treat backup files as private. Whirr never sends a backup to the developer.</p>
 
 <h2>What is stored on your device</h2>
 <table>
@@ -95,13 +94,15 @@ directory request. Previewing a feed contacts the feed provider directly.</p>
 <tr><td>Your account password</td><td><strong>Not stored</strong></td><td>Used once to sign in, then discarded</td></tr>
 <tr><td>Library metadata and listening progress</td><td>Local database in the app container</td><td>Protected with iOS file protection</td></tr>
 <tr><td>Downloaded audiobooks, server-hosted podcasts, and books</td><td>App container</td><td>Excluded from iCloud backup; removed on sign-out</td></tr>
-<tr><td>Native RSS subscriptions and downloads, when enabled</td><td>App container</td><td>Device-owned; retained on sign-out and removable through the subscription controls</td></tr>
-<tr><td>Episodes and audiobooks sent to Apple Watch</td><td>Whirr's container on the Watch</td><td>Removed when you remove the title or sign out on the Watch; your iPhone forgets the audiobooks and Audiobookshelf episodes it sent when you sign out on the iPhone</td></tr>
+<tr><td>Podcasts you follow in Whirr, and their downloads</td><td>App container</td><td>Belong to the device, not a server account; kept when you sign out and removable in the app</td></tr>
+<tr><td>Episodes and audiobooks sent to Apple Watch</td><td>Whirr's container on the Watch</td><td>Removed when you remove the title and, unless you choose to keep them, when podcasts you follow in Whirr finish playing. Audiobooks and Audiobookshelf episodes are also removed when you sign out on the Watch; sign-out keeps episodes of podcasts you follow in Whirr. Your iPhone forgets the audiobooks and Audiobookshelf episodes it sent when you sign out on the iPhone</td></tr>
+<tr><td>Transcripts of downloaded podcast episodes, and what Whirr learns to skip ads</td><td>App container</td><td>Made on this device and never sent to the developer. Transcripts are excluded from iCloud backup and deleted with the download; learned ads are kept until they expire or you forget them, and are included in device backups and podcast backup files</td></tr>
+<tr><td>Titles and other details shown in Spotlight and Siri, on iOS 27 or later</td><td>Apple's on-device system stores</td><td>See Siri, Spotlight and Shortcuts below</td></tr>
 <tr><td>Cover artwork cache</td><td>App container</td><td>Account-owned server artwork clears on sign-out; device-owned RSS cache follows its subscription</td></tr>
 <tr><td>App-wide display preferences</td><td>iCloud key-value storage</td><td>A fixed allowlist of non-sensitive settings only — never server addresses, account identity, credentials, tokens, library contents, or media</td></tr>
 <tr><td>When you fell asleep, read from the Health app, when Rewind to When I Fell Asleep is on</td><td><strong>Not stored</strong></td><td>Read on this iPhone to offer to play from that point, then discarded; never sent anywhere</td></tr>
 <tr><td>Which part of a book played when, when Rewind to When I Fell Asleep is on</td><td>Local database in the app container</td><td>Kept for 72 hours and deleted when you turn the setting off; never sent anywhere</td></tr>
-<tr><td>Text of an audiobook transcribed for Look Back, or to find where you fell asleep</td><td><strong>Not stored</strong></td><td>Transcribed on this iPhone from your downloaded copy and kept in memory only, then discarded; never written to storage or sent anywhere</td></tr>
+<tr><td>Text of an audiobook transcribed for Look Back, or to find where you fell asleep</td><td><strong>Not stored</strong></td><td>Transcribed on this device from your downloaded copy or, for Look Back, the audio streamed from your server, and kept in memory only, then discarded; never written to storage or sent anywhere</td></tr>
 <tr><td>Podcast subscriptions and listening state, when iCloud Sync is on</td><td>Your private iCloud database</td><td>Encrypted CloudKit fields; see iCloud Sync for podcasts</td></tr>
 </table>
 
@@ -128,18 +129,30 @@ shared with data brokers or advertising networks, and no user profile is built f
 by handing it to the appropriate system app. Once a link opens elsewhere, that destination's own
 privacy policy applies. All other link types are refused.</p>
 
-<h2>Siri and App Shortcuts</h2>
-<p>Whirr's voice actions carry no title, author, account, server, or library information. They accept
-only a playback direction or a sleep-timer duration.</p>
+<h2>Siri, Spotlight and Shortcuts</h2>
+<p>The general voice actions, such as resuming, skipping and setting a sleep timer, carry no title,
+author, account, server, or library information.</p>
+<p>On iOS 27 or later, Whirr also lets you find and play your library with Spotlight and Siri. To do
+that it gives iOS the titles, authors, narrators, series and show names, book counts, release dates,
+lengths and small cover images of the books, shows and episodes in Whirr. It also tells iOS which
+book or episode you play, so that iOS can suggest it, which can include showing its title on the Lock
+Screen. It does not give iOS your server address, account details, passwords, tokens, feed addresses,
+descriptions, show notes or listening progress. None of this goes to the developer. A shortcut you
+save may keep a title and sync through your iCloud account. Apple's privacy policy applies to Siri,
+Spotlight and Shortcuts.</p>
+<p>You can exclude Whirr in the iOS Settings app, under Siri › Excluded Apps. When you sign out,
+Whirr asks iOS to delete what it has given it, then adds back only the podcasts you follow in Whirr.
+If iOS cannot delete it straight away, titles may stay visible for a time and Whirr tries again the
+next time it opens.</p>
 
 <h2>Children</h2>
-<p>Whirr is a client for a library you supply. It contains no first-party catalogue and shows no
+<p>Whirr plays the podcasts you choose and a library you supply. It contains no first-party catalogue and shows no
 advertising. It collects no data from anyone, including children.</p>
 
 <h2>Deleting your data</h2>
 <p>Signing out of Whirr deletes your stored credentials, the local database for that account,
 server-hosted downloads, account-owned artwork cache, and any exported diagnostics from the device.
-Device-owned native RSS subscriptions and downloads, when enabled, remain until you remove them in
+Podcasts you follow in Whirr, and their downloads, remain until you remove them in
 the app. Deleting the app removes everything in its container. Signing out does not turn off iCloud Sync for podcasts or remove its iCloud copy, and neither does deleting the app; use Delete Podcast Data from iCloud for that. Backup files you created stay wherever you saved them.</p>
 <p>Because the developer holds no data about you, there is nothing to request, correct, export, or
 delete from the developer. Requests about your Audiobookshelf library should go to its operator;
