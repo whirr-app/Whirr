@@ -28,21 +28,33 @@ footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--rule);color
 <body>
 <main>
 <h1>Whirr — Support</h1>
-<p class="updated">Last updated: 8 November 2026</p>
+<p class="updated">Last updated: 27 December 2026</p>
 
-<p class="lede">Whirr is an iOS client for <a href="https://www.audiobookshelf.org">Audiobookshelf</a>.
-It plays audiobooks and podcasts and reads EPUBs from a server you run yourself.</p>
+<p class="lede">Whirr is an iPhone and iPad app for podcasts and
+<a href="https://www.audiobookshelf.org">Audiobookshelf</a>. You can follow podcasts with no server or
+account, play audiobooks and podcasts and read EPUBs from a server you run yourself, or do both.</p>
 
 <h2>What you need</h2>
 <ul>
-<li>An <strong>Audiobookshelf server</strong> you can reach from your device. Whirr does not provide
-one, and there is no Whirr account to create.</li>
 <li>iOS 26 or later, on iPhone or iPad.</li>
+<li><strong>For podcasts:</strong> nothing else. There is no Whirr account to create.</li>
+<li><strong>For audiobooks, ebooks and server podcasts:</strong> an Audiobookshelf server, version
+2.35.1 or later, that you can reach from your device. Whirr does not provide one.</li>
 </ul>
 
 <h2>Getting started</h2>
-<p>Open Whirr, enter your server's address, and sign in with your Audiobookshelf username and
-password. Your library appears once the first sync finishes.</p>
+<p>Open Whirr and choose where to start. You can use both, whichever you pick first.</p>
+
+<h3>Podcasts</h3>
+<p>Choose <strong>Podcasts</strong>. Then search for a show by name, paste its feed link, or import an
+OPML file from another podcast app. Apple Podcasts can't export OPML files, so you'll need to add
+those shows by name. To add an Audiobookshelf server later, go to <strong>Settings › Connect a
+Server</strong>. Your shows, downloads and listening progress are kept.</p>
+
+<h3>Audiobookshelf</h3>
+<p>Choose <strong>Audiobookshelf</strong>, enter your server's address, and sign in with your username
+and password, an API token, or single sign-on if your server offers it. Single sign-on needs an
+<code>https://</code> address. Your library appears once the first sync finishes.</p>
 
 <h2>Common problems</h2>
 
@@ -70,16 +82,33 @@ Tailscale can issue a real certificate for your <code>*.ts.net</code> hostname.<
 <strong>does not</strong> delete anything. Completed downloads stay playable and your local progress
 is kept. Signing back in as the same user on the same server restores normal operation.</p>
 
+<h3>New podcast episodes aren't turning up</h3>
+<p>This is about podcasts you follow in Whirr itself. Whirr checks for new episodes when you open it
+and, when iOS allows, in the background.</p>
+<ul>
+<li>Check that <strong>Background App Refresh</strong> is on for Whirr in the iOS Settings app.
+Background checks also pause in Low Power Mode.</li>
+<li>iOS decides when background checks run, so episodes and notifications may arrive some time after
+they're published.</li>
+<li>If one show never updates, its feed may have moved or be down. Try its feed address in a
+browser.</li>
+</ul>
+
+<h3>My podcasts aren't on my other device</h3>
+<p>Podcasts you follow in Whirr stay on that device unless you turn on <strong>iCloud Sync</strong>,
+under Podcast Data in Whirr's podcast settings, on each device. Podcasts on your Audiobookshelf server
+sync through the server instead.</p>
+
 <h3>Downloads aren't starting or finishing</h3>
 <ul>
-<li>Check whether downloads over cellular are enabled in Settings.</li>
+<li>Check whether <strong>Allow Mobile Downloads</strong> is on in Settings › Downloads.</li>
 <li>Check your storage limit in Settings — Whirr honours a ceiling you set.</li>
 <li>Large downloads continue in the background, but iOS decides when to run them. Opening the app
 brings them forward.</li>
 </ul>
 
 <h3>Playback stops when I lock the screen</h3>
-<p>Whirr plays in the background and supports the lock screen and CarPlay-style remote controls. If
+<p>Whirr plays in the background and supports the lock screen, CarPlay and headphone controls. If
 playback stops, confirm Whirr isn't restricted in <strong>Settings ▸ General ▸ Background App
 Refresh</strong>.</p>
 
@@ -88,7 +117,7 @@ Refresh</strong>.</p>
 that expand far beyond a reasonable size, which protects your device against malformed archives.</p>
 
 <h2>Privacy</h2>
-<p>Whirr collects nothing about you and has no server of its own. See the
+<p>Whirr collects nothing about you and has no server of its own, whether or not you use Audiobookshelf. See the
 <a href="privacy.html">privacy policy</a>.</p>
 
 <h2>Contact</h2>
